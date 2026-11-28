@@ -81,13 +81,19 @@ export function StartCampaignDialog({
   const navigate = useNavigate()
   const maxParallel = useCampaignSettings((s) => s.maxParallel)
   const [goal, setGoal] = useState('')
-  const [problem, setProblem] = useState<'no-model' | 'failed' | null>(null)
+  const [problem, setProblem] = useState<'no-model' | 'agent-model' | 'failed' | null>(null)
   const ready = cleanGoal(goal).length > 0 && !!folder
   const start = () => {
     if (!ready) return
     const out = startCampaign({ goal, folder }, deps ?? liveDeps())
     if (!out.ok) {
-      setProblem(out.reason === 'no-model' || out.reason === 'failed' ? out.reason : null)
+      setProblem(
+        out.reason === 'no-model' ||
+          out.reason === 'agent-model' ||
+          out.reason === 'failed'
+          ? out.reason
+          : null
+      )
       return
     }
     setProblem(null)

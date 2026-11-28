@@ -1253,6 +1253,7 @@
       "noFolder": "Otwórz folder git, aby rozpocząć kampanię",
       "error": {
         "no-model": "Najpierw wybierz model obsługujący narzędzia (Modele na pasku bocznym lub selektor modelu), a potem zacznij ponownie.",
+        "agent-model": "Zewnętrzny agent nie może zaplanować kampanii: nie korzysta z narzędzi kampanii Flinta. Wybierz model dla tej sesji i zacznij ponownie.",
         "failed": "Flint nie mógł otworzyć sesji kampanii. Nic nie uruchomiono; spróbuj ponownie."
       }
     },

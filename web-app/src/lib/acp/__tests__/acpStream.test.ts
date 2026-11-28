@@ -133,4 +133,27 @@ describe('acpStream', () => {
     const chunks = await done
     expect(chunks[chunks.length - 1]).toMatchObject({ type: 'finish' })
   })
+
+  it('sends the surface folder in place of the agent folder', async () => {
+    const h = harness()
+    const stream = acpStream(
+      {
+        key: 'k',
+        agent: { ...agent, cwd: '/agent-home' },
+        cwd: '/repo',
+        text: 'hi',
+        autoAllow: true,
+        onPermission: async () => null,
+      },
+      h.backend,
+      h.makeChannel
+    )
+    const done = collect(stream)
+    h.channel.onmessage({ type: 'done', stopReason: 'end_turn' })
+    await done
+    expect(h.backend.prompt).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: '/repo', autoAllow: true }),
+      h.channel
+    )
+  })
 })

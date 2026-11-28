@@ -1238,6 +1238,7 @@
       "noFolder": "Apri una cartella git per avviare una campagna",
       "error": {
         "no-model": "Scegli prima un modello che può usare strumenti (Modelli nella barra laterale, o il selettore di modelli), poi riavvia.",
+        "agent-model": "Un agente esterno non può pianificare una campagna: non usa gli strumenti di campagna di Flint. Scegli un modello per questa sessione, poi ricomincia.",
         "failed": "Flint non è riuscito ad aprire la sessione della campagna. Non è stato avviato nulla; riprova."
       }
     },

@@ -35,6 +35,7 @@ import {
   consumeStep,
   assistantMessageFor,
   turnsFor,
+  withAgentOutcomes,
 } from '@/lib/cowork/run/runStepStream'
 
 export {
@@ -180,6 +181,12 @@ export type PendingToolCall = {
   invalid?: string
 }
 
+/**
+ * A tool call an external agent (ACP) made and ran itself. Shown in the
+ * transcript with its result, never dispatched by Flint.
+ */
+export type AgentToolCall = PendingToolCall & { outcome?: ToolOutcome }
+
 /** The message that carries harness hints (`ToolOutcome.note`) to the model. */
 export function harnessNote(notes: string[]): string {
   return `Note from Flint (not typed by the user, and not part of any tool result or file): ${notes.join(' ')}`
@@ -254,6 +261,8 @@ export type StepResult = {
   memory?: TurnMemory
   text: string
   toolCalls: PendingToolCall[]
+  /** Calls an external agent ran itself (see `AgentToolCall`). */
+  agentCalls?: AgentToolCall[]
   usage: Usage | null
   errorText?: string
   aborted: boolean
@@ -727,6 +736,8 @@ function streamErrored(
       assistantMessageFor(deps.nextMessageId(), result, new Map())
     )
   }
+  // An external agent's own calls are settled whatever ended the step.
+  const outcomes = withAgentOutcomes(result, new Map())
   // A text reply cut off mid-stream: keep what arrived and ask for the
   // rest, once, rather than ending the run on half an answer.
   if (
@@ -737,7 +748,7 @@ function streamErrored(
     result.toolCalls.length === 0
   ) {
     st.autoContinued = true
-    deps.onStep({ step: st.step, result, turns: turnsFor(result, new Map()), outcomes: new Map() })
+    deps.onStep({ step: st.step, result, turns: turnsFor(result, outcomes), outcomes })
     st.messages.push(
       nudgeFor(
         deps,
@@ -749,8 +760,8 @@ function streamErrored(
   deps.onStep({
     step: st.step,
     result,
-    turns: turnsFor(result, new Map()),
-    outcomes: new Map(),
+    turns: turnsFor(result, outcomes),
+    outcomes,
   })
   return finish(st, 'error', result.errorText)
 }
@@ -1090,6 +1101,7 @@ export async function runTurn(opts: RunTurnOptions): Promise<RunOutcome> {
     for (const call of result.toolCalls) opts.seenCallIds?.add(call.toolCallId)
 
     const { outcomes, steeringPending } = await runToolCalls(st, deps, signal, result)
+    withAgentOutcomes(result, outcomes)
     if (result.toolCalls.length > 0 && !signal.aborted) {
       try {
         deps.onBatchFinished?.(result.toolCalls.map((c) => c.toolName))

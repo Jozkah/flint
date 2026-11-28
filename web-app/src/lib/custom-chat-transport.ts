@@ -415,6 +415,14 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    * `acp`). Cowork turns it off until its runs support agents.
    */
   protected supportsAcpAgents = true
+  /**
+   * Where an external agent works and whether its permission questions are
+   * answered without asking. Chat leaves both to the agent's own folder and
+   * the chat's permission mode.
+   */
+  protected acpTurnSettings(): { cwd?: string | null; autoAllow?: boolean } {
+    return {}
+  }
   /** Which MCP server each advertised tool came from, for the context breakdown. */
   protected toolServers = new Map<string, string>()
 
@@ -1481,6 +1489,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       : undefined
     const answering = this.answeringAssistant
     return runAcpChatTurn({
+      ...this.acpTurnSettings(),
       threadId,
       agentId: model.id,
       agent: model.acp,

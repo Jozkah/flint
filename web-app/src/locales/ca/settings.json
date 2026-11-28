@@ -1240,6 +1240,7 @@
       "noFolder": "Obre una carpeta git per iniciar una campanya",
       "error": {
         "no-model": "Tria primer un model que pugui fer servir eines (Models a la barra lateral, o el selector de model) i torna a començar.",
+        "agent-model": "Un agent extern no pot planificar una campanya: no fa servir les eines de campanya de Flint. Tria un model per a aquesta sessió i torna a començar.",
         "failed": "Flint no ha pogut obrir la sessió de la campanya. No s'ha iniciat res; torna-ho a provar."
       }
     },

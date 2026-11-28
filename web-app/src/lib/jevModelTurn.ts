@@ -10,6 +10,7 @@ import {
 } from '@/lib/jevModelRouting'
 import { getProviderTitle } from '@/lib/utils'
 import { knownContextWindow } from '@/lib/knownContextWindow'
+import { isAcpProvider } from '@/lib/acp/acpAgents'
 
 type ModelState = ReturnType<typeof useModelProvider.getState>
 /** What a transport's `getModelSelection()` answers with. */
@@ -51,9 +52,14 @@ export async function routeModelForTurn(args: {
   if (useJevSettings.getState().skillMode !== 'on') return null
   const { selectedProvider, selectedModel } = args.current
   if (!selectedProvider || !selectedModel) return null
+  // An external agent keeps its own session and history: never routed away
+  // from mid-conversation, and never routed to.
+  if (isAcpProvider(selectedProvider)) return null
 
   const providers = useModelProvider.getState().providers
-  let pool = resolvePool(routing.pool, providers)
+  let pool = resolvePool(routing.pool, providers).filter(
+    (t) => !isAcpProvider(t.provider)
+  )
   if (args.keepContextWindow) {
     const currentProviderObject = providers.find((p) => p.provider === selectedProvider)
     const floor = knownContextWindow(selectedModel, currentProviderObject)

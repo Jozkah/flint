@@ -13,6 +13,8 @@ export type AcpRunOptions = {
   /** The conversation: one agent process and session per key. */
   key: string
   agent: AcpAgentSpec
+  /** The folder the agent works in; the agent's own folder when unset. */
+  cwd?: string | null
   text: string
   /** The conversation so far, sent only when the agent starts fresh. */
   history?: string
@@ -128,7 +130,7 @@ export function acpStream(
               args: opts.agent.args ?? [],
               env: opts.agent.env ?? [],
             },
-            cwd: opts.agent.cwd ?? null,
+            cwd: opts.cwd || opts.agent.cwd || null,
             text: opts.text,
             history: opts.history ?? null,
             sessionVars: opts.sessionVars ?? null,

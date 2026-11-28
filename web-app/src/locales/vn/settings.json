@@ -1238,6 +1238,7 @@
       "noFolder": "Hãy mở một thư mục git để bắt đầu chiến dịch",
       "error": {
         "no-model": "Hãy chọn một mô hình có thể dùng công cụ trước (Mô hình ở thanh bên, hoặc bộ chọn mô hình), rồi bắt đầu lại.",
+        "agent-model": "Tác tử bên ngoài không thể lập kế hoạch chiến dịch: nó không dùng công cụ chiến dịch của Flint. Hãy chọn một mô hình cho phiên này rồi bắt đầu lại.",
         "failed": "Flint không thể mở phiên chiến dịch. Chưa có gì được bắt đầu; hãy thử lại."
       }
     },
