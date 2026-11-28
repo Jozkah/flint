@@ -864,6 +864,9 @@
     "title": "Campaign",
     "maxParallel": "Utas paralel campaign",
     "maxParallelDesc": "Berapa banyak tugas campaign yang boleh berjalan sekaligus, masing-masing di panel terpisah. Dari 1 sampai 6. Berlaku langsung untuk campaign yang sedang berjalan; panel kosong tetap membatasinya.",
+    "taskModel": "Jalankan tugas dengan",
+    "taskModelDesc": "Apa yang menjalankan tugas kampanye: model kampanye itu sendiri, atau agen eksternal dari Penyedia Model > Agen. Model kampanye tetap merencanakan pekerjaan dan memeriksa setiap tugas.",
+    "taskModelSame": "Model kampanye",
     "board": {
       "dot": {
         "queued": "Antre",
@@ -1221,7 +1224,7 @@
       "noFolder": "Buka folder git untuk memulai campaign",
       "error": {
         "no-model": "Pilih model yang bisa memakai tool terlebih dahulu (Model di sidebar, atau pemilih model), lalu mulai lagi.",
-        "agent-model": "Agen eksternal tidak dapat merencanakan kampanye: agen itu tidak memakai alat kampanye Flint. Pilih model untuk sesi ini, lalu mulai lagi.",
+        "agent-model": "Agen eksternal tidak dapat merencanakan kampanye: agen itu tidak memakai alat kampanye Flint. Pilih model untuk sesi ini, lalu mulai lagi. Agar agen mengerjakan tugasnya, pilih agen itu di Pengaturan > Kampanye > Jalankan tugas dengan.",
         "failed": "Flint tidak bisa membuka sesi campaign. Tidak ada yang dimulai; coba lagi."
       }
     },

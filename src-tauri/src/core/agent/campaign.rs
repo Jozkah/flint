@@ -360,6 +360,11 @@ pub struct Campaign {
     pub mode_ceiling: String,
     #[serde(default)]
     pub model: String,
+    /// The model campaign tasks run on, when it is not `model` (the
+    /// coordinator's): an external agent, which cannot plan or verify but can
+    /// work a task in its worktree. Empty means `model`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub task_model: String,
     pub limits: CampaignLimits,
     pub status: CampaignStatus,
     /// Which app process last wrote this record. A different one reading
@@ -1172,6 +1177,9 @@ pub struct CreateInput {
     pub mode_ceiling: String,
     #[serde(default)]
     pub model: String,
+    /// See `Campaign::task_model`.
+    #[serde(default)]
+    pub task_model: String,
     #[serde(default)]
     pub limits: Option<CampaignLimits>,
     pub tasks: Vec<PlanTask>,
@@ -1233,6 +1241,7 @@ pub fn create(data_folder: &Path, input: CreateInput) -> Result<Campaign, Campai
         integration_worktree: input.integration_worktree,
         mode_ceiling: input.mode_ceiling,
         model: input.model,
+        task_model: input.task_model,
         limits,
         status: CampaignStatus::Planned,
         process_epoch: epoch(),
@@ -2272,6 +2281,7 @@ pub(crate) mod tests {
             integration_worktree: String::new(),
             mode_ceiling: "ask".into(),
             model: String::new(),
+            task_model: String::new(),
             limits: CampaignLimits::default(),
             status: CampaignStatus::Running,
             process_epoch: "x".into(),
@@ -2400,6 +2410,7 @@ pub(crate) mod tests {
             integration_worktree: String::new(),
             mode_ceiling: "ask".into(),
             model: "m".into(),
+            task_model: String::new(),
             limits: None,
             tasks,
             driver: None,
@@ -2411,6 +2422,23 @@ pub(crate) mod tests {
     }
 
     // --- plan validation -------------------------------------------------
+
+    #[test]
+    fn task_model_is_kept_and_optional() {
+        let d = data_dir("task-model");
+        let mut with = input(None, vec![plan("a", &[], &["src/a"])]);
+        with.task_model = "acp/claude-code".into();
+        let c = create(&d, with).unwrap();
+        assert_eq!(get(&d, &c.id).unwrap().task_model, "acp/claude-code");
+        // A record written before the field existed, or with none, reads as empty
+        // and is written without it.
+        let plain = create(&d, input(None, vec![plan("a", &[], &["src/a"])])).unwrap();
+        let v = serde_json::to_value(&plain).unwrap();
+        assert!(v.get("taskModel").is_none());
+        let back: Campaign = serde_json::from_value(v).unwrap();
+        assert_eq!(back.task_model, "");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn a_sound_plan_validates() {

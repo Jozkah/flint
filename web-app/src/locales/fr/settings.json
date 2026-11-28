@@ -868,6 +868,9 @@
     "title": "Campagnes",
     "maxParallel": "Threads parallèles de campagne",
     "maxParallelDesc": "Nombre de tâches de campagne pouvant s'exécuter en même temps, chacune dans son propre panneau partagé. De 1 à 6. S'applique immédiatement à une campagne en cours ; les panneaux libres la limitent toujours.",
+    "taskModel": "Exécuter les tâches avec",
+    "taskModelDesc": "Ce qui exécute les tâches de la campagne : le modèle de la campagne, ou un agent externe de Fournisseurs de modèles > Agents. Le modèle de la campagne continue de planifier le travail et de vérifier chaque tâche.",
+    "taskModelSame": "Le modèle de la campagne",
     "board": {
       "dot": {
         "queued": "En file d'attente",
@@ -1238,7 +1241,7 @@
       "noFolder": "Ouvrez un dossier git pour démarrer une campagne",
       "error": {
         "no-model": "Choisissez d'abord un modèle capable d'utiliser des outils (Modèles dans la barre latérale, ou le sélecteur de modèle), puis recommencez.",
-        "agent-model": "Un agent externe ne peut pas planifier une campagne : il n'utilise pas les outils de campagne de Flint. Choisissez un modèle pour cette session, puis recommencez.",
+        "agent-model": "Un agent externe ne peut pas planifier une campagne : il n'utilise pas les outils de campagne de Flint. Choisissez un modèle pour cette session, puis recommencez. Pour qu'un agent traite les tâches, choisissez-le dans Paramètres > Campagnes > Exécuter les tâches avec.",
         "failed": "Flint n'a pas pu ouvrir la session de la campagne. Rien n'a été démarré ; réessayez."
       }
     },

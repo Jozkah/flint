@@ -39,4 +39,14 @@ describe('useCampaignSettings', () => {
     )
     expect(merged?.maxParallel).toBe(6)
   })
+
+  it('keeps a saved task model, and reads anything else as the campaign model', () => {
+    const merge = (persisted: unknown) =>
+      useCampaignSettings.persist.getOptions().merge?.(persisted, useCampaignSettings.getState())
+    expect(merge({ taskModel: 'acp/claude-code' })?.taskModel).toBe('acp/claude-code')
+    expect(merge({ taskModel: 7 })?.taskModel).toBe('')
+    expect(merge(undefined)?.taskModel).toBe('')
+    useCampaignSettings.getState().setTaskModel('acp/opencode')
+    expect(useCampaignSettings.getState().taskModel).toBe('acp/opencode')
+  })
 })

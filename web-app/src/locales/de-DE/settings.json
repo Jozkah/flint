@@ -866,6 +866,9 @@
     "title": "Kampagnen",
     "maxParallel": "Parallele Threads für Kampagnen",
     "maxParallelDesc": "Wie viele Kampagnenaufgaben gleichzeitig laufen dürfen, jede in ihrem eigenen geteilten Bereich. Von 1 bis 6. Gilt sofort für eine laufende Kampagne; freie Bereiche begrenzen weiterhin.",
+    "taskModel": "Aufgaben ausführen mit",
+    "taskModelDesc": "Womit Kampagnenaufgaben laufen: mit dem Modell der Kampagne oder einem externen Agenten aus Modellanbieter > Agenten. Das Modell der Kampagne plant weiterhin die Arbeit und prüft jede Aufgabe.",
+    "taskModelSame": "Das Modell der Kampagne",
     "board": {
       "dot": {
         "queued": "In der Warteschlange",
@@ -1223,7 +1226,7 @@
       "noFolder": "Öffne einen git-Ordner, um eine Kampagne zu starten",
       "error": {
         "no-model": "Wähle zuerst ein Modell, das Werkzeuge nutzen kann (Modelle in der Seitenleiste oder die Modellauswahl), und starte dann erneut.",
-        "agent-model": "Ein externer Agent kann keine Kampagne planen: Er nutzt die Kampagnen-Werkzeuge von Flint nicht. Wähle für diese Sitzung ein Modell und starte erneut.",
+        "agent-model": "Ein externer Agent kann keine Kampagne planen: Er nutzt die Kampagnen-Werkzeuge von Flint nicht. Wähle für diese Sitzung ein Modell und starte erneut. Damit ein Agent die Aufgaben bearbeitet, wähle ihn unter Einstellungen > Kampagnen > Aufgaben ausführen mit.",
         "failed": "Flint konnte die Kampagnensitzung nicht öffnen. Es wurde nichts gestartet; versuche es erneut."
       }
     },

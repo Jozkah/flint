@@ -1,6 +1,8 @@
 import { Card, CardItem } from '@/containers/Card'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { useCampaignSettings } from '@/hooks/useCampaignSettings'
+import { useModelProvider } from '@/hooks/useModelProvider'
+import { ACP_PROVIDER } from '@/lib/acp/acpAgents'
 import {
   CAMPAIGN_MAX_PARALLEL_CAP,
   CAMPAIGN_MIN_PARALLEL,
@@ -21,6 +23,7 @@ export function CampaignSettings() {
   return (
     <Card title={t('settings:campaigns.title')}>
       <CampaignParallelSetting />
+      <CampaignTaskModelSetting />
     </Card>
   )
 }
@@ -52,5 +55,56 @@ export function CampaignParallelSetting() {
           </select>
         }
       />
+  )
+}
+
+/** Stable, so the store selector does not return a new array every render. */
+const NO_AGENTS: Model[] = []
+
+const SELECT_CLASS =
+  'h-8 max-w-56 rounded-md border border-input bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring'
+
+/**
+ * What campaign tasks run on: the campaign's own model, or an external agent
+ * (Settings > Model Providers > Agents). The coordinator plans and the
+ * verifier checks on the campaign's model either way; an agent cannot call
+ * Flint's campaign tools, but it can work a task in its worktree.
+ */
+export function CampaignTaskModelSetting() {
+  const { t } = useTranslation()
+  const taskModel = useCampaignSettings((s) => s.taskModel)
+  const setTaskModel = useCampaignSettings((s) => s.setTaskModel)
+  const agents = useModelProvider(
+    (s) => s.providers.find((p) => p.provider === ACP_PROVIDER)?.models ?? NO_AGENTS
+  )
+  const options = agents.map((a) => ({
+    value: `${ACP_PROVIDER}/${a.id}`,
+    label: a.displayName || a.name || a.id,
+  }))
+  // A removed agent falls back to the campaign's model, here and when a task starts.
+  const value = options.some((o) => o.value === taskModel) ? taskModel : ''
+  const label = t('settings:campaigns.taskModel')
+  return (
+    <CardItem
+      anchor="settings-campaigns-task-model"
+      title={label}
+      description={t('settings:campaigns.taskModelDesc')}
+      actions={
+        <select
+          aria-label={label}
+          data-testid="campaign-task-model"
+          value={value}
+          onChange={(e) => setTaskModel(e.target.value)}
+          className={SELECT_CLASS}
+        >
+          <option value="">{t('settings:campaigns.taskModelSame')}</option>
+          {options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      }
+    />
   )
 }

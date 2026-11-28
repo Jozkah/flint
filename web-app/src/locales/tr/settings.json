@@ -866,6 +866,9 @@
     "title": "Kampanyalar",
     "maxParallel": "Kampanya paralel iş parçacıkları",
     "maxParallelDesc": "Aynı anda kaç kampanya görevinin çalışabileceği; her biri kendi bölünmüş panelinde. 1 ile 6 arası. Çalışan bir kampanyaya hemen uygulanır; boş paneller yine de sınırlar.",
+    "taskModel": "Görevleri şununla çalıştır",
+    "taskModelDesc": "Kampanya görevlerinin neyle çalışacağı: kampanyanın kendi modeli veya Model Sağlayıcıları > Ajanlar'dan harici bir ajan. İşi planlayan ve her görevi kontrol eden yine kampanyanın modelidir.",
+    "taskModelSame": "Kampanyanın modeli",
     "board": {
       "dot": {
         "queued": "Sırada",
@@ -1223,7 +1226,7 @@
       "noFolder": "Kampanya başlatmak için bir git klasörü açın",
       "error": {
         "no-model": "Önce araç kullanabilen bir model seçin (kenar çubuğundaki Modeller ya da model seçici), sonra yeniden başlatın.",
-        "agent-model": "Harici bir ajan kampanya planlayamaz: Flint'in kampanya araçlarını kullanmaz. Bu oturum için bir model seçin ve yeniden başlatın.",
+        "agent-model": "Harici bir ajan kampanya planlayamaz: Flint'in kampanya araçlarını kullanmaz. Bu oturum için bir model seçin ve yeniden başlatın. Görevleri bir ajanın yapması için onu Ayarlar > Kampanyalar > Görevleri şununla çalıştır bölümünde seçin.",
         "failed": "Flint kampanya oturumunu açamadı. Hiçbir şey başlatılmadı; yeniden deneyin."
       }
     },

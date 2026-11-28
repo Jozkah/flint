@@ -175,6 +175,11 @@ export type Campaign = {
   integrationWorktree: string
   modeCeiling: string
   model: string
+  /**
+   * The model tasks run on when it is not `model` (the coordinator's): an
+   * external agent. Absent or empty means `model`.
+   */
+  taskModel?: string
   limits: CampaignLimits
   status: CampaignStatus
   processEpoch: string

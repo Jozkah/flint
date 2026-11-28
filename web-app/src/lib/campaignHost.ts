@@ -273,6 +273,7 @@ export function createToolDeps(runner: CampaignRunner): CampaignToolDeps {
     api: campaignApi,
     runner,
     maxParallel: () => useCampaignSettings.getState().maxParallel,
+    taskModel: () => useCampaignSettings.getState().taskModel,
     dataFolder,
     // The integration branch is a worktree of its own, keyed by the campaign,
     // so every task can start from it and a denied plan never made one.

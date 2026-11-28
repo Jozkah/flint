@@ -897,6 +897,9 @@
     "title": "Campanhas",
     "maxParallel": "Threads paralelas da campanha",
     "maxParallelDesc": "Quantas tarefas da campanha podem rodar ao mesmo tempo, cada uma em seu próprio painel dividido. De 1 a 6. Vale na hora para uma campanha em andamento; os painéis livres ainda impõem o limite.",
+    "taskModel": "Executar tarefas com",
+    "taskModelDesc": "Com o que as tarefas da campanha são executadas: o modelo da própria campanha ou um agente externo de Provedores de modelos > Agentes. O modelo da campanha continua planejando o trabalho e verificando cada tarefa.",
+    "taskModelSame": "O modelo da campanha",
     "board": {
       "dot": {
         "queued": "Na fila",
@@ -1267,7 +1270,7 @@
       "noFolder": "Abra uma pasta git para iniciar uma campanha",
       "error": {
         "no-model": "Escolha primeiro um modelo que possa usar ferramentas (Modelos na barra lateral ou o seletor de modelos) e inicie de novo.",
-        "agent-model": "Um agente externo não pode planejar uma campanha: ele não usa as ferramentas de campanha do Flint. Escolha um modelo para esta sessão e comece novamente.",
+        "agent-model": "Um agente externo não pode planejar uma campanha: ele não usa as ferramentas de campanha do Flint. Escolha um modelo para esta sessão e comece novamente. Para que um agente faça as tarefas, escolha-o em Configurações > Campanhas > Executar tarefas com.",
         "failed": "O Flint não conseguiu abrir a sessão da campanha. Nada foi iniciado; tente de novo."
       }
     },

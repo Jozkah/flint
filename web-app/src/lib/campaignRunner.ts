@@ -257,7 +257,9 @@ export function createCampaignRunner(
         folder: c.sourceRoot,
         // Never above the ceiling and never bypass, whatever the coordinator ran in.
         mode: taskModeFor(c.modeCeiling),
-        model: parseModel(c.model),
+        // An external agent can work a task; the coordinator and the verifier
+        // stay on the campaign's own model.
+        model: parseModel(c.taskModel || c.model),
         link: { id: c.id, taskId: task.id, role: 'task' },
       })
     const discard = async (reason: string) => {

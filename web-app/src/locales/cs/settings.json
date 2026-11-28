@@ -870,6 +870,9 @@
     "title": "Kampaně",
     "maxParallel": "Souběžná vlákna kampaní",
     "maxParallelDesc": "Kolik úkolů kampaně smí běžet najednou, každý ve vlastním rozděleném panelu. Od 1 do 6. Na běžící kampaň se použije okamžitě; volné panely ji stále omezují.",
+    "taskModel": "Spouštět úkoly na",
+    "taskModelDesc": "Na čem běží úkoly kampaně: na modelu kampaně, nebo na externím agentovi z Poskytovatelé modelů > Agenti. Model kampaně dál plánuje práci a kontroluje každý úkol.",
+    "taskModelSame": "Model kampaně",
     "board": {
       "dot": {
         "queued": "Ve frontě",
@@ -1253,7 +1256,7 @@
       "noFolder": "Otevřete složku git a spusťte kampaň",
       "error": {
         "no-model": "Nejdřív zvolte model, který umí používat nástroje (Modely v postranním panelu nebo výběr modelu), a začněte znovu.",
-        "agent-model": "Externí agent nemůže naplánovat kampaň: nepoužívá nástroje kampaní Flintu. Vyberte pro tuto relaci model a začněte znovu.",
+        "agent-model": "Externí agent nemůže naplánovat kampaň: nepoužívá nástroje kampaní Flintu. Vyberte pro tuto relaci model a začněte znovu. Aby úkoly dělal agent, vyberte ho v Nastavení > Kampaně > Spouštět úkoly na.",
         "failed": "Flint nemohl otevřít relaci kampaně. Nic nebylo spuštěno; zkuste to znovu."
       }
     },

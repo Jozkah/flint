@@ -275,6 +275,15 @@ describe('campaign_plan', () => {
     expect(text).not.toContain('bypass')
   })
 
+  it('records the task model from settings, and none by default', async () => {
+    const withAgent = deps({ taskModel: () => 'acp/claude-code' })
+    await executeCampaignTool(call('campaign_plan', PLAN), ctx(), withAgent.d)
+    expect(withAgent.raw.api.create.mock.calls[0][0].taskModel).toBe('acp/claude-code')
+    const plain = deps()
+    await executeCampaignTool(call('campaign_plan', PLAN), ctx(), plain.d)
+    expect(plain.raw.api.create.mock.calls[0][0].taskModel).toBe('')
+  })
+
   it('approved: records the plan, creates the integration branch, then runs it', async () => {
     const { d, raw } = deps()
     const c = ctx()

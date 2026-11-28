@@ -122,6 +122,8 @@ export type CampaignToolDeps = {
     'kick' | 'cancel' | 'verify' | 'integrate' | 'mergeOne' | 'resolve'
   >
   maxParallel: () => number
+  /** The model tasks run on (`provider/id`), or empty for the coordinator's. */
+  taskModel?: () => string
   dataFolder: () => Promise<string>
   /** The integration branch and worktree, created on approval. */
   ensureIntegration: (
@@ -554,6 +556,7 @@ async function plan(
         sourceRoot: ctx.sourceRoot,
         modeCeiling: ceiling,
         model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : '',
+        taskModel: deps.taskModel?.() ?? '',
         limits: {
           maxParallel: parallel,
           maxTasks: CAMPAIGN_MAX_TASKS,

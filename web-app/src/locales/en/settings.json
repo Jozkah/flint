@@ -866,6 +866,9 @@
     "title": "Campaigns",
     "maxParallel": "Campaign parallel threads",
     "maxParallelDesc": "How many campaign tasks may run at once, each in its own split pane. From 1 to 6. It applies to a running campaign at once; free panes still limit it.",
+    "taskModel": "Run tasks on",
+    "taskModelDesc": "What campaign tasks run on: the campaign's own model, or an external agent from Model Providers > Agents. The campaign's model still plans the work and checks each task.",
+    "taskModelSame": "The campaign's model",
     "board": {
       "dot": {
         "queued": "Queued",
@@ -1223,7 +1226,7 @@
       "noFolder": "Open a git folder to start a campaign",
       "error": {
         "no-model": "Choose a model that can use tools first (Models in the sidebar, or the model picker), then start again.",
-        "agent-model": "An external agent can't plan a campaign: it doesn't use Flint's campaign tools. Choose a model for this session, then start again.",
+        "agent-model": "An external agent can't plan a campaign: it doesn't use Flint's campaign tools. Choose a model for this session, then start again. To have an agent work the tasks, pick it under Settings > Campaigns > Run tasks on.",
         "failed": "Flint could not open the campaign session. Nothing was started; try again."
       }
     },
