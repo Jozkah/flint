@@ -152,16 +152,32 @@ pub async fn bind(
     port: u16,
     token: Option<String>,
 ) -> Result<(BoundServer, impl std::future::Future<Output = ()>), String> {
-    bind_with_limits(opts, port, token, MAX_CONNECTIONS, HEADER_READ_TIMEOUT).await
+    bind_with_limits(JanToolServer::new(opts), port, token, MAX_CONNECTIONS, HEADER_READ_TIMEOUT).await
 }
 
-async fn bind_with_limits(
-    opts: ServeOptions,
+/// [`bind`] for any MCP server handler, behind the same loopback, origin and
+/// bearer-token checks.
+pub async fn bind_handler<S>(
+    server: S,
+    port: u16,
+    token: Option<String>,
+) -> Result<(BoundServer, impl std::future::Future<Output = ()>), String>
+where
+    S: rmcp::ServerHandler + Clone + Send + Sync + 'static,
+{
+    bind_with_limits(server, port, token, MAX_CONNECTIONS, HEADER_READ_TIMEOUT).await
+}
+
+async fn bind_with_limits<S>(
+    server: S,
     port: u16,
     token: Option<String>,
     max_connections: usize,
     header_timeout: Duration,
-) -> Result<(BoundServer, impl std::future::Future<Output = ()>), String> {
+) -> Result<(BoundServer, impl std::future::Future<Output = ()>), String>
+where
+    S: rmcp::ServerHandler + Clone + Send + Sync + 'static,
+{
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -175,9 +191,7 @@ async fn bind_with_limits(
         token: token.clone(),
     };
 
-    // One handler per session; the options are shared, so the factory is a
-    // clone rather than a rebuild.
-    let server = JanToolServer::new(opts);
+    // One handler per session; the factory is a clone rather than a rebuild.
     let service = Arc::new(StreamableHttpService::new(
         move || Ok(server.clone()),
         Arc::new(LocalSessionManager::default()),
@@ -252,7 +266,7 @@ mod tests {
     ) -> (BoundServer, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let opts = ServeOptions::new(dir.path().to_path_buf());
-        let (bound, serve) = bind_with_limits(opts, 0, None, max, header_timeout)
+        let (bound, serve) = bind_with_limits(JanToolServer::new(opts), 0, None, max, header_timeout)
             .await
             .unwrap();
         tokio::spawn(serve);

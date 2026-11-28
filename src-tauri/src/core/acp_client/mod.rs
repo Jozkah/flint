@@ -5,6 +5,7 @@
 
 pub mod commands;
 pub mod connection;
+pub mod flint_tools;
 pub mod mcp_servers;
 pub mod protocol;
 pub mod session;

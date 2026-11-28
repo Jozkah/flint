@@ -59,6 +59,14 @@ describe('agent models', () => {
     expect(agentIdFor('!!!', [])).toBe('agent')
   })
 
+  it('keeps the Flint tools choice through an edit, and leaves it off by default', () => {
+    const draft = { id: 'a', name: 'A', command: 'a', args: [], env: [] }
+    expect(modelFromDraft(draft).acp?.flintTools).toBeUndefined()
+    const on = modelFromDraft({ ...draft, flintTools: true })
+    expect(on.acp?.flintTools).toBe(true)
+    expect(draftFromModel(on).flintTools).toBe(true)
+  })
+
   it('keeps what the agent reported when edited', () => {
     const previous: Model = {
       id: 'cc',

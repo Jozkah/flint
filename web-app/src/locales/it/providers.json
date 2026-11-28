@@ -318,6 +318,8 @@
     "env": "Variabili d'ambiente",
     "envPlaceholder": "NOME=valore, una per riga",
     "cwd": "Cartella di lavoro",
-    "cwdPlaceholder": "Predefinita: una cartella nella cartella dati di Flint"
+    "cwdPlaceholder": "Predefinita: una cartella nella cartella dati di Flint",
+    "flintTools": "Dai all'agente gli strumenti di Flint",
+    "flintToolsHelp": "Aggiunge Flint come server MCP per questo agente, così può creare immagini con il modello caricato in Studio. L'agente deve accettare server MCP http."
   }
 }

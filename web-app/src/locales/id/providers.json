@@ -316,6 +316,8 @@
     "env": "Variabel lingkungan",
     "envPlaceholder": "NAMA=nilai, satu per baris",
     "cwd": "Folder kerja",
-    "cwdPlaceholder": "Bawaan: folder di dalam folder data Flint"
+    "cwdPlaceholder": "Bawaan: folder di dalam folder data Flint",
+    "flintTools": "Beri agen alat Flint",
+    "flintToolsHelp": "Menambahkan Flint sebagai server MCP untuk agen ini, sehingga agen dapat membuat gambar dengan model yang dimuat di Studio. Agen harus menerima server MCP http."
   }
 }

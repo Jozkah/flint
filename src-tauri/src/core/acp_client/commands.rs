@@ -55,6 +55,7 @@ pub async fn acp_prompt<R: Runtime>(
     history: Option<String>,
     session_vars: Option<HashMap<String, String>>,
     auto_allow: bool,
+    flint_tools: Option<bool>,
     on_event: Channel<AcpEvent>,
 ) -> Result<Value, String> {
     // A Stop from an earlier message does not carry over to this one.
@@ -64,8 +65,17 @@ pub async fn acp_prompt<R: Runtime>(
     let vars = session_vars.unwrap_or_default();
     let saved = saved_server_configs(&data);
     let notices = std::sync::Mutex::new(Vec::new());
+    // Flint's own tools, for an agent set to get them.
+    let flint = match flint_tools {
+        Some(true) => Some(super::flint_tools::ensure_server().await),
+        _ => None,
+    };
     let servers_for = |caps| {
-        let (servers, skipped) = servers_for_agent(&saved, &vars, caps);
+        let (mut servers, mut skipped) = servers_for_agent(&saved, &vars, caps);
+        if let Some(flint) = &flint {
+            let server = flint.as_ref().map(|s| *s).map_err(String::as_str);
+            super::flint_tools::add_to(&mut servers, &mut skipped, server, caps);
+        }
         *notices.lock().unwrap_or_else(|e| e.into_inner()) = skipped;
         servers
     };

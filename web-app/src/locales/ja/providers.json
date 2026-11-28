@@ -317,6 +317,8 @@
     "env": "環境変数",
     "envPlaceholder": "NAME=value を 1 行に 1 つ",
     "cwd": "作業フォルダー",
-    "cwdPlaceholder": "既定: Flint のデータフォルダー内のフォルダー"
+    "cwdPlaceholder": "既定: Flint のデータフォルダー内のフォルダー",
+    "flintTools": "エージェントに Flint のツールを渡す",
+    "flintToolsHelp": "このエージェントに Flint を MCP サーバーとして追加し、Studio で読み込んだモデルで画像を作れるようにします。エージェントが http の MCP サーバーに対応している必要があります。"
   }
 }

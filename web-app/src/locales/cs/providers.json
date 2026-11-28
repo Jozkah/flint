@@ -319,6 +319,8 @@
     "env": "Proměnné prostředí",
     "envPlaceholder": "NÁZEV=hodnota, jedna na řádek",
     "cwd": "Pracovní složka",
-    "cwdPlaceholder": "Výchozí: složka v datové složce Flintu"
+    "cwdPlaceholder": "Výchozí: složka v datové složce Flintu",
+    "flintTools": "Dát agentovi nástroje Flintu",
+    "flintToolsHelp": "Přidá Flint jako server MCP pro tohoto agenta, aby mohl vytvářet obrázky modelem načteným ve Studiu. Agent musí přijímat servery MCP přes http."
   }
 }

@@ -317,6 +317,8 @@
     "env": "環境變數",
     "envPlaceholder": "NAME=value，每行一個",
     "cwd": "工作資料夾",
-    "cwdPlaceholder": "預設：Flint 資料資料夾中的一個資料夾"
+    "cwdPlaceholder": "預設：Flint 資料資料夾中的一個資料夾",
+    "flintTools": "為代理提供 Flint 的工具",
+    "flintToolsHelp": "將 Flint 作為 MCP 伺服器加入此代理，讓它能用 Studio 中載入的模型產生圖片。代理必須支援 http MCP 伺服器。"
   }
 }

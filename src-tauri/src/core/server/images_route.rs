@@ -115,7 +115,31 @@ pub fn names_model(requested: &str, id: &str) -> bool {
 
 /// Serve one request. `Ok` is the 200 body; `Err` carries its own status.
 pub async fn generate(body: &Value) -> Result<Value, ApiError> {
-    let parsed = parse_request(body)?;
+    let generated = generate_parsed(parse_request(body)?).await?;
+    let mut data = Vec::new();
+    for path in &generated.paths {
+        let bytes = tokio::fs::read(path).await.map_err(|e| ApiError {
+            status: 500,
+            message: format!("Could not read the result: {e}"),
+            param: None,
+            code: "server_error",
+        })?;
+        data.push(json!({ "b64_json": base64::engine::general_purpose::STANDARD.encode(bytes) }));
+    }
+    Ok(json!({
+        "created": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+        "data": data,
+        "flint": { "job_id": generated.job_id, "seed": generated.seed },
+    }))
+}
+
+/// Make the images a parsed request asks for with the resident image model,
+/// saved to the gallery. Shared by the API route and the MCP tool external
+/// agents get (`acp_client::flint_tools`).
+pub async fn generate_parsed(parsed: Parsed) -> Result<runtime::Generated, ApiError> {
     let app = crate::core::diffusion::app().ok_or(ApiError {
         status: 503,
         message: "The image engine is not available.".into(),
@@ -141,7 +165,7 @@ pub async fn generate(body: &Value) -> Result<Value, ApiError> {
         }
     }
     let (width, height) = parsed.size.unzip();
-    let generated = runtime::generate_image(
+    runtime::generate_image(
         app,
         runtime::ImageParams {
             model: resident.model_id.clone(),
@@ -169,25 +193,7 @@ pub async fn generate(body: &Value) -> Result<Value, ApiError> {
             param: None,
             code: if busy { "busy" } else if memory { "insufficient_memory" } else { "server_error" },
         }
-    })?;
-    let mut data = Vec::new();
-    for path in &generated.paths {
-        let bytes = tokio::fs::read(path).await.map_err(|e| ApiError {
-            status: 500,
-            message: format!("Could not read the result: {e}"),
-            param: None,
-            code: "server_error",
-        })?;
-        data.push(json!({ "b64_json": base64::engine::general_purpose::STANDARD.encode(bytes) }));
-    }
-    Ok(json!({
-        "created": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0),
-        "data": data,
-        "flint": { "job_id": generated.job_id, "seed": generated.seed },
-    }))
+    })
 }
 
 // ---- /v1/videos ---------------------------------------------------------

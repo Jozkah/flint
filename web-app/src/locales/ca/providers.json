@@ -318,6 +318,8 @@
     "env": "Variables d'entorn",
     "envPlaceholder": "NOM=valor, una per línia",
     "cwd": "Carpeta de treball",
-    "cwdPlaceholder": "Per defecte: una carpeta dins la carpeta de dades de Flint"
+    "cwdPlaceholder": "Per defecte: una carpeta dins la carpeta de dades de Flint",
+    "flintTools": "Dona a l'agent les eines de Flint",
+    "flintToolsHelp": "Afegeix Flint com a servidor MCP per a aquest agent, perquè pugui crear imatges amb el model carregat a Studio. L'agent ha d'acceptar servidors MCP http."
   }
 }

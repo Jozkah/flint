@@ -319,6 +319,8 @@
     "env": "Zmienne środowiskowe",
     "envPlaceholder": "NAZWA=wartość, jedna w wierszu",
     "cwd": "Folder roboczy",
-    "cwdPlaceholder": "Domyślnie: folder w folderze danych Flinta"
+    "cwdPlaceholder": "Domyślnie: folder w folderze danych Flinta",
+    "flintTools": "Daj agentowi narzędzia Flinta",
+    "flintToolsHelp": "Dodaje Flinta jako serwer MCP dla tego agenta, aby mógł tworzyć obrazy modelem wczytanym w Studio. Agent musi akceptować serwery MCP http."
   }
 }
