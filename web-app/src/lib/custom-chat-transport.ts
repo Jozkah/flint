@@ -196,6 +196,8 @@ import { createUsageCollector, readTokenUsage, type TokenUsage } from '@/lib/tok
 import { createDecodeClock, generationSpeed } from '@/lib/tokenSpeed'
 import { addToReplySpeed, earlierTokenSpeed } from '@/lib/replyTokenSpeed'
 import { earlierCreatedAt } from '@/lib/messageTime'
+import { isAcpProvider } from '@/lib/acp/acpAgents'
+import { runAcpChatTurn } from '@/lib/acp/acpChatRun'
 import { createReasoningClock } from '@/lib/reasoningClock'
 import {
   extractModelSamplingDefaults,
@@ -407,6 +409,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    * succeed.
    */
   protected recordsChatRun = true
+
+  /**
+   * Whether this transport may send to an external ACP agent (provider
+   * `acp`). Cowork turns it off until its runs support agents.
+   */
+  protected supportsAcpAgents = true
   /** Which MCP server each advertised tool came from, for the context breakdown. */
   protected toolServers = new Map<string, string>()
 
@@ -1330,7 +1338,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   ): Promise<CompactionRecord | null> {
     const selection = this.getModelSelection()
     const modelId = selection.selectedModel?.id
-    if (!modelId) return null
+    // An external agent keeps (and compacts) its own context.
+    if (!modelId || isAcpProvider(selection.selectedProvider)) return null
     const params = this.getActiveInferenceParams()
     let policy = DEFAULT_COMPACTION_POLICY
     try {
@@ -1383,7 +1392,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   ): Promise<string | null> {
     const selection = this.getModelSelection()
     const modelId = selection.selectedModel?.id
-    if (!modelId) return null
+    if (!modelId || isAcpProvider(selection.selectedProvider)) return null
     let model = this.model
     if (!model) {
       const provider = useModelProvider
@@ -1420,6 +1429,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     // the user picked another model meanwhile (janhq/jan#8083); the next
     // message goes to the new one.
     if (newRun) this.assertBoundProvider()
+    // An external agent (ACP) answers on its own: it keeps its own history,
+    // runs its own tools and has no fallback chain, compaction or image limit.
+    const chosen = this.getModelSelection()
+    if (isAcpProvider(chosen.selectedProvider)) {
+      return this.sendToAcpAgent(options, chosen.selectedModel ?? undefined)
+    }
     // A server that refuses images ("At most 0 image(s) may be provided")
     // although the model can see: learned from the refusal, then the same
     // request goes again without them. Once per newly learned limit.
@@ -1447,6 +1462,53 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     return withEarlyRetry(first, learnImageLimit, () =>
       this.sendMessagesCore(options)
     )
+  }
+
+  /** One message to an external ACP agent, streamed like a model reply. */
+  private sendToAcpAgent(
+    options: SendOptions,
+    model: Model | undefined
+  ): ReadableStream<UIMessageChunk> {
+    if (!this.supportsAcpAgents || !model?.acp) {
+      throw new Error(i18n.t('chat:acp.unavailable'))
+    }
+    const threadId = this.threadId ?? options.chatId
+    const myGeneration = ++this.streamGeneration
+    useAppState.getState().setCurrentStreamThreadId(threadId)
+    this.lastUserMessage = extractLatestUserText(options.messages)
+    const myRun = this.recordsChatRun
+      ? continueOrBeginChatRun(threadId, { model: model.id }).run
+      : undefined
+    const answering = this.answeringAssistant
+    return runAcpChatTurn({
+      threadId,
+      agentId: model.id,
+      agent: model.acp,
+      messages: options.messages,
+      abortSignal: options.abortSignal,
+      messageMetadata: {
+        createdAt: earlierCreatedAt(options.messages) ?? Date.now(),
+        ...(answering
+          ? { assistantName: answering.name, assistantAvatar: answering.avatar }
+          : {}),
+      },
+      onEnd: ({ error, cancelled }) => {
+        if (myRun) {
+          endChatRun(
+            threadId,
+            cancelled ? 'cancelled' : error ? 'error' : 'done',
+            cancelled ? undefined : error,
+            myRun
+          )
+        }
+        if (
+          this.streamGeneration === myGeneration &&
+          useAppState.getState().currentStreamThreadId === threadId
+        ) {
+          useAppState.getState().setCurrentStreamThreadId(undefined)
+        }
+      },
+    })
   }
 
   private sendMessagesCore(

@@ -320,6 +320,11 @@ export const DESKTOP_ONLY_GROUPS: ReadonlyArray<{ reason: string; commands: read
     ],
   },
   {
+    reason:
+      "External ACP agents (Claude Code, OpenCode...) are programs the desktop app starts on its own machine.",
+    commands: ['acp_cancel', 'acp_permission_reply', 'acp_probe', 'acp_prompt'],
+  },
+  {
     reason: "Provider keys and the desktop request proxy stay on the desktop; the browser calls the server's provider stream.",
     commands: [
       'bedrock_sign',

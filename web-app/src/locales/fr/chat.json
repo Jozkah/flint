@@ -390,5 +390,8 @@
   "providerBinding": {
     "off": "Cette discussion utilise {{provider}}, qui est désactivé. Rien n'a été envoyé. Réactivez-le ou choisissez un autre modèle pour cette discussion.",
     "other": "Cette discussion utilise {{provider}}, mais {{selected}} allait répondre. Rien n'a été envoyé. Choisissez un modèle dans cette discussion pour la passer à un autre fournisseur."
+  },
+  "acp": {
+    "unavailable": "Les agents externes ne sont utilisables que dans le chat pour l'instant. Choisissez un modèle ici."
   }
 }

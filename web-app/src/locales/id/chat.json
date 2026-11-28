@@ -361,5 +361,8 @@
   "providerBinding": {
     "off": "Obrolan ini memakai {{provider}}, yang dimatikan. Tidak ada yang dikirim. Nyalakan lagi, atau pilih model lain untuk obrolan ini.",
     "other": "Obrolan ini memakai {{provider}}, tetapi {{selected}} hendak menjawab. Tidak ada yang dikirim. Pilih model di obrolan ini untuk memindahkannya ke penyedia lain."
+  },
+  "acp": {
+    "unavailable": "Untuk saat ini agen eksternal hanya bisa dipakai di Chat. Pilih model di sini."
   }
 }

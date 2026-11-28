@@ -390,5 +390,8 @@
   "providerBinding": {
     "off": "Questa chat usa {{provider}}, che è disattivato. Non è stato inviato nulla. Riattivalo o scegli un altro modello per questa chat.",
     "other": "Questa chat usa {{provider}}, ma stava per rispondere {{selected}}. Non è stato inviato nulla. Scegli un modello in questa chat per spostarla su un altro fornitore."
+  },
+  "acp": {
+    "unavailable": "Per ora gli agenti esterni si possono usare solo nella chat. Scegli un modello qui."
   }
 }

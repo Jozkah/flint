@@ -35,6 +35,22 @@ type TemplateKwarg = {
 }
 
 /**
+ * An external agent Flint drives over the Agent Client Protocol in place of a
+ * model (provider `acp`). See lib/acp/acpAgents.ts.
+ */
+type AcpAgentSpec = {
+  command: string
+  args: string[]
+  env: Array<{ name: string; value: string }>
+  /** Folder the agent works in. Missing = a folder under Flint's data folder. */
+  cwd?: string
+  /** What the agent last reported about its session, for the picker label. */
+  reportedName?: string
+  reportedModel?: string
+  reportedEffort?: string
+}
+
+/**
  * The model object structure
  */
 type Model = {
@@ -97,6 +113,8 @@ type Model = {
   _userConfiguredCapabilities?: boolean
   /** 'vision' was added by the mmproj probe, not by the user. */
   _autoDetectedVision?: boolean
+  /** Set on the models of the `acp` provider: the agent to launch. */
+  acp?: AcpAgentSpec
 }
 
 /**

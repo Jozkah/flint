@@ -294,5 +294,29 @@
   "importStudioGroup": "Picture models (added to Studio, used where they are)",
   "importStudioUnsupported": "Studio cannot run this kind of picture model yet.",
   "importCompanionsNote": "Text encoder and VAE files found: {{count}}. They are used with a picture model that needs them, not listed as chat models.",
-  "importStudioUnsupportedShort": "Not supported yet"
+  "importStudioUnsupportedShort": "Not supported yet",
+  "acp": {
+    "tab": "エージェント",
+    "title": "外部エージェント (ACP)",
+    "description": "Flint が Agent Client Protocol で実行する Claude Code や OpenCode などのコーディングエージェントです。モデル選択に表示され、Flint で有効な MCP サーバーを使ってチャットでモデルの代わりに応答します。",
+    "add": "エージェントを追加",
+    "edit": "エージェントを編集",
+    "emptyTitle": "エージェントはまだありません",
+    "emptyDescription": "Claude Code の ACP アダプターなど、エージェントのコマンドを追加するとチャットで使えます。",
+    "test": "テスト",
+    "testing": "テスト中…",
+    "testOk": "{{agent}} が応答しました。",
+    "testFailed": "エージェントを起動できませんでした",
+    "dialogDescription": "Flint はこのコマンドを起動し、stdin と stdout で Agent Client Protocol を使って通信します。",
+    "name": "名前",
+    "namePlaceholder": "Claude Code",
+    "command": "コマンド",
+    "commandPlaceholder": "npx",
+    "args": "引数",
+    "argsPlaceholder": "@zed-industries/claude-code-acp",
+    "env": "環境変数",
+    "envPlaceholder": "NAME=value を 1 行に 1 つ",
+    "cwd": "作業フォルダー",
+    "cwdPlaceholder": "既定: Flint のデータフォルダー内のフォルダー"
+  }
 }

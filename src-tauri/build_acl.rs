@@ -34,6 +34,8 @@ pub const MAIN_WINDOW_ONLY: &[&str] = &[
     "remote_confirm_pairing",
     "remote_revoke_device",
     "diffusion_install_engine",
+    "acp_prompt",
+    "acp_probe",
 ];
 
 /// The permission set every command belongs to (main and chat windows).

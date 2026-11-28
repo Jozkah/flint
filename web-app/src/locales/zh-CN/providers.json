@@ -294,5 +294,29 @@
   "importStudioGroup": "Picture models (added to Studio, used where they are)",
   "importStudioUnsupported": "Studio cannot run this kind of picture model yet.",
   "importCompanionsNote": "Text encoder and VAE files found: {{count}}. They are used with a picture model that needs them, not listed as chat models.",
-  "importStudioUnsupportedShort": "Not supported yet"
+  "importStudioUnsupportedShort": "Not supported yet",
+  "acp": {
+    "tab": "智能体",
+    "title": "外部智能体 (ACP)",
+    "description": "Flint 通过 Agent Client Protocol 运行的编程智能体，例如 Claude Code 或 OpenCode。它们会出现在模型选择器中，并在聊天中代替模型回答，使用 Flint 中已开启的 MCP 服务器。",
+    "add": "添加智能体",
+    "edit": "编辑智能体",
+    "emptyTitle": "还没有智能体",
+    "emptyDescription": "添加智能体的命令（例如 Claude Code 的 ACP 适配器），即可在聊天中使用。",
+    "test": "测试",
+    "testing": "正在测试…",
+    "testOk": "{{agent}} 已响应。",
+    "testFailed": "智能体未能启动",
+    "dialogDescription": "Flint 会启动此命令，并通过 stdin 和 stdout 用 Agent Client Protocol 与其通信。",
+    "name": "名称",
+    "namePlaceholder": "Claude Code",
+    "command": "命令",
+    "commandPlaceholder": "npx",
+    "args": "参数",
+    "argsPlaceholder": "@zed-industries/claude-code-acp",
+    "env": "环境变量",
+    "envPlaceholder": "NAME=value，每行一个",
+    "cwd": "工作文件夹",
+    "cwdPlaceholder": "默认：Flint 数据文件夹中的一个文件夹"
+  }
 }

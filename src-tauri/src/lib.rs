@@ -579,6 +579,13 @@ async fn confirm_exit<R: tauri::Runtime>(app_handle: tauri::AppHandle<R>) {
             std::time::Duration::from_secs(5),
         )
         .await;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if tokio::time::timeout(std::time::Duration::from_secs(5), core::acp_client::session::close_all())
+            .await
+            .is_err()
+        {
+            log::warn!("ACP agents did not stop within 5 seconds of a force quit");
+        }
         // exit(0) skips RunEvent::Exit, which is where a loaded model's
         // engine worker was stopped; bounded so a stuck engine cannot hold
         // the quit.
@@ -1090,6 +1097,12 @@ pub fn build_app() -> tauri::App {
         core::browser_agent::pane::browser_agent_grants,
         core::browser_agent::pane::browser_agent_stop,
         core::browser_agent::pane::browser_agent_resume,
+        // External agents (ACP) in place of a model; desktop-only.
+        core::acp_client::commands::acp_prompt,
+        core::acp_client::commands::acp_cancel,
+        core::acp_client::commands::acp_permission_reply,
+        core::acp_client::commands::acp_close,
+        core::acp_client::commands::acp_probe,
     ]));
 
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -1798,6 +1811,16 @@ pub fn run_app(app: tauri::App) {
             // A profile reused by the migration stays locked for the session;
             // unlock it so the next launch is not refused by our dead pid.
             core::migration::lock::release_session_locks();
+
+            // External ACP agents started for conversations.
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            tauri::async_runtime::block_on(async {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    core::acp_client::session::close_all(),
+                )
+                .await;
+            });
 
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             {

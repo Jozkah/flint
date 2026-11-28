@@ -52,6 +52,7 @@ import {
 } from '@/lib/engineModels'
 import { useEngineActivity } from '@/stores/engine-activity-store'
 import { SettingsTabStrip, useSettingsTab } from '@/containers/SettingsTabs'
+import { AcpAgentsSettings } from '@/containers/AcpAgentsSettings'
 import { ModelDefaultsCard } from '@/containers/ModelDefaultsCard'
 import { ModelsTableRow } from '@/containers/engine/ModelsTableRow'
 import { ProviderCard } from '@/containers/engine/ProviderCard'
@@ -65,7 +66,7 @@ export const Route = createFileRoute('/settings/providers/')({
 
 type Filter = ModelFilter
 
-type OverviewTab = 'overview' | 'providers' | 'defaults'
+type OverviewTab = 'overview' | 'providers' | 'agents' | 'defaults'
 
 /** Installed-models table: logo, name, provider, capabilities, size, context, speed, status, menu.
  *  The name keeps 140px however narrow the window: at minmax(0,1fr) it was the
@@ -104,6 +105,11 @@ function ModelProviders() {
       }),
     },
     {
+      id: 'agents' as OverviewTab,
+      label: t('providers:acp.tab'),
+      anchors: ['settings-model-providers-acp-agents'],
+    },
+    {
       id: 'defaults' as OverviewTab,
       label: t('engine:tabs.defaults', { defaultValue: 'Defaults' }),
       anchors: ['settings-model-providers-*'],
@@ -127,6 +133,7 @@ function ModelProviders() {
   const setAllProviders = async (active: boolean) => {
     if (!active) await serviceHub.models().stopAllModels()
     for (const p of providers) {
+      if (p.provider === 'acp') continue
       if (p.active !== active) updateProvider(p.provider, { ...p, active })
     }
     toast.success(
@@ -149,7 +156,10 @@ function ModelProviders() {
 
   const visibleProviders = useMemo(
     () =>
-      (providers ?? []).filter((p) => IS_MACOS || p.provider !== 'mlx'),
+      (providers ?? []).filter(
+        // External ACP agents are listed on their own tab.
+        (p) => (IS_MACOS || p.provider !== 'mlx') && p.provider !== 'acp'
+      ),
     [providers]
   )
 
@@ -584,6 +594,8 @@ function ModelProviders() {
         </Frame>
         </>
         )}
+
+        {pageTab === 'agents' && <AcpAgentsSettings />}
 
         {pageTab === 'defaults' && (
           <ModelDefaultsCard />

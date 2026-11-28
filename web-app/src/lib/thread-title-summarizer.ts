@@ -268,7 +268,7 @@ function resolveTitleModel(providers: ModelProvider[]): Candidate | null {
     (p) => p.provider === titleModelProvider && p.active !== false
   )
   const model = provider?.models.find((m) => m.id === titleModelId)
-  if (!model || titleModelProvider === 'mlx') {
+  if (!model || titleModelProvider === 'mlx' || titleModelProvider === 'acp') {
     console.warn('[ThreadTitle] Title model unavailable, using the chat model')
     return null
   }
@@ -289,6 +289,9 @@ function chatModelCandidates(
   }
   // MLX models often emit reasoning that can't be reliably suppressed; fall back to default title.
   if (selectedProvider === 'mlx') return []
+  // An external agent (ACP) answers in its own session, not to a one-off
+  // prompt; the title falls back to the first message.
+  if (selectedProvider === 'acp') return []
   if (!getProviderByName(selectedProvider)) {
     console.warn('[ThreadTitle] Provider not found:', selectedProvider)
     return []

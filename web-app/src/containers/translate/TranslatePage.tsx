@@ -205,7 +205,7 @@ export function TranslatePage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div data-testid="translate-model">
-            <DropdownModelProvider useLastUsedModel />
+            <DropdownModelProvider useLastUsedModel hideAcpAgents />
           </div>
           {running ? (
             <Button

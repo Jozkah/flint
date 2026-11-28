@@ -295,5 +295,29 @@
   "importStudioGroup": "Picture models (added to Studio, used where they are)",
   "importStudioUnsupported": "Studio cannot run this kind of picture model yet.",
   "importCompanionsNote": "Text encoder and VAE files found: {{count}}. They are used with a picture model that needs them, not listed as chat models.",
-  "importStudioUnsupportedShort": "Not supported yet"
+  "importStudioUnsupportedShort": "Not supported yet",
+  "acp": {
+    "tab": "Tác tử",
+    "title": "Tác tử bên ngoài (ACP)",
+    "description": "Các tác tử lập trình như Claude Code hoặc OpenCode mà Flint chạy qua Agent Client Protocol. Chúng xuất hiện trong bộ chọn mô hình và trả lời trong Chat thay cho mô hình, cùng các máy chủ MCP đang bật trong Flint.",
+    "add": "Thêm tác tử",
+    "edit": "Sửa tác tử",
+    "emptyTitle": "Chưa có tác tử nào",
+    "emptyDescription": "Thêm lệnh của một tác tử, ví dụ bộ chuyển đổi ACP của Claude Code, để dùng trong Chat.",
+    "test": "Kiểm tra",
+    "testing": "Đang kiểm tra…",
+    "testOk": "{{agent}} đã trả lời.",
+    "testFailed": "Tác tử không khởi động được",
+    "dialogDescription": "Flint chạy lệnh này và giao tiếp với nó bằng Agent Client Protocol qua stdin và stdout.",
+    "name": "Tên",
+    "namePlaceholder": "Claude Code",
+    "command": "Lệnh",
+    "commandPlaceholder": "npx",
+    "args": "Tham số",
+    "argsPlaceholder": "@zed-industries/claude-code-acp",
+    "env": "Biến môi trường",
+    "envPlaceholder": "TÊN=giá trị, mỗi dòng một biến",
+    "cwd": "Thư mục làm việc",
+    "cwdPlaceholder": "Mặc định: một thư mục trong thư mục dữ liệu của Flint"
+  }
 }

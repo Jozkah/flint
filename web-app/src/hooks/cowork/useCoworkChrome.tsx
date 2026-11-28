@@ -253,6 +253,7 @@ export function useCoworkChrome({
   const quietModelSelector = (
     <DropdownModelProvider
       variant="quiet"
+      hideAcpAgents
       key={session?.id ?? 'none'}
       model={session?.model}
       useLastUsedModel={!session?.model}
