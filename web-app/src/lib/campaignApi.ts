@@ -63,6 +63,8 @@ export type CampaignCreateInput = {
   baseSha?: string
   modeCeiling: string
   model?: string
+  /** See `Campaign.taskModel`. */
+  taskModel?: string
   limits?: Partial<CampaignLimits>
   tasks: PlanTask[]
 }

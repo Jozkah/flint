@@ -45,6 +45,9 @@ type Form = {
 
 const EMPTY: Form = { name: '', command: '', args: '', env: '', cwd: '', flintTools: false }
 
+/** Stable, so the store selector does not return a new array every render. */
+const NO_AGENTS: Model[] = []
+
 function formOf(model: Model): Form {
   const d = draftFromModel(model)
   return {
@@ -65,7 +68,7 @@ function formOf(model: Model): Form {
 export function AcpAgentsSettings() {
   const { t } = useTranslation()
   const agents = useModelProvider(
-    (s) => s.providers.find((p) => p.provider === ACP_PROVIDER)?.models ?? []
+    (s) => s.providers.find((p) => p.provider === ACP_PROVIDER)?.models ?? NO_AGENTS
   )
   const [editing, setEditing] = useState<Model | 'new' | null>(null)
   const [form, setForm] = useState<Form>(EMPTY)

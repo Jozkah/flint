@@ -282,6 +282,12 @@ describe('campaign runner: starting tasks', () => {
     })
   })
 
+  it('runs a task on the campaign task model (an external agent) when it has one', async () => {
+    const f = fixture([task('a')], { taskModel: 'acp/claude-code' })
+    await f.runner.kick('c1')
+    expect(f.sessions.get('sess-1')?.model).toEqual({ provider: 'acp', id: 'claude-code' })
+  })
+
   it('parks a task that cannot get a worktree and removes the session it made', async () => {
     const f = fixture([task('a')], {}, {
       ensureWorktree: async () => ({ ok: false as const, reason: 'not a git repo' }),

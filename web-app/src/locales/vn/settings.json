@@ -868,6 +868,9 @@
     "title": "Chiến dịch",
     "maxParallel": "Luồng song song của chiến dịch",
     "maxParallelDesc": "Số tác vụ chiến dịch được chạy cùng lúc, mỗi tác vụ trong một ngăn riêng. Từ 1 đến 6. Áp dụng ngay cho chiến dịch đang chạy; số ngăn trống vẫn là giới hạn.",
+    "taskModel": "Chạy tác vụ bằng",
+    "taskModelDesc": "Các tác vụ của chiến dịch chạy bằng gì: mô hình của chính chiến dịch, hoặc một tác tử bên ngoài trong Nhà cung cấp mô hình > Tác tử. Mô hình của chiến dịch vẫn lập kế hoạch và kiểm tra từng tác vụ.",
+    "taskModelSame": "Mô hình của chiến dịch",
     "board": {
       "dot": {
         "queued": "Đang chờ",
@@ -1238,7 +1241,7 @@
       "noFolder": "Hãy mở một thư mục git để bắt đầu chiến dịch",
       "error": {
         "no-model": "Hãy chọn một mô hình có thể dùng công cụ trước (Mô hình ở thanh bên, hoặc bộ chọn mô hình), rồi bắt đầu lại.",
-        "agent-model": "Tác tử bên ngoài không thể lập kế hoạch chiến dịch: nó không dùng công cụ chiến dịch của Flint. Hãy chọn một mô hình cho phiên này rồi bắt đầu lại.",
+        "agent-model": "Tác tử bên ngoài không thể lập kế hoạch chiến dịch: nó không dùng công cụ chiến dịch của Flint. Hãy chọn một mô hình cho phiên này rồi bắt đầu lại. Để một tác tử làm các tác vụ, hãy chọn nó trong Cài đặt > Chiến dịch > Chạy tác vụ bằng.",
         "failed": "Flint không thể mở phiên chiến dịch. Chưa có gì được bắt đầu; hãy thử lại."
       }
     },

@@ -2247,6 +2247,7 @@ mod tests {
                 integration_worktree: integration.path.clone(),
                 mode_ceiling: "ask".into(),
                 model: String::new(),
+                task_model: String::new(),
                 limits: None,
                 tasks,
                 driver: None,

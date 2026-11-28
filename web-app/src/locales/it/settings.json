@@ -868,6 +868,9 @@
     "title": "Campagne",
     "maxParallel": "Thread paralleli delle campagne",
     "maxParallelDesc": "Quante attività di campagna possono essere eseguite contemporaneamente, ciascuna nel proprio pannello diviso. Da 1 a 6. Si applica subito a una campagna in corso; i pannelli liberi la limitano comunque.",
+    "taskModel": "Esegui le attività con",
+    "taskModelDesc": "Con cosa vengono eseguite le attività della campagna: il modello della campagna o un agente esterno da Provider di modelli > Agenti. Il modello della campagna continua a pianificare il lavoro e a verificare ogni attività.",
+    "taskModelSame": "Il modello della campagna",
     "board": {
       "dot": {
         "queued": "In coda",
@@ -1238,7 +1241,7 @@
       "noFolder": "Apri una cartella git per avviare una campagna",
       "error": {
         "no-model": "Scegli prima un modello che può usare strumenti (Modelli nella barra laterale, o il selettore di modelli), poi riavvia.",
-        "agent-model": "Un agente esterno non può pianificare una campagna: non usa gli strumenti di campagna di Flint. Scegli un modello per questa sessione, poi ricomincia.",
+        "agent-model": "Un agente esterno non può pianificare una campagna: non usa gli strumenti di campagna di Flint. Scegli un modello per questa sessione, poi ricomincia. Per far svolgere le attività a un agente, sceglilo in Impostazioni > Campagne > Esegui le attività con.",
         "failed": "Flint non è riuscito ad aprire la sessione della campagna. Non è stato avviato nulla; riprova."
       }
     },

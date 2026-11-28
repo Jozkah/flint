@@ -25,7 +25,10 @@ import { Segmented } from '@/components/ui/segmented'
 import { useCoworkParallel } from '@/hooks/useCoworkParallel'
 import type { SkillMeta } from '@/lib/agentWorkspace'
 import { SandboxToolchainGrants } from '@/containers/SandboxToolchainGrants'
-import { CampaignParallelSetting } from '@/containers/CampaignSettings'
+import {
+  CampaignParallelSetting,
+  CampaignTaskModelSetting,
+} from '@/containers/CampaignSettings'
 import { STICKY_DIALOG_FOOTER } from '@/containers/dialogs/dialogLayout'
 import type { ReactNode } from 'react'
 
@@ -185,6 +188,7 @@ export function CoworkRunsCard() {
         }
       />
       <CampaignParallelSetting />
+      <CampaignTaskModelSetting />
     </Card>
   )
 }
