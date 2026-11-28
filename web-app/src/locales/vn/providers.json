@@ -318,6 +318,8 @@
     "env": "Biến môi trường",
     "envPlaceholder": "TÊN=giá trị, mỗi dòng một biến",
     "cwd": "Thư mục làm việc",
-    "cwdPlaceholder": "Mặc định: một thư mục trong thư mục dữ liệu của Flint"
+    "cwdPlaceholder": "Mặc định: một thư mục trong thư mục dữ liệu của Flint",
+    "flintTools": "Cấp cho tác tử các công cụ của Flint",
+    "flintToolsHelp": "Thêm Flint làm máy chủ MCP cho tác tử này để nó có thể tạo ảnh bằng mô hình đã tải trong Studio. Tác tử phải chấp nhận máy chủ MCP http."
   }
 }

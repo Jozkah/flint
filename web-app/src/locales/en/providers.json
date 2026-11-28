@@ -316,6 +316,8 @@
     "env": "Environment variables",
     "envPlaceholder": "NAME=value, one per line",
     "cwd": "Working folder",
-    "cwdPlaceholder": "Default: a folder in Flint's data folder"
+    "cwdPlaceholder": "Default: a folder in Flint's data folder",
+    "flintTools": "Give the agent Flint's tools",
+    "flintToolsHelp": "Adds Flint as an MCP server for this agent, so it can make images with the model loaded in Studio. The agent must accept http MCP servers."
   }
 }

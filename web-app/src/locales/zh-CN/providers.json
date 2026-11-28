@@ -317,6 +317,8 @@
     "env": "环境变量",
     "envPlaceholder": "NAME=value，每行一个",
     "cwd": "工作文件夹",
-    "cwdPlaceholder": "默认：Flint 数据文件夹中的一个文件夹"
+    "cwdPlaceholder": "默认：Flint 数据文件夹中的一个文件夹",
+    "flintTools": "为智能体提供 Flint 的工具",
+    "flintToolsHelp": "将 Flint 作为 MCP 服务器添加给此智能体，使其能用 Studio 中加载的模型生成图像。智能体必须支持 http MCP 服务器。"
   }
 }

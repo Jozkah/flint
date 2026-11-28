@@ -317,6 +317,8 @@
     "env": "Umgebungsvariablen",
     "envPlaceholder": "NAME=Wert, eine pro Zeile",
     "cwd": "Arbeitsordner",
-    "cwdPlaceholder": "Standard: ein Ordner im Datenordner von Flint"
+    "cwdPlaceholder": "Standard: ein Ordner im Datenordner von Flint",
+    "flintTools": "Dem Agenten Flints Werkzeuge geben",
+    "flintToolsHelp": "Fügt Flint als MCP-Server für diesen Agenten hinzu, damit er mit dem in Studio geladenen Modell Bilder erstellen kann. Der Agent muss http-MCP-Server akzeptieren."
   }
 }

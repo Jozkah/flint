@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { Switch } from '@/components/ui/switch'
 import {
   Dialog,
   DialogContent,
@@ -33,9 +34,16 @@ import {
   type AcpReport,
 } from '@/lib/acp/acpAgents'
 
-type Form = { name: string; command: string; args: string; env: string; cwd: string }
+type Form = {
+  name: string
+  command: string
+  args: string
+  env: string
+  cwd: string
+  flintTools: boolean
+}
 
-const EMPTY: Form = { name: '', command: '', args: '', env: '', cwd: '' }
+const EMPTY: Form = { name: '', command: '', args: '', env: '', cwd: '', flintTools: false }
 
 function formOf(model: Model): Form {
   const d = draftFromModel(model)
@@ -45,6 +53,7 @@ function formOf(model: Model): Form {
     args: formatArgs(d.args),
     env: formatEnv(d.env),
     cwd: d.cwd ?? '',
+    flintTools: d.flintTools ?? false,
   }
 }
 
@@ -75,6 +84,7 @@ export function AcpAgentsSettings() {
     args: parseArgs(f.args),
     env: parseEnv(f.env),
     cwd: f.cwd,
+    flintTools: f.flintTools,
   })
 
   const save = () => {
@@ -226,6 +236,19 @@ export function AcpAgentsSettings() {
                 value={form.cwd}
                 onChange={(e) => setForm({ ...form, cwd: e.target.value })}
                 placeholder={t('providers:acp.cwdPlaceholder')}
+              />
+            </div>
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <Label htmlFor={`${fieldId}-flint-tools`}>{t('providers:acp.flintTools')}</Label>
+                <p className="text-xs text-muted-foreground">
+                  {t('providers:acp.flintToolsHelp')}
+                </p>
+              </div>
+              <Switch
+                id={`${fieldId}-flint-tools`}
+                checked={form.flintTools}
+                onCheckedChange={(flintTools) => setForm({ ...form, flintTools })}
               />
             </div>
           </div>

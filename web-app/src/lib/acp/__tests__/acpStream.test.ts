@@ -80,6 +80,7 @@ describe('acpStream', () => {
         agent: { command: 'agent', args: ['--acp'], env: [] },
         text: 'hi',
         autoAllow: false,
+        flintTools: false,
       }),
       h.channel
     )

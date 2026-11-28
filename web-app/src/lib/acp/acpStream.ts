@@ -133,6 +133,7 @@ export function acpStream(
             history: opts.history ?? null,
             sessionVars: opts.sessionVars ?? null,
             autoAllow: opts.autoAllow,
+            flintTools: opts.agent.flintTools ?? false,
           },
           channel
         )

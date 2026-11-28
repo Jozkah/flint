@@ -44,6 +44,8 @@ type AcpAgentSpec = {
   env: Array<{ name: string; value: string }>
   /** Folder the agent works in. Missing = a folder under Flint's data folder. */
   cwd?: string
+  /** Give the agent Flint's own tools (Studio image generation) over MCP. */
+  flintTools?: boolean
   /** What the agent last reported about its session, for the picker label. */
   reportedName?: string
   reportedModel?: string

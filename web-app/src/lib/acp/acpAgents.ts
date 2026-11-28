@@ -19,6 +19,7 @@ export type AcpAgentDraft = {
   args: string[]
   env: Array<{ name: string; value: string }>
   cwd?: string
+  flintTools?: boolean
 }
 
 /** What the agent reported about its session (`acp_probe` / a prompt). */
@@ -89,6 +90,7 @@ export function modelFromDraft(draft: AcpAgentDraft, previous?: Model): Model {
     args: draft.args,
     env: draft.env,
     cwd: draft.cwd?.trim() || undefined,
+    flintTools: draft.flintTools || undefined,
   }
   return {
     ...(previous ?? {}),
@@ -108,6 +110,7 @@ export function draftFromModel(model: Model): AcpAgentDraft {
     args: model.acp?.args ?? [],
     env: model.acp?.env ?? [],
     cwd: model.acp?.cwd,
+    flintTools: model.acp?.flintTools,
   }
 }
 
