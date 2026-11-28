@@ -14,6 +14,7 @@ import type {
   Room,
   RoomModelRef,
 } from './types'
+import { isAcpProvider } from '@/lib/acp/acpAgents'
 
 export type ProviderLookup = (providerName: string) => ModelProvider | undefined
 
@@ -46,6 +47,9 @@ export function resolveModel(
 export function knownWindowFor(ref: RoomModelRef, lookup: ProviderLookup): number | null {
   const { provider, model } = resolveModel(ref, lookup)
   if (!model) return null
+  // An external agent keeps and compacts its own context, and after its first
+  // turn is sent only what is new: the room does not trim or summarise for it.
+  if (isAcpProvider(ref.provider)) return AGENT_CONTEXT_WINDOW
   try {
     return (
       knownContextWindow(
@@ -57,6 +61,9 @@ export function knownWindowFor(ref: RoomModelRef, lookup: ProviderLookup): numbe
     return null
   }
 }
+
+/** The window a room plans with for an external agent (see `knownWindowFor`). */
+export const AGENT_CONTEXT_WINDOW = 200_000
 
 export function contextWindowFor(ref: RoomModelRef, lookup: ProviderLookup): number {
   return knownWindowFor(ref, lookup) ?? FALLBACK_CONTEXT_WINDOW
