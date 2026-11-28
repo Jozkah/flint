@@ -1,4 +1,7 @@
 pub mod agent;
+// External ACP agents (Claude Code, OpenCode...) in place of a model; desktop-only.
+#[cfg(not(any(feature = "cli", target_os = "android", target_os = "ios")))]
+pub mod acp_client;
 pub mod atomic_io;
 pub mod automation;
 // Archive instead of delete; desktop-only like rooms.

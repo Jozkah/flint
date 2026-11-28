@@ -84,6 +84,8 @@ type DropdownModelProviderProps = {
   onModelChange?: (model: ThreadModel) => void
   /** `quiet` under a composer: the model's name as text, no box, no arrow. */
   variant?: 'pill' | 'quiet'
+  /** Leave external ACP agents out (surfaces that cannot drive them yet). */
+  hideAcpAgents?: boolean
 }
 
 // `offersModels` (the rule for which providers appear in a model picker) is
@@ -95,6 +97,7 @@ const DropdownModelProvider = memo(function DropdownModelProvider({
   useLastUsedModel = false,
   onModelChange,
   variant = 'pill',
+  hideAcpAgents = false,
 }: DropdownModelProviderProps) {
   const quiet = variant === 'quiet'
   const {
@@ -155,6 +158,11 @@ const DropdownModelProvider = memo(function DropdownModelProvider({
   const { sort, setSort, lastUsed, markUsed } = useModelOrder()
   const unreachableOrigins = useProviderReachability((s) => s.unreachable)
   const hideProvider = useHideUnavailable()
+  const pickerProviders = useMemo(
+    () =>
+      hideAcpAgents ? providers.filter((p) => p.provider !== 'acp') : providers,
+    [providers, hideAcpAgents]
+  )
 
   /** Has a real request to this model's endpoint just failed? */
   const modelIsOffline = useCallback(
@@ -278,7 +286,7 @@ const DropdownModelProvider = memo(function DropdownModelProvider({
     isGrouped,
     groupedItems,
   } = useModelPickerLists({
-    providers,
+    providers: pickerProviders,
     hideProvider,
     selectedProvider,
     selectedModelId: selectedModel?.id,

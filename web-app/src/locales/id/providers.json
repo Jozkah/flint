@@ -293,5 +293,29 @@
   "importStudioGroup": "Picture models (added to Studio, used where they are)",
   "importStudioUnsupported": "Studio cannot run this kind of picture model yet.",
   "importCompanionsNote": "Text encoder and VAE files found: {{count}}. They are used with a picture model that needs them, not listed as chat models.",
-  "importStudioUnsupportedShort": "Not supported yet"
+  "importStudioUnsupportedShort": "Not supported yet",
+  "acp": {
+    "tab": "Agen",
+    "title": "Agen eksternal (ACP)",
+    "description": "Agen pemrograman seperti Claude Code atau OpenCode yang dijalankan Flint melalui Agent Client Protocol. Agen muncul di pemilih model dan menjawab di Chat sebagai pengganti model, dengan server MCP yang aktif di Flint.",
+    "add": "Tambah agen",
+    "edit": "Edit agen",
+    "emptyTitle": "Belum ada agen",
+    "emptyDescription": "Tambahkan perintah agen, misalnya adaptor ACP Claude Code, untuk memakainya di Chat.",
+    "test": "Uji",
+    "testing": "Menguji…",
+    "testOk": "{{agent}} menjawab.",
+    "testFailed": "Agen tidak berjalan",
+    "dialogDescription": "Flint menjalankan perintah ini dan berbicara dengannya memakai Agent Client Protocol lewat stdin dan stdout.",
+    "name": "Nama",
+    "namePlaceholder": "Claude Code",
+    "command": "Perintah",
+    "commandPlaceholder": "npx",
+    "args": "Argumen",
+    "argsPlaceholder": "@zed-industries/claude-code-acp",
+    "env": "Variabel lingkungan",
+    "envPlaceholder": "NAMA=nilai, satu per baris",
+    "cwd": "Folder kerja",
+    "cwdPlaceholder": "Bawaan: folder di dalam folder data Flint"
+  }
 }

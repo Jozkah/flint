@@ -74,7 +74,8 @@ export function RoomModelSelect({
   const hideProvider = useHideUnavailable()
   const metaOf = usePickerModelMeta()
   const groups = providers
-    .filter((p) => p.active && offersModels(p))
+    // External ACP agents do not take part in rooms yet.
+    .filter((p) => p.active && offersModels(p) && p.provider !== 'acp')
     .map((p) => {
       const filteredOut = hideProvider(p)
       return {

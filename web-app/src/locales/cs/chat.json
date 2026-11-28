@@ -405,5 +405,8 @@
   "providerBinding": {
     "off": "Tento chat používá {{provider}}, který je vypnutý. Nic nebylo odesláno. Zapněte ho znovu, nebo pro tento chat vyberte jiný model.",
     "other": "Tento chat používá {{provider}}, ale odpovídat se chystal {{selected}}. Nic nebylo odesláno. Chcete-li chat přesunout k jinému poskytovateli, vyberte v něm model."
+  },
+  "acp": {
+    "unavailable": "Externí agenty lze zatím používat jen v chatu. Vyberte zde model."
   }
 }

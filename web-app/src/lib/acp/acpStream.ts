@@ -1,0 +1,156 @@
+/**
+ * Run one chat message on an ACP agent and return the reply as a chunk
+ * stream, the same shape a model's reply has.
+ */
+import { Channel, invoke } from '@tauri-apps/api/core'
+import type { UIMessageChunk } from 'ai'
+import { AcpChunkMapper, type AcpEvent } from '@/lib/acp/acpChunks'
+import type { AcpReport } from '@/lib/acp/acpAgents'
+
+type PermissionEvent = Extract<AcpEvent, { type: 'permission' }>
+
+export type AcpRunOptions = {
+  /** The conversation: one agent process and session per key. */
+  key: string
+  agent: AcpAgentSpec
+  text: string
+  /** The conversation so far, sent only when the agent starts fresh. */
+  history?: string
+  sessionVars?: Record<string, string>
+  /** Grant the agent's tool permissions without asking. */
+  autoAllow: boolean
+  abortSignal?: AbortSignal
+  messageMetadata?: unknown
+  /** Ask the person; resolves with the chosen option id, or null to decline. */
+  onPermission: (event: PermissionEvent) => Promise<string | null>
+  onReport?: (report: AcpReport) => void
+  onNotice?: (message: string) => void
+}
+
+/** The command layer, swappable in tests. */
+export type AcpBackend = {
+  prompt: (args: Record<string, unknown>, channel: Channel<AcpEvent>) => Promise<unknown>
+  cancel: (key: string) => Promise<unknown>
+  reply: (key: string, requestId: string, optionId: string | null) => Promise<unknown>
+}
+
+export const tauriAcpBackend: AcpBackend = {
+  prompt: (args, onEvent) => invoke('acp_prompt', { ...args, onEvent }),
+  cancel: (key) => invoke('acp_cancel', { key }),
+  reply: (key, requestId, optionId) =>
+    invoke('acp_permission_reply', { key, requestId, optionId }),
+}
+
+export function acpStream(
+  opts: AcpRunOptions,
+  backend: AcpBackend = tauriAcpBackend,
+  makeChannel: () => Channel<AcpEvent> = () => new Channel<AcpEvent>()
+): ReadableStream<UIMessageChunk> {
+  let closed = false
+  let cancel = () => {}
+  return new ReadableStream<UIMessageChunk>({
+    start(controller) {
+      const mapper = new AcpChunkMapper()
+      const push = (chunks: UIMessageChunk[]) => {
+        if (closed) return
+        for (const chunk of chunks) controller.enqueue(chunk)
+      }
+      const end = (tail: UIMessageChunk[]) => {
+        if (closed) return
+        push(tail)
+        closed = true
+        opts.abortSignal?.removeEventListener('abort', cancel)
+        controller.close()
+      }
+      const finish = (stopReason: string) =>
+        end([
+          ...mapper.finish(stopReason === 'cancelled'),
+          { type: 'finish-step' },
+          { type: 'finish', finishReason: stopReason === 'max_tokens' ? 'length' : 'stop' },
+        ] as UIMessageChunk[])
+
+      push([
+        {
+          type: 'start',
+          ...(opts.messageMetadata !== undefined
+            ? { messageMetadata: opts.messageMetadata }
+            : {}),
+        } as UIMessageChunk,
+        { type: 'start-step' },
+      ])
+
+      cancel = () => {
+        void backend.cancel(opts.key).catch(() => {})
+      }
+      if (opts.abortSignal?.aborted) {
+        end([...mapper.finish(true), { type: 'finish-step' }, { type: 'finish' }] as UIMessageChunk[])
+        return
+      }
+      opts.abortSignal?.addEventListener('abort', cancel, { once: true })
+
+      const channel = makeChannel()
+      channel.onmessage = (event: AcpEvent) => {
+        if (closed) return
+        switch (event.type) {
+          case 'done':
+            finish(event.stopReason)
+            return
+          case 'session':
+            opts.onReport?.({
+              agentName: event.agentName,
+              model: event.model,
+              effort: event.effort,
+            })
+            return
+          case 'notice':
+            opts.onNotice?.(event.message)
+            return
+          case 'permission':
+            void opts
+              .onPermission(event)
+              .catch(() => null)
+              .then((optionId) =>
+                backend.reply(opts.key, event.requestId, optionId ?? null)
+              )
+              .catch(() => {})
+            return
+          default:
+            push(mapper.map(event))
+        }
+      }
+
+      backend
+        .prompt(
+          {
+            key: opts.key,
+            agent: {
+              command: opts.agent.command,
+              args: opts.agent.args ?? [],
+              env: opts.agent.env ?? [],
+            },
+            cwd: opts.agent.cwd ?? null,
+            text: opts.text,
+            history: opts.history ?? null,
+            sessionVars: opts.sessionVars ?? null,
+            autoAllow: opts.autoAllow,
+          },
+          channel
+        )
+        .catch((error: unknown) => {
+          const errorText = error instanceof Error ? error.message : String(error)
+          end([
+            ...mapper.finish(true),
+            { type: 'error', errorText },
+          ] as UIMessageChunk[])
+        })
+      // A successful prompt ends with the channel's `done` event, which the
+      // command sends before it answers.
+    },
+    cancel() {
+      if (closed) return
+      closed = true
+      opts.abortSignal?.removeEventListener('abort', cancel)
+      cancel()
+    },
+  })
+}

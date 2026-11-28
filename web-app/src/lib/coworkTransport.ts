@@ -54,6 +54,8 @@ export class CoworkChatTransport extends CustomChatTransport {
   protected override checksProviderBinding = false
   // The run loop compacts, and persists the summary; see `runTurn`'s `compact`.
   protected override compactsAtThreshold = false
+  /** Cowork runs do not drive external ACP agents yet. */
+  protected override supportsAcpAgents = false
 
   /**
    * JAN.md and the approved compatibility files: the instruction text above

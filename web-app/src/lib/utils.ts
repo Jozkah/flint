@@ -118,6 +118,8 @@ export const getDefaultProviderTitle = (provider: string) => {
   switch (provider) {
     case 'jan':
       return 'Jan'
+    case 'acp':
+      return 'Agents (ACP)'
     case 'llamacpp':
       return 'Llama.cpp'
     case 'mlx':

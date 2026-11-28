@@ -20,7 +20,8 @@ export default function FallbackModelsPicker() {
   const setRefs = useGeneralSetting((s) => s.setFallbackModels)
   const providers = useModelProvider((s) => s.providers)
   const options = providers
-    .filter((p) => p.active)
+    // External ACP agents are not a fallback for a failed model call.
+    .filter((p) => p.active && p.provider !== 'acp')
     .flatMap((p) =>
       // The provider's name as the user sees it, renamed or not; the
       // stored reference keeps the provider's id.

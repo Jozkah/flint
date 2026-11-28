@@ -423,6 +423,11 @@ export const SETTINGS_ITEMS: SettingsSearchItem[] = [
     descriptionKey: 'settings:general.downloadLimitDesc',
     keywords: ['bandwidth', 'download speed', 'throttle'],
   }),
+  // Model providers: the Agents tab (containers/AcpAgentsSettings.tsx)
+  item('model-providers', 'acp-agents', 'providers:acp.title', {
+    descriptionKey: 'providers:acp.description',
+    keywords: ['acp', 'agent client protocol', 'claude code', 'opencode', 'codex', 'gemini cli', 'external agent', 'harness'],
+  }),
   // Appearance
   item('appearance', 'theme', 'settings:interface.theme', {
     descriptionKey: 'settings:interface.themeDesc',

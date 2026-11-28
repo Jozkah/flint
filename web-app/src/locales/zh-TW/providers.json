@@ -294,5 +294,29 @@
   "importStudioGroup": "Picture models (added to Studio, used where they are)",
   "importStudioUnsupported": "Studio cannot run this kind of picture model yet.",
   "importCompanionsNote": "Text encoder and VAE files found: {{count}}. They are used with a picture model that needs them, not listed as chat models.",
-  "importStudioUnsupportedShort": "Not supported yet"
+  "importStudioUnsupportedShort": "Not supported yet",
+  "acp": {
+    "tab": "代理",
+    "title": "外部代理 (ACP)",
+    "description": "Flint 透過 Agent Client Protocol 執行的程式設計代理，例如 Claude Code 或 OpenCode。它們會出現在模型選擇器中，並在聊天中代替模型回答，使用 Flint 中已開啟的 MCP 伺服器。",
+    "add": "新增代理",
+    "edit": "編輯代理",
+    "emptyTitle": "尚無代理",
+    "emptyDescription": "新增代理的指令（例如 Claude Code 的 ACP 轉接器），即可在聊天中使用。",
+    "test": "測試",
+    "testing": "測試中…",
+    "testOk": "{{agent}} 已回應。",
+    "testFailed": "代理未能啟動",
+    "dialogDescription": "Flint 會啟動此指令，並透過 stdin 與 stdout 以 Agent Client Protocol 與其溝通。",
+    "name": "名稱",
+    "namePlaceholder": "Claude Code",
+    "command": "指令",
+    "commandPlaceholder": "npx",
+    "args": "參數",
+    "argsPlaceholder": "@zed-industries/claude-code-acp",
+    "env": "環境變數",
+    "envPlaceholder": "NAME=value，每行一個",
+    "cwd": "工作資料夾",
+    "cwdPlaceholder": "預設：Flint 資料資料夾中的一個資料夾"
+  }
 }

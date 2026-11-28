@@ -375,5 +375,8 @@
   "providerBinding": {
     "off": "Dieser Chat verwendet {{provider}}, das ausgeschaltet ist. Es wurde nichts gesendet. Schalte es wieder ein oder wähle ein anderes Modell für diesen Chat.",
     "other": "Dieser Chat verwendet {{provider}}, aber {{selected}} hätte geantwortet. Es wurde nichts gesendet. Wähle in diesem Chat ein Modell, um ihn zu einem anderen Anbieter zu verschieben."
+  },
+  "acp": {
+    "unavailable": "Externe Agenten sind vorerst nur im Chat nutzbar. Wähle hier ein Modell."
   }
 }

@@ -294,5 +294,29 @@
   "importStudioGroup": "Picture models (added to Studio, used where they are)",
   "importStudioUnsupported": "Studio cannot run this kind of picture model yet.",
   "importCompanionsNote": "Text encoder and VAE files found: {{count}}. They are used with a picture model that needs them, not listed as chat models.",
-  "importStudioUnsupportedShort": "Not supported yet"
+  "importStudioUnsupportedShort": "Not supported yet",
+  "acp": {
+    "tab": "Ajanlar",
+    "title": "Harici ajanlar (ACP)",
+    "description": "Flint'in Agent Client Protocol üzerinden çalıştırdığı Claude Code veya OpenCode gibi kodlama ajanları. Model seçicide görünürler ve sohbette, Flint'te açık MCP sunucularıyla bir modelin yerine yanıt verirler.",
+    "add": "Ajan ekle",
+    "edit": "Ajanı düzenle",
+    "emptyTitle": "Henüz ajan yok",
+    "emptyDescription": "Sohbette kullanmak için bir ajanın komutunu ekleyin; örneğin Claude Code'un ACP bağdaştırıcısı.",
+    "test": "Test et",
+    "testing": "Test ediliyor…",
+    "testOk": "{{agent}} yanıt verdi.",
+    "testFailed": "Ajan başlamadı",
+    "dialogDescription": "Flint bu komutu başlatır ve stdin ile stdout üzerinden onunla Agent Client Protocol kullanarak konuşur.",
+    "name": "Ad",
+    "namePlaceholder": "Claude Code",
+    "command": "Komut",
+    "commandPlaceholder": "npx",
+    "args": "Argümanlar",
+    "argsPlaceholder": "@zed-industries/claude-code-acp",
+    "env": "Ortam değişkenleri",
+    "envPlaceholder": "AD=değer, her satıra bir tane",
+    "cwd": "Çalışma klasörü",
+    "cwdPlaceholder": "Varsayılan: Flint veri klasöründe bir klasör"
+  }
 }

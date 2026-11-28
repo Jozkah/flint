@@ -296,5 +296,29 @@
   "importStudioGroup": "Picture models (added to Studio, used where they are)",
   "importStudioUnsupported": "Studio cannot run this kind of picture model yet.",
   "importCompanionsNote": "Text encoder and VAE files found: {{count}}. They are used with a picture model that needs them, not listed as chat models.",
-  "importStudioUnsupportedShort": "Not supported yet"
+  "importStudioUnsupportedShort": "Not supported yet",
+  "acp": {
+    "tab": "Agenti",
+    "title": "Externí agenti (ACP)",
+    "description": "Programovací agenti jako Claude Code nebo OpenCode, které Flint spouští přes Agent Client Protocol. Zobrazují se ve výběru modelu a v chatu odpovídají místo modelu, se servery MCP zapnutými ve Flintu.",
+    "add": "Přidat agenta",
+    "edit": "Upravit agenta",
+    "emptyTitle": "Zatím žádní agenti",
+    "emptyDescription": "Přidejte příkaz agenta, například ACP adaptér Claude Code, a použijte ho v chatu.",
+    "test": "Otestovat",
+    "testing": "Testuji…",
+    "testOk": "{{agent}} odpověděl.",
+    "testFailed": "Agent se nespustil",
+    "dialogDescription": "Flint spustí tento příkaz a komunikuje s ním přes Agent Client Protocol na stdin a stdout.",
+    "name": "Název",
+    "namePlaceholder": "Claude Code",
+    "command": "Příkaz",
+    "commandPlaceholder": "npx",
+    "args": "Argumenty",
+    "argsPlaceholder": "@zed-industries/claude-code-acp",
+    "env": "Proměnné prostředí",
+    "envPlaceholder": "NÁZEV=hodnota, jedna na řádek",
+    "cwd": "Pracovní složka",
+    "cwdPlaceholder": "Výchozí: složka v datové složce Flintu"
+  }
 }

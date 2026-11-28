@@ -390,5 +390,8 @@
   "providerBinding": {
     "off": "Aquest xat fa servir {{provider}}, que està desactivat. No s'ha enviat res. Torna'l a activar o tria un altre model per a aquest xat.",
     "other": "Aquest xat fa servir {{provider}}, però estava a punt de respondre {{selected}}. No s'ha enviat res. Tria un model en aquest xat per passar-lo a un altre proveïdor."
+  },
+  "acp": {
+    "unavailable": "De moment, els agents externs només es poden fer servir al xat. Tria un model aquí."
   }
 }

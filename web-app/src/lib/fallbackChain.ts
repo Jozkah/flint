@@ -29,7 +29,8 @@ export function resolveFallbackChain<M extends { id: string }>(
   for (const ref of refs) {
     if (seen.has(ref)) continue
     const parsed = parseFallbackRef(ref)
-    if (!parsed) continue
+    // An external ACP agent is never a stand-in for a failed model call.
+    if (!parsed || parsed.provider === 'acp') continue
     const model = providers
       .find((p) => p.provider === parsed.provider)
       ?.models.find((m) => m.id === parsed.modelId)

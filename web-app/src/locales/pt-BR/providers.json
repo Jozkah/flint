@@ -295,5 +295,29 @@
   "importStudioGroup": "Picture models (added to Studio, used where they are)",
   "importStudioUnsupported": "Studio cannot run this kind of picture model yet.",
   "importCompanionsNote": "Text encoder and VAE files found: {{count}}. They are used with a picture model that needs them, not listed as chat models.",
-  "importStudioUnsupportedShort": "Not supported yet"
+  "importStudioUnsupportedShort": "Not supported yet",
+  "acp": {
+    "tab": "Agentes",
+    "title": "Agentes externos (ACP)",
+    "description": "Agentes de programação como Claude Code ou OpenCode que o Flint executa pelo Agent Client Protocol. Eles aparecem no seletor de modelos e respondem no chat no lugar de um modelo, com os servidores MCP ativos no Flint.",
+    "add": "Adicionar agente",
+    "edit": "Editar agente",
+    "emptyTitle": "Nenhum agente ainda",
+    "emptyDescription": "Adicione o comando de um agente, como o adaptador ACP do Claude Code, para usá-lo no chat.",
+    "test": "Testar",
+    "testing": "Testando…",
+    "testOk": "{{agent}} respondeu.",
+    "testFailed": "O agente não iniciou",
+    "dialogDescription": "O Flint inicia este comando e conversa com ele pelo Agent Client Protocol via stdin e stdout.",
+    "name": "Nome",
+    "namePlaceholder": "Claude Code",
+    "command": "Comando",
+    "commandPlaceholder": "npx",
+    "args": "Argumentos",
+    "argsPlaceholder": "@zed-industries/claude-code-acp",
+    "env": "Variáveis de ambiente",
+    "envPlaceholder": "NOME=valor, uma por linha",
+    "cwd": "Pasta de trabalho",
+    "cwdPlaceholder": "Padrão: uma pasta dentro da pasta de dados do Flint"
+  }
 }

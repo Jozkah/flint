@@ -375,5 +375,8 @@
   "providerBinding": {
     "off": "Bu sohbet kapalı olan {{provider}} sağlayıcısını kullanıyor. Hiçbir şey gönderilmedi. Yeniden açın veya bu sohbet için başka bir model seçin.",
     "other": "Bu sohbet {{provider}} sağlayıcısını kullanıyor, ancak {{selected}} yanıt vermek üzereydi. Hiçbir şey gönderilmedi. Sohbeti başka bir sağlayıcıya taşımak için bu sohbette bir model seçin."
+  },
+  "acp": {
+    "unavailable": "Harici ajanlar şimdilik yalnızca sohbette kullanılabilir. Burada bir model seçin."
   }
 }

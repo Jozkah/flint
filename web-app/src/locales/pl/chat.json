@@ -405,5 +405,8 @@
   "providerBinding": {
     "off": "Ten czat używa {{provider}}, który jest wyłączony. Nic nie zostało wysłane. Włącz go ponownie albo wybierz inny model dla tego czatu.",
     "other": "Ten czat używa {{provider}}, ale odpowiedzieć miał {{selected}}. Nic nie zostało wysłane. Wybierz model w tym czacie, aby przenieść go do innego dostawcy."
+  },
+  "acp": {
+    "unavailable": "Na razie agentów zewnętrznych można używać tylko w czacie. Wybierz tu model."
   }
 }
