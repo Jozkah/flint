@@ -67,6 +67,10 @@ export type AcpChatTurn = {
   messages: UIMessage[]
   abortSignal?: AbortSignal
   messageMetadata?: unknown
+  /** The folder the agent works in, when the surface has one (a Cowork session's). */
+  cwd?: string | null
+  /** Grant the agent's permissions without asking; Chat's permission mode when unset. */
+  autoAllow?: boolean
   /** Runs once when the reply ends, however it ends. */
   onEnd: (outcome: { error?: string; cancelled: boolean }) => void
 }
@@ -92,10 +96,11 @@ export function runAcpChatTurn(
     {
       key: turn.threadId,
       agent: turn.agent,
+      cwd: turn.cwd,
       text,
       history,
       sessionVars: threadMcpVars(turn.threadId),
-      autoAllow: acpChatAutoAllow(),
+      autoAllow: turn.autoAllow ?? acpChatAutoAllow(),
       abortSignal: turn.abortSignal,
       messageMetadata: turn.messageMetadata,
       onPermission: (event) =>

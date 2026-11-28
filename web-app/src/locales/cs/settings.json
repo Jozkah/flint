@@ -1253,6 +1253,7 @@
       "noFolder": "Otevřete složku git a spusťte kampaň",
       "error": {
         "no-model": "Nejdřív zvolte model, který umí používat nástroje (Modely v postranním panelu nebo výběr modelu), a začněte znovu.",
+        "agent-model": "Externí agent nemůže naplánovat kampaň: nepoužívá nástroje kampaní Flintu. Vyberte pro tuto relaci model a začněte znovu.",
         "failed": "Flint nemohl otevřít relaci kampaně. Nic nebylo spuštěno; zkuste to znovu."
       }
     },

@@ -1,4 +1,6 @@
 import { useWorkProfiles } from '@/hooks/useWorkProfiles'
+import { useCoworkSessions } from '@/hooks/useCoworkSessions'
+import { modeOf } from '@/lib/coworkMode'
 import type { ParentPersona } from '@/lib/subagentChoice'
 import type { Tool, UIMessage } from 'ai'
 import { CustomChatTransport } from '@/lib/custom-chat-transport'
@@ -54,8 +56,24 @@ export class CoworkChatTransport extends CustomChatTransport {
   protected override checksProviderBinding = false
   // The run loop compacts, and persists the summary; see `runTurn`'s `compact`.
   protected override compactsAtThreshold = false
-  /** Cowork runs do not drive external ACP agents yet. */
-  protected override supportsAcpAgents = false
+  /**
+   * An external agent works in the run's folder (the worktree, when the run
+   * has one). It runs its own tools, so Flint cannot hold it to Review's
+   * read-only rule: its permission questions are asked in Review and Ask, and
+   * answered without asking only in Auto and Bypass. Read from the session
+   * when each message is sent, so a mode switch applies from the next message
+   * (a question already waiting is allowed when the switch is to Bypass).
+   */
+  protected override acpTurnSettings() {
+    const session = this.threadId
+      ? useCoworkSessions.getState().sessions.find((s) => s.id === this.threadId)
+      : undefined
+    const mode = session ? modeOf(session) : undefined
+    return {
+      cwd: this.config.readOnlyFolder ?? this.config.projectRoot ?? null,
+      autoAllow: mode === 'auto' || mode === 'bypass',
+    }
+  }
 
   /**
    * JAN.md and the approved compatibility files: the instruction text above

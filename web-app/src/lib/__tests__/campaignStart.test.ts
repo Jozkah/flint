@@ -73,6 +73,15 @@ describe('starting a campaign', () => {
     expect(d.createSession).not.toHaveBeenCalled()
   })
 
+  it('refuses an external agent, which cannot plan with campaign_plan', () => {
+    const d = deps({ resolveModel: vi.fn(() => ({ provider: 'acp', id: 'claude-code' })) })
+    expect(startCampaign({ goal: 'x', folder: '/repo' }, d)).toEqual({
+      ok: false,
+      reason: 'agent-model',
+    })
+    expect(d.createSession).not.toHaveBeenCalled()
+  })
+
   it('removes the session it created when a later step fails', () => {
     const d = deps({
       setFolder: vi.fn(() => {

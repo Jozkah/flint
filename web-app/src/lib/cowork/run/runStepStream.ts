@@ -8,7 +8,12 @@ import { readTokenUsage, toCoworkUsage } from '@/lib/tokenUsage'
 import { recoverToolArgs } from '@/lib/toolCallRepair'
 import { toolOutputWithImages } from '@/lib/toolOutputImages'
 import { invalidArgsMessage, refusalKindOf } from './runnerToolArgs'
-import type { PendingToolCall, StepResult, ToolOutcome } from '@/lib/coworkRunner'
+import type {
+  AgentToolCall,
+  PendingToolCall,
+  StepResult,
+  ToolOutcome,
+} from '@/lib/coworkRunner'
 
 /**
  * Why the harness declined a call without running anything.
@@ -178,6 +183,17 @@ export async function consumeStep(
           sink.onToolArgsDelta(chunk.toolCallId, chunk.inputTextDelta)
           break
         case 'tool-input-available': {
+          // An external agent ran this call itself: shown, never dispatched.
+          if (chunk.providerExecuted) {
+            const call: AgentToolCall = {
+              toolCallId: chunk.toolCallId,
+              toolName: chunk.toolName,
+              input: chunk.input,
+            }
+            ;(result.agentCalls ??= []).push(call)
+            sink.onToolStart(call.toolCallId, call.toolName)
+            break
+          }
           const call: PendingToolCall = {
             toolCallId: chunk.toolCallId,
             toolName: chunk.toolName,
@@ -254,6 +270,21 @@ export async function consumeStep(
           sink.onToolCall(call)
           break
         }
+        case 'tool-output-available':
+        case 'tool-output-error': {
+          const call = result.agentCalls?.find((c) => c.toolCallId === chunk.toolCallId)
+          if (!call) break
+          call.outcome =
+            chunk.type === 'tool-output-error'
+              ? { output: String(chunk.errorText ?? ''), isError: true }
+              : {
+                  output:
+                    typeof chunk.output === 'string'
+                      ? chunk.output
+                      : JSON.stringify(chunk.output ?? ''),
+                }
+          break
+        }
         case 'error':
           result.errorText = chunk.errorText
           break
@@ -321,6 +352,22 @@ export function assistantMessageFor(
   return { id, role: 'assistant', parts } as UIMessage
 }
 
+/**
+ * `outcomes` with the results of the calls an external agent ran itself, so
+ * a settled step replaces their running rows like any other call's.
+ */
+export function withAgentOutcomes(
+  step: StepResult,
+  outcomes: Map<string, ToolOutcome>
+): Map<string, ToolOutcome> {
+  for (const call of step.agentCalls ?? []) {
+    if (!outcomes.has(call.toolCallId)) {
+      outcomes.set(call.toolCallId, call.outcome ?? { output: '' })
+    }
+  }
+  return outcomes
+}
+
 /** Transcript rows for a completed step, for the Cowork run store. */
 export function turnsFor(
   step: StepResult,
@@ -338,7 +385,7 @@ export function turnsFor(
       ...(step.memory ? { memory: step.memory } : {}),
     })
   }
-  for (const call of step.toolCalls) {
+  for (const call of [...step.toolCalls, ...(step.agentCalls ?? [])]) {
     const outcome = outcomes.get(call.toolCallId)
     turns.push({
       role: 'tool',
