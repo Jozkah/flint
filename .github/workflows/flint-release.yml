@@ -390,6 +390,39 @@ jobs:
           $sidecars = @(Get-ChildItem src-tauri/target/release -File -Filter *.exe | ForEach-Object FullName)
           ./src-tauri/sign.ps1 -Verify src-tauri/resources/bin @sidecars @installers @packed
 
+      # Tauri's ad-hoc signature does not hold up: the app inside the .dmg fails
+      # `codesign --verify` with "code has no resources but signature indicates
+      # they must be present". Re-sign the bundle here instead, nested code
+      # first (--deep) and then the app itself with its entitlements, and put
+      # the signed app back into tauri's .dmg so its window layout is kept.
+      - name: Ad-hoc sign the macOS app and refresh the .dmg
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          app=$(find src-tauri/target -path '*/release/bundle/macos/*.app' -maxdepth 6 -type d | head -1)
+          dmg=$(find src-tauri/target -path '*/release/bundle/dmg/*.dmg' -type f | head -1)
+          if [ -z "$app" ]; then echo "::error::no .app to sign"; exit 1; fi
+          if [ -z "$dmg" ]; then echo "::error::no .dmg to refresh"; exit 1; fi
+          codesign --force --deep --sign - "$app"
+          codesign --force --sign - --entitlements src-tauri/Entitlements.plist "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+
+          work=$(mktemp -d)
+          hdiutil convert "$dmg" -format UDRW -o "$work/rw.dmg" >/dev/null
+          # Room for the signatures the copy adds.
+          cur=$(hdiutil resize -limits "$work/rw.dmg" | tail -1 | awk '{print $2}')
+          hdiutil resize -sectors $((cur + 409600)) "$work/rw.dmg"
+          mkdir "$work/mnt"
+          hdiutil attach -nobrowse -noautoopen -mountpoint "$work/mnt" "$work/rw.dmg" >/dev/null
+          name=$(basename "$app")
+          rm -rf "$work/mnt/$name"
+          ditto "$app" "$work/mnt/$name"
+          sync
+          hdiutil detach "$work/mnt" >/dev/null
+          hdiutil convert "$work/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$work/out.dmg" >/dev/null
+          mv -f "$work/out.dmg" "$dmg"
+          rm -rf "$work"
+
       # Fails the job if the macOS app inside the .dmg has no valid signature,
       # which is what makes Gatekeeper call a downloaded app "damaged".
       - name: Verify the macOS app signature
