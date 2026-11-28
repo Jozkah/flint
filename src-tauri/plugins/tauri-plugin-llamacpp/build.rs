@@ -210,6 +210,10 @@ mod engine {
             // here because the x64 toolchain file sets no C flags of its own
             // (the arm64 one does, and never compiles that file).
             cmd.arg("-DCMAKE_C_FLAGS=-Wno-incompatible-pointer-types");
+            // The other way round: the MSVC 14.52 STL in newer Visual Studio
+            // images stops with STL1000 ("expected Clang 22 or newer") under
+            // the image's older clang. Microsoft's opt-out lets it compile.
+            cmd.arg("-DCMAKE_CXX_FLAGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH");
             "cmake/x64-windows-llvm.cmake"
         };
         cmd.arg(format!(
