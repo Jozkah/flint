@@ -17,6 +17,7 @@ import {
 } from 'ai'
 import { recoverToolArgs } from '@/lib/toolCallRepair'
 import { ModelFactory } from '@/lib/model-factory'
+import { isAcpProvider } from '@/lib/acp/acpAgents'
 import { isAbortLike } from '@/lib/coworkRunner'
 import { notifyToolBatch } from '@/lib/agentTools'
 import { unloadLlamaModel } from '@janhq/tauri-plugin-llamacpp-api'
@@ -115,6 +116,10 @@ export async function streamParticipantReply(
   deps: ParticipantModelDeps = {}
 ): Promise<StreamReplyResult> {
   const lookup = deps.lookup ?? defaultProviderLookup
+  // An external agent answers on its own, with its own tools.
+  if (isAcpProvider(input.model.provider)) {
+    return (await import('./participantAgent')).streamAgentReply(input, { lookup })
+  }
   const stream = deps.streamText ?? streamText
   const budget = resolveToolBudget(
     input.toolContext?.budget,
