@@ -6,6 +6,15 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import type { UIMessageChunk } from 'ai'
 import { AcpChunkMapper, type AcpEvent } from '@/lib/acp/acpChunks'
 import type { AcpReport } from '@/lib/acp/acpAgents'
+/** The agent config the backend takes (Rust `AgentConfig`). */
+export function agentConfigOf(spec: AcpAgentSpec) {
+  return {
+    command: spec.command,
+    args: spec.args ?? [],
+    env: spec.env ?? [],
+    model: spec.model?.trim() || undefined,
+  }
+}
 
 type PermissionEvent = Extract<AcpEvent, { type: 'permission' }>
 
@@ -125,11 +134,7 @@ export function acpStream(
         .prompt(
           {
             key: opts.key,
-            agent: {
-              command: opts.agent.command,
-              args: opts.agent.args ?? [],
-              env: opts.agent.env ?? [],
-            },
+            agent: agentConfigOf(opts.agent),
             cwd: opts.cwd || opts.agent.cwd || null,
             text: opts.text,
             history: opts.history ?? null,

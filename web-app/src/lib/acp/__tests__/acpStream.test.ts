@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Channel } from '@tauri-apps/api/core'
 import type { UIMessageChunk } from 'ai'
-import { acpStream, type AcpBackend } from '@/lib/acp/acpStream'
+import { acpStream, agentConfigOf, type AcpBackend } from '@/lib/acp/acpStream'
 import type { AcpEvent } from '@/lib/acp/acpChunks'
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -156,5 +156,17 @@ describe('acpStream', () => {
       expect.objectContaining({ cwd: '/repo', autoAllow: true }),
       h.channel
     )
+  })
+})
+
+describe('agentConfigOf', () => {
+  it('passes the set model and drops a blank one', () => {
+    expect(agentConfigOf({ ...agent, model: ' opencode/big-pickle ' })).toEqual({
+      command: 'agent',
+      args: ['--acp'],
+      env: [],
+      model: 'opencode/big-pickle',
+    })
+    expect(agentConfigOf({ ...agent, model: '  ' }).model).toBeUndefined()
   })
 })

@@ -320,6 +320,10 @@
     "cwd": "Carpeta de treball",
     "cwdPlaceholder": "Per defecte: una carpeta dins la carpeta de dades de Flint",
     "flintTools": "Dona a l'agent les eines de Flint",
-    "flintToolsHelp": "Afegeix Flint com a servidor MCP per a aquest agent, perquè pugui crear imatges amb el model carregat a Studio. L'agent ha d'acceptar servidors MCP http."
+    "flintToolsHelp": "Afegeix Flint com a servidor MCP per a aquest agent, perquè pugui crear imatges amb el model carregat a Studio. L'agent ha d'acceptar servidors MCP http.",
+    "model": "Model",
+    "modelPlaceholder": "Predeterminat de l'agent",
+    "modelHelp": "El model que fa servir l'agent, pel seu identificador. Deixa-ho buit per mantenir l'elecció de l'agent.",
+    "loadModels": "Carrega els models"
   }
 }

@@ -318,6 +318,10 @@
     "cwd": "Working folder",
     "cwdPlaceholder": "Default: a folder in Flint's data folder",
     "flintTools": "Give the agent Flint's tools",
-    "flintToolsHelp": "Adds Flint as an MCP server for this agent, so it can make images with the model loaded in Studio. The agent must accept http MCP servers."
+    "flintToolsHelp": "Adds Flint as an MCP server for this agent, so it can make images with the model loaded in Studio. The agent must accept http MCP servers.",
+    "model": "Model",
+    "modelPlaceholder": "Agent default",
+    "modelHelp": "The model the agent uses, by the id it lists. Leave empty to keep the agent's own choice.",
+    "loadModels": "Load models"
   }
 }

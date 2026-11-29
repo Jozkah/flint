@@ -319,6 +319,10 @@
     "cwd": "工作文件夹",
     "cwdPlaceholder": "默认：Flint 数据文件夹中的一个文件夹",
     "flintTools": "为智能体提供 Flint 的工具",
-    "flintToolsHelp": "将 Flint 作为 MCP 服务器添加给此智能体，使其能用 Studio 中加载的模型生成图像。智能体必须支持 http MCP 服务器。"
+    "flintToolsHelp": "将 Flint 作为 MCP 服务器添加给此智能体，使其能用 Studio 中加载的模型生成图像。智能体必须支持 http MCP 服务器。",
+    "model": "模型",
+    "modelPlaceholder": "智能体默认",
+    "modelHelp": "智能体使用的模型（按其列出的 ID）。留空则由智能体自行选择。",
+    "loadModels": "加载模型"
   }
 }

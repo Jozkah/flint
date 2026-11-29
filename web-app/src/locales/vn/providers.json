@@ -320,6 +320,10 @@
     "cwd": "Thư mục làm việc",
     "cwdPlaceholder": "Mặc định: một thư mục trong thư mục dữ liệu của Flint",
     "flintTools": "Cấp cho tác tử các công cụ của Flint",
-    "flintToolsHelp": "Thêm Flint làm máy chủ MCP cho tác tử này để nó có thể tạo ảnh bằng mô hình đã tải trong Studio. Tác tử phải chấp nhận máy chủ MCP http."
+    "flintToolsHelp": "Thêm Flint làm máy chủ MCP cho tác tử này để nó có thể tạo ảnh bằng mô hình đã tải trong Studio. Tác tử phải chấp nhận máy chủ MCP http.",
+    "model": "Mô hình",
+    "modelPlaceholder": "Mặc định của tác tử",
+    "modelHelp": "Mô hình tác tử sử dụng, theo ID mà nó liệt kê. Để trống để tác tử tự chọn.",
+    "loadModels": "Tải mô hình"
   }
 }

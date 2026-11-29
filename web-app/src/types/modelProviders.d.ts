@@ -38,6 +38,8 @@ type TemplateKwarg = {
  * An external agent Flint drives over the Agent Client Protocol in place of a
  * model (provider `acp`). See lib/acp/acpAgents.ts.
  */
+type AcpModelChoice = { value: string; name: string }
+
 type AcpAgentSpec = {
   command: string
   args: string[]
@@ -46,6 +48,10 @@ type AcpAgentSpec = {
   cwd?: string
   /** Give the agent Flint's own tools (Studio image generation) over MCP. */
   flintTools?: boolean
+  /** The model the agent should use, by the id it lists. Missing = its own. */
+  model?: string
+  /** The models the agent listed when last tested, for the model field. */
+  availableModels?: AcpModelChoice[]
   /** What the agent last reported about its session, for the picker label. */
   reportedName?: string
   reportedModel?: string

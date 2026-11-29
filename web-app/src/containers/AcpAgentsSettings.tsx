@@ -33,6 +33,7 @@ import {
   type AcpAgentDraft,
   type AcpReport,
 } from '@/lib/acp/acpAgents'
+import { agentConfigOf } from '@/lib/acp/acpStream'
 
 type Form = {
   name: string
@@ -41,9 +42,18 @@ type Form = {
   env: string
   cwd: string
   flintTools: boolean
+  model: string
 }
 
-const EMPTY: Form = { name: '', command: '', args: '', env: '', cwd: '', flintTools: false }
+const EMPTY: Form = {
+  name: '',
+  command: '',
+  args: '',
+  env: '',
+  cwd: '',
+  flintTools: false,
+  model: '',
+}
 
 /** Stable, so the store selector does not return a new array every render. */
 const NO_AGENTS: Model[] = []
@@ -57,6 +67,7 @@ function formOf(model: Model): Form {
     env: formatEnv(d.env),
     cwd: d.cwd ?? '',
     flintTools: d.flintTools ?? false,
+    model: d.model ?? '',
   }
 }
 
@@ -73,10 +84,13 @@ export function AcpAgentsSettings() {
   const [editing, setEditing] = useState<Model | 'new' | null>(null)
   const [form, setForm] = useState<Form>(EMPTY)
   const [testing, setTesting] = useState<string | null>(null)
+  const [models, setModels] = useState<AcpModelChoice[]>([])
+  const [loadingModels, setLoadingModels] = useState(false)
   const fieldId = useId()
 
   const open = (target: Model | 'new') => {
     setForm(target === 'new' ? EMPTY : formOf(target))
+    setModels(target === 'new' ? [] : (target.acp?.availableModels ?? []))
     setEditing(target)
   }
 
@@ -88,7 +102,28 @@ export function AcpAgentsSettings() {
     env: parseEnv(f.env),
     cwd: f.cwd,
     flintTools: f.flintTools,
+    model: f.model,
   })
+
+  /** Start the agent as the form describes it and list the models it offers. */
+  const loadModels = async () => {
+    if (!form.command.trim()) return
+    setLoadingModels(true)
+    try {
+      const draft = draftOf(form, 'draft')
+      const report = await invoke<AcpReport>('acp_probe', {
+        agent: agentConfigOf({ ...draft, model: undefined }),
+        cwd: draft.cwd?.trim() || null,
+      })
+      setModels(report.models ?? [])
+    } catch (error) {
+      toast.error(t('providers:acp.testFailed'), {
+        description: error instanceof Error ? error.message : String(error),
+      })
+    } finally {
+      setLoadingModels(false)
+    }
+  }
 
   const save = () => {
     if (!editing || !form.name.trim() || !form.command.trim()) return
@@ -99,7 +134,9 @@ export function AcpAgentsSettings() {
         form.name,
         agents.map((a) => a.id)
       )
-    saveAcpAgent(modelFromDraft(draftOf(form, id), previous))
+    const saved = modelFromDraft(draftOf(form, id), previous)
+    if (models.length && saved.acp) saved.acp.availableModels = models
+    saveAcpAgent(saved)
     setEditing(null)
   }
 
@@ -108,19 +145,19 @@ export function AcpAgentsSettings() {
     setTesting(model.id)
     try {
       const report = await invoke<AcpReport>('acp_probe', {
-        agent: {
-          command: model.acp.command,
-          args: model.acp.args,
-          env: model.acp.env,
-        },
+        agent: agentConfigOf(model.acp),
         cwd: model.acp.cwd ?? null,
       })
       rememberAcpReport(model.id, report)
-      toast.success(
-        t('providers:acp.testOk', {
-          agent: report.agentName || model.name || model.id,
-        })
-      )
+      if (report.modelNotice) {
+        toast.warning(report.modelNotice)
+      } else {
+        toast.success(
+          t('providers:acp.testOk', {
+            agent: report.agentName || model.name || model.id,
+          })
+        )
+      }
     } catch (error) {
       toast.error(t('providers:acp.testFailed'), {
         description: error instanceof Error ? error.message : String(error),
@@ -240,6 +277,35 @@ export function AcpAgentsSettings() {
                 onChange={(e) => setForm({ ...form, cwd: e.target.value })}
                 placeholder={t('providers:acp.cwdPlaceholder')}
               />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor={`${fieldId}-model`}>{t('providers:acp.model')}</Label>
+              <div className="flex gap-2">
+                <Input
+                  id={`${fieldId}-model`}
+                  className="font-mono"
+                  list={`${fieldId}-model-list`}
+                  value={form.model}
+                  onChange={(e) => setForm({ ...form, model: e.target.value })}
+                  placeholder={t('providers:acp.modelPlaceholder')}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!form.command.trim() || loadingModels}
+                  onClick={() => void loadModels()}
+                >
+                  {loadingModels ? t('providers:acp.testing') : t('providers:acp.loadModels')}
+                </Button>
+              </div>
+              <datalist id={`${fieldId}-model-list`}>
+                {models.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.name}
+                  </option>
+                ))}
+              </datalist>
+              <p className="text-xs text-muted-foreground">{t('providers:acp.modelHelp')}</p>
             </div>
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-0.5">

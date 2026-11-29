@@ -319,6 +319,10 @@
     "cwd": "Çalışma klasörü",
     "cwdPlaceholder": "Varsayılan: Flint veri klasöründe bir klasör",
     "flintTools": "Ajana Flint'in araçlarını ver",
-    "flintToolsHelp": "Bu ajan için Flint'i bir MCP sunucusu olarak ekler; böylece Studio'da yüklü modelle görsel oluşturabilir. Ajanın http MCP sunucularını kabul etmesi gerekir."
+    "flintToolsHelp": "Bu ajan için Flint'i bir MCP sunucusu olarak ekler; böylece Studio'da yüklü modelle görsel oluşturabilir. Ajanın http MCP sunucularını kabul etmesi gerekir.",
+    "model": "Model",
+    "modelPlaceholder": "Ajan varsayılanı",
+    "modelHelp": "Ajanın kullandığı model, listelediği kimliğe göre. Ajanın kendi seçimini korumak için boş bırakın.",
+    "loadModels": "Modelleri yükle"
   }
 }
