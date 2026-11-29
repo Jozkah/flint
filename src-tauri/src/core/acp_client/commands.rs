@@ -93,6 +93,9 @@ pub async fn acp_prompt<R: Runtime>(
         effort: agent_session.model.effort.clone(),
     });
     if fresh {
+        if let Some(message) = agent_session.model_notice.clone() {
+            send(AcpEvent::Notice { message });
+        }
         for message in notices.into_inner().unwrap_or_default() {
             send(AcpEvent::Notice { message });
         }
@@ -171,15 +174,25 @@ pub async fn acp_probe<R: Runtime>(app: AppHandle<R>, agent: AgentConfig, cwd: O
     let result = conn
         .call("session/new", json!({"cwd": cwd, "mcpServers": []}), Some(std::time::Duration::from_secs(180)))
         .await;
+    // The set model is tried too, so a model the agent refuses shows up here.
+    let selected = match &result {
+        Ok(r) => match r["sessionId"].as_str() {
+            Some(id) => Some(session::select_model(&conn, id, r, agent.model.as_deref()).await),
+            None => None,
+        },
+        Err(_) => None,
+    };
     if let Some(pid) = pid {
         let _ = tokio::task::spawn_blocking(move || tauri_plugin_agent_tools::tools::proc::kill_tree(pid)).await;
     }
     let result = result?;
-    let model = protocol::session_model(&result);
+    let (model, notice) = selected.unwrap_or_else(|| (protocol::session_model(&result), None));
     Ok(json!({
         "agentName": protocol::agent_name(&init),
         "model": model.model,
         "effort": model.effort,
+        "models": protocol::model_choices(&result),
+        "modelNotice": notice,
         "protocolVersion": init["protocolVersion"],
     }))
 }

@@ -320,6 +320,10 @@
     "cwd": "Dossier de travail",
     "cwdPlaceholder": "Par défaut : un dossier dans le dossier de données de Flint",
     "flintTools": "Donner à l'agent les outils de Flint",
-    "flintToolsHelp": "Ajoute Flint comme serveur MCP pour cet agent, afin qu'il puisse créer des images avec le modèle chargé dans Studio. L'agent doit accepter les serveurs MCP http."
+    "flintToolsHelp": "Ajoute Flint comme serveur MCP pour cet agent, afin qu'il puisse créer des images avec le modèle chargé dans Studio. L'agent doit accepter les serveurs MCP http.",
+    "model": "Modèle",
+    "modelPlaceholder": "Par défaut de l'agent",
+    "modelHelp": "Le modèle utilisé par l'agent, selon l'identifiant qu'il liste. Laissez vide pour garder le choix de l'agent.",
+    "loadModels": "Charger les modèles"
   }
 }

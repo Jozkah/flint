@@ -319,6 +319,10 @@
     "cwd": "작업 폴더",
     "cwdPlaceholder": "기본값: Flint 데이터 폴더 안의 폴더",
     "flintTools": "에이전트에 Flint 도구 제공",
-    "flintToolsHelp": "이 에이전트에 Flint를 MCP 서버로 추가해 Studio에 로드된 모델로 이미지를 만들 수 있게 합니다. 에이전트가 http MCP 서버를 지원해야 합니다."
+    "flintToolsHelp": "이 에이전트에 Flint를 MCP 서버로 추가해 Studio에 로드된 모델로 이미지를 만들 수 있게 합니다. 에이전트가 http MCP 서버를 지원해야 합니다.",
+    "model": "모델",
+    "modelPlaceholder": "에이전트 기본값",
+    "modelHelp": "에이전트가 사용할 모델(에이전트가 표시하는 ID). 비워 두면 에이전트가 직접 선택합니다.",
+    "loadModels": "모델 불러오기"
   }
 }

@@ -321,6 +321,10 @@
     "cwd": "Pracovní složka",
     "cwdPlaceholder": "Výchozí: složka v datové složce Flintu",
     "flintTools": "Dát agentovi nástroje Flintu",
-    "flintToolsHelp": "Přidá Flint jako server MCP pro tohoto agenta, aby mohl vytvářet obrázky modelem načteným ve Studiu. Agent musí přijímat servery MCP přes http."
+    "flintToolsHelp": "Přidá Flint jako server MCP pro tohoto agenta, aby mohl vytvářet obrázky modelem načteným ve Studiu. Agent musí přijímat servery MCP přes http.",
+    "model": "Model",
+    "modelPlaceholder": "Výchozí agenta",
+    "modelHelp": "Model, který agent používá, podle ID, které uvádí. Nechte prázdné a agent si vybere sám.",
+    "loadModels": "Načíst modely"
   }
 }

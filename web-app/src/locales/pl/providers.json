@@ -321,6 +321,10 @@
     "cwd": "Folder roboczy",
     "cwdPlaceholder": "Domyślnie: folder w folderze danych Flinta",
     "flintTools": "Daj agentowi narzędzia Flinta",
-    "flintToolsHelp": "Dodaje Flinta jako serwer MCP dla tego agenta, aby mógł tworzyć obrazy modelem wczytanym w Studio. Agent musi akceptować serwery MCP http."
+    "flintToolsHelp": "Dodaje Flinta jako serwer MCP dla tego agenta, aby mógł tworzyć obrazy modelem wczytanym w Studio. Agent musi akceptować serwery MCP http.",
+    "model": "Model",
+    "modelPlaceholder": "Domyślny agenta",
+    "modelHelp": "Model używany przez agenta, według identyfikatora z jego listy. Zostaw puste, aby agent wybrał sam.",
+    "loadModels": "Wczytaj modele"
   }
 }

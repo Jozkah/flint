@@ -21,6 +21,10 @@ pub struct AgentConfig {
     pub args: Vec<String>,
     #[serde(default)]
     pub env: Vec<EnvVar>,
+    /// The model the agent should use, by the value it advertises. Missing =
+    /// whatever the agent picks itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -216,6 +220,77 @@ pub fn session_model(result: &Value) -> SessionModel {
         }
     }
     out
+}
+
+/// A model the agent offers: the value to ask for and its display name.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ModelChoice {
+    pub value: String,
+    pub name: String,
+}
+
+/// The `category: "model"` config option of a session result, if any.
+fn model_option(result: &Value) -> Option<&Value> {
+    result["configOptions"]
+        .as_array()?
+        .iter()
+        .find(|o| o["category"].as_str() == Some("model"))
+}
+
+/// The models a session offers, from its model config option, else from the
+/// older `models.availableModels` list.
+pub fn model_choices(result: &Value) -> Vec<ModelChoice> {
+    if let Some(option) = model_option(result) {
+        let mut out = Vec::new();
+        for item in option["options"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            let group = item["options"].as_array().map(|g| g.iter().collect::<Vec<_>>()).unwrap_or_else(|| vec![item]);
+            for o in group {
+                if let Some(value) = o["value"].as_str() {
+                    let name = o["name"].as_str().unwrap_or(value).to_owned();
+                    out.push(ModelChoice { value: value.to_owned(), name });
+                }
+            }
+        }
+        return out;
+    }
+    result["models"]["availableModels"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|m| {
+            let value = m["modelId"].as_str()?;
+            Some(ModelChoice { value: value.to_owned(), name: m["name"].as_str().unwrap_or(value).to_owned() })
+        })
+        .collect()
+}
+
+/// The model id the session runs now (the advertised value, not its name).
+pub fn current_model_value(result: &Value) -> Option<String> {
+    match model_option(result) {
+        Some(option) => option["currentValue"].as_str().map(str::to_owned),
+        None => result["models"]["currentModelId"].as_str().map(str::to_owned),
+    }
+}
+
+/// The request that switches session `session_id` to model `wanted`: the
+/// model config option when the agent has one, else the older
+/// `session/set_model`. `None` when the session already runs `wanted` or the
+/// agent offers no way to choose.
+pub fn set_model_request(result: &Value, session_id: &str, wanted: &str) -> Option<(&'static str, Value)> {
+    if current_model_value(result).as_deref() == Some(wanted) {
+        return None;
+    }
+    if let Some(option) = model_option(result) {
+        let config_id = option["id"].as_str()?;
+        return Some((
+            "session/set_config_option",
+            json!({"sessionId": session_id, "configId": config_id, "value": wanted}),
+        ));
+    }
+    result["models"].is_object().then(|| {
+        ("session/set_model", json!({"sessionId": session_id, "modelId": wanted}))
+    })
 }
 
 /// The text of a content block, or of a tool call's `content` list. Diffs
@@ -439,6 +514,35 @@ mod tests {
             "availableModels": [{"modelId": "default", "name": "Default (Sonnet)"}]}});
         assert_eq!(session_model(&result).model.as_deref(), Some("Default (Sonnet)"));
         assert_eq!(session_model(&json!({})), SessionModel::default());
+    }
+
+    #[test]
+    fn model_choices_and_switch_request_use_the_config_option() {
+        let result = json!({"configOptions": [
+            {"id": "model", "category": "model", "type": "select", "currentValue": "a/one",
+             "options": [{"value": "a/one", "name": "A / One"},
+                         {"group": "g", "name": "G", "options": [{"value": "b/two", "name": "B / Two"}]}]}
+        ]});
+        let values: Vec<_> = model_choices(&result).into_iter().map(|c| c.value).collect();
+        assert_eq!(values, vec!["a/one", "b/two"]);
+        assert_eq!(current_model_value(&result).as_deref(), Some("a/one"));
+        assert_eq!(set_model_request(&result, "s", "a/one"), None);
+        assert_eq!(
+            set_model_request(&result, "s", "b/two"),
+            Some(("session/set_config_option", json!({"sessionId": "s", "configId": "model", "value": "b/two"})))
+        );
+    }
+
+    #[test]
+    fn switch_request_falls_back_to_set_model() {
+        let result = json!({"models": {"currentModelId": "default",
+            "availableModels": [{"modelId": "default", "name": "Default"}, {"modelId": "opus"}]}});
+        assert_eq!(model_choices(&result)[1], ModelChoice { value: "opus".into(), name: "opus".into() });
+        assert_eq!(
+            set_model_request(&result, "s", "opus"),
+            Some(("session/set_model", json!({"sessionId": "s", "modelId": "opus"})))
+        );
+        assert_eq!(set_model_request(&json!({}), "s", "opus"), None);
     }
 
     #[test]

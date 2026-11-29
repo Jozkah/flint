@@ -20,6 +20,7 @@ export type AcpAgentDraft = {
   env: Array<{ name: string; value: string }>
   cwd?: string
   flintTools?: boolean
+  model?: string
 }
 
 /** What the agent reported about its session (`acp_probe` / a prompt). */
@@ -27,6 +28,10 @@ export type AcpReport = {
   agentName?: string | null
   model?: string | null
   effort?: string | null
+  /** The models the agent offers (`acp_probe` only). */
+  models?: AcpModelChoice[]
+  /** Why the set model could not be selected (`acp_probe` only). */
+  modelNotice?: string | null
 }
 
 /**
@@ -91,6 +96,7 @@ export function modelFromDraft(draft: AcpAgentDraft, previous?: Model): Model {
     env: draft.env,
     cwd: draft.cwd?.trim() || undefined,
     flintTools: draft.flintTools || undefined,
+    model: draft.model?.trim() || undefined,
   }
   return {
     ...(previous ?? {}),
@@ -111,6 +117,7 @@ export function draftFromModel(model: Model): AcpAgentDraft {
     env: model.acp?.env ?? [],
     cwd: model.acp?.cwd,
     flintTools: model.acp?.flintTools,
+    model: model.acp?.model,
   }
 }
 
@@ -167,11 +174,15 @@ export function rememberAcpReport(id: string, report: AcpReport): void {
     reportedName: report.agentName ?? model.acp.reportedName,
     reportedModel: report.model ?? model.acp.reportedModel,
     reportedEffort: report.effort ?? model.acp.reportedEffort,
+    availableModels: report.models?.length
+      ? report.models
+      : model.acp.availableModels,
   }
   const displayName = acpAgentLabel(model.name ?? model.id, acp)
   if (
     displayName === model.displayName &&
-    acp.reportedName === model.acp.reportedName
+    acp.reportedName === model.acp.reportedName &&
+    acp.availableModels === model.acp.availableModels
   )
     return
   saveAcpAgent({ ...model, acp, displayName })

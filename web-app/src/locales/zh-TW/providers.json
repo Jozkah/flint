@@ -319,6 +319,10 @@
     "cwd": "工作資料夾",
     "cwdPlaceholder": "預設：Flint 資料資料夾中的一個資料夾",
     "flintTools": "為代理提供 Flint 的工具",
-    "flintToolsHelp": "將 Flint 作為 MCP 伺服器加入此代理，讓它能用 Studio 中載入的模型產生圖片。代理必須支援 http MCP 伺服器。"
+    "flintToolsHelp": "將 Flint 作為 MCP 伺服器加入此代理，讓它能用 Studio 中載入的模型產生圖片。代理必須支援 http MCP 伺服器。",
+    "model": "模型",
+    "modelPlaceholder": "代理程式預設",
+    "modelHelp": "代理程式使用的模型（依其列出的 ID）。留空則由代理程式自行選擇。",
+    "loadModels": "載入模型"
   }
 }

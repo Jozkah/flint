@@ -32,6 +32,8 @@ pub struct AgentSession {
     pub agent_name: Option<String>,
     pub model: SessionModel,
     pub caps: McpCapabilities,
+    /// Why the model set for the agent could not be selected, for the chat.
+    pub model_notice: Option<String>,
     fingerprint: String,
     pid: Option<u32>,
     _child: Option<tokio::process::Child>,
@@ -173,12 +175,14 @@ pub async fn ensure(
         .as_str()
         .ok_or("The agent did not return a session id.")?
         .to_owned();
+    let (model, model_notice) = select_model(&conn, &session_id, &result, agent.model.as_deref()).await;
     let session = Arc::new(AgentSession {
         conn,
         session_id,
         agent_name: protocol::agent_name(&init),
-        model: protocol::session_model(&result),
+        model,
         caps,
+        model_notice,
         fingerprint: fingerprint(agent, cwd, &servers),
         pid,
         _child: Some(child),
@@ -186,6 +190,43 @@ pub async fn ensure(
     });
     sessions.insert(key.to_owned(), session.clone());
     Ok((session, true))
+}
+
+/// Switch a new session to the model set for the agent, if one is set and
+/// the agent is not already on it. Returns the model the session runs now,
+/// and a notice when the switch was not possible.
+pub async fn select_model(
+    conn: &Connection,
+    session_id: &str,
+    result: &Value,
+    wanted: Option<&str>,
+) -> (SessionModel, Option<String>) {
+    let reported = protocol::session_model(result);
+    let Some(wanted) = wanted.map(str::trim).filter(|w| !w.is_empty()) else {
+        return (reported, None);
+    };
+    let Some((method, params)) = protocol::set_model_request(result, session_id, wanted) else {
+        if protocol::current_model_value(result).as_deref() == Some(wanted) {
+            return (reported, None);
+        }
+        return (reported, Some(format!("The agent does not let Flint choose its model, so it kept its own instead of {wanted}.")));
+    };
+    match conn.call(method, params, Some(START_TIMEOUT)).await {
+        Ok(answer) => {
+            // `set_config_option` answers with the options as they are now;
+            // `set_model` answers with nothing, so the name comes from the list.
+            let mut model = protocol::session_model(&answer);
+            if model.model.is_none() {
+                let name = protocol::model_choices(result)
+                    .into_iter()
+                    .find(|c| c.value == wanted)
+                    .map_or_else(|| wanted.to_owned(), |c| c.name);
+                model = SessionModel { model: Some(name), effort: reported.effort };
+            }
+            (model, None)
+        }
+        Err(e) => (reported, Some(format!("Could not switch the agent to {wanted}: {e}"))),
+    }
 }
 
 pub async fn get(key: &str) -> Option<Arc<AgentSession>> {

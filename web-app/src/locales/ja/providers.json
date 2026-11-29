@@ -319,6 +319,10 @@
     "cwd": "作業フォルダー",
     "cwdPlaceholder": "既定: Flint のデータフォルダー内のフォルダー",
     "flintTools": "エージェントに Flint のツールを渡す",
-    "flintToolsHelp": "このエージェントに Flint を MCP サーバーとして追加し、Studio で読み込んだモデルで画像を作れるようにします。エージェントが http の MCP サーバーに対応している必要があります。"
+    "flintToolsHelp": "このエージェントに Flint を MCP サーバーとして追加し、Studio で読み込んだモデルで画像を作れるようにします。エージェントが http の MCP サーバーに対応している必要があります。",
+    "model": "モデル",
+    "modelPlaceholder": "エージェントの既定",
+    "modelHelp": "エージェントが使うモデル (エージェントが示す ID)。空欄ならエージェント自身の選択のままです。",
+    "loadModels": "モデルを読み込む"
   }
 }
