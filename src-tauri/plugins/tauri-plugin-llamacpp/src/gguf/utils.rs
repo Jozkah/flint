@@ -275,6 +275,14 @@ pub async fn estimate_kv_cache_internal(
     if n_head == 0 {
         return Err(KVCacheError::HeadCountInvalid);
     }
+    // Hybrid models (LFM2/LFM3) give head_count_kv one entry per layer, with
+    // 0 on the conv/recurrent layers that hold no KV cache. Summing that array
+    // counts only the attention layers; n_layer * the averaged head count
+    // charges the conv layers too.
+    let layer_kv_heads = meta
+        .get(&n_head_kv_key)
+        .and_then(|s| parse_u64_array(s))
+        .filter(|v| v.len() as u64 == n_layer && v.iter().any(|&n| n > 0));
 
     // Key/value dimensions
     let key_len_key = format!("{}.attention.key_length", arch);
@@ -344,6 +352,13 @@ pub async fn estimate_kv_cache_internal(
         .get(&sliding_key)
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|&n| n > 0);
+    // Which layers use the sliding window, one bool per layer (LFM3, some
+    // Gemma conversions). Without it only the average estimate below works.
+    let sliding_pattern_key = format!("{}.attention.sliding_window_pattern", arch);
+    let sliding_pattern = meta
+        .get(&sliding_pattern_key)
+        .and_then(|s| parse_bool_array(s))
+        .filter(|v| v.len() as u64 == n_layer);
 
     let units_k = kv_cache_units_per_element(cache_type_k);
     let units_v = kv_cache_units_per_element(cache_type_v);
@@ -354,12 +369,22 @@ pub async fn estimate_kv_cache_internal(
     // arithmetic turns that into an error instead.
     let overflow = || KVCacheError::SizeOverflow;
 
-    // Per-token KV size
-    let kv_per_token = key_len
+    // KV heads summed over every layer
+    let total_kv_heads = match &layer_kv_heads {
+        Some(heads) => heads.iter().try_fold(0u64, |acc, &n| acc.checked_add(n)),
+        None => n_layer.checked_mul(n_head),
+    }
+    .ok_or_else(overflow)?;
+
+    // KV units (32 per byte) one head holds for one token
+    let units_per_head = key_len
         .checked_mul(units_k)
         .and_then(|k| val_len.checked_mul(units_v).and_then(|v| k.checked_add(v)))
-        .and_then(|kv| kv.checked_mul(n_layer))
-        .and_then(|v| v.checked_mul(n_head))
+        .ok_or_else(overflow)?;
+
+    // Per-token KV size
+    let kv_per_token = units_per_head
+        .checked_mul(total_kv_heads)
         .map(|v| v / 32)
         .ok_or_else(overflow)?;
 
@@ -368,12 +393,46 @@ pub async fn estimate_kv_cache_internal(
 
     // Pure sliding-window cost (tiny, only keeps last W tokens)
     let sliding_cost = match sliding_window {
-        Some(w) => Some(w.checked_mul(kv_per_token).ok_or_else(overflow)?),
+        Some(w) => Some(
+            ctx_len
+                .min(w)
+                .checked_mul(kv_per_token)
+                .ok_or_else(overflow)?,
+        ),
         None => None,
     };
 
-    // Middle estimate: average of sliding + full if sliding_window is present
-    let chosen_size = if let Some(slide) = sliding_cost {
+    let chosen_size = if let (Some(w), Some(pattern)) = (sliding_window, &sliding_pattern) {
+        // The file says which layers slide, so size each layer exactly: a
+        // sliding layer keeps at most W tokens, the rest keep the context.
+        let swa_heads = pattern
+            .iter()
+            .enumerate()
+            .filter(|(_, &slides)| slides)
+            .map(|(i, _)| layer_kv_heads.as_ref().map_or(n_head, |h| h[i]))
+            .try_fold(0u64, |acc, n| acc.checked_add(n))
+            .ok_or_else(overflow)?;
+        let full_heads = total_kv_heads - swa_heads;
+        let exact = ctx_len
+            .checked_mul(full_heads)
+            .and_then(|f| {
+                ctx_len
+                    .min(w)
+                    .checked_mul(swa_heads)
+                    .and_then(|s| f.checked_add(s))
+            })
+            .and_then(|t| t.checked_mul(units_per_head))
+            .map(|v| v / 32)
+            .ok_or_else(overflow)?;
+        log::info!(
+            "KV estimate (per-layer SWA pattern, window {}) -> {} bytes (~{:.2} MB)",
+            ctx_len.min(w),
+            exact,
+            exact as f64 / (1024.0 * 1024.0)
+        );
+        exact
+    } else if let Some(slide) = sliding_cost {
+        // Middle estimate: average of sliding + full when only a window is declared
         let middle = full_cost / 2 + slide / 2 + (full_cost % 2 + slide % 2) / 2;
         log::info!(
             "KV estimates -> sliding: {} bytes (~{:.2} MB), full: {} bytes (~{:.2} MB), middle: {} bytes (~{:.2} MB)",
@@ -626,6 +685,26 @@ fn parse_head_count(s: &str) -> Option<u64> {
     Some(vals.iter().sum::<u64>().div_ceil(vals.len() as u64))
 }
 
+/// A per-layer integer array as the metadata map renders it (`[0, 0, 4]`),
+/// zeros included. `None` for a scalar, a skipped array or any bad entry.
+fn parse_u64_array(s: &str) -> Option<Vec<u64>> {
+    let inner = s.trim().strip_prefix('[')?.strip_suffix(']')?;
+    inner.split(',').map(|v| v.trim().parse::<u64>().ok()).collect()
+}
+
+/// A per-layer bool array as the metadata map renders it (`[false, true]`).
+fn parse_bool_array(s: &str) -> Option<Vec<bool>> {
+    let inner = s.trim().strip_prefix('[')?.strip_suffix(']')?;
+    inner
+        .split(',')
+        .map(|v| match v.trim() {
+            "true" | "1" => Some(true),
+            "false" | "0" => Some(false),
+            _ => None,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod remote_scheme_tests {
     use super::{check_remote_url, is_remote};
@@ -665,6 +744,104 @@ mod remote_scheme_tests {
         assert!(is_remote("http://127.0.0.1:8080/y.gguf"));
         assert!(!is_remote("C:\\models\\y.gguf"));
         assert!(!is_remote("/models/httpfoo.gguf"));
+    }
+}
+
+#[cfg(test)]
+mod hybrid_kv_estimate_tests {
+    use super::*;
+
+    fn meta(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    /// LiquidAI/LFM3-1.7B-Q4_K_M.gguf: 13 shortconv layers (0 KV heads),
+    /// 6 full-attention and 5 sliding-attention layers (4 KV heads each).
+    fn lfm3_1_7b() -> HashMap<String, String> {
+        meta(&[
+            ("general.architecture", "lfm3"),
+            ("lfm3.block_count", "24"),
+            ("lfm3.context_length", "262144"),
+            ("lfm3.embedding_length", "2048"),
+            ("lfm3.attention.head_count", "16"),
+            (
+                "lfm3.attention.head_count_kv",
+                "[0, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0]",
+            ),
+            ("lfm3.attention.key_length", "128"),
+            ("lfm3.attention.value_length", "128"),
+            ("lfm3.attention.sliding_window", "256"),
+            (
+                "lfm3.attention.sliding_window_pattern",
+                "[false, false, false, false, true, false, false, false, true, false, false, false, \
+                 true, false, false, false, true, false, false, false, true, false, false, false]",
+            ),
+        ])
+    }
+
+    #[tokio::test]
+    async fn lfm3_counts_only_attention_layers_and_caps_sliding_ones() {
+        let per_head = (128 + 128) * 2;
+        let est = estimate_kv_cache_internal(lfm3_1_7b(), Some(32_768), None, None)
+            .await
+            .unwrap();
+        assert_eq!(est.per_token_size, 11 * 4 * per_head);
+        assert_eq!(est.size, (6 * 4 * 32_768 + 5 * 4 * 256) * per_head);
+
+        // ~3 GiB at the native context, not the ~24 GiB the averaged head
+        // count over all 24 layers gave.
+        let full = estimate_kv_cache_internal(lfm3_1_7b(), None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(full.size, (6 * 4 * 262_144 + 5 * 4 * 256) * per_head);
+    }
+
+    #[tokio::test]
+    async fn a_hybrid_model_without_a_window_skips_its_conv_layers() {
+        let m = meta(&[
+            ("general.architecture", "lfm2"),
+            ("lfm2.block_count", "6"),
+            ("lfm2.context_length", "32768"),
+            ("lfm2.embedding_length", "2048"),
+            ("lfm2.attention.head_count", "32"),
+            ("lfm2.attention.head_count_kv", "[0, 0, 8, 0, 0, 8]"),
+        ]);
+        let est = estimate_kv_cache_internal(m, Some(8_192), None, None)
+            .await
+            .unwrap();
+        // head_dim 2048 / 32 = 64; 2 attention layers x 8 KV heads
+        assert_eq!(est.per_token_size, 2 * 8 * (64 + 64) * 2);
+        assert_eq!(est.size, 8_192 * est.per_token_size);
+    }
+
+    #[tokio::test]
+    async fn a_window_wider_than_the_context_is_clamped() {
+        let m = meta(&[
+            ("general.architecture", "mistral"),
+            ("mistral.block_count", "4"),
+            ("mistral.context_length", "32768"),
+            ("mistral.attention.head_count", "8"),
+            ("mistral.attention.head_count_kv", "4"),
+            ("mistral.attention.key_length", "64"),
+            ("mistral.attention.value_length", "64"),
+            ("mistral.attention.sliding_window", "4096"),
+        ]);
+        let est = estimate_kv_cache_internal(m, Some(1_024), None, None)
+            .await
+            .unwrap();
+        assert_eq!(est.size, 1_024 * 4 * 4 * (64 + 64) * 2);
+    }
+
+    #[test]
+    fn per_layer_arrays_parse_or_refuse() {
+        assert_eq!(parse_u64_array("[0, 4, 0]"), Some(vec![0, 4, 0]));
+        assert_eq!(parse_u64_array("4"), None);
+        assert_eq!(parse_u64_array("[4, x]"), None);
+        assert_eq!(parse_bool_array("[false, true]"), Some(vec![false, true]));
+        assert_eq!(parse_bool_array("[maybe]"), None);
     }
 }
 

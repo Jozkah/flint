@@ -407,6 +407,29 @@ describe('kvArchitectureFromGguf', () => {
     expect(arch).toMatchObject({ layers: 28, kvHeads: 4, keyLength: 128, valueLength: 128 })
   })
 
+  it('sizes a hybrid LFM3 cache from its per-layer heads and window pattern', () => {
+    // LFM3-1.7B: 13 conv layers (0 KV heads), 6 full and 5 sliding attention layers.
+    const heads = '[0, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0]'
+    // Layers 4, 8, 12, 16 and 20 slide.
+    const pattern = Array.from({ length: 24 }, (_, i) => i > 0 && i % 4 === 0).join(', ')
+    const arch = kvArchitectureFromGguf({
+      'general.architecture': 'lfm3',
+      'lfm3.block_count': '24',
+      'lfm3.context_length': '262144',
+      'lfm3.attention.head_count': '16',
+      'lfm3.attention.head_count_kv': heads,
+      'lfm3.attention.key_length': '128',
+      'lfm3.attention.value_length': '128',
+      'lfm3.attention.sliding_window': '256',
+      'lfm3.attention.sliding_window_pattern': `[${pattern}]`,
+    })
+    expect(arch).toMatchObject({ layers: 24, kvHeads: 4 })
+    const perHead = (128 + 128) * 2
+    expect(kvCacheBytesFromArchitecture(arch!, 32768).bytes).toBe(
+      (6 * 4 * 32768 + 5 * 4 * 256) * perHead
+    )
+  })
+
   it('returns null when the metadata cannot size a cache', () => {
     expect(kvArchitectureFromGguf(undefined)).toBeNull()
     expect(kvArchitectureFromGguf({ 'general.architecture': 'llama' })).toBeNull()

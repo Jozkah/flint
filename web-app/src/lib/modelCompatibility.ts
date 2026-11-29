@@ -148,7 +148,39 @@ export interface KvArchitecture {
   valueLength: number
   trainedContext?: number
   slidingWindow?: number
+  /**
+   * KV heads per layer when the file lists them (hybrid LFM2/LFM3: 0 on the
+   * conv layers, which hold no KV cache). Overrides `layers * kvHeads`.
+   */
+  layerKvHeads?: number[]
+  /** Which layers use the sliding window, one entry per layer. */
+  slidingPattern?: boolean[]
 }
+
+/** A per-layer GGUF array as the metadata map renders it (`[0, 4, 0]`). */
+function parseLayerArray<T>(
+  value: string | undefined,
+  layers: number,
+  parse: (item: string) => T | undefined
+): T[] | undefined {
+  const inner = value?.trim().match(/^\[(.*)\]$/)?.[1]
+  if (inner == null) return undefined
+  const items = inner.split(',').map((item) => parse(item.trim()))
+  if (items.length !== layers || items.some((item) => item === undefined)) {
+    return undefined
+  }
+  return items as T[]
+}
+
+const parseCount = (item: string) =>
+  /^\d+$/.test(item) ? Number.parseInt(item, 10) : undefined
+
+const parseFlag = (item: string) =>
+  item === 'true' || item === '1'
+    ? true
+    : item === 'false' || item === '0'
+      ? false
+      : undefined
 
 const toPositiveInt = (value: string | undefined): number | undefined => {
   if (value == null) return undefined
@@ -170,8 +202,17 @@ export function kvArchitectureFromGguf(
   if (!arch) return null
   const layers = toPositiveInt(metadata[`${arch}.block_count`])
   const heads = toPositiveInt(metadata[`${arch}.attention.head_count`])
-  const kvHeads =
-    toPositiveInt(metadata[`${arch}.attention.head_count_kv`]) ?? heads
+  const layerKvHeads = layers
+    ? parseLayerArray(
+        metadata[`${arch}.attention.head_count_kv`],
+        layers,
+        parseCount
+      )
+    : undefined
+  const hasLayerKvHeads = layerKvHeads?.some((n) => n > 0) ?? false
+  const kvHeads = hasLayerKvHeads
+    ? Math.max(...layerKvHeads!)
+    : (toPositiveInt(metadata[`${arch}.attention.head_count_kv`]) ?? heads)
   if (!layers || !kvHeads) return null
   let keyLength = toPositiveInt(metadata[`${arch}.attention.key_length`])
   let valueLength = toPositiveInt(metadata[`${arch}.attention.value_length`])
@@ -185,6 +226,11 @@ export function kvArchitectureFromGguf(
     }
   }
   if (!keyLength || !valueLength) return null
+  const slidingPattern = parseLayerArray(
+    metadata[`${arch}.attention.sliding_window_pattern`],
+    layers,
+    parseFlag
+  )
   return {
     layers,
     kvHeads,
@@ -192,7 +238,37 @@ export function kvArchitectureFromGguf(
     valueLength,
     trainedContext: toPositiveInt(metadata[`${arch}.context_length`]),
     slidingWindow: toPositiveInt(metadata[`${arch}.attention.sliding_window`]),
+    ...(hasLayerKvHeads ? { layerKvHeads } : {}),
+    ...(slidingPattern ? { slidingPattern } : {}),
   }
+}
+
+/** KV heads summed over all layers, and over the sliding ones when known. */
+function kvHeadTotals(arch: KvArchitecture): {
+  total: number
+  sliding?: number
+} {
+  const headsAt = (i: number) => arch.layerKvHeads?.[i] ?? arch.kvHeads
+  const total = arch.layerKvHeads
+    ? arch.layerKvHeads.reduce((sum, n) => sum + n, 0)
+    : arch.layers * arch.kvHeads
+  const sliding = arch.slidingPattern?.reduce(
+    (sum, slides, i) => (slides ? sum + headsAt(i) : sum),
+    0
+  )
+  return { total, sliding }
+}
+
+/** True when the estimate has to average sliding and full attention. */
+function usesSlidingMidpoint(
+  arch: KvArchitecture,
+  effectiveContext: number
+): boolean {
+  return Boolean(
+    arch.slidingWindow &&
+      arch.slidingWindow < effectiveContext &&
+      !arch.slidingPattern
+  )
 }
 
 /** Bytes per stored element for llama.cpp cache types (block size included). */
@@ -223,12 +299,19 @@ export function kvCacheBytesFromArchitecture(
   const effectiveContext = arch.trainedContext
     ? Math.min(requested, arch.trainedContext)
     : requested
-  const perToken =
-    arch.layers *
-    arch.kvHeads *
-    (arch.keyLength * cacheTypeBytes(cacheTypeK) +
-      arch.valueLength * cacheTypeBytes(cacheTypeV))
+  const perHead =
+    arch.keyLength * cacheTypeBytes(cacheTypeK) +
+    arch.valueLength * cacheTypeBytes(cacheTypeV)
+  const heads = kvHeadTotals(arch)
+  const perToken = heads.total * perHead
   const full = perToken * effectiveContext
+  if (arch.slidingWindow && heads.sliding !== undefined) {
+    // The file says which layers slide: those keep at most the window.
+    const kept = Math.min(arch.slidingWindow, effectiveContext)
+    const fullTokens = (heads.total - heads.sliding) * effectiveContext
+    const bytes = (fullTokens + heads.sliding * kept) * perHead
+    return { bytes, effectiveContext }
+  }
   if (arch.slidingWindow && arch.slidingWindow < effectiveContext) {
     // Some layers only keep the window. Without per-layer metadata the split is
     // unknown; the midpoint matches the plugin and is flagged as uncertain.
@@ -432,10 +515,7 @@ export function assessModelFit(input: FitInput): FitAssessment {
     if (effectiveContext < requestedCtx) {
       assumptions.push('context-capped-to-trained')
     }
-    if (
-      input.architecture.slidingWindow &&
-      input.architecture.slidingWindow < effectiveContext
-    ) {
+    if (usesSlidingMidpoint(input.architecture, effectiveContext)) {
       assumptions.push('kv-sliding-window-midpoint')
     }
   } else {
