@@ -56,6 +56,7 @@ pub async fn acp_prompt<R: Runtime>(
     session_vars: Option<HashMap<String, String>>,
     auto_allow: bool,
     flint_tools: Option<bool>,
+    host_tools: Option<Vec<super::host_tools::HostToolSpec>>,
     on_event: Channel<AcpEvent>,
 ) -> Result<Value, String> {
     // A Stop from an earlier message does not carry over to this one.
@@ -70,11 +71,24 @@ pub async fn acp_prompt<R: Runtime>(
         Some(true) => Some(super::flint_tools::ensure_server().await),
         _ => None,
     };
+    // The tools the conversation's surface runs itself (a Cowork session's
+    // campaign tools). Once a conversation has had them its server stays, so
+    // a message without them only empties its list.
+    let host = match host_tools.filter(|t| !t.is_empty()) {
+        Some(tools) => Some(super::host_tools::ensure_server(&key, tools).await),
+        None => {
+            super::host_tools::clear(&key).await;
+            None
+        }
+    };
     let servers_for = |caps| {
         let (mut servers, mut skipped) = servers_for_agent(&saved, &vars, caps);
         if let Some(flint) = &flint {
             let server = flint.as_ref().map(|s| *s).map_err(String::as_str);
             super::flint_tools::add_to(&mut servers, &mut skipped, server, caps);
+        }
+        if let Some(host) = &host {
+            super::host_tools::add_to(&mut servers, &mut skipped, host.as_ref().map_err(String::as_str), caps);
         }
         *notices.lock().unwrap_or_else(|e| e.into_inner()) = skipped;
         servers
@@ -156,11 +170,18 @@ pub async fn acp_permission_reply(key: String, request_id: String, option_id: Op
     }
 }
 
+/// The frontend's answer to a tool call it was handed (`AcpEvent::HostTool`).
+#[tauri::command]
+pub async fn acp_host_tool_reply(call_id: String, output: String, is_error: Option<bool>) -> Result<bool, String> {
+    Ok(super::host_tools::reply(&call_id, !is_error.unwrap_or(false), output))
+}
+
 /// Stop conversation `key`'s agent (the conversation was deleted, or its
 /// agent was changed).
 #[tauri::command]
 pub async fn acp_close(key: String) -> Result<(), String> {
     session::close(&key).await;
+    super::host_tools::clear(&key).await;
     Ok(())
 }
 

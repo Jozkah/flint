@@ -1101,6 +1101,7 @@ pub fn build_app() -> tauri::App {
         core::acp_client::commands::acp_prompt,
         core::acp_client::commands::acp_cancel,
         core::acp_client::commands::acp_permission_reply,
+        core::acp_client::commands::acp_host_tool_reply,
         core::acp_client::commands::acp_close,
         core::acp_client::commands::acp_probe,
     ]));

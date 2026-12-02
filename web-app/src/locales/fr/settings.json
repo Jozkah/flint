@@ -1241,7 +1241,6 @@
       "noFolder": "Ouvrez un dossier git pour démarrer une campagne",
       "error": {
         "no-model": "Choisissez d'abord un modèle capable d'utiliser des outils (Modèles dans la barre latérale, ou le sélecteur de modèle), puis recommencez.",
-        "agent-model": "Un agent externe ne peut pas planifier une campagne : il n'utilise pas les outils de campagne de Flint. Choisissez un modèle pour cette session, puis recommencez. Pour qu'un agent traite les tâches, choisissez-le dans Paramètres > Campagnes > Exécuter les tâches avec.",
         "failed": "Flint n'a pas pu ouvrir la session de la campagne. Rien n'a été démarré ; réessayez."
       }
     },

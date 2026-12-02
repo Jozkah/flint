@@ -1,6 +1,9 @@
 import { useWorkProfiles } from '@/hooks/useWorkProfiles'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { modeOf } from '@/lib/coworkMode'
+import { createCampaignHandler } from '@/lib/cowork/run/approvalHooks'
+import { campaignToolSchemas } from '@/lib/campaignToolSchemas'
+import type { AcpHostToolCall } from '@/lib/acp/acpStream'
 import type { ParentPersona } from '@/lib/subagentChoice'
 import type { Tool, UIMessage } from 'ai'
 import { CustomChatTransport } from '@/lib/custom-chat-transport'
@@ -69,9 +72,33 @@ export class CoworkChatTransport extends CustomChatTransport {
       ? useCoworkSessions.getState().sessions.find((s) => s.id === this.threadId)
       : undefined
     const mode = session ? modeOf(session) : undefined
+    // The campaign tools run here, in the session, as they do for a Flint
+    // model: the agent reaches them over MCP and each call comes back to
+    // this handler, approval cards included.
+    const campaign =
+      session
+        ? createCampaignHandler({
+            sid: session.id,
+            folder: session.folder,
+            campaign: session.campaign,
+            storedMode: modeOf(session),
+            selectedProvider: this.config.model?.provider ?? '',
+            modelId: this.config.model?.id,
+          })
+        : undefined
     return {
       cwd: this.config.readOnlyFolder ?? this.config.projectRoot ?? null,
       autoAllow: mode === 'auto' || mode === 'bypass',
+      ...(campaign
+        ? {
+            hostTools: campaignToolSchemas(),
+            onHostTool: (call: AcpHostToolCall, signal?: AbortSignal) =>
+              campaign(
+                { toolCallId: call.callId, toolName: call.name, input: call.input },
+                signal
+              ),
+          }
+        : {}),
     }
   }
 
