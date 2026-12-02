@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { Shell } from '../shell/Shell'
 import { app, handleEvent } from '../state/app'
@@ -182,6 +182,11 @@ describe('approvals outside Cowork', () => {
 })
 
 describe('the computer’s other prompts and a stopped run', () => {
+  // Notifications is a lazy screen: its first import can outlast T on a busy
+  // runner, leaving the view on "Loading…". Import it before the tests run.
+  beforeAll(async () => {
+    await import('../screens/Notifications')
+  }, 30_000)
   beforeEach(() => live.set({ streams: {}, pending: [], resolved: {} }))
 
   const PROMPT = {
