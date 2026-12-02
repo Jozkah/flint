@@ -259,7 +259,14 @@
     "moreInfo": "Více o {{setting}}",
     "perModelSettings": "Nastavení pro jednotlivé modely",
     "perModelDefault": "Výchozí (z nastavení: {{value}})",
-    "perModelDefaultAuto": "Výchozí (z nastavení: Auto)"
+    "perModelDefaultAuto": "Výchozí (z nastavení: Auto)",
+    "customServerBrowse": "Procházet…",
+    "customServerCheck": "Ověřit",
+    "customServerChecking": "Ověřování…",
+    "customServerVersion": "Sestavení llama.cpp {{build}} ({{commit}})",
+    "customServerDevices": "Nalezené GPU: {{devices}}",
+    "customServerNoDevices": "Nebyla nalezena žádná GPU: modely poběží na CPU.",
+    "customServerAmdHint": "Na grafice AMD Radeon může být sestavení ROCm laděné pro RDNA, například [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts), rychlejší než vestavěný engine. Sestavte jeho llama-server a vyberte ho zde."
   },
   "agent_slots": {
     "title": "Sloty agentů",

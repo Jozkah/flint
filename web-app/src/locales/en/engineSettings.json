@@ -263,6 +263,13 @@
     "moreInfo": "More about {{setting}}",
     "perModelSettings": "Per-model settings",
     "perModelDefault": "Default (from settings: {{value}})",
-    "perModelDefaultAuto": "Default (from settings: Auto)"
+    "perModelDefaultAuto": "Default (from settings: Auto)",
+    "customServerBrowse": "Browse…",
+    "customServerCheck": "Check",
+    "customServerChecking": "Checking…",
+    "customServerVersion": "llama.cpp build {{build}} ({{commit}})",
+    "customServerDevices": "GPUs found: {{devices}}",
+    "customServerNoDevices": "No GPUs found: models will run on the CPU.",
+    "customServerAmdHint": "On an AMD Radeon GPU, a ROCm build tuned for RDNA such as [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) can be faster than the bundled engine. Build its llama-server and choose it here."
   }
 }

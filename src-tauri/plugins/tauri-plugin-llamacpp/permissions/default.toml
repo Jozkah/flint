@@ -19,6 +19,7 @@ permissions = [
     "allow-get-engine-version",
     "allow-reload-engine-models",
     "allow-engine-devices",
+    "allow-check-custom-server",
     "allow-force-stop-engine",
     "allow-engine-slots-idle",
     "allow-erase-thread-slot-state",

@@ -36,6 +36,7 @@ const COMMANDS: &[&str] = &[
     "get_engine_version",
     "reload_engine_models",
     "engine_devices",
+    "check_custom_server",
     "force_stop_engine",
     "engine_slots_idle",
     "erase_thread_slot_state",

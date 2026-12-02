@@ -2285,6 +2285,10 @@
     "src-tauri/plugins/tauri-plugin-llamacpp/guest-js/index.ts",
     "web-app/src/lib/custom-chat-transport.ts (via cancelModelLoad)"
   ],
+  "plugin:llamacpp|check_custom_server": [
+    "src-tauri/plugins/tauri-plugin-llamacpp/guest-js/index.ts",
+    "web-app/src/services/customServer.ts (via checkCustomServer)"
+  ],
   "plugin:llamacpp|cleanup_llama_processes": [
     "src-tauri/plugins/tauri-plugin-llamacpp/guest-js/index.ts"
   ],

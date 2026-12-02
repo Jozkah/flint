@@ -259,7 +259,14 @@
     "moreInfo": "Selengkapnya tentang {{setting}}",
     "perModelSettings": "Pengaturan per model",
     "perModelDefault": "Bawaan (dari pengaturan: {{value}})",
-    "perModelDefaultAuto": "Bawaan (dari pengaturan: Otomatis)"
+    "perModelDefaultAuto": "Bawaan (dari pengaturan: Otomatis)",
+    "customServerBrowse": "Telusuri…",
+    "customServerCheck": "Periksa",
+    "customServerChecking": "Memeriksa…",
+    "customServerVersion": "Build llama.cpp {{build}} ({{commit}})",
+    "customServerDevices": "GPU ditemukan: {{devices}}",
+    "customServerNoDevices": "Tidak ada GPU ditemukan: model akan berjalan di CPU.",
+    "customServerAmdHint": "Pada GPU AMD Radeon, build ROCm yang dioptimalkan untuk RDNA seperti [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) bisa lebih cepat daripada mesin bawaan. Build llama-server-nya dan pilih di sini."
   },
   "agent_slots": {
     "title": "Slot Agen",

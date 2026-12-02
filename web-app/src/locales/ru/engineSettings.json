@@ -259,7 +259,14 @@
     "moreInfo": "Подробнее: {{setting}}",
     "perModelSettings": "Настройки модели",
     "perModelDefault": "По умолчанию (из настроек: {{value}})",
-    "perModelDefaultAuto": "По умолчанию (из настроек: Авто)"
+    "perModelDefaultAuto": "По умолчанию (из настроек: Авто)",
+    "customServerBrowse": "Обзор…",
+    "customServerCheck": "Проверить",
+    "customServerChecking": "Проверка…",
+    "customServerVersion": "Сборка llama.cpp {{build}} ({{commit}})",
+    "customServerDevices": "Найдены GPU: {{devices}}",
+    "customServerNoDevices": "GPU не найдены: модели будут работать на CPU.",
+    "customServerAmdHint": "На видеокарте AMD Radeon сборка ROCm, оптимизированная для RDNA, например [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts), может работать быстрее встроенного движка. Соберите её llama-server и выберите его здесь."
   },
   "agent_slots": {
     "title": "Слоты агентов",
