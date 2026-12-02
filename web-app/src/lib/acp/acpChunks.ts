@@ -44,6 +44,8 @@ export type AcpEvent =
       options: Array<{ optionId: string; name: string; kind: string }>
     }
   | { type: 'notice'; message: string }
+  /** The agent called a tool this conversation runs itself (`hostTools`). */
+  | { type: 'host_tool'; callId: string; name: string; input: unknown }
   | { type: 'done'; stopReason: string }
 
 /** The tool name a call is shown under: its ACP kind, as a Flint tool name. */
@@ -179,9 +181,30 @@ export class AcpChunkMapper {
         }
         return this.settle(event.id, event.status, event.output)
       }
+      case 'host_tool': {
+        // Shown under the tool's own name, so its approval card and result
+        // render as they do for a Flint model.
+        const out = this.close()
+        if (!this.tools.has(event.callId)) {
+          this.tools.set(event.callId, { name: event.name, settled: false })
+          out.push({
+            type: 'tool-input-available',
+            toolCallId: event.callId,
+            toolName: event.name,
+            input: event.input ?? {},
+            providerExecuted: true,
+          })
+        }
+        return out
+      }
       default:
         return []
     }
+  }
+
+  /** The result of a host tool call, once this side has run it. */
+  hostResult(callId: string, output: string, isError: boolean): UIMessageChunk[] {
+    return this.settle(callId, isError ? 'failed' : 'completed', output)
   }
 
   /** Close what is open and settle calls the agent left running. */

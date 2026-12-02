@@ -5,6 +5,9 @@
   "acp_close": [
     "web-app/src/lib/rooms/participantAgent.ts"
   ],
+  "acp_host_tool_reply": [
+    "web-app/src/lib/acp/acpStream.ts"
+  ],
   "acp_permission_reply": [
     "web-app/src/lib/acp/acpStream.ts"
   ],

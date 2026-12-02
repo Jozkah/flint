@@ -50,6 +50,55 @@ async function collect(stream: ReadableStream<UIMessageChunk>): Promise<UIMessag
 const agent: AcpAgentSpec = { command: 'agent', args: ['--acp'], env: [] }
 
 describe('acpStream', () => {
+  it('runs a host tool call here and answers the agent with its result', async () => {
+    const h = harness()
+    h.backend.hostReply = vi.fn(async () => {})
+    const onHostTool = vi.fn(async () => ({ output: 'planned' }))
+    const hostTools = [{ name: 'campaign_plan', description: 'd', parameters: { type: 'object' } }]
+    const stream = acpStream(
+      { key: 'k', agent, text: 'go', autoAllow: false, onPermission: async () => null, hostTools, onHostTool },
+      h.backend,
+      h.makeChannel
+    )
+    const done = collect(stream)
+    h.channel.onmessage({ type: 'host_tool', callId: 'host-1', name: 'campaign_plan', input: { title: 't' } })
+    await vi.waitFor(() => expect(h.backend.hostReply).toHaveBeenCalledWith('host-1', 'planned', false))
+    h.channel.onmessage({ type: 'done', stopReason: 'end_turn' })
+    h.resolve({ stopReason: 'end_turn' })
+    const chunks = await done
+    expect(onHostTool).toHaveBeenCalledWith(
+      { callId: 'host-1', name: 'campaign_plan', input: { title: 't' } },
+      undefined
+    )
+    expect(chunks).toContainEqual(
+      expect.objectContaining({ type: 'tool-input-available', toolCallId: 'host-1', toolName: 'campaign_plan' })
+    )
+    expect(chunks).toContainEqual(
+      expect.objectContaining({ type: 'tool-output-available', toolCallId: 'host-1', output: 'planned' })
+    )
+    expect(h.backend.prompt).toHaveBeenCalledWith(expect.objectContaining({ hostTools }), expect.anything())
+  })
+
+  it('refuses a host tool call nothing here can run', async () => {
+    const h = harness()
+    h.backend.hostReply = vi.fn(async () => {})
+    const stream = acpStream(
+      { key: 'k', agent, text: 'go', autoAllow: false, onPermission: async () => null },
+      h.backend,
+      h.makeChannel
+    )
+    const done = collect(stream)
+    h.channel.onmessage({ type: 'host_tool', callId: 'host-2', name: 'campaign_plan', input: {} })
+    await vi.waitFor(() =>
+      expect(h.backend.hostReply).toHaveBeenCalledWith('host-2', expect.stringContaining('cannot run here'), true)
+    )
+    h.channel.onmessage({ type: 'done', stopReason: 'end_turn' })
+    h.resolve({ stopReason: 'end_turn' })
+    const chunks = await done
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'tool-output-error', toolCallId: 'host-2' }))
+    expect(h.backend.prompt).toHaveBeenCalledWith(expect.objectContaining({ hostTools: null }), expect.anything())
+  })
+
   it('streams one step and ends on the done event', async () => {
     const h = harness()
     const onReport = vi.fn()

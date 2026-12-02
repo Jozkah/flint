@@ -73,13 +73,10 @@ describe('starting a campaign', () => {
     expect(d.createSession).not.toHaveBeenCalled()
   })
 
-  it('refuses an external agent, which cannot plan with campaign_plan', () => {
+  it('starts on an external agent, which gets the campaign tools over MCP', () => {
     const d = deps({ resolveModel: vi.fn(() => ({ provider: 'acp', id: 'claude-code' })) })
-    expect(startCampaign({ goal: 'x', folder: '/repo' }, d)).toEqual({
-      ok: false,
-      reason: 'agent-model',
-    })
-    expect(d.createSession).not.toHaveBeenCalled()
+    expect(startCampaign({ goal: 'x', folder: '/repo' }, d).ok).toBe(true)
+    expect(d.createSession).toHaveBeenCalled()
   })
 
   it('removes the session it created when a later step fails', () => {

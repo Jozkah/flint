@@ -8,7 +8,6 @@
  */
 
 import { create } from 'zustand'
-import { isAcpProvider } from '@/lib/acp/acpAgents'
 
 /** The longest goal accepted; the plan itself is written by the model. */
 export const CAMPAIGN_GOAL_MAX = 4_000
@@ -87,7 +86,7 @@ export type StartResult =
   | { ok: true; sessionId: string }
   | {
       ok: false
-      reason: 'empty-goal' | 'no-folder' | 'no-model' | 'agent-model' | 'failed'
+      reason: 'empty-goal' | 'no-folder' | 'no-model' | 'failed'
     }
 
 /**
@@ -104,9 +103,8 @@ export function startCampaign(
   if (!input.folder) return { ok: false, reason: 'no-folder' }
   const model = deps.resolveModel()
   if (!model) return { ok: false, reason: 'no-model' }
-  // An external agent runs its own tools, so it cannot call `campaign_plan`
-  // or run the campaign's tasks through Flint's tools.
-  if (isAcpProvider(model.provider)) return { ok: false, reason: 'agent-model' }
+  // An external agent can coordinate too: the session offers it the
+  // campaign tools over MCP (`CoworkChatTransport.acpTurnSettings`).
   let id: string | null = null
   try {
     id = deps.createSession()

@@ -18,6 +18,17 @@ export function agentConfigOf(spec: AcpAgentSpec) {
 
 type PermissionEvent = Extract<AcpEvent, { type: 'permission' }>
 
+/** A tool this conversation runs itself and offers the agent over MCP. */
+export type AcpHostTool = {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+
+export type AcpHostToolCall = { callId: string; name: string; input: unknown }
+
+export type AcpHostToolResult = { output: string; isError?: boolean }
+
 export type AcpRunOptions = {
   /** The conversation: one agent process and session per key. */
   key: string
@@ -36,6 +47,12 @@ export type AcpRunOptions = {
   onPermission: (event: PermissionEvent) => Promise<string | null>
   onReport?: (report: AcpReport) => void
   onNotice?: (message: string) => void
+  /** Tools offered to the agent that this side runs (`onHostTool`). */
+  hostTools?: AcpHostTool[]
+  onHostTool?: (
+    call: AcpHostToolCall,
+    signal?: AbortSignal
+  ) => Promise<AcpHostToolResult>
 }
 
 /** The command layer, swappable in tests. */
@@ -43,6 +60,7 @@ export type AcpBackend = {
   prompt: (args: Record<string, unknown>, channel: Channel<AcpEvent>) => Promise<unknown>
   cancel: (key: string) => Promise<unknown>
   reply: (key: string, requestId: string, optionId: string | null) => Promise<unknown>
+  hostReply?: (callId: string, output: string, isError: boolean) => Promise<unknown>
 }
 
 export const tauriAcpBackend: AcpBackend = {
@@ -50,6 +68,8 @@ export const tauriAcpBackend: AcpBackend = {
   cancel: (key) => invoke('acp_cancel', { key }),
   reply: (key, requestId, optionId) =>
     invoke('acp_permission_reply', { key, requestId, optionId }),
+  hostReply: (callId, output, isError) =>
+    invoke('acp_host_tool_reply', { callId, output, isError }),
 }
 
 export function acpStream(
@@ -125,6 +145,30 @@ export function acpStream(
               )
               .catch(() => {})
             return
+          case 'host_tool': {
+            push(mapper.map(event))
+            const run = opts.onHostTool
+              ? opts.onHostTool(
+                  { callId: event.callId, name: event.name, input: event.input },
+                  opts.abortSignal
+                )
+              : Promise.resolve({
+                  output: `ERROR: ${event.name} cannot run here.`,
+                  isError: true,
+                })
+            void run
+              .catch((error: unknown) => ({
+                output: `ERROR: ${error instanceof Error ? error.message : String(error)}`,
+                isError: true,
+              }))
+              .then((result) => {
+                const isError = Boolean(result.isError)
+                push(mapper.hostResult(event.callId, result.output, isError))
+                return backend.hostReply?.(event.callId, result.output, isError)
+              })
+              .catch(() => {})
+            return
+          }
           default:
             push(mapper.map(event))
         }
@@ -141,6 +185,7 @@ export function acpStream(
             sessionVars: opts.sessionVars ?? null,
             autoAllow: opts.autoAllow,
             flintTools: opts.agent.flintTools ?? false,
+            hostTools: opts.hostTools?.length ? opts.hostTools : null,
           },
           channel
         )

@@ -1414,7 +1414,6 @@
       "noFolder": "Abre una carpeta git para iniciar una campaña",
       "error": {
         "no-model": "Elige primero un modelo que pueda usar herramientas (Modelos en la barra lateral, o el selector de modelo) y vuelve a empezar.",
-        "agent-model": "Un agente externo no puede planificar una campaña: no usa las herramientas de campaña de Flint. Elige un modelo para esta sesión y vuelve a empezar. Para que un agente haga las tareas, elígelo en Ajustes > Campañas > Ejecutar las tareas con.",
         "failed": "Flint no pudo abrir la sesión de la campaña. No se inició nada; inténtalo de nuevo."
       }
     },

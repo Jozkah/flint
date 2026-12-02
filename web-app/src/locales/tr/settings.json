@@ -1226,7 +1226,6 @@
       "noFolder": "Kampanya başlatmak için bir git klasörü açın",
       "error": {
         "no-model": "Önce araç kullanabilen bir model seçin (kenar çubuğundaki Modeller ya da model seçici), sonra yeniden başlatın.",
-        "agent-model": "Harici bir ajan kampanya planlayamaz: Flint'in kampanya araçlarını kullanmaz. Bu oturum için bir model seçin ve yeniden başlatın. Görevleri bir ajanın yapması için onu Ayarlar > Kampanyalar > Görevleri şununla çalıştır bölümünde seçin.",
         "failed": "Flint kampanya oturumunu açamadı. Hiçbir şey başlatılmadı; yeniden deneyin."
       }
     },
