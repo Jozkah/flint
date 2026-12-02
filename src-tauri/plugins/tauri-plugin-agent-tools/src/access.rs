@@ -1329,6 +1329,42 @@ mod tests {
         assert_eq!(key(&p.canonical), key(&f.home.join("Documents/proj")));
     }
 
+    /// A folder asked for by a link (`~/Music` mounted from another disk) and
+    /// the folder it points to are one grant: the file tools reach it by
+    /// either spelling, whichever one was asked for (Discord report: granted
+    /// by the link, then used by the real path and back).
+    #[test]
+    fn a_link_and_its_target_are_the_same_grant() {
+        use crate::tools::sandbox::escapes_read_roots;
+        let f = fixture("alias");
+        let e = env(&f);
+        let real = f.base.join("mnt/disk/Music/album");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("song.m4a"), "x").unwrap();
+        let link = f.outside.join("Music");
+        if !link_dir(&f.base.join("mnt/disk/Music"), &link) {
+            eprintln!("skipping: cannot create a link here");
+            return;
+        }
+        for (asked, sess) in [(link.join("album"), "alias-by-link"), (real.clone(), "alias-by-real")] {
+            grant(&f.data, &e, sess, &s(&asked), AccessMode::Read, "r", false, None).unwrap();
+            let (read, _) = active_roots(&f.data, sess, now_secs());
+            assert_eq!(read.len(), 1, "{sess}");
+            assert_eq!(key(&read[0]), key(&real.canonicalize().unwrap()), "{sess}");
+            for spelled in [link.join("album/song.m4a"), real.join("song.m4a")] {
+                assert!(
+                    !escapes_read_roots(&f.ws, None, &read, &s(&spelled)).unwrap(),
+                    "{sess}: {}",
+                    spelled.display()
+                );
+            }
+            // A sibling under the same link is not part of the grant.
+            std::fs::create_dir_all(f.base.join("mnt/disk/Music/other")).unwrap();
+            assert!(escapes_read_roots(&f.ws, None, &read, &s(&link.join("other"))).unwrap());
+            revoke_session(&f.data, sess);
+        }
+    }
+
     #[test]
     fn a_granted_folder_swapped_for_a_link_stops_applying() {
         let f = fixture("swap");

@@ -111,6 +111,73 @@ describe('agentTools', () => {
     expect(await asked).toBeNull()
   })
 
+  // Discord report: a shell call the backend asks about every time came back
+  // as "needs user approval (Ask) and is not available yet" with no card, so
+  // the model had to ask in prose. The refusal is now the question.
+  describe('a backend Ask', () => {
+    const ASK = {
+      content: "tool 'bash' needs user approval (Ask) and is not available yet",
+      diff: null,
+      isError: true,
+    }
+
+    it('puts the call to the user and sends it again with their answer', async () => {
+      executeTool
+        .mockResolvedValueOnce(ASK)
+        .mockResolvedValueOnce({ content: 'ran', diff: null, isError: false })
+      const { executeAgentTool } = await import('../agentTools')
+      const { useToolApprovalRequests } = await import('@/hooks/useToolApprovalRequests')
+      const run = executeAgentTool('bash', { command: 'rm -rf ~' }, 'thread-1', {
+        callId: 'call-ask',
+      })
+      await vi.waitFor(() =>
+        expect(useToolApprovalRequests.getState().pending['call-ask']).toBeDefined()
+      )
+      expect(useToolApprovalRequests.getState().pending['call-ask'].toolName).toBe('bash')
+      useToolApprovalRequests.getState().pending['call-ask'].resolve(true)
+      expect(await run).toMatchObject({ content: 'ran' })
+      expect(executeTool).toHaveBeenCalledTimes(2)
+      // The last argument is the approval the backend is told.
+      expect(executeTool.mock.calls[1].at(-1)).toBe('prompted')
+      expect(executeTool.mock.calls[0].at(-1)).not.toBe('prompted')
+    })
+
+    it('does not run it again when the user declines', async () => {
+      executeTool.mockResolvedValueOnce(ASK)
+      const { executeAgentTool } = await import('../agentTools')
+      const { useToolApprovalRequests } = await import('@/hooks/useToolApprovalRequests')
+      const run = executeAgentTool('bash', { command: 'rm -rf ~' }, 'thread-1', {
+        callId: 'call-no',
+      })
+      await vi.waitFor(() =>
+        expect(useToolApprovalRequests.getState().pending['call-no']).toBeDefined()
+      )
+      useToolApprovalRequests.getState().pending['call-no'].resolve(false)
+      expect((await run).error).toMatch(/declined/)
+      expect(executeTool).toHaveBeenCalledTimes(1)
+    })
+
+    it('says nobody can approve it in an unattended run', async () => {
+      executeTool.mockResolvedValueOnce(ASK)
+      const { executeAgentTool } = await import('../agentTools')
+      const r = await executeAgentTool('bash', { command: 'rm -rf ~' }, 'thread-1', {
+        unattended: true,
+      })
+      expect(r.error).toMatch(/nobody is available to ask/)
+      expect(executeTool).toHaveBeenCalledTimes(1)
+    })
+
+    it('asks only once: a call already answered on a card is not asked again', async () => {
+      executeTool.mockResolvedValueOnce(ASK)
+      const { executeAgentTool } = await import('../agentTools')
+      const r = await executeAgentTool('bash', { command: 'x' }, 'thread-1', {
+        approvalSource: 'prompted',
+      })
+      expect(r.error).toMatch(/not available yet/)
+      expect(executeTool).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('withholds bash and refuses a bash call while the shell switch is off', async () => {
     advertisedToolSchemas.mockResolvedValue(advertising(['read', 'bash']))
     const { getAgentToolSchemas, executeAgentTool } = await import('../agentTools')

@@ -130,6 +130,7 @@
       "skillWrite": "保存技能",
       "memoryWrite": "保存到记忆",
       "default": "更改此计算机",
+      "askEveryTime": "每次都询问：此调用会删除主目录或根目录、写入稍后会运行代码的文件，或项目规则要求询问",
       "studioGenerate": "在 Studio 中生成图片",
       "studioOpen": "在编辑器中打开图片"
     },

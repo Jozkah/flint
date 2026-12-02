@@ -130,6 +130,7 @@
       "skillWrite": "Uložit dovednost",
       "memoryWrite": "Uložit do paměti",
       "default": "Změnit tento počítač",
+      "askEveryTime": "Ptá se pokaždé: toto volání maže domovskou nebo kořenovou složku, zapisuje soubor, který později spouští kód, nebo se na něj ptá pravidlo projektu",
       "studioGenerate": "Vytvořit obrázek ve Studiu",
       "studioOpen": "Otevřít obrázek v editoru"
     },

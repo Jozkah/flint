@@ -40,6 +40,7 @@ import {
   AGENT_TOOL_NAMES,
   chatAgentToolRefusal,
   executeAgentTool,
+  SHELL_TOOL_NAME,
 } from '@/lib/agentTools'
 import { withStudioStop } from '@/lib/chat/toolStopControl'
 import { browserCallOptions } from '@/lib/browserAgent'
@@ -456,6 +457,14 @@ export function runChatToolLoop(
               // A write the credential scan would stop asks the user, under
               // this call's card.
               ...secretCallOptions(toolName, toolCall.toolCallId),
+              // A shell command the backend asks about every time (a
+              // recursive delete of a home folder, a startup file) needs
+              // the answer the user gave on this call's card, and a
+              // question asked after the backend refused it has to sit
+              // under the same card.
+              ...(toolName === SHELL_TOOL_NAME
+                ? { callId: toolCall.toolCallId }
+                : {}),
               taskLabel:
                 useThreads.getState().threads[threadId]?.title ||
                 'This conversation',

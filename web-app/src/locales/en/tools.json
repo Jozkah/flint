@@ -130,6 +130,7 @@
       "skillWrite": "Save a skill",
       "memoryWrite": "Save to memory",
       "default": "Change this computer",
+      "askEveryTime": "Asked every time: this call deletes a home or root folder, writes a file that runs code later, or a project rule asks about it",
       "studioGenerate": "Make a picture in Studio",
       "studioOpen": "Open a picture in your editor"
     },

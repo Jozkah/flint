@@ -130,6 +130,7 @@
       "skillWrite": "스킬 저장",
       "memoryWrite": "메모리에 저장",
       "default": "이 컴퓨터 변경",
+      "askEveryTime": "매번 확인: 이 호출은 홈 또는 루트 폴더를 삭제하거나, 나중에 코드를 실행하는 파일을 쓰거나, 프로젝트 규칙이 확인을 요구합니다",
       "studioGenerate": "Studio에서 이미지 만들기",
       "studioOpen": "편집기에서 이미지 열기"
     },

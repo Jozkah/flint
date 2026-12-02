@@ -2138,6 +2138,14 @@ fn prompt_is_honoured(
     match kind {
         PromptKind::Ask if name == "browser" && answered && no_ask_rule => true,
         PromptKind::Ask if crate::tools::is_always_ask(name) && answered && no_ask_rule => true,
+        // A person approved this exact call on a card (the token is bound to
+        // its arguments and used once): that is the confirmation an `Ask`
+        // wants, whatever raised it -- a recursive delete of a home folder, a
+        // persistence file, or a project `ask` rule. The chat puts such a call
+        // to the user when this refusal comes back, then sends it again with
+        // that answer (web-app `agentTools.ts`). A mode or a standing grant
+        // (`Auto`, `Bypass`) is still not one.
+        PromptKind::Ask if name != "browser" && approval == Some(ApprovalSource::Prompted) => true,
         PromptKind::Ask => name == "git" && no_ask_rule,
         PromptKind::Write => !(name == "browser" && approval.is_none()),
         PromptKind::Exec => backend_enforces,

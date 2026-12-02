@@ -836,6 +836,51 @@ export async function approveHostAction(
 }
 
 /**
+ * The backend's refusal of a call it asks about every time (`PromptKind::Ask`)
+ * that reached it without a person's answer. Other prompts it cannot satisfy
+ * (an escape, a secret) have their own wording and their own route.
+ */
+export const isBackendAsk = (text: unknown): boolean =>
+  typeof text === 'string' &&
+  /needs user approval \(Ask\) and is not available yet/.test(text)
+
+/**
+ * Ask the person about a call the backend refused with an `Ask`, the way a
+ * host action is asked: every time, with no "always allow". Returns the
+ * options to send the call again with (the person's answer recorded as
+ * `prompted`), or what to tell the model.
+ */
+export async function askAfterBackendAsk(
+  toolName: string,
+  input: unknown,
+  threadId: string,
+  options: AgentToolOptions
+): Promise<{ options: AgentToolOptions } | { refusal: string }> {
+  if (options.unattended) {
+    return {
+      refusal: `${toolName} was not run: this call needs the user's approval every time, and nobody is available to ask. Tell the user what you wanted to run.`,
+    }
+  }
+  // The id the question is asked under is the id the backend is told.
+  const callId = options.callId ?? `${toolName}-${Date.now()}`
+  const context = hostText('context.askEveryTime')
+  const ok = options.approve
+    ? await options.approve({ context, alwaysAsk: true, input })
+    : await useToolApprovalRequests
+        .getState()
+        .requestApproval(callId, toolName, options.approvalThreadId ?? threadId, undefined, {
+          input,
+          alwaysAsk: true,
+          taskContext: context,
+          signal: options.signal,
+          origin: options.origin,
+          destructiveChecked: true,
+        })
+  if (!ok) return { refusal: 'The user declined this call.' }
+  return { options: { ...options, callId, approvalSource: 'prompted' } }
+}
+
+/**
  * Execute one built-in agent tool.
  *
  * The filesystem tools are confined to this thread's own sandbox, so scratch
@@ -1070,10 +1115,10 @@ export async function executeAgentTool(
       input && typeof input === 'object'
         ? (input as Record<string, unknown>)
         : {}
-    const result =
-      options.onOutput && toolName === 'bash'
-        ? await runStreaming(dataFolder, threadId, toolName, args, options)
-        : await executeTool(
+    const run = (opts: AgentToolOptions) =>
+      opts.onOutput && toolName === 'bash'
+        ? runStreaming(dataFolder, threadId, toolName, args, opts)
+        : executeTool(
             dataFolder,
             threadId,
             toolName,
@@ -1083,15 +1128,32 @@ export async function executeAgentTool(
             useAgentToolsConfig.getState().bashNetworkEnabled,
             // The only place argument order is known. Keep these adjacent to the
             // binding's parameter list so a change there is visible here.
-            options.readOnlyProject ?? undefined,
-            options.writeGrant ?? undefined,
-            options.scope ?? ('thread' as WorkspaceScope),
-            options.callId,
-            options.undoRun,
-            options.actor,
-            extraProjectsOf(options, threadId),
-            approvalOf(options)
+            opts.readOnlyProject ?? undefined,
+            opts.writeGrant ?? undefined,
+            opts.scope ?? ('thread' as WorkspaceScope),
+            opts.callId,
+            opts.undoRun,
+            opts.actor,
+            extraProjectsOf(opts, threadId),
+            approvalOf(opts)
           )
+    let result = await run(options)
+    // The backend asks about some calls every time, whatever the mode: a
+    // recursive delete of a home folder, a write to a shell startup file, a
+    // project `ask` rule. The chat cannot tell those from the arguments, so
+    // the refusal is the question: put this exact call to the person, and on
+    // a yes send it once more with that answer. Before, the model was only
+    // told "not available yet" and had to ask in prose (Discord report).
+    if (
+      result.isError &&
+      isBackendAsk(result.content) &&
+      approvalOf(options) !== 'prompted'
+    ) {
+      const asked = await askAfterBackendAsk(toolName, input, threadId, options)
+      if ('refusal' in asked) return { error: asked.refusal }
+      options = asked.options
+      result = await run(options)
+    }
     const resources = result.resources ?? undefined
     // A browser screenshot is kept beside the transcript and the result says
     // so; the stored result stays text (see lib/toolScreenshots.ts).
