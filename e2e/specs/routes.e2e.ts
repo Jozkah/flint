@@ -20,7 +20,8 @@ const ERROR_SCREENS = [
 ]
 
 // Static routes only (no ids to invent). The logs and system-monitor pages are
-// left out: they are their own windows and read live hardware.
+// left out: they are their own windows and read live hardware. /project is
+// left out too: it has no index route, only /project/$projectId.
 const ROUTES = [
   '/overview',
   '/cowork',
@@ -29,7 +30,6 @@ const ROUTES = [
   '/translate',
   '/archive',
   '/extensions',
-  '/project',
   '/campaigns',
   '/rooms',
   '/hub/',
@@ -72,6 +72,9 @@ async function push(path: string) {
 
 describe('Flint desktop app routes', () => {
   before(async () => {
+    // The app keeps a hidden spare window (core/solo_window.rs); a session can
+    // attach to it instead of the main window. Drive the main window.
+    await browser.switchToWindow('main')
     await $('#root').waitForExist({ timeout: 60_000 })
     await $('[data-testid="setup-wizard"]').waitForDisplayed({ timeout: 60_000 })
   })

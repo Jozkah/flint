@@ -42,7 +42,15 @@ describe('Flint desktop app', () => {
     // The webview has loaded the document. React mounting into it is asserted
     // by the first test rather than here, so a mount failure names a test
     // instead of dying in a hook.
+    //
+    // Spec files share one app process. By the time a later file starts, the
+    // main window has created its hidden spare window (core/solo_window.rs)
+    // and the new session may attach to that one, where none of this UI
+    // exists. Drive the main window, and start from `/`, where an earlier file
+    // may have navigated away from.
+    await browser.switchToWindow('main')
     await $('#root').waitForExist({ timeout: 60_000 })
+    await goto('/')
   })
 
   it('boots into the first-run setup screen', async () => {
