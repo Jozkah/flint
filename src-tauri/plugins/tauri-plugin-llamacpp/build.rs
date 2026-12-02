@@ -13,10 +13,10 @@
 // vendor/llama.cpp and with engine::PINNED_* on the Rust side; the shim
 // re-exports llama_version()/llama_build_number() so a mismatch is caught at
 // runtime instead of producing a silently wrong engine.
-pub const LLAMA_CPP_TAG: &str = "b12359";
-pub const LLAMA_CPP_BUILD_NUMBER: u32 = 12359;
-pub const LLAMA_CPP_COMMIT: &str = "b1b770d90d94cad9e9ea5b993bdbc383a522fb28";
-pub const LLAMA_CPP_VERSION: &str = "1.0.0";
+pub const LLAMA_CPP_TAG: &str = "b12921";
+pub const LLAMA_CPP_BUILD_NUMBER: u32 = 12921;
+pub const LLAMA_CPP_COMMIT: &str = "08dc1cea9e96f2f6fab5ba0dcb29d5f2b802090d";
+pub const LLAMA_CPP_VERSION: &str = "1.1.0";
 
 const COMMANDS: &[&str] = &[
     // Cleanup command
@@ -1000,7 +1000,7 @@ mod engine {
         })
     }
 
-    /// ggml/src/ggml-cuda/CMakeLists.txt's non-native default as of b12359,
+    /// ggml/src/ggml-cuda/CMakeLists.txt's non-native default as of b12921,
     /// with 75-virtual changed to 75-real (see the call site) and 121a-real
     /// dropped (below).
     /// check_upstream_cuda_archs fails the build if a tag bump changes it.
@@ -1015,6 +1015,10 @@ mod engine {
         }
         if v >= (12, 8) {
             a.push("120a-real");
+        }
+        if v >= (12, 9) {
+            // Blackwell GB300/B300. Plain -real, so it runs on any sm_103.
+            a.push("103-real");
         }
         // Upstream also adds 121a-real from 12.9. An `a` cubin runs on that
         // exact chip only, and sm_121 is GB10 (DGX Spark), which is arm64:
@@ -1064,7 +1068,7 @@ mod engine {
         assert!(
             upstream == ours,
             "{} names CUDA archs {upstream:?}, but default_cuda_archs (copied from \
-             b12359) covers {ours:?}. Update default_cuda_archs to the new list, \
+             b12921) covers {ours:?}. Update default_cuda_archs to the new list, \
              keeping 75 as -real (janhq/jan#9185), or set JAN_ENGINE_CUDA_ARCHS.",
             cml.display()
         );
