@@ -130,6 +130,7 @@
       "skillWrite": "Lưu kỹ năng",
       "memoryWrite": "Lưu vào bộ nhớ",
       "default": "Thay đổi máy tính này",
+      "askEveryTime": "Hỏi mỗi lần: lệnh gọi này xóa thư mục home hoặc thư mục gốc, ghi một tệp sẽ chạy mã sau này, hoặc một quy tắc dự án yêu cầu hỏi",
       "studioGenerate": "Tạo ảnh trong Studio",
       "studioOpen": "Mở ảnh trong trình chỉnh sửa của bạn"
     },

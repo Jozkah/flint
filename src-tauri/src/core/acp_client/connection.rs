@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{mpsc, oneshot, watch, Mutex};
 
 use super::protocol::{self, AcpEvent};
 
@@ -21,6 +21,8 @@ use super::protocol::{self, AcpEvent};
 const PERMISSION_TIMEOUT: Duration = Duration::from_secs(600);
 /// Lines of the agent's stderr kept for error messages.
 const STDERR_LINES: usize = 20;
+/// How long an exit message waits for the agent's last stderr lines.
+const STDERR_DRAIN: Duration = Duration::from_secs(1);
 
 type Reply = Result<Value, Value>;
 
@@ -39,6 +41,8 @@ pub struct Connection {
     permissions: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
     closed: AtomicBool,
     stderr: std::sync::Mutex<VecDeque<String>>,
+    /// `true` once stderr has been read to its end, or when nothing watches it.
+    stderr_done: watch::Sender<bool>,
 }
 
 impl Connection {
@@ -57,6 +61,7 @@ impl Connection {
             permissions: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
             stderr: std::sync::Mutex::new(VecDeque::new()),
+            stderr_done: watch::Sender::new(true),
         });
         let reading = conn.clone();
         tokio::spawn(async move { reading.read_loop(reader).await });
@@ -66,6 +71,7 @@ impl Connection {
     /// Keep the tail of the agent's stderr for error messages.
     pub fn watch_stderr<R: AsyncBufRead + Send + Unpin + 'static>(self: &Arc<Self>, stderr: R) {
         let conn = self.clone();
+        self.stderr_done.send_replace(false);
         tokio::spawn(async move {
             let mut lines = stderr.lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -76,6 +82,7 @@ impl Connection {
                 }
                 tail.push_back(line);
             }
+            conn.stderr_done.send_replace(true);
         });
     }
 
@@ -83,7 +90,12 @@ impl Connection {
         self.closed.load(Ordering::SeqCst)
     }
 
-    fn exit_message(&self) -> String {
+    /// Why the agent is gone, with the tail of its stderr. stdout and stderr
+    /// close at the same moment, so the stderr reader may not have caught up
+    /// yet: an agent that prints usage and exits would otherwise report nothing.
+    async fn exit_message(&self) -> String {
+        let mut done = self.stderr_done.subscribe();
+        let _ = tokio::time::timeout(STDERR_DRAIN, done.wait_for(|d| *d)).await;
         let tail = self.stderr.lock().unwrap_or_else(|e| e.into_inner());
         let last: Vec<&str> = tail.iter().rev().take(5).map(String::as_str).collect::<Vec<_>>();
         let detail: Vec<&str> = last.into_iter().rev().collect();
@@ -96,7 +108,7 @@ impl Connection {
 
     async fn write(&self, record: &Value) -> Result<(), String> {
         if self.is_closed() {
-            return Err(self.exit_message());
+            return Err(self.exit_message().await);
         }
         let mut line = serde_json::to_vec(record).map_err(|e| e.to_string())?;
         line.push(b'\n');
@@ -128,7 +140,7 @@ impl Connection {
         match reply {
             Ok(Ok(result)) => Ok(result),
             Ok(Err(error)) => Err(protocol::rpc_error_text(&error)),
-            Err(_) => Err(self.exit_message()),
+            Err(_) => Err(self.exit_message().await),
         }
     }
 
@@ -381,5 +393,23 @@ mod tests {
         drop(agent);
         assert!(call.await.unwrap().unwrap_err().contains("exited"));
         assert!(conn.is_closed());
+    }
+
+    /// `opencode mcp` (instead of `acp`) prints usage to stderr and exits; the
+    /// message has to carry that even when stderr is read after stdout closed.
+    #[tokio::test]
+    async fn an_exit_reports_stderr_that_arrives_late() {
+        let (conn, mut sent, agent) = wired();
+        let (err_rx, mut err_tx) = duplex(1024);
+        conn.watch_stderr(tokio::io::BufReader::new(err_rx));
+        let c = conn.clone();
+        let call = tokio::spawn(async move { c.call("initialize", json!({}), None).await });
+        sent.next_line().await.unwrap();
+        drop(agent);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        err_tx.write_all(b"manage MCP servers\n").await.unwrap();
+        drop(err_tx);
+        let err = call.await.unwrap().unwrap_err();
+        assert!(err.contains("manage MCP servers"), "{err}");
     }
 }

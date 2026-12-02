@@ -92,6 +92,15 @@ pub enum AcpEvent {
     /// Something the person should know that is not part of the reply, such as
     /// an MCP server that could not be passed on.
     Notice { message: String },
+    /// The agent called one of the tools the prompt brought
+    /// (`host_tools`); the frontend runs it and answers with
+    /// `acp_host_tool_reply`.
+    HostTool {
+        #[serde(rename = "callId")]
+        call_id: String,
+        name: String,
+        input: Value,
+    },
     /// The turn ended; always the last event of a prompt that got an answer.
     Done {
         #[serde(rename = "stopReason")]

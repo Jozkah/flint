@@ -130,6 +130,7 @@
       "skillWrite": "儲存技能",
       "memoryWrite": "儲存到記憶",
       "default": "變更這台電腦",
+      "askEveryTime": "每次都詢問：此呼叫會刪除主目錄或根目錄、寫入稍後會執行程式碼的檔案，或專案規則要求詢問",
       "studioGenerate": "在 Studio 中產生圖片",
       "studioOpen": "在編輯器中開啟圖片"
     },

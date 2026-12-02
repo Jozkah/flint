@@ -131,6 +131,14 @@ pub struct Policy {
     /// all (on AppContainer, those `appcontainer::grant_refusal` names, which
     /// the helper skips). Not a permission: only named in failure notes.
     pub unreachable_read_grants: Vec<PathBuf>,
+    /// Attached folders as the user or model spelled them, each with the real
+    /// folder it resolves to, when the two differ (`/home/u/Music/x` where
+    /// `/home` is a link to `/var/home` and `~/Music` one to another disk, as
+    /// on Fedora Atomic). The roots are bound at the real path; on Linux the
+    /// links on the way that sit in a folder the sandbox masks (`$HOME`) are
+    /// recreated so the spelling resolves too, and a failure that names the
+    /// spelling gets a note saying where the folder is mounted.
+    pub link_aliases: Vec<(PathBuf, PathBuf)>,
     /// The spawn holds its folder grants for as long as it runs (a confined
     /// MCP server) instead of as the session shell. Only AppContainer, whose
     /// grants outlive a spawn, reads it.
@@ -197,6 +205,7 @@ impl Policy {
             start_dir: None,
             unreachable_grants: Vec::new(),
             unreachable_read_grants: Vec::new(),
+            link_aliases: Vec::new(),
             own_grant_holder: false,
             fs: FsConfig::default(),
             pkg_cache: None,
@@ -226,6 +235,12 @@ impl Policy {
     /// [`Policy::unreachable_read_grants`].
     pub fn with_unreachable_read_grants(mut self, roots: Vec<PathBuf>) -> Self {
         self.unreachable_read_grants = roots;
+        self
+    }
+
+    /// Record how attached folders were spelled. See [`Policy::link_aliases`].
+    pub fn with_link_aliases(mut self, aliases: Vec<(PathBuf, PathBuf)>) -> Self {
+        self.link_aliases = aliases;
         self
     }
 
@@ -1056,6 +1071,32 @@ pub fn bwrap_args(policy: &Policy, cfg: &ShellConfig) -> Vec<String> {
     // root can never shadow the one writable path. Read-only, so nothing the
     // shell does can write into the user's own folder. Not `--ro-bind-try`: a
     // root that vanished should fail loudly rather than silently unmount.
+    // The links an attached folder's spelling passes through that sit in a
+    // folder masked above (`~/Music` -> another disk): the tmpfs over `$HOME`
+    // hid them, so `cd /home/u/Music/x` failed although the folder itself is
+    // bound below at its real path. A link only names a path; what it leads to
+    // is still governed by the binds, so nothing hidden becomes reachable.
+    let mut masked: Vec<PathBuf> = policy.mask_roots.clone();
+    masked.extend(anchors.iter().cloned());
+    if !policy.home_readonly {
+        masked.extend(home_dir());
+    }
+    masked.push(PathBuf::from("/run"));
+    masked.push(PathBuf::from("/tmp"));
+    let mut links: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (alias, _) in &policy.link_aliases {
+        for link in masked_links(alias, &masked) {
+            if !links.contains(&link) {
+                links.push(link);
+            }
+        }
+    }
+    for (target, at) in &links {
+        push(
+            &mut args,
+            &["--symlink", &target.to_string_lossy(), &at.to_string_lossy()],
+        );
+    }
     for root in &policy.read_roots {
         let root = root.to_string_lossy();
         push(&mut args, &["--ro-bind", &root, &root]);
@@ -1556,6 +1597,72 @@ pub(crate) fn toolchain_cache_root(path: &Path) -> Option<(PathBuf, &'static str
         }
     }
     None
+}
+
+/// The symlinks `alias` passes through on the host whose own location lies
+/// inside one of `masked` (a folder the sandbox hides behind a tmpfs), as
+/// `(link target, link location)`, in path order. Resolved one component at a
+/// time from the root, the way the kernel walks it, so a link reached through
+/// an earlier link (`/home` -> `/var/home`, then `~/Music`) is found at its
+/// real location. Stops at the first component that does not exist.
+pub fn masked_links(alias: &Path, masked: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
+    // Both spellings of each masked folder: the walk below holds the path as
+    // written until it passes a link, and the real path after.
+    let masked: Vec<PathBuf> = masked
+        .iter()
+        .flat_map(|m| [m.clone(), m.canonicalize().unwrap_or_else(|_| m.clone())])
+        .collect();
+    let mut out = Vec::new();
+    let mut cur = PathBuf::new();
+    for comp in alias.components() {
+        let next = cur.join(comp);
+        match std::fs::symlink_metadata(&next) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let Ok(target) = std::fs::read_link(&next) else {
+                    break;
+                };
+                if masked.iter().any(|m| next.starts_with(m) && next != *m) {
+                    out.push((target, next.clone()));
+                }
+                match next.canonicalize() {
+                    Ok(real) => cur = real,
+                    Err(_) => break,
+                }
+            }
+            Ok(_) => cur = next,
+            Err(_) => break,
+        }
+    }
+    out
+}
+
+/// A note for a command that could not find a path spelled through a link to
+/// an attached folder ([`Policy::link_aliases`]): it names the real folder the
+/// sandbox mounted, so the model uses that rather than concluding the folder
+/// is missing and asking to run outside the sandbox.
+pub fn link_alias_note(policy: &Policy, output: &str) -> Option<String> {
+    let lower = output.to_ascii_lowercase();
+    if !(lower.contains("no such file or directory")
+        || lower.contains("not a directory")
+        || lower.contains("cannot access"))
+    {
+        return None;
+    }
+    let hits: Vec<String> = policy
+        .link_aliases
+        .iter()
+        .filter(|(alias, _)| output.contains(&*alias.to_string_lossy()))
+        .map(|(alias, real)| format!("{} is mounted at {}", alias.display(), real.display()))
+        .collect();
+    if hits.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "\n[sandbox: the attached folder is here, under its real path: {}. The path you used \
+         goes through a link the sandbox does not show. Use the real path in shell commands. \
+         Do not ask to run the command outside the sandbox: the folder is mounted.]",
+        hits.join("; ")
+    ))
 }
 
 /// A note for output that shows the shell refused, or could not see, a path
@@ -3160,6 +3267,96 @@ mod tests {
         assert!(hint.contains("request_access"), "{hint}");
         // No path named at all: unknown, so the advice stays.
         assert!(failure_hint(&p, &FailureClass::FileAccessDenied, "Access is denied.").is_some());
+    }
+
+    fn link_dir(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            // A junction needs no privilege, unlike a symlink.
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        }
+    }
+
+    /// Fedora Atomic (Bazzite): `~/Music` is a link onto another disk. The
+    /// attached folder is bound at its real path, but the link sits in the
+    /// `$HOME` the sandbox hides, so `cd ~/Music/x` failed inside the shell
+    /// while the file tools, which run on the host, found it.
+    #[test]
+    fn a_link_to_an_attached_folder_inside_a_masked_home_is_recreated() {
+        let base = crate::test_temp_root().join(format!("jan_jail_alias_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let home = base.join("home");
+        let disk = base.join("disk").join("Music");
+        std::fs::create_dir_all(disk.join("album")).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let link = home.join("Music");
+        if !link_dir(&disk, &link) {
+            eprintln!("skipping: cannot create a link here");
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+        let alias = link.join("album");
+        let real = alias.canonicalize().unwrap();
+
+        let found = masked_links(&alias, std::slice::from_ref(&home));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].1, link);
+        // The link's own target, as the host stores it.
+        assert!(
+            found[0].0.to_string_lossy().replace('\\', "/").ends_with("disk/Music"),
+            "{found:?}"
+        );
+        // Outside any masked folder the link is visible already: nothing to add.
+        assert!(masked_links(&alias, &[]).is_empty());
+        assert!(masked_links(&real, std::slice::from_ref(&home)).is_empty());
+
+        let mut p = policy().with_link_aliases(vec![(alias.clone(), real.clone())]);
+        p.mask_roots = vec![home.clone()];
+        p.read_roots = vec![real.clone()];
+        let args = bwrap_args(&p, &cfg());
+        let at = args
+            .windows(3)
+            .position(|w| w[0] == "--symlink" && w[2] == link.to_string_lossy())
+            .expect("the link is recreated");
+        let mask = args
+            .windows(2)
+            .position(|w| w[0] == "--tmpfs" && w[1] == home.to_string_lossy())
+            .expect("home is masked");
+        let bind = args
+            .windows(2)
+            .position(|w| w[0] == "--ro-bind" && w[1] == real.to_string_lossy())
+            .expect("the folder is bound");
+        assert!(mask < at && at < bind, "{args:?}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_missing_path_spelled_through_a_link_says_where_the_folder_is_mounted() {
+        let p = policy().with_link_aliases(vec![(
+            PathBuf::from("/home/u/Music/Satisfactory"),
+            PathBuf::from("/var/mnt/disk/Music/Satisfactory"),
+        )]);
+        let out = "bash: line 1: cd: /home/u/Music/Satisfactory/New Folder (2): No such file or directory";
+        let note = link_alias_note(&p, out).expect("names the real folder");
+        assert!(
+            note.contains("/home/u/Music/Satisfactory is mounted at /var/mnt/disk/Music/Satisfactory"),
+            "{note}"
+        );
+        assert!(note.contains("Do not ask to run the command outside the sandbox"), "{note}");
+        // Another path, or a failure that is not a missing path: no note.
+        assert!(link_alias_note(&p, "cd: /srv/x: No such file or directory").is_none());
+        assert!(link_alias_note(&p, "/home/u/Music/Satisfactory: Permission denied").is_none());
+        assert!(link_alias_note(&policy(), out).is_none());
     }
 
     #[test]

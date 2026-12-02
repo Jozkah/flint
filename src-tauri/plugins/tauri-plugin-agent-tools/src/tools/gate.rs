@@ -363,6 +363,11 @@ fn deletes_home_or_root(command: &str) -> bool {
         let mut targets: Vec<&String> = args
             .iter()
             .filter(|a| !a.starts_with('-') && !(program != "rm" && a.starts_with('/') && a.len() == 2))
+            // `find ... -exec md5sum {} \;`: the `;` was split off above, which
+            // leaves the escaping backslash as a word of its own. It ends the
+            // `-exec` list; read as a path it is `/`, and every hash or grep
+            // over a folder was asked about as deleting the filesystem root.
+            .filter(|a| !(program == "find" && a.as_str() == "\\"))
             .collect();
         // `mv file ~` moves into the home folder; only a source is lost.
         if matches!(program, "mv" | "move-item") {
@@ -3644,6 +3649,7 @@ mod security_corpus {
             "rm -rf '~'",
             "find ~ -delete",
             "find / -exec rm {} +",
+            "find ~ -exec rm {} \\;",
             "rsync -a --delete empty/ ~/",
             "robocopy C:\\empty C:\\Users\\Jozkah /MIR",
             "mv ~ x",
@@ -3674,6 +3680,9 @@ mod security_corpus {
             "echo rm -rf /",
             "mv notes.txt ~",
             "find ~ -name x",
+            // The escaped `;` that ends an `-exec` list is not the root.
+            "find . -type f -exec md5sum {} \\;",
+            "cd /mnt/music/album && find . -type f -name \"*.m4a\" -exec md5sum {} \\; 2>/dev/null | sort",
             "chmod 644 ~/a",
             "rsync -a src/ ~/backup/",
         ] {

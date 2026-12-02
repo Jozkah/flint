@@ -96,8 +96,26 @@ export function createApprovalHooks(ctx: ApprovalHooksContext): Pick<
     // Campaign tools exist only here, on the main run of a session
     // that may coordinate: a task's, a subagent's and chat's
     // contexts have no handler, so a call to one is refused.
-    onCampaign:
-      isCoordinatorEligible(ctx.campaign) && ctx.folder
+    onCampaign: createCampaignHandler(ctx),
+  }
+}
+
+/** What the campaign tools need from the session that calls them. */
+export type CampaignHandlerContext = Pick<
+  ApprovalHooksContext,
+  'sid' | 'folder' | 'campaign' | 'storedMode' | 'selectedProvider' | 'modelId'
+>
+
+/**
+ * The campaign tools' executor for a session that may coordinate, with its
+ * approval cards; undefined for one that may not (a task, or no folder).
+ * Shared by the Cowork run loop and an external agent's session tools.
+ */
+export function createCampaignHandler(
+  ctx: CampaignHandlerContext
+): DispatchContext['onCampaign'] {
+  const sid = ctx.sid
+  return isCoordinatorEligible(ctx.campaign) && ctx.folder
         ? (call, campaignSignal) =>
             executeCampaignTool(
               call,
@@ -147,6 +165,5 @@ export function createApprovalHooks(ctx: ApprovalHooksContext): Pick<
               },
               createToolDeps(getCampaignRunner())
             )
-        : undefined,
-  }
+        : undefined
 }

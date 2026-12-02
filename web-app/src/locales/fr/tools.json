@@ -130,6 +130,7 @@
       "skillWrite": "Enregistrer une compétence",
       "memoryWrite": "Enregistrer en mémoire",
       "default": "Modifier cet ordinateur",
+      "askEveryTime": "Demandé à chaque fois : cet appel supprime un dossier personnel ou racine, écrit un fichier qui exécute du code plus tard, ou une règle du projet le demande",
       "studioGenerate": "Créer une image dans Studio",
       "studioOpen": "Ouvrir une image dans votre éditeur"
     },

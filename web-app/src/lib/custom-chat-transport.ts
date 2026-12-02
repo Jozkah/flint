@@ -197,7 +197,7 @@ import { createDecodeClock, generationSpeed } from '@/lib/tokenSpeed'
 import { addToReplySpeed, earlierTokenSpeed } from '@/lib/replyTokenSpeed'
 import { earlierCreatedAt } from '@/lib/messageTime'
 import { isAcpProvider } from '@/lib/acp/acpAgents'
-import { runAcpChatTurn } from '@/lib/acp/acpChatRun'
+import { runAcpChatTurn, type AcpChatTurn } from '@/lib/acp/acpChatRun'
 import { createReasoningClock } from '@/lib/reasoningClock'
 import {
   extractModelSamplingDefaults,
@@ -420,7 +420,10 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    * answered without asking. Chat leaves both to the agent's own folder and
    * the chat's permission mode.
    */
-  protected acpTurnSettings(): { cwd?: string | null; autoAllow?: boolean } {
+  protected acpTurnSettings(): Pick<
+    AcpChatTurn,
+    'cwd' | 'autoAllow' | 'hostTools' | 'onHostTool'
+  > {
     return {}
   }
   /** Which MCP server each advertised tool came from, for the context breakdown. */

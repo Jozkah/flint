@@ -130,6 +130,7 @@
       "skillWrite": "Zapisz umiejętność",
       "memoryWrite": "Zapisz w pamięci",
       "default": "Zmień ten komputer",
+      "askEveryTime": "Pytanie za każdym razem: to wywołanie usuwa folder domowy lub główny, zapisuje plik, który później uruchamia kod, albo pyta o nie reguła projektu",
       "studioGenerate": "Utwórz obraz w Studio",
       "studioOpen": "Otwórz obraz w edytorze"
     },

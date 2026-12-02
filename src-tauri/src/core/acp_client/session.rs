@@ -19,6 +19,9 @@ use super::connection::Connection;
 use super::mcp_servers::absolute_program;
 use super::protocol::{self, AgentConfig, McpCapabilities, SessionModel};
 
+/// Added when the agent exits before answering `initialize`.
+const NOT_ACP_HINT: &str =
+    "Check that its command and arguments start it in ACP mode (for OpenCode: `opencode acp`).";
 /// How long the agent may take to start and answer `initialize` /
 /// `session/new` (an `npx` agent may download itself first).
 const START_TIMEOUT: Duration = Duration::from_secs(180);
@@ -113,6 +116,11 @@ pub async fn spawn(agent: &AgentConfig, cwd: &str, version: &str) -> Result<(Arc
         Err(e) => {
             if let Some(pid) = pid {
                 let _ = tokio::task::spawn_blocking(move || tauri_plugin_agent_tools::tools::proc::kill_tree(pid)).await;
+            }
+            // Exiting before `initialize` is almost always a command that
+            // does not start ACP mode, e.g. `opencode mcp` for `opencode acp`.
+            if conn.is_closed() {
+                return Err(format!("{e} {NOT_ACP_HINT}"));
             }
             return Err(e);
         }

@@ -8,7 +8,12 @@ import { toast } from 'sonner'
 import { useToolApproval } from '@/hooks/useToolApproval'
 import { requestAlwaysAskApproval } from '@/lib/chat/requestToolApproval'
 import { threadMcpVars } from '@/lib/mcpSessionScope'
-import { acpStream, type AcpBackend, tauriAcpBackend } from '@/lib/acp/acpStream'
+import {
+  acpStream,
+  type AcpBackend,
+  type AcpRunOptions,
+  tauriAcpBackend,
+} from '@/lib/acp/acpStream'
 import { transcriptOf, type AcpEvent } from '@/lib/acp/acpChunks'
 import { rememberAcpReport } from '@/lib/acp/acpAgents'
 
@@ -71,6 +76,9 @@ export type AcpChatTurn = {
   cwd?: string | null
   /** Grant the agent's permissions without asking; Chat's permission mode when unset. */
   autoAllow?: boolean
+  /** Tools of the surface itself, offered to the agent (a Cowork session's campaign tools). */
+  hostTools?: AcpRunOptions['hostTools']
+  onHostTool?: AcpRunOptions['onHostTool']
   /** Runs once when the reply ends, however it ends. */
   onEnd: (outcome: { error?: string; cancelled: boolean }) => void
 }
@@ -107,6 +115,8 @@ export function runAcpChatTurn(
         askAcpPermission(event, turn.threadId, turn.abortSignal),
       onReport: (report) => rememberAcpReport(turn.agentId, report),
       onNotice: (message) => toast.warning(message),
+      hostTools: turn.hostTools,
+      onHostTool: turn.onHostTool,
     },
     backend
   )

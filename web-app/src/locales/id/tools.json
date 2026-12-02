@@ -130,6 +130,7 @@
       "skillWrite": "Simpan skill",
       "memoryWrite": "Simpan ke memori",
       "default": "Ubah komputer ini",
+      "askEveryTime": "Ditanyakan setiap kali: panggilan ini menghapus folder home atau root, menulis file yang menjalankan kode nanti, atau aturan proyek memintanya",
       "studioGenerate": "Buat gambar di Studio",
       "studioOpen": "Buka gambar di editor Anda"
     },
