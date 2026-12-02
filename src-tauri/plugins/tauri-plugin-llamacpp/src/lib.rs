@@ -39,6 +39,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             engine::commands::get_engine_version,
             engine::commands::reload_engine_models,
             engine::commands::engine_devices,
+            engine::custom_check::check_custom_server,
             engine::commands::force_stop_engine,
             engine::commands::engine_slots_idle,
             engine::commands::erase_thread_slot_state,

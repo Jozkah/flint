@@ -259,7 +259,14 @@
     "moreInfo": "進一步了解 {{setting}}",
     "perModelSettings": "個別模型設定",
     "perModelDefault": "預設（來自設定：{{value}}）",
-    "perModelDefaultAuto": "預設（來自設定：自動）"
+    "perModelDefaultAuto": "預設（來自設定：自動）",
+    "customServerBrowse": "瀏覽…",
+    "customServerCheck": "檢查",
+    "customServerChecking": "正在檢查…",
+    "customServerVersion": "llama.cpp 建置 {{build}}（{{commit}}）",
+    "customServerDevices": "找到的 GPU：{{devices}}",
+    "customServerNoDevices": "找不到 GPU：模型將在 CPU 上執行。",
+    "customServerAmdHint": "在 AMD Radeon GPU 上，針對 RDNA 最佳化的 ROCm 建置（如 [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts)）可能比內建引擎更快。建置其 llama-server 並在此選擇。"
   },
   "agent_slots": {
     "title": "代理程式插槽",

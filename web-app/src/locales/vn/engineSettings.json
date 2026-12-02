@@ -259,7 +259,14 @@
     "moreInfo": "Tìm hiểu thêm về {{setting}}",
     "perModelSettings": "Cài đặt theo mô hình",
     "perModelDefault": "Mặc định (theo cài đặt: {{value}})",
-    "perModelDefaultAuto": "Mặc định (theo cài đặt: Tự động)"
+    "perModelDefaultAuto": "Mặc định (theo cài đặt: Tự động)",
+    "customServerBrowse": "Duyệt…",
+    "customServerCheck": "Kiểm tra",
+    "customServerChecking": "Đang kiểm tra…",
+    "customServerVersion": "Bản dựng llama.cpp {{build}} ({{commit}})",
+    "customServerDevices": "GPU tìm thấy: {{devices}}",
+    "customServerNoDevices": "Không tìm thấy GPU: mô hình sẽ chạy trên CPU.",
+    "customServerAmdHint": "Trên GPU AMD Radeon, bản dựng ROCm tối ưu cho RDNA như [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) có thể nhanh hơn engine đi kèm. Hãy build llama-server của nó và chọn tại đây."
   },
   "agent_slots": {
     "title": "Khe tác tử",

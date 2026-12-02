@@ -259,7 +259,14 @@
     "moreInfo": "En savoir plus sur {{setting}}",
     "perModelSettings": "Paramètres par modèle",
     "perModelDefault": "Par défaut (paramètres : {{value}})",
-    "perModelDefaultAuto": "Par défaut (paramètres : Auto)"
+    "perModelDefaultAuto": "Par défaut (paramètres : Auto)",
+    "customServerBrowse": "Parcourir…",
+    "customServerCheck": "Vérifier",
+    "customServerChecking": "Vérification…",
+    "customServerVersion": "Build llama.cpp {{build}} ({{commit}})",
+    "customServerDevices": "GPU trouvés : {{devices}}",
+    "customServerNoDevices": "Aucun GPU trouvé : les modèles tourneront sur le CPU.",
+    "customServerAmdHint": "Sur un GPU AMD Radeon, une build ROCm optimisée pour RDNA comme [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) peut être plus rapide que le moteur intégré. Compilez son llama-server et choisissez-le ici."
   },
   "agent_slots": {
     "title": "Slots d’agents",

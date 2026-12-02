@@ -259,7 +259,14 @@
     "moreInfo": "{{setting}} hakkında daha fazla bilgi",
     "perModelSettings": "Model bazında ayarlar",
     "perModelDefault": "Varsayılan (ayarlardan: {{value}})",
-    "perModelDefaultAuto": "Varsayılan (ayarlardan: Otomatik)"
+    "perModelDefaultAuto": "Varsayılan (ayarlardan: Otomatik)",
+    "customServerBrowse": "Gözat…",
+    "customServerCheck": "Denetle",
+    "customServerChecking": "Denetleniyor…",
+    "customServerVersion": "llama.cpp derlemesi {{build}} ({{commit}})",
+    "customServerDevices": "Bulunan GPU'lar: {{devices}}",
+    "customServerNoDevices": "GPU bulunamadı: modeller CPU'da çalışacak.",
+    "customServerAmdHint": "AMD Radeon GPU'da, [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) gibi RDNA için ayarlanmış bir ROCm derlemesi yerleşik motordan daha hızlı olabilir. Onun llama-server'ını derleyin ve burada seçin."
   },
   "agent_slots": {
     "title": "Ajan Yuvaları",

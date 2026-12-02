@@ -23,6 +23,7 @@ import {
 } from '@/lib/steppedValue'
 import { RenderMarkdown } from '@/containers/RenderMarkdown'
 import { LlamacppEngineInfo } from '@/containers/LlamacppEngineInfo'
+import { CustomServerPathTools } from '@/containers/CustomServerPathTools'
 import { SkippedLinkedModelsNotice } from '@/containers/SkippedLinkedModelsNotice'
 import DeleteProvider from '@/containers/dialogs/DeleteProvider'
 import {
@@ -532,6 +533,91 @@ export function useProviderFrames({
     const setting = localizeEngineSetting(t, provider?.provider, stored)
     const withInfo =
       isEngineProvider && ENGINE_SETTINGS_WITH_INFO.has(setting.key)
+    const applyValue = (newValue: string | boolean | number) => {
+      if (provider) {
+        // Copy the changed setting: the stored one must not be mutated.
+        const newSettings = [...provider.settings]
+        const changed = newSettings[settingIndex]
+        newSettings[settingIndex] = {
+          ...changed,
+          controller_props: {
+            ...changed.controller_props,
+            value: newValue,
+          },
+        } as ProviderSetting
+
+        // Create update object with updated settings
+        const updateObj: Partial<ModelProvider> = {
+          settings: newSettings,
+        }
+        // Check if this is an API key or base URL setting and update the corresponding top-level field
+        const settingKey = setting.key
+        if (settingKey === 'api-key' && typeof newValue === 'string') {
+          updateObj.api_key = newValue
+          if (newValue && !provider?.api_key) updateObj.active = true
+        } else if (
+          settingKey === 'base-url' &&
+          typeof newValue === 'string'
+        ) {
+          updateObj.base_url = newValue
+        }
+
+        const previousValue = changed.controller_props.value
+        void Promise.resolve(
+          serviceHub
+            .providers()
+            .updateSettings(providerName, updateObj.settings ?? [])
+        ).catch((error: unknown) => {
+          // The engine refused and rolled the file back: put the control
+          // back on the stored value and say why, so a change that was not
+          // kept is never mistaken for one that was.
+          const latest = useModelProvider.getState().getProviderByName(providerName)
+          if (latest) {
+            updateProvider(providerName, {
+              ...latest,
+              settings: latest.settings.map((s, i) =>
+                i === settingIndex
+                  ? ({
+                      ...s,
+                      controller_props: {
+                        ...s.controller_props,
+                        value: previousValue,
+                      },
+                    } as ProviderSetting)
+                  : s
+              ),
+            })
+          }
+          if (restartTimerRef.current) {
+            clearTimeout(restartTimerRef.current)
+            restartTimerRef.current = null
+            pendingRestartRef.current = null
+          }
+          toast.error(t('engine:provider.settingNotSaved', { setting: setting.title }), {
+            id: `engine-setting-${providerName}-${setting.key}`,
+            description: errorText(error),
+          })
+        })
+        updateProvider(providerName, {
+          ...provider,
+          ...updateObj,
+        })
+
+        if (isEngineProvider) {
+          if (restartTimerRef.current) {
+            clearTimeout(restartTimerRef.current)
+          }
+          const engine = provider.provider
+          const restart = () => {
+            restartTimerRef.current = null
+            pendingRestartRef.current = null
+            void stopProviderModels(engine).catch(() => {})
+          }
+          pendingRestartRef.current = restart
+          restartTimerRef.current = setTimeout(restart, 800)
+        }
+      }
+    }
     // Use the DynamicController component
     const actionComponent = (
       <div className="mt-1 sm:mt-0">
@@ -548,91 +634,7 @@ export function useProviderFrames({
               : setting.controller_props
           }
           className={cn(setting.key === 'device' && 'hidden')}
-          onChange={(newValue) => {
-            if (provider) {
-              // Copy the changed setting: the stored one must not be mutated.
-              const newSettings = [...provider.settings]
-              const changed = newSettings[settingIndex]
-              newSettings[settingIndex] = {
-                ...changed,
-                controller_props: {
-                  ...changed.controller_props,
-                  value: newValue,
-                },
-              } as ProviderSetting
-
-              // Create update object with updated settings
-              const updateObj: Partial<ModelProvider> = {
-                settings: newSettings,
-              }
-              // Check if this is an API key or base URL setting and update the corresponding top-level field
-              const settingKey = setting.key
-              if (settingKey === 'api-key' && typeof newValue === 'string') {
-                updateObj.api_key = newValue
-                if (newValue && !provider?.api_key) updateObj.active = true
-              } else if (
-                settingKey === 'base-url' &&
-                typeof newValue === 'string'
-              ) {
-                updateObj.base_url = newValue
-              }
-
-              const previousValue = changed.controller_props.value
-              void Promise.resolve(
-                serviceHub
-                  .providers()
-                  .updateSettings(providerName, updateObj.settings ?? [])
-              ).catch((error: unknown) => {
-                // The engine refused and rolled the file back: put the control
-                // back on the stored value and say why, so a change that was not
-                // kept is never mistaken for one that was.
-                const latest = useModelProvider.getState().getProviderByName(providerName)
-                if (latest) {
-                  updateProvider(providerName, {
-                    ...latest,
-                    settings: latest.settings.map((s, i) =>
-                      i === settingIndex
-                        ? ({
-                            ...s,
-                            controller_props: {
-                              ...s.controller_props,
-                              value: previousValue,
-                            },
-                          } as ProviderSetting)
-                        : s
-                    ),
-                  })
-                }
-                if (restartTimerRef.current) {
-                  clearTimeout(restartTimerRef.current)
-                  restartTimerRef.current = null
-                  pendingRestartRef.current = null
-                }
-                toast.error(t('engine:provider.settingNotSaved', { setting: setting.title }), {
-                  id: `engine-setting-${providerName}-${setting.key}`,
-                  description: errorText(error),
-                })
-              })
-              updateProvider(providerName, {
-                ...provider,
-                ...updateObj,
-              })
-
-              if (isEngineProvider) {
-                if (restartTimerRef.current) {
-                  clearTimeout(restartTimerRef.current)
-                }
-                const engine = provider.provider
-                const restart = () => {
-                  restartTimerRef.current = null
-                  pendingRestartRef.current = null
-                  void stopProviderModels(engine).catch(() => {})
-                }
-                pendingRestartRef.current = restart
-                restartTimerRef.current = setTimeout(restart, 800)
-              }
-            }
-          }}
+          onChange={applyValue}
         />
       </div>
     )
@@ -694,6 +696,13 @@ export function useProviderFrames({
               p: ({ ...props }) => <p {...props} className="mb-0!" />,
             }}
           />
+          {setting.key === 'custom_server_path' &&
+            provider?.provider === 'llamacpp' && (
+              <CustomServerPathTools
+                value={String(setting.controller_props.value ?? '')}
+                onPick={applyValue}
+              />
+            )}
           {setting.key === 'ctx_size' && isEngineProvider && (
             // Each model can set its own size: the Models page has them.
             <Link
