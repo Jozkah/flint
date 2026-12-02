@@ -13,9 +13,9 @@
 // vendor/llama.cpp and with engine::PINNED_* on the Rust side; the shim
 // re-exports llama_version()/llama_build_number() so a mismatch is caught at
 // runtime instead of producing a silently wrong engine.
-pub const LLAMA_CPP_TAG: &str = "b12845";
-pub const LLAMA_CPP_BUILD_NUMBER: u32 = 12845;
-pub const LLAMA_CPP_COMMIT: &str = "b80ec40d090c71399d9eb42eed17f4575ddef97c";
+pub const LLAMA_CPP_TAG: &str = "b12921";
+pub const LLAMA_CPP_BUILD_NUMBER: u32 = 12921;
+pub const LLAMA_CPP_COMMIT: &str = "08dc1cea9e96f2f6fab5ba0dcb29d5f2b802090d";
 pub const LLAMA_CPP_VERSION: &str = "1.1.0";
 
 const COMMANDS: &[&str] = &[
@@ -999,7 +999,7 @@ mod engine {
         })
     }
 
-    /// ggml/src/ggml-cuda/CMakeLists.txt's non-native default as of b12845,
+    /// ggml/src/ggml-cuda/CMakeLists.txt's non-native default as of b12921,
     /// with 75-virtual changed to 75-real (see the call site) and 121a-real
     /// dropped (below).
     /// check_upstream_cuda_archs fails the build if a tag bump changes it.
@@ -1067,7 +1067,7 @@ mod engine {
         assert!(
             upstream == ours,
             "{} names CUDA archs {upstream:?}, but default_cuda_archs (copied from \
-             b12845) covers {ours:?}. Update default_cuda_archs to the new list, \
+             b12921) covers {ours:?}. Update default_cuda_archs to the new list, \
              keeping 75 as -real (janhq/jan#9185), or set JAN_ENGINE_CUDA_ARCHS.",
             cml.display()
         );
