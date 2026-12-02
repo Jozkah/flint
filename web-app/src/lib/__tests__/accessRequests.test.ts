@@ -120,6 +120,41 @@ describe('runAccessRequest', () => {
     })
   })
 
+  // Discord report: granted a folder, the model called a filesystem MCP
+  // server on it, was refused, and concluded the grant had not worked.
+  it('tells the model which tools a grant reaches, and that MCP servers are not among them', async () => {
+    useToolApproval.setState({ permissionMode: 'bypass' })
+    const out = JSON.parse(
+      await runAccessRequest({ path: 'D:\\projects\\notes', reason: 'r' }, 't1', opts)
+    )
+    expect(out.tools).toMatch(/read, ls, glob, grep, bash/)
+    expect(out.tools).toMatch(/MCP servers[^.]*cannot/)
+    expect(out.requested).toBeUndefined()
+  })
+
+  it('names the real folder when the request was a link, for the shell', async () => {
+    useToolApproval.setState({ permissionMode: 'bypass' })
+    backend({
+      access_prepare: (a) => ({
+        ...PREPARED,
+        mode: a.accessMode,
+        display: '/var/mnt/disk/Music/album',
+        requested: '/home/u/Music/album',
+        resolvedDiffers: true,
+      }),
+    })
+    const out = JSON.parse(
+      await runAccessRequest({ path: '/home/u/Music/album', reason: 'r' }, 't1', opts)
+    )
+    expect(out.path).toBe('/var/mnt/disk/Music/album')
+    expect(out.requested).toBe('/home/u/Music/album')
+    expect(out.next).toMatch(
+      /\/home\/u\/Music\/album is a link to \/var\/mnt\/disk\/Music\/album: in the shell use \/var\/mnt\/disk\/Music\/album/
+    )
+    // The grant is made on the path shown, never the link's spelling.
+    expect(calls('access_grant')[0][1].path).toBe('/var/mnt/disk/Music/album')
+  })
+
   it('sends who asked with every audited step', async () => {
     const audit = { run: 'r1', call: 'c1', agent: 'main', project: 'D:\\repo' }
     const run = runAccessRequest({ path: 'D:\\p', reason: 'r' }, 't1', {

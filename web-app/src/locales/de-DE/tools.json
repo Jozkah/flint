@@ -130,6 +130,7 @@
       "skillWrite": "Skill speichern",
       "memoryWrite": "Im Gedächtnis speichern",
       "default": "Diesen Computer ändern",
+      "askEveryTime": "Jedes Mal gefragt: Dieser Aufruf löscht einen Home- oder Stammordner, schreibt eine Datei, die später Code ausführt, oder eine Projektregel fragt danach",
       "studioGenerate": "Bild in Studio erzeugen",
       "studioOpen": "Bild im Editor öffnen"
     },

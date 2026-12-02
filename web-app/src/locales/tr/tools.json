@@ -130,6 +130,7 @@
       "skillWrite": "Beceriyi kaydet",
       "memoryWrite": "Belleğe kaydet",
       "default": "Bu bilgisayarı değiştir",
+      "askEveryTime": "Her seferinde sorulur: bu çağrı bir ev ya da kök klasörü siliyor, daha sonra kod çalıştıran bir dosya yazıyor veya bir proje kuralı bunu soruyor",
       "studioGenerate": "Studio'da resim oluştur",
       "studioOpen": "Resmi düzenleyicinde aç"
     },

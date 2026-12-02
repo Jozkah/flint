@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { mcpFailureText } from '../mcpToolResult'
+import { MCP_FOLDER_HINT, mcpFailureText } from '../mcpToolResult'
 
 describe('mcpFailureText', () => {
   it('is undefined for a result that did not fail', () => {
@@ -30,5 +30,26 @@ describe('mcpFailureText', () => {
     expect(mcpFailureText({ isError: true, content: [{ type: 'image' }] })).toBe(
       JSON.stringify([{ type: 'image' }])
     )
+  })
+  // Discord report: a filesystem server refused a folder the user had just
+  // granted with request_access, and the model was not told why.
+  it('says a filesystem server keeps its own folders, and what to use instead', () => {
+    const text = mcpFailureText({
+      isError: true,
+      content: [
+        {
+          type: 'text',
+          text: 'Error: Access denied - path outside allowed directories: /home/u/Music not in /home/u/AI',
+        },
+      ],
+    })
+    expect(text).toBe(
+      'Error: Access denied - path outside allowed directories: /home/u/Music not in /home/u/AI' +
+        MCP_FOLDER_HINT
+    )
+    expect(MCP_FOLDER_HINT).toMatch(/request_access grant does not extend it/)
+    expect(MCP_FOLDER_HINT).toMatch(/built-in read, ls, glob, grep or bash/)
+    // Any other failure is left as it was.
+    expect(mcpFailureText({ isError: true, content: 'file not found' })).toBe('file not found')
   })
 })

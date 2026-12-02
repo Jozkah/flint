@@ -233,6 +233,24 @@ fn audit_records_deny_for_refused_prompt() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
+/// A shell `Ask` (a recursive delete of a home folder, a persistence file, a
+/// project `ask` rule) runs once a person answered a card for that exact
+/// call, and never on a mode or a standing grant. It used to be refused even
+/// after the prompt, as "needs user approval (Ask) and is not available yet".
+#[test]
+fn an_ask_is_honoured_only_when_the_user_answered_a_prompt() {
+    let ask = PromptKind::Ask;
+    for no_ask_rule in [true, false] {
+        assert!(prompt_is_honoured(ask, "bash", Some(ApprovalSource::Prompted), no_ask_rule, true));
+        assert!(prompt_is_honoured(ask, "write", Some(ApprovalSource::Prompted), no_ask_rule, true));
+        assert!(!prompt_is_honoured(ask, "bash", Some(ApprovalSource::Auto), no_ask_rule, true));
+        assert!(!prompt_is_honoured(ask, "bash", Some(ApprovalSource::Bypass), no_ask_rule, true));
+        assert!(!prompt_is_honoured(ask, "bash", None, no_ask_rule, true));
+    }
+    // The browser keeps its own rule: an `ask` rule still refuses it.
+    assert!(!prompt_is_honoured(ask, "browser", Some(ApprovalSource::Prompted), false, true));
+}
+
 /// F5a-005: a shell run in a direct edit folder with no approval is
 /// audited as a refusal; with approval, as running outside the sandbox.
 #[test]

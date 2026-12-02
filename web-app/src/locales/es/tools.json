@@ -130,6 +130,7 @@
       "skillWrite": "Guardar una habilidad",
       "memoryWrite": "Guardar en la memoria",
       "default": "Modificar este equipo",
+      "askEveryTime": "Se pregunta cada vez: esta llamada borra una carpeta personal o raíz, escribe un archivo que ejecuta código más tarde, o una regla del proyecto lo pide",
       "studioGenerate": "Crear una imagen en Studio",
       "studioOpen": "Abrir una imagen en tu editor"
     },

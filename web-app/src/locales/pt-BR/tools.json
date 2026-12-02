@@ -130,6 +130,7 @@
       "skillWrite": "Salvar uma habilidade",
       "memoryWrite": "Salvar na memória",
       "default": "Alterar este computador",
+      "askEveryTime": "Perguntado toda vez: esta chamada apaga uma pasta pessoal ou raiz, grava um arquivo que executa código depois, ou uma regra do projeto pede isso",
       "studioGenerate": "Criar uma imagem no Studio",
       "studioOpen": "Abrir uma imagem no seu editor"
     },

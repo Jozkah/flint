@@ -234,6 +234,17 @@ export const useAccessRequests = create<AccessRequestsState>()((set, get) => ({
   },
 }))
 
+/**
+ * Which tools a grant reaches, told to the model with every grant. An MCP
+ * server is its own process with its own allowed folders (a filesystem
+ * server's arguments): a model that was granted a folder called the server on
+ * it, was refused, and concluded the grant had not worked (Discord report).
+ */
+export const GRANT_REACH =
+  "Flint's built-in tools (read, ls, glob, grep, bash) can use this path. " +
+  'MCP servers, such as a filesystem server, cannot: they keep the folders in their own configuration. ' +
+  'Use the built-in tools for it.'
+
 /** A model-facing result, as JSON text so every provider passes it through. */
 function result(status: string, fields: Record<string, unknown>): string {
   return JSON.stringify({ status, ...fields })
@@ -387,6 +398,9 @@ export async function runAccessRequest(
     })
     return result('granted', {
       path: grant.display,
+      // The spelling asked for, when it is a link to `path`: both name the
+      // same grant for the file tools.
+      ...(prepared.resolvedDiffers ? { requested: prepared.requested } : {}),
       mode: grant.mode,
       kind: grant.isDir ? 'folder' : 'file',
       scope: grant.persistent ? 'kept until revoked' : 'this conversation',
@@ -395,7 +409,11 @@ export async function runAccessRequest(
         (accessMode === 'read'
           ? 'This grant is read-only; writing there needs its own request.'
           : 'Reads and writes to this path are allowed.') +
+        (prepared.resolvedDiffers
+          ? ` ${prepared.requested} is a link to ${grant.display}: in the shell use ${grant.display}, since the link itself may not be visible there.`
+          : '') +
         ' On Windows the read/ls/find/grep tools can use it; the shell may not.',
+      tools: GRANT_REACH,
     })
   } catch (e) {
     return result('refused', {

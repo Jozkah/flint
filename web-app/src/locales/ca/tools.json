@@ -130,6 +130,7 @@
       "skillWrite": "Desa una habilitat",
       "memoryWrite": "Desa a la memòria",
       "default": "Canvia aquest ordinador",
+      "askEveryTime": "Es pregunta cada vegada: aquesta crida esborra una carpeta personal o arrel, escriu un fitxer que executa codi més tard, o una regla del projecte ho demana",
       "studioGenerate": "Crea una imatge a Studio",
       "studioOpen": "Obre una imatge al teu editor"
     },

@@ -1172,6 +1172,22 @@ async fn execute_tool_inner(
             read_roots.push(validated);
         }
     }
+    // An attached folder as it was spelled, when that goes through a link
+    // (`/home` -> `/var/home` and `~/Music` -> another disk on Fedora Atomic):
+    // the shell is given the real folder, and this lets the spelling resolve
+    // there too, or at least be explained when it does not.
+    let link_aliases: Vec<(PathBuf, PathBuf)> = read_only_project
+        .iter()
+        .chain(extra_projects.iter().flatten())
+        // Unix only: on Windows every canonical path differs from its spelling
+        // by the `\\?\` prefix, and the shell there is not given paths by bind.
+        .filter(|_| cfg!(unix))
+        .filter_map(|raw| {
+            let spelled = PathBuf::from(raw);
+            let real = spelled.canonicalize().ok()?;
+            (spelled.is_absolute() && spelled != real).then_some((spelled, real))
+        })
+        .collect();
     // Resolved against this thread, so a grant issued to another session — or
     // one already revoked — authorizes nothing and the run simply writes to its
     // own workspace. Validation happened when the grant was issued; what
@@ -1531,6 +1547,7 @@ async fn execute_tool_inner(
         .with_mask_root(Path::new(&data_folder))
         .with_scratch_root(&scratch)
         .with_read_roots(&read_roots)
+        .with_link_aliases(&link_aliases)
         .with_write_roots(&write_roots)
         // The thread is the conversation: its background commands are its own.
         .with_job_owner(&thread_id)
@@ -2138,6 +2155,14 @@ fn prompt_is_honoured(
     match kind {
         PromptKind::Ask if name == "browser" && answered && no_ask_rule => true,
         PromptKind::Ask if crate::tools::is_always_ask(name) && answered && no_ask_rule => true,
+        // A person approved this exact call on a card (the token is bound to
+        // its arguments and used once): that is the confirmation an `Ask`
+        // wants, whatever raised it -- a recursive delete of a home folder, a
+        // persistence file, or a project `ask` rule. The chat puts such a call
+        // to the user when this refusal comes back, then sends it again with
+        // that answer (web-app `agentTools.ts`). A mode or a standing grant
+        // (`Auto`, `Bypass`) is still not one.
+        PromptKind::Ask if name != "browser" && approval == Some(ApprovalSource::Prompted) => true,
         PromptKind::Ask => name == "git" && no_ask_rule,
         PromptKind::Write => !(name == "browser" && approval.is_none()),
         PromptKind::Exec => backend_enforces,
