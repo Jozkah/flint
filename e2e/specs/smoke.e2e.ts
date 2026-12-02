@@ -63,7 +63,8 @@ describe('Flint desktop app', () => {
   })
 
   it('shows a data folder resolved by Rust, inside the throwaway HOME', async () => {
-    await goto('/settings/general')
+    // The data folder lives on the Data page since the settings reorganize.
+    await goto('/settings/data')
 
     const path = await $('[data-testid="app-data-folder-path"]')
     await path.waitForDisplayed({ timeout: 30_000 })
