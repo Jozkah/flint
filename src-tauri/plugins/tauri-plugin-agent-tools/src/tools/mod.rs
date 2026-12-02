@@ -240,6 +240,9 @@ pub struct ToolContext<'a> {
     /// attach time; re-canonicalizing per call would be both slower and a
     /// check/use race of its own.
     pub read_roots: &'a [PathBuf],
+    /// Attached folders as spelled, with the real folder each resolves to,
+    /// where the two differ. See [`crate::tools::jail::Policy::link_aliases`].
+    pub link_aliases: &'a [(PathBuf, PathBuf)],
     /// Project roots this run may write to, beyond the workspace.
     ///
     /// The same list the gate was given. Held here so the handlers' own
@@ -354,6 +357,7 @@ impl<'a> ToolContext<'a> {
             pre_tool_warnings: Vec::new(),
             on_output: None,
             read_roots: &[],
+            link_aliases: &[],
             write_roots: &[],
             call_id: None,
             mailbox_root: None,
@@ -492,6 +496,12 @@ impl<'a> ToolContext<'a> {
     /// canonical form from [`crate::workspace::validate_read_root`].
     pub fn with_read_roots(mut self, read_roots: &'a [PathBuf]) -> Self {
         self.read_roots = read_roots;
+        self
+    }
+
+    /// How the attached folders were spelled. See [`Self::link_aliases`].
+    pub fn with_link_aliases(mut self, aliases: &'a [(PathBuf, PathBuf)]) -> Self {
+        self.link_aliases = aliases;
         self
     }
 

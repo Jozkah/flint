@@ -48,6 +48,7 @@ impl OutputNotes {
         // ends in a successful statement still hit the wall.
         let unreachable = if sandboxed {
             jail::unreachable_grant_note(policy, &out)
+                .or_else(|| jail::link_alias_note(policy, &out))
         } else {
             None
         };

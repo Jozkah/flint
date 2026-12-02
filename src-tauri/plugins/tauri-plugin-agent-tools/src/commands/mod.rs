@@ -1172,6 +1172,22 @@ async fn execute_tool_inner(
             read_roots.push(validated);
         }
     }
+    // An attached folder as it was spelled, when that goes through a link
+    // (`/home` -> `/var/home` and `~/Music` -> another disk on Fedora Atomic):
+    // the shell is given the real folder, and this lets the spelling resolve
+    // there too, or at least be explained when it does not.
+    let link_aliases: Vec<(PathBuf, PathBuf)> = read_only_project
+        .iter()
+        .chain(extra_projects.iter().flatten())
+        // Unix only: on Windows every canonical path differs from its spelling
+        // by the `\\?\` prefix, and the shell there is not given paths by bind.
+        .filter(|_| cfg!(unix))
+        .filter_map(|raw| {
+            let spelled = PathBuf::from(raw);
+            let real = spelled.canonicalize().ok()?;
+            (spelled.is_absolute() && spelled != real).then_some((spelled, real))
+        })
+        .collect();
     // Resolved against this thread, so a grant issued to another session — or
     // one already revoked — authorizes nothing and the run simply writes to its
     // own workspace. Validation happened when the grant was issued; what
@@ -1531,6 +1547,7 @@ async fn execute_tool_inner(
         .with_mask_root(Path::new(&data_folder))
         .with_scratch_root(&scratch)
         .with_read_roots(&read_roots)
+        .with_link_aliases(&link_aliases)
         .with_write_roots(&write_roots)
         // The thread is the conversation: its background commands are its own.
         .with_job_owner(&thread_id)

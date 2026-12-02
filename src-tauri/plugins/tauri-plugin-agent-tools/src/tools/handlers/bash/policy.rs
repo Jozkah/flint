@@ -77,6 +77,9 @@ pub(crate) fn build_bash_policy(ctx: &ToolContext<'_>, roots: &AnchoredRoots) ->
     if !read_abs.is_empty() {
         policy = policy.with_read_roots(read_abs.clone());
     }
+    if !ctx.link_aliases.is_empty() {
+        policy = policy.with_link_aliases(ctx.link_aliases.to_vec());
+    }
     // The same roots the file tools were granted. Refused outright where the
     // backend cannot confine a shell to them, so `bash` is never the loose end
     // that makes an access mode untrue: on such a platform the run keeps its
