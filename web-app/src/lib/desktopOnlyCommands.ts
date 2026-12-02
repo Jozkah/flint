@@ -44,6 +44,7 @@ export const DESKTOP_ONLY_GROUPS: ReadonlyArray<{ reason: string; commands: read
       'plugin:hardware|get_system_snapshot',
       'plugin:hardware|refresh_system_info',
       'plugin:llamacpp|cancel_model_load',
+      'plugin:llamacpp|check_custom_server',
       'plugin:llamacpp|cleanup_llama_processes',
       'plugin:llamacpp|engine_addon_cancel',
       'plugin:llamacpp|engine_addon_check',

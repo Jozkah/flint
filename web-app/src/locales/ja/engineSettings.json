@@ -259,7 +259,14 @@
     "moreInfo": "{{setting}} の詳細",
     "perModelSettings": "モデルごとの設定",
     "perModelDefault": "既定値（設定より: {{value}}）",
-    "perModelDefaultAuto": "既定値（設定より: 自動）"
+    "perModelDefaultAuto": "既定値（設定より: 自動）",
+    "customServerBrowse": "参照…",
+    "customServerCheck": "確認",
+    "customServerChecking": "確認中…",
+    "customServerVersion": "llama.cpp ビルド {{build}}（{{commit}}）",
+    "customServerDevices": "見つかった GPU: {{devices}}",
+    "customServerNoDevices": "GPU が見つかりません。モデルは CPU で動作します。",
+    "customServerAmdHint": "AMD Radeon GPU では、[llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) のような RDNA 向けに調整された ROCm ビルドが同梱エンジンより速い場合があります。その llama-server をビルドしてここで選択してください。"
   },
   "agent_slots": {
     "title": "エージェントスロット",

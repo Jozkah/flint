@@ -259,7 +259,14 @@
     "moreInfo": "了解更多关于 {{setting}} 的信息",
     "perModelSettings": "按模型设置",
     "perModelDefault": "默认（来自设置：{{value}}）",
-    "perModelDefaultAuto": "默认（来自设置：自动）"
+    "perModelDefaultAuto": "默认（来自设置：自动）",
+    "customServerBrowse": "浏览…",
+    "customServerCheck": "检查",
+    "customServerChecking": "正在检查…",
+    "customServerVersion": "llama.cpp 构建 {{build}}（{{commit}}）",
+    "customServerDevices": "找到的 GPU：{{devices}}",
+    "customServerNoDevices": "未找到 GPU：模型将在 CPU 上运行。",
+    "customServerAmdHint": "在 AMD Radeon GPU 上，针对 RDNA 优化的 ROCm 构建（如 [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts)）可能比内置引擎更快。构建其 llama-server 并在此处选择。"
   },
   "agent_slots": {
     "title": "智能体槽位",

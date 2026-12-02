@@ -147,6 +147,24 @@ export async function engineDevices(
   return await invoke('plugin:llamacpp|engine_devices', { envs })
 }
 
+/** What a custom llama-server reported about itself (`check_custom_server`). */
+export interface CustomServerCheck {
+  path: string
+  buildNumber: number | null
+  commit: string | null
+  builtWith: string | null
+  devices: DeviceList[]
+  devicesError: string | null
+}
+
+/**
+ * Runs a custom llama-server with `--version` and `--list-devices`. The user
+ * confirms the file in a native dialog first, as for starting it.
+ */
+export async function checkCustomServer(path: string): Promise<CustomServerCheck> {
+  return await invoke('plugin:llamacpp|check_custom_server', { path })
+}
+
 /**
  * Kills the worker without waiting for it to unwind. Backs the force-quit the
  * busy-on-exit dialog offers; use `stopEngine` everywhere else.

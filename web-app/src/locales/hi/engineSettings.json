@@ -259,7 +259,14 @@
     "moreInfo": "{{setting}} के बारे में और जानें",
     "perModelSettings": "प्रति-मॉडल सेटिंग्स",
     "perModelDefault": "डिफ़ॉल्ट (सेटिंग्स से: {{value}})",
-    "perModelDefaultAuto": "डिफ़ॉल्ट (सेटिंग्स से: स्वचालित)"
+    "perModelDefaultAuto": "डिफ़ॉल्ट (सेटिंग्स से: स्वचालित)",
+    "customServerBrowse": "ब्राउज़ करें…",
+    "customServerCheck": "जाँचें",
+    "customServerChecking": "जाँच हो रही है…",
+    "customServerVersion": "llama.cpp बिल्ड {{build}} ({{commit}})",
+    "customServerDevices": "मिले GPU: {{devices}}",
+    "customServerNoDevices": "कोई GPU नहीं मिला: मॉडल CPU पर चलेंगे।",
+    "customServerAmdHint": "AMD Radeon GPU पर, RDNA के लिए ट्यून किया गया ROCm बिल्ड जैसे [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) बंडल किए गए इंजन से तेज़ हो सकता है। उसका llama-server बनाएँ और यहाँ चुनें।"
   },
   "agent_slots": {
     "title": "एजेंट स्लॉट",
