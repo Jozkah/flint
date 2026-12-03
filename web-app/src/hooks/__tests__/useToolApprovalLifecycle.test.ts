@@ -203,6 +203,7 @@ describe('store migration', () => {
       invalidatedServers: [],
       allowAllMCPPermissions: false,
       permissionMode: 'ask',
+      threadPermissionModes: {},
     })
   })
 

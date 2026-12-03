@@ -143,7 +143,7 @@ export async function refreshTools(
   // The chat's `{{var}}` values for template servers, and whether its mode
   // withholds the templates they leave unresolved.
   const sessionVars = threadMcpVars(host.threadId)
-  const withholdUnresolved = chatWithholdsUnresolved()
+  const withholdUnresolved = chatWithholdsUnresolved(host.threadId)
   const cacheKey = JSON.stringify({
     sessionVars: sessionVars ?? null,
     withholdUnresolved,

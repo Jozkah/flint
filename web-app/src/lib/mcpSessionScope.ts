@@ -41,8 +41,8 @@ export function setThreadMcpVars(threadId: string, vars: McpSessionVars): void {
  * Chat withholds unresolved templates when calls are not asked about
  * (auto-approve, bypass): there would be no moment to ask for the values.
  */
-export function chatWithholdsUnresolved(): boolean {
-  return useToolApproval.getState().permissionMode !== 'ask'
+export function chatWithholdsUnresolved(threadId?: string): boolean {
+  return useToolApproval.getState().permissionModeFor(threadId) !== 'ask'
 }
 
 /**

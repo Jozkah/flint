@@ -5,6 +5,11 @@ import { backendStorage } from '@/lib/backendStorage'
 import { getServiceHub } from '@/hooks/useServiceHub'
 import type { MCPForgetReason } from '@/services/mcp/types'
 import { isRecord } from '@/lib/typeGuards'
+import {
+  isPermissionMode,
+  resolvePermissionMode,
+  type PermissionMode,
+} from '@/lib/chatPermissionMode'
 
 /**
  * Approval state kept by the renderer.
@@ -53,7 +58,7 @@ export const TOOL_APPROVAL_STORE_VERSION = 3
 
 export type SimilarCallGrant = { key: string; label: string }
 
-export type PermissionMode = 'ask' | 'auto-approve' | 'bypass'
+export type { PermissionMode } from '@/lib/chatPermissionMode'
 
 export type PersistedToolApproval = {
   approvedTools: Record<string, string[]>
@@ -64,6 +69,11 @@ export type PersistedToolApproval = {
   invalidatedServers: InvalidatedApproval[]
   allowAllMCPPermissions: boolean
   permissionMode: PermissionMode
+  /**
+   * A conversation's own mode, chosen from its composer. A conversation with no
+   * entry follows {@link permissionMode}.
+   */
+  threadPermissionModes: Record<string, PermissionMode>
 }
 
 type ToolApprovalState = PersistedToolApproval & {
@@ -146,6 +156,10 @@ type ToolApprovalState = PersistedToolApproval & {
   /** Turn off "allow every MCP tool without asking". */
   revokeAllowAllMCPPermissions: () => void
   setPermissionMode: (mode: PermissionMode) => void
+  /** Set a conversation's own mode; `null` returns it to the default. */
+  setThreadPermissionMode: (threadId: string, mode: PermissionMode | null) => void
+  /** The mode a conversation runs in: its own, else the default. */
+  permissionModeFor: (threadId?: string) => PermissionMode
 }
 
 const isObject = isRecord
@@ -225,6 +239,16 @@ export function migrateToolApproval(
     invalidatedServers.push({ name: legacy, reason: 'legacy-approval', at })
   }
 
+  const threadPermissionModes: Record<string, PermissionMode> = {}
+  if (isObject(source.threadPermissionModes)) {
+    for (const [threadId, mode] of Object.entries(source.threadPermissionModes)) {
+      // Bypass is never restored from disk; see `partialize`.
+      if (isPermissionMode(mode) && mode !== 'bypass') {
+        threadPermissionModes[threadId] = mode
+      }
+    }
+  }
+
   return {
     approvedTools,
     approvedMcpTools,
@@ -247,6 +271,7 @@ export function migrateToolApproval(
       source.permissionMode === 'bypass'
         ? source.permissionMode
         : 'ask',
+    threadPermissionModes,
   }
 }
 
@@ -266,6 +291,7 @@ export const useToolApproval = create<ToolApprovalState>()(
       invalidatedServers: [],
       allowAllMCPPermissions: false,
       permissionMode: 'ask',
+      threadPermissionModes: {},
 
       approveToolForThread: (threadId: string, toolName: string) => {
         set((state) => ({
@@ -335,15 +361,22 @@ export const useToolApproval = create<ToolApprovalState>()(
         set((state) => {
           if (
             !(threadId in state.approvedTools) &&
-            !(threadId in state.approvedMcpTools)
+            !(threadId in state.approvedMcpTools) &&
+            !(threadId in state.threadPermissionModes)
           ) {
             return state
           }
           const tools = { ...state.approvedTools }
           const mcpTools = { ...state.approvedMcpTools }
+          const modes = { ...state.threadPermissionModes }
           delete tools[threadId]
           delete mcpTools[threadId]
-          return { approvedTools: tools, approvedMcpTools: mcpTools }
+          delete modes[threadId]
+          return {
+            approvedTools: tools,
+            approvedMcpTools: mcpTools,
+            threadPermissionModes: modes,
+          }
         })
       },
 
@@ -542,6 +575,23 @@ export const useToolApproval = create<ToolApprovalState>()(
         set({ allowAllMCPPermissions: false })
       },
       setPermissionMode: (mode) => set({ permissionMode: mode }),
+      setThreadPermissionMode: (threadId, mode) => {
+        if (!threadId) return
+        set((state) => {
+          const modes = { ...state.threadPermissionModes }
+          if (mode === null || !isPermissionMode(mode)) delete modes[threadId]
+          else modes[threadId] = mode
+          return { threadPermissionModes: modes }
+        })
+      },
+      permissionModeFor: (threadId) => {
+        const state = get()
+        return resolvePermissionMode(
+          state.permissionMode,
+          state.threadPermissionModes,
+          threadId
+        )
+      },
     }),
     {
       name: localStorageKey.toolApproval,
@@ -561,6 +611,13 @@ export const useToolApproval = create<ToolApprovalState>()(
         // Full bypass is an explicit choice for this app session only.
         permissionMode:
           state.permissionMode === 'bypass' ? 'ask' : state.permissionMode,
+        // Same for a conversation's own Bypass: it lasts until Flint closes,
+        // then the conversation follows the default again.
+        threadPermissionModes: Object.fromEntries(
+          Object.entries(state.threadPermissionModes).filter(
+            ([, mode]) => mode !== 'bypass'
+          )
+        ),
       }),
     }
   )

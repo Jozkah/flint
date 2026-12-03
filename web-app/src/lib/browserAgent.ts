@@ -295,7 +295,7 @@ export async function runBrowserAgentTool(
   options: BrowserToolOptions = {}
 ): Promise<ToolResult> {
   const cfg = useAgentToolsConfig.getState()
-  const permissionMode = useToolApproval.getState().permissionMode
+  const permissionMode = useToolApproval.getState().permissionModeFor(threadId)
   if (
     options.unattended &&
     permissionMode === 'auto-approve' &&
@@ -387,13 +387,13 @@ export async function runBrowserAgentTool(
       const host = r.host ?? ''
       if (
         (unattended &&
-          useToolApproval.getState().permissionMode !== 'bypass') ||
+          useToolApproval.getState().permissionModeFor(threadId) !== 'bypass') ||
         asked >= 3
       )
         return { error: declined(host) }
       asked += 1
       const answer =
-        useToolApproval.getState().permissionMode === 'bypass'
+        useToolApproval.getState().permissionModeFor(threadId) === 'bypass'
           ? {
               decision: 'allow' as const,
               scope: 'session' as const,
@@ -446,7 +446,7 @@ export async function runBrowserAgentTool(
         case 'needs_confirmation': {
           if (
             (unattended &&
-              useToolApproval.getState().permissionMode !== 'bypass') ||
+              useToolApproval.getState().permissionModeFor(threadId) !== 'bypass') ||
             confirmed
           ) {
             return {
