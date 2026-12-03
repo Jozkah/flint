@@ -1200,7 +1200,11 @@
     "footnoteEmptyEdit": "Hänge einen Ordner an, damit der Agent an deinem Projekt arbeiten kann.",
     "a11yWithFolderEditable": "Projektordner {{folder}}, zum Bearbeiten angehängt. Ändern oder trennen.",
     "a11yWithFolderWorktree": "Projektordner {{folder}}, bearbeitet über einen separaten Worktree. Ändern oder trennen.",
-    "folderNotFound": "Dieser Ordner existiert nicht: {{path}}"
+    "folderNotFound": "Dieser Ordner existiert nicht: {{path}}",
+    "pendingNote": "{{folder}} wird angehängt, wenn der aktuelle Lauf endet. Die laufende Aufgabe behält den Ordner, mit dem sie begonnen hat.",
+    "pendingApplyNow": "Stoppen und damit fortfahren",
+    "pendingCancel": "Abbrechen",
+    "pendingToast": "{{folder}} wird angehängt, wenn der aktuelle Lauf endet."
   },
   "coworkEmpty": {
     "title": "Woran arbeiten wir?",

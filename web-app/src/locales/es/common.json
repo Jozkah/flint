@@ -1212,7 +1212,11 @@
     "footnoteEmptyEdit": "Adjunta una carpeta para que el agente trabaje en tu proyecto.",
     "a11yWithFolderEditable": "Carpeta del proyecto {{folder}}, adjuntada para editar. Cámbiala o quítala.",
     "a11yWithFolderWorktree": "Carpeta del proyecto {{folder}}, editada mediante un worktree aparte. Cámbiala o quítala.",
-    "folderNotFound": "Esa carpeta no existe: {{path}}"
+    "folderNotFound": "Esa carpeta no existe: {{path}}",
+    "pendingNote": "{{folder}} se adjuntará cuando termine la ejecución actual. La tarea en curso conserva la carpeta con la que empezó.",
+    "pendingApplyNow": "Detener y continuar con ella",
+    "pendingCancel": "Cancelar",
+    "pendingToast": "{{folder}} se adjuntará cuando termine la ejecución actual."
   },
   "coworkEmpty": {
     "title": "¿En qué trabajamos?",

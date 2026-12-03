@@ -1200,7 +1200,11 @@
     "footnoteEmptyEdit": "附加一個資料夾，讓代理處理你的專案。",
     "a11yWithFolderEditable": "專案資料夾 {{folder}}，已附加為可編輯。可變更或卸離。",
     "a11yWithFolderWorktree": "專案資料夾 {{folder}}，透過獨立的 worktree 編輯。可變更或卸離。",
-    "folderNotFound": "該資料夾不存在:{{path}}"
+    "folderNotFound": "該資料夾不存在:{{path}}",
+    "pendingNote": "{{folder}} 將在目前執行結束後附加。執行中的工作會保留開始時的資料夾。",
+    "pendingApplyNow": "停止並以它繼續",
+    "pendingCancel": "取消",
+    "pendingToast": "{{folder}} 將在目前執行結束後附加。"
   },
   "coworkEmpty": {
     "title": "我們要做什麼？",

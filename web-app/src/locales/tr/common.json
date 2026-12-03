@@ -1198,7 +1198,11 @@
     "footnoteEmptyEdit": "Ajanın projen üzerinde çalışması için bir klasör ekle.",
     "a11yWithFolderEditable": "Proje klasörü {{folder}}, düzenleme için eklendi. Değiştirin veya ayırın.",
     "a11yWithFolderWorktree": "Proje klasörü {{folder}}, ayrı bir worktree üzerinden düzenleniyor. Değiştirin veya ayırın.",
-    "folderNotFound": "Bu klasör yok: {{path}}"
+    "folderNotFound": "Bu klasör yok: {{path}}",
+    "pendingNote": "{{folder}}, geçerli çalışma bittiğinde eklenecek. Çalışan görev başladığı klasörü korur.",
+    "pendingApplyNow": "Durdur ve bununla devam et",
+    "pendingCancel": "İptal",
+    "pendingToast": "{{folder}}, geçerli çalışma bittiğinde eklenecek."
   },
   "coworkEmpty": {
     "title": "Ne üzerinde çalışıyoruz?",

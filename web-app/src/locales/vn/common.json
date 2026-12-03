@@ -1214,7 +1214,11 @@
     "footnoteEmptyEdit": "Đính kèm một thư mục để tác tử làm việc trên dự án của bạn.",
     "a11yWithFolderEditable": "Thư mục dự án {{folder}}, đã đính kèm để chỉnh sửa. Đổi hoặc gỡ thư mục.",
     "a11yWithFolderWorktree": "Thư mục dự án {{folder}}, được chỉnh sửa qua một worktree riêng. Đổi hoặc gỡ thư mục.",
-    "folderNotFound": "Thư mục đó không tồn tại: {{path}}"
+    "folderNotFound": "Thư mục đó không tồn tại: {{path}}",
+    "pendingNote": "{{folder}} sẽ được đính kèm khi lượt chạy hiện tại kết thúc. Tác vụ đang chạy giữ thư mục mà nó bắt đầu.",
+    "pendingApplyNow": "Dừng và tiếp tục với thư mục này",
+    "pendingCancel": "Hủy",
+    "pendingToast": "{{folder}} sẽ được đính kèm khi lượt chạy hiện tại kết thúc."
   },
   "coworkEmpty": {
     "title": "Chúng ta làm gì đây?",

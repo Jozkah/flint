@@ -1200,7 +1200,11 @@
     "footnoteEmptyEdit": "附加一个文件夹，让智能体处理你的项目。",
     "a11yWithFolderEditable": "项目文件夹 {{folder}}，已附加为可编辑。可更改或分离。",
     "a11yWithFolderWorktree": "项目文件夹 {{folder}}，通过单独的 worktree 编辑。可更改或分离。",
-    "folderNotFound": "该文件夹不存在:{{path}}"
+    "folderNotFound": "该文件夹不存在:{{path}}",
+    "pendingNote": "{{folder}} 将在当前运行结束后附加。正在运行的任务保留其开始时的文件夹。",
+    "pendingApplyNow": "停止并用它继续",
+    "pendingCancel": "取消",
+    "pendingToast": "{{folder}} 将在当前运行结束后附加。"
   },
   "coworkEmpty": {
     "title": "我们要做点什么？",
