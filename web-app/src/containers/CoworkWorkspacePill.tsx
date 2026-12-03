@@ -77,6 +77,15 @@ type Props = {
   describeProject?: { label: string; onOpen: () => void }
   /** `pill` in a composer row; `quiet` in the row under the composer. */
   variant?: 'pill' | 'quiet'
+  /**
+   * A folder picked while a run was going. The running task keeps the folder
+   * it started with, so this one is attached once the session is idle.
+   */
+  pendingFolder?: string | null
+  /** Stop the run now and carry on in a new one with `pendingFolder`. */
+  onApplyPendingNow?: () => void
+  /** Drop `pendingFolder` without attaching it. */
+  onCancelPending?: () => void
 }
 
 /**
@@ -108,6 +117,9 @@ export function CoworkWorkspacePill({
   onRemoveExtra,
   describeProject,
   variant = 'pill',
+  pendingFolder = null,
+  onApplyPendingNow,
+  onCancelPending,
 }: Props) {
   const quiet = variant === 'quiet'
   const { t } = useTranslation()
@@ -162,7 +174,11 @@ export function CoworkWorkspacePill({
                       : 'common:workspace.a11yWithFolder',
                   { folder: folderName }
                 )
-              : t('common:workspace.a11yNoFolder')
+              : pendingFolder
+                ? t('common:workspace.pendingNote', {
+                    folder: basenameOf(pendingFolder),
+                  })
+                : t('common:workspace.a11yNoFolder')
           }
         >
           {folderName ? (
@@ -213,7 +229,16 @@ export function CoworkWorkspacePill({
               )}
             </>
           ) : (
-            <FolderPlus className="size-[18px] shrink-0" />
+            <span className="relative">
+              <FolderPlus className="size-[18px] shrink-0" />
+              {pendingFolder ? (
+                <span
+                  aria-hidden
+                  data-pending-dot
+                  className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-amber-500"
+                />
+              ) : null}
+            </span>
           )}
         </Button>
       </PopoverTrigger>
@@ -228,7 +253,40 @@ export function CoworkWorkspacePill({
         className="w-[min(22rem,calc(100vw-1.5rem))] max-h-[min(28rem,60vh)] overflow-y-auto p-1.5"
         aria-label={t('common:workspace.actionsLabel')}
       >
-        {folder ? (
+        {pendingFolder ? (
+          <section data-testid="workspace-pending-folder" className="p-2.5">
+            <p className="text-xs text-muted-foreground">
+              {t('common:workspace.pendingNote', {
+                folder: basenameOf(pendingFolder),
+              })}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {onApplyPendingNow ? (
+                <Button
+                  variant="surface"
+                  size="sm"
+                  className="flex-1"
+                  onClick={() => {
+                    setOpen(false)
+                    onApplyPendingNow()
+                  }}
+                >
+                  {t('common:workspace.pendingApplyNow')}
+                </Button>
+              ) : null}
+              {onCancelPending ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={onCancelPending}
+                >
+                  {t('common:workspace.pendingCancel')}
+                </Button>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
+        {pendingFolder && !folder ? null : folder ? (
           <>
             {/* What is attached */}
             <section className="p-2.5">
@@ -349,7 +407,14 @@ export function CoworkWorkspacePill({
             {/* Changing the attachment. Detaching is the disruptive one, so it
                 sits apart from the rest rather than beside them. */}
             <section className="flex items-center gap-2 p-1.5">
-              <Button variant="surface" size="sm" onClick={onAttach}>
+              <Button
+                variant="surface"
+                size="sm"
+                onClick={() => {
+                  setOpen(false)
+                  onAttach()
+                }}
+              >
                 {t('common:workspace.change')}
               </Button>
               <Button
@@ -375,7 +440,10 @@ export function CoworkWorkspacePill({
               variant="surface"
               size="sm"
               className="mt-3 w-full"
-              onClick={onAttach}
+              onClick={() => {
+                setOpen(false)
+                onAttach()
+              }}
             >
               <FolderPlus size={14} aria-hidden />
               {t('common:workspace.attach')}

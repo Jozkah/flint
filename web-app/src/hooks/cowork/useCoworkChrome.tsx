@@ -121,6 +121,11 @@ export type CoworkChromeArgs = {
   rescanCompat: () => void
   showView: (next: CoworkPhoneView) => void
   handleStop: () => void
+  /** A folder picked during a run, attached once the session is idle. */
+  pendingFolder: string | null
+  /** Stop the run and carry on in a new one with `pendingFolder`. */
+  applyPendingFolderNow: () => void
+  cancelPendingFolder: () => void
 }
 
 export function useCoworkChrome({
@@ -180,6 +185,9 @@ export function useCoworkChrome({
   rescanCompat,
   showView,
   handleStop,
+  pendingFolder,
+  applyPendingFolderNow,
+  cancelPendingFolder,
 }: CoworkChromeArgs) {
   const selectRailInView = useCallback(
     (next: RailMode) => {
@@ -337,6 +345,9 @@ export function useCoworkChrome({
         gitBranch={gitBranch}
         onAttach={() => void attachFolder()}
         onDetach={detachFolder}
+        pendingFolder={pendingFolder}
+        onApplyPendingNow={running ? applyPendingFolderNow : undefined}
+        onCancelPending={cancelPendingFolder}
         // With no folder, describe what attaching will give: direct editing,
         // unless automatic worktrees are on (useCoworkSessions' attach default).
         access={
