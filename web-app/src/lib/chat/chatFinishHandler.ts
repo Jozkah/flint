@@ -30,7 +30,11 @@ import {
   stampContextErrorOnThread,
 } from '@/lib/chat/threadHelpers'
 import { requestToolApproval } from '@/lib/chat/requestToolApproval'
-import { runChatToolLoop, type ChatToolOutput } from '@/lib/chat/chatToolLoop'
+import {
+  dropStoppedToolCalls,
+  runChatToolLoop,
+  type ChatToolOutput,
+} from '@/lib/chat/chatToolLoop'
 import { maybeAutoTitleChat } from '@/lib/chat/chatAutoTitle'
 import { stepEndDetail } from '@/lib/emptyRunFallback'
 import { markTurnStopped } from '@/lib/chatSteering'
@@ -374,9 +378,15 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
         useMessageErrors.getState().clearError(m.id)
       }
     }
-    runChatToolLoop(deps, finishedMessages, message.id)
-    // After the loop call, which releases its own controller: see markTurnStopped.
-    if (isAbort) markTurnStopped(deps.toolCallAbortController)
+    if (isAbort) {
+      // Stopped: the tool calls the reply had written so far are not run.
+      // Running them here started tools -- and approval prompts -- after the
+      // user pressed Stop, and the run went on until they had finished.
+      dropStoppedToolCalls(deps)
+      markTurnStopped(deps.toolCallAbortController)
+    } else {
+      runChatToolLoop(deps, finishedMessages, message.id)
+    }
 
     if (!isAbort) {
       maybeAutoTitleChat(threadId, titleAbortRef)

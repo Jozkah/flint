@@ -43,6 +43,7 @@ import {
   SHELL_TOOL_NAME,
 } from '@/lib/agentTools'
 import { withStudioStop } from '@/lib/chat/toolStopControl'
+import { abortError, untilAborted } from '@/lib/chat/untilAborted'
 import { browserCallOptions } from '@/lib/browserAgent'
 import { hostCallOptions } from '@/lib/hostAsked'
 import { secretCallOptions } from '@/lib/secretWrite'
@@ -103,6 +104,21 @@ function releaseToolAbort(
 }
 
 export type ChatToolOutput = UseChatHelpers<UIMessage>['addToolOutput']
+
+/**
+ * The reply was stopped while it was still writing: the tool calls it had
+ * collected are dropped, not run, and the approval prompts already shown for
+ * them are withdrawn (recorded as cancelled, not as the user saying no).
+ */
+export function dropStoppedToolCalls(
+  deps: Pick<ChatToolLoopDeps, 'threadId' | 'sessionData' | 'toolApprovalPromises'>
+): void {
+  const { threadId, sessionData, toolApprovalPromises } = deps
+  sessionData.tools = []
+  toolApprovalPromises.current.clear()
+  useToolApprovalRequests.getState().clearPendingForThread(threadId)
+  useToolCallRuntime.getState().settleRemaining(threadId)
+}
 
 export type ChatToolLoopDeps = {
   threadId: string
@@ -180,9 +196,16 @@ export function runChatToolLoop(
   const signal = toolCallAbortController.current.signal
   // Stopping the chat ends its agent browser at once, not when a tool call
   // it was waiting on finally returns.
-  signal.addEventListener('abort', () => void closeBrowserSession(threadId), {
-    once: true,
-  })
+  // A prompt still waiting is withdrawn with it, so the loop is not left
+  // waiting on an answer nobody will give.
+  signal.addEventListener(
+    'abort',
+    () => {
+      void closeBrowserSession(threadId)
+      useToolApprovalRequests.getState().clearPendingForThread(threadId)
+    },
+    { once: true }
+  )
 
   // The loop guard's history spans the whole reply to the user's
   // message, however many assistant message ids its steps are given.
@@ -329,10 +352,11 @@ export function runChatToolLoop(
                 threadId,
                 { taskContext: forced.reason, signal }
               )
-            : await (toolApprovalPromises.current.get(
-                toolCall.toolCallId
-              ) ??
-                requestToolApproval({ ...toolCall, toolName }, threadId))
+            : await untilAborted(
+                toolApprovalPromises.current.get(toolCall.toolCallId) ??
+                  requestToolApproval({ ...toolCall, toolName }, threadId),
+                signal
+              )
         toolApprovalPromises.current.delete(toolCall.toolCallId)
 
         openPermission = null
@@ -593,6 +617,8 @@ export function runChatToolLoop(
                   .allowOnceForServer(server, toolName, fingerprint)
                   .catch(() => undefined)
               : undefined
+          // Stopped while the call was being prepared: it is not sent.
+          if (signal.aborted) throw abortError()
           // The call carries a token so Stop can cancel it while it runs.
           const cancellationToken = `tool_call_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`
           const appState = useAppState.getState()
@@ -644,11 +670,11 @@ export function runChatToolLoop(
 
         // Recorded around the execution itself: requested, running, and
         // how it ended, with its (redacted, bounded) output and its diff.
-        const result = await withToolActivity(
-          activityCall,
-          activityCtx,
-          signal,
-          async () => {
+        // Stop ends the wait at once: a tool that does not watch the signal
+        // (a RAG lookup, an MCP server slow to honour the cancel) finishes or
+        // is cancelled on its own, and its late result is dropped.
+        const result = await untilAborted(
+          withToolActivity(activityCall, activityCtx, signal, async () => {
             const raw = await runChatTool()
             return {
               ...raw,
@@ -658,7 +684,8 @@ export function runChatToolLoop(
                 Boolean(raw.error) ||
                 (raw as { isError?: unknown }).isError === true,
             }
-          }
+          }),
+          signal
         )
         noteChatToolCall(threadId, loopTurn, {
           tool: toolName,
