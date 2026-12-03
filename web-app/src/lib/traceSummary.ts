@@ -405,15 +405,36 @@ export function toolSentence(part: TraceSummaryPart): string {
   if (described) return clip(described, 100)
   const path = str(input.path) ?? str(input.file_path)
   const pattern = str(input.pattern)
-  switch (name) {
+  // MCP filesystem tools (`read_text_file`, `list_directory`, ...) read the
+  // same as the built-in ones; an `mcp__server__` prefix is dropped first.
+  switch (name.split('__').pop()) {
     case 'read':
+    case 'read_file':
+    case 'read_text_file':
+    case 'read_media_file':
       return path ? `Read ${basename(path)}` : 'Read a file'
+    case 'read_multiple_files': {
+      const paths = Array.isArray(input.paths) ? input.paths.length : 0
+      return paths ? `Read ${paths} file${paths === 1 ? '' : 's'}` : 'Read files'
+    }
     case 'write':
+    case 'write_file':
       return path ? `Created ${basename(path)}` : 'Created a file'
     case 'edit':
+    case 'edit_file':
       return path ? `Edited ${basename(path)}` : 'Edited a file'
     case 'ls':
+    case 'list_directory':
+    case 'list_directory_with_sizes':
       return path ? `Listed ${basename(path)}` : 'Listed the folder'
+    case 'directory_tree':
+      return path ? `Mapped ${basename(path)}` : 'Mapped the folder'
+    case 'search_files':
+      return pattern ? `Found files matching ${clip(pattern, 40)}` : 'Found files'
+    case 'get_file_info':
+      return path ? `Checked ${basename(path)}` : 'Checked a file'
+    case 'list_allowed_directories':
+      return 'Listed allowed folders'
     case 'find':
       return pattern ? `Found files matching ${clip(pattern, 40)}` : 'Found files'
     case 'grep':
