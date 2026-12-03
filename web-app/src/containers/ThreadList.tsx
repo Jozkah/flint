@@ -64,7 +64,6 @@ import { forkParentOf, forkThread } from '@/lib/forkThread'
 import { continueFromSummaryWithToast } from '@/lib/continueFromSummaryToast'
 import { ConvertToCoworkDialog } from '@/containers/dialogs/ConvertToCoworkDialog'
 import { ShareGuestDialog } from '@/containers/dialogs/ShareGuestDialog'
-import { convertChatToCowork } from '@/lib/convertChatToCowork'
 import { prefetchThreadMessages } from '@/lib/threadPrefetch'
 import { ExportSubmenu } from '@/components/ExportMenu'
 import { docFromThread } from '@/lib/exportDoc'
@@ -555,20 +554,10 @@ const ThreadItem = memo(
         
         {convertMounted && (
           <ConvertToCoworkDialog
+          threadId={thread.id}
           open={convertOpen}
           onOpenChange={setConvertOpen}
-          onChoose={async (deleteChat) => {
-            const id = await convertChatToCowork(thread.id, (tid) =>
-              serviceHub.messages().fetchMessages(tid)
-            )
-            if (!id) {
-              toast.error(t('chat:convertToCowork.failed'))
-              return
-            }
-            if (deleteChat) deleteThread(thread.id)
-            toast.success(t('chat:convertToCowork.done'))
-            navigate({ to: route.cowork })
-          }}
+          onDeleteChat={() => deleteThread(thread.id)}
         />
         )}
 

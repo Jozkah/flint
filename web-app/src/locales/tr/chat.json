@@ -177,13 +177,23 @@
     "failed": "Başlık oluşturulamadı."
   },
   "convertToCowork": {
-    "menu": "Cowork'e dönüştür",
-    "title": "Cowork'e dönüştürülsün mü?",
-    "description": "Konuşma yeni bir Cowork oturumu olur. Bu sohbete ne yapılsın?",
-    "keep": "Sohbeti koru",
-    "delete": "Sohbeti sil",
-    "done": "Cowork oturumuna dönüştürüldü.",
-    "failed": "Dönüştürülecek bir şey yok: bu sohbette mesaj yok."
+    "menu": "Cowork'te devam et",
+    "title": "Cowork'te devam et",
+    "description": "Bu sohbetten devam eden yeni bir Cowork oturumu açar. Sohbetin kendisi değişmez.",
+    "keep": "Cowork'te devam et",
+    "delete": "Devam et ve sohbeti sil",
+    "done": "Yeni bir Cowork oturumunda devam edildi.",
+    "failed": "Aktarılacak bir şey yok: bu sohbette mesaj yok.",
+    "loading": "Sohbet okunuyor…",
+    "carries": "Aktarılan: {{messages}} mesaj, sonuçlarıyla {{tools}} araç çağrısı.",
+    "model": "{{model}} ile çalışır.",
+    "folder": "Çalışma klasörü",
+    "noFolder": "Klasör yok",
+    "chooseFolder": "Seç…",
+    "clearFolder": "Temizle",
+    "lostAttachments": "Dışarıda bırakılan ekler (ses, video veya bağlantılı görseller): {{count}}",
+    "lostToolImages": "Araçların döndürdüğü görseller dışarıda bırakıldı (metin sonuçları aktarılır): {{count}}",
+    "unfinishedCalls": "Sohbette sonucu olmayan araç çağrıları, tamamlanmadı olarak işaretlendi: {{count}}"
   },
   "fork": {
     "chat": "Sohbeti dallandır",

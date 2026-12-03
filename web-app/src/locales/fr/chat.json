@@ -186,13 +186,23 @@
     "failed": "Impossible de générer un titre."
   },
   "convertToCowork": {
-    "menu": "Convertir en Cowork",
-    "title": "Convertir en Cowork ?",
-    "description": "La conversation devient une nouvelle session Cowork. Que faire de ce chat ?",
-    "keep": "Garder le chat",
-    "delete": "Supprimer le chat",
-    "done": "Converti en session Cowork.",
-    "failed": "Rien à convertir : ce chat ne contient aucun message."
+    "menu": "Continuer dans Cowork",
+    "title": "Continuer dans Cowork",
+    "description": "Ouvre une nouvelle session Cowork qui reprend cette discussion. La discussion elle-même n'est pas modifiée.",
+    "keep": "Continuer dans Cowork",
+    "delete": "Continuer et supprimer la discussion",
+    "done": "Poursuivi dans une nouvelle session Cowork.",
+    "failed": "Rien à reprendre : cette discussion n'a aucun message.",
+    "loading": "Lecture de la discussion…",
+    "carries": "Repris : {{messages}} messages, {{tools}} appels d'outils avec leurs résultats.",
+    "model": "Fonctionne avec {{model}}.",
+    "folder": "Dossier de travail",
+    "noFolder": "Aucun dossier",
+    "chooseFolder": "Choisir…",
+    "clearFolder": "Retirer",
+    "lostAttachments": "Pièces jointes laissées de côté (audio, vidéo ou images liées) : {{count}}",
+    "lostToolImages": "Images renvoyées par des outils, laissées de côté (leur texte est repris) : {{count}}",
+    "unfinishedCalls": "Appels d'outils sans résultat dans la discussion, marqués comme non terminés : {{count}}"
   },
   "fork": {
     "chat": "Dupliquer le chat en branche",

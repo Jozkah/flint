@@ -195,13 +195,23 @@
     "failed": "Nie udało się wygenerować tytułu."
   },
   "convertToCowork": {
-    "menu": "Zamień na Cowork",
-    "title": "Zamienić na Cowork?",
-    "description": "Rozmowa stanie się nową sesją Cowork. Co zrobić z tym czatem?",
-    "keep": "Zachowaj czat",
-    "delete": "Usuń czat",
-    "done": "Zamieniono na sesję Cowork.",
-    "failed": "Nie ma czego zamieniać: ten czat nie ma wiadomości."
+    "menu": "Kontynuuj w Cowork",
+    "title": "Kontynuuj w Cowork",
+    "description": "Otwiera nową sesję Cowork, która podejmuje ten czat. Sam czat się nie zmienia.",
+    "keep": "Kontynuuj w Cowork",
+    "delete": "Kontynuuj i usuń czat",
+    "done": "Kontynuowano w nowej sesji Cowork.",
+    "failed": "Nie ma czego przenieść: ten czat nie ma wiadomości.",
+    "loading": "Odczytywanie czatu…",
+    "carries": "Przeniesiono: wiadomości {{messages}}, wywołania narzędzi z wynikami {{tools}}.",
+    "model": "Działa na {{model}}.",
+    "folder": "Folder roboczy",
+    "noFolder": "Brak folderu",
+    "chooseFolder": "Wybierz…",
+    "clearFolder": "Wyczyść",
+    "lostAttachments": "Pominięte załączniki (dźwięk, wideo lub połączone obrazy): {{count}}",
+    "lostToolImages": "Pominięte obrazy zwrócone przez narzędzia (tekst wyników jest przeniesiony): {{count}}",
+    "unfinishedCalls": "Wywołania narzędzi bez wyniku w czacie, oznaczone jako niedokończone: {{count}}"
   },
   "fork": {
     "chat": "Rozgałęź czat",

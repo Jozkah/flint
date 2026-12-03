@@ -168,13 +168,23 @@
     "failed": "Tidak dapat membuat judul."
   },
   "convertToCowork": {
-    "menu": "Ubah ke Cowork",
-    "title": "Ubah ke Cowork?",
-    "description": "Percakapan ini menjadi sesi Cowork baru. Apa yang harus dilakukan pada obrolan ini?",
-    "keep": "Simpan obrolan",
-    "delete": "Hapus obrolan",
-    "done": "Diubah menjadi sesi Cowork.",
-    "failed": "Tidak ada yang diubah: obrolan ini tidak memiliki pesan."
+    "menu": "Lanjutkan di Cowork",
+    "title": "Lanjutkan di Cowork",
+    "description": "Membuka sesi Cowork baru yang melanjutkan obrolan ini. Obrolan itu sendiri tidak diubah.",
+    "keep": "Lanjutkan di Cowork",
+    "delete": "Lanjutkan dan hapus obrolan",
+    "done": "Dilanjutkan di sesi Cowork baru.",
+    "failed": "Tidak ada yang dibawa: obrolan ini tidak punya pesan.",
+    "loading": "Membaca obrolan…",
+    "carries": "Dibawa: {{messages}} pesan, {{tools}} panggilan alat beserta hasilnya.",
+    "model": "Berjalan dengan {{model}}.",
+    "folder": "Folder kerja",
+    "noFolder": "Tanpa folder",
+    "chooseFolder": "Pilih…",
+    "clearFolder": "Hapus",
+    "lostAttachments": "Lampiran yang ditinggalkan (audio, video, atau gambar tautan): {{count}}",
+    "lostToolImages": "Gambar dari alat, ditinggalkan (hasil teksnya tetap dibawa): {{count}}",
+    "unfinishedCalls": "Panggilan alat tanpa hasil di obrolan, ditandai belum selesai: {{count}}"
   },
   "fork": {
     "chat": "Cabangkan obrolan",

@@ -186,13 +186,23 @@
     "failed": "No se pudo generar un título."
   },
   "convertToCowork": {
-    "menu": "Convertir en Cowork",
-    "title": "¿Convertir en Cowork?",
-    "description": "La conversación se convierte en una nueva sesión de Cowork. ¿Qué debe pasar con este chat?",
-    "keep": "Conservar chat",
-    "delete": "Eliminar chat",
-    "done": "Convertido en una sesión de Cowork.",
-    "failed": "Nada que convertir: este chat no tiene mensajes."
+    "menu": "Continuar en Cowork",
+    "title": "Continuar en Cowork",
+    "description": "Abre una nueva sesión de Cowork que retoma este chat. El chat no se modifica.",
+    "keep": "Continuar en Cowork",
+    "delete": "Continuar y eliminar el chat",
+    "done": "Continuado en una nueva sesión de Cowork.",
+    "failed": "Nada que trasladar: este chat no tiene mensajes.",
+    "loading": "Leyendo el chat…",
+    "carries": "Se trasladan: {{messages}} mensajes, {{tools}} llamadas a herramientas con sus resultados.",
+    "model": "Se ejecuta con {{model}}.",
+    "folder": "Carpeta de trabajo",
+    "noFolder": "Sin carpeta",
+    "chooseFolder": "Elegir…",
+    "clearFolder": "Quitar",
+    "lostAttachments": "Adjuntos omitidos (audio, vídeo o imágenes enlazadas): {{count}}",
+    "lostToolImages": "Imágenes devueltas por herramientas, omitidas (su texto sí se traslada): {{count}}",
+    "unfinishedCalls": "Llamadas a herramientas sin resultado en el chat, marcadas como no terminadas: {{count}}"
   },
   "fork": {
     "chat": "Bifurcar chat",

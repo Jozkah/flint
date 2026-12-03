@@ -177,13 +177,23 @@
     "failed": "无法生成标题。"
   },
   "convertToCowork": {
-    "menu": "转换为 Cowork",
-    "title": "转换为 Cowork?",
-    "description": "此对话将成为新的 Cowork 会话。这个聊天要如何处理?",
-    "keep": "保留聊天",
-    "delete": "删除聊天",
-    "done": "已转换为 Cowork 会话。",
-    "failed": "没有可转换的内容:此聊天没有消息。"
+    "menu": "在 Cowork 中继续",
+    "title": "在 Cowork 中继续",
+    "description": "打开一个接续此聊天的新 Cowork 会话。聊天本身不会改变。",
+    "keep": "在 Cowork 中继续",
+    "delete": "继续并删除聊天",
+    "done": "已在新的 Cowork 会话中继续。",
+    "failed": "没有可带过去的内容：此聊天没有消息。",
+    "loading": "正在读取聊天…",
+    "carries": "已带过去：{{messages}} 条消息，{{tools}} 次带结果的工具调用。",
+    "model": "使用 {{model}} 运行。",
+    "folder": "工作文件夹",
+    "noFolder": "无文件夹",
+    "chooseFolder": "选择…",
+    "clearFolder": "清除",
+    "lostAttachments": "未带过去的附件（音频、视频或链接图片）：{{count}}",
+    "lostToolImages": "工具返回的图片未带过去（文本结果会带过去）：{{count}}",
+    "unfinishedCalls": "聊天中没有结果的工具调用，标记为未完成：{{count}}"
   },
   "fork": {
     "chat": "分叉对话",
