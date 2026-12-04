@@ -1064,6 +1064,26 @@ export function CoworkPage() {
     rescanCompat,
     showView,
     handleStop,
+    pendingFolder: session?.id ? (pendingFolder[session.id] ?? null) : null,
+    // The idle effect above attaches the held folder and, with this flag,
+    // starts a new run with it -- the path a run's own folder request takes.
+    applyPendingFolderNow: () => {
+      const sid = session?.id
+      if (!sid || !pendingFolder[sid]) return
+      restartAfterFolderRef.current[sid] = true
+      handleStop()
+    },
+    cancelPendingFolder: () => {
+      const sid = session?.id
+      if (!sid) return
+      delete restartAfterFolderRef.current[sid]
+      setPendingFolder((pending) => {
+        if (!pending[sid]) return pending
+        const next = { ...pending }
+        delete next[sid]
+        return next
+      })
+    },
   })
 
   return (

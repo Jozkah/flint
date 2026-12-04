@@ -21,6 +21,7 @@ import {
   startRemoteSession,
 } from '@/lib/remoteCowork'
 import { isServerTransport } from '@/lib/serverTransportFlag'
+import { basenameOf } from '@/lib/coworkPreview'
 import { pickServerFolder } from '@/lib/serverFolderPicker'
 import type { RefObject } from 'react'
 import type { CoworkSession } from '@/hooks/useCoworkSessions'
@@ -145,7 +146,11 @@ export function useCoworkFolderActions({
     }
     if (!useCoworkRun.getState().runs[sid] && authorityMayChange(sid))
       useCoworkSessions.getState().setFolder(sid, picked)
-    else setPendingFolder((pending) => ({ ...pending, [sid]: picked }))
+    else {
+      // Held until the run ends; say so, or the pick looks like it did nothing.
+      setPendingFolder((pending) => ({ ...pending, [sid]: picked }))
+      toast(t('common:workspace.pendingToast', { folder: basenameOf(picked) }))
+    }
     setPendingAccess((pending) => {
       if (!pending[sid]) return pending
       const next = { ...pending }

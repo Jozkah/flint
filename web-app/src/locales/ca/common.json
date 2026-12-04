@@ -1213,7 +1213,11 @@
     "footnoteEmptyEdit": "Adjunta una carpeta perquè l'agent treballi en el teu projecte.",
     "a11yWithFolderEditable": "Carpeta del projecte {{folder}}, adjuntada per editar. Canvia-la o treu-la.",
     "a11yWithFolderWorktree": "Carpeta del projecte {{folder}}, editada mitjançant un worktree separat. Canvia-la o treu-la.",
-    "folderNotFound": "Aquesta carpeta no existeix: {{path}}"
+    "folderNotFound": "Aquesta carpeta no existeix: {{path}}",
+    "pendingNote": "{{folder}} s'adjuntarà quan acabi l'execució actual. La tasca en curs conserva la carpeta amb què va començar.",
+    "pendingApplyNow": "Atura i continua amb aquesta",
+    "pendingCancel": "Cancel·la",
+    "pendingToast": "{{folder}} s'adjuntarà quan acabi l'execució actual."
   },
   "coworkEmpty": {
     "title": "En què treballem?",

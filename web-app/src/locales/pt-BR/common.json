@@ -1213,7 +1213,11 @@
     "footnoteEmptyEdit": "Anexe uma pasta para o agente trabalhar no seu projeto.",
     "a11yWithFolderEditable": "Pasta do projeto {{folder}}, anexada para edição. Altere ou desanexe.",
     "a11yWithFolderWorktree": "Pasta do projeto {{folder}}, editada por um worktree separado. Altere ou desanexe.",
-    "folderNotFound": "Essa pasta não existe: {{path}}"
+    "folderNotFound": "Essa pasta não existe: {{path}}",
+    "pendingNote": "{{folder}} será anexada quando a execução atual terminar. A tarefa em andamento mantém a pasta com que começou.",
+    "pendingApplyNow": "Parar e continuar com ela",
+    "pendingCancel": "Cancelar",
+    "pendingToast": "{{folder}} será anexada quando a execução atual terminar."
   },
   "coworkEmpty": {
     "title": "No que vamos trabalhar?",

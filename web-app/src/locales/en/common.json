@@ -1291,7 +1291,11 @@
     "footnoteEmptyEdit": "Attach a folder to let the agent work on your project.",
     "a11yWithFolderEditable": "Project folder {{folder}}, attached for editing. Change or detach it.",
     "a11yWithFolderWorktree": "Project folder {{folder}}, edited through a separate worktree. Change or detach it.",
-    "folderNotFound": "That folder does not exist: {{path}}"
+    "folderNotFound": "That folder does not exist: {{path}}",
+    "pendingNote": "{{folder}} will be attached when the current run ends. The running task keeps the folder it started with.",
+    "pendingApplyNow": "Stop and continue with it",
+    "pendingCancel": "Cancel",
+    "pendingToast": "{{folder}} will be attached when the current run ends."
   },
   "coworkEmpty": {
     "title": "What are we working on?",

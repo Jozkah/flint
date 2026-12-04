@@ -23,6 +23,39 @@ describe('CoworkWorkspacePill', () => {
     revealItemInDir.mockReset()
   })
 
+  // A folder picked mid-run waits for the run to end; it must not look ignored.
+  describe('a folder held while a run is going', () => {
+    it('says it is waiting and offers stop-and-continue and cancel', async () => {
+      const apply = vi.fn()
+      const cancel = vi.fn()
+      const attach = vi.fn()
+      render(
+        <CoworkWorkspacePill
+          folder={null}
+          pendingFolder="C:\\code\\hypervisor"
+          onApplyPendingNow={apply}
+          onCancelPending={cancel}
+          onAttach={attach}
+          onDetach={vi.fn()}
+        />
+      )
+      const trigger = screen.getByRole('button')
+      expect(trigger.querySelector('[data-pending-dot]')).not.toBeNull()
+      expect(trigger).toHaveAttribute('aria-label', 'common:workspace.pendingNote hypervisor')
+      await userEvent.click(trigger)
+      expect(screen.getByTestId('workspace-pending-folder')).toHaveTextContent(
+        'common:workspace.pendingNote hypervisor'
+      )
+      // No second "Attach a folder" beside the waiting one.
+      expect(screen.queryByText('common:workspace.attach')).toBeNull()
+      await userEvent.click(screen.getByText('common:workspace.pendingCancel'))
+      expect(cancel).toHaveBeenCalledOnce()
+      await userEvent.click(screen.getByText('common:workspace.pendingApplyNow'))
+      expect(apply).toHaveBeenCalledOnce()
+      expect(attach).not.toHaveBeenCalled()
+    })
+  })
+
   // One quiet chip: folder icon, name, and at most one trailing mark at rest.
   describe('the chip itself', () => {
     const chip = (access: 'review-only' | 'managed-worktree' | 'edit-folder') => {

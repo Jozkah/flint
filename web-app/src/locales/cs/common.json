@@ -1227,7 +1227,11 @@
     "footnoteEmptyEdit": "Připoj složku, aby agent mohl pracovat na tvém projektu.",
     "a11yWithFolderEditable": "Složka projektu {{folder}}, připojená k úpravám. Změňte ji nebo ji odpojte.",
     "a11yWithFolderWorktree": "Složka projektu {{folder}}, upravovaná přes samostatný worktree. Změňte ji nebo ji odpojte.",
-    "folderNotFound": "Tato složka neexistuje: {{path}}"
+    "folderNotFound": "Tato složka neexistuje: {{path}}",
+    "pendingNote": "{{folder}} se připojí po skončení aktuálního běhu. Běžící úloha si ponechá složku, se kterou začala.",
+    "pendingApplyNow": "Zastavit a pokračovat s ní",
+    "pendingCancel": "Zrušit",
+    "pendingToast": "{{folder}} se připojí po skončení aktuálního běhu."
   },
   "coworkEmpty": {
     "title": "Na čem budeme pracovat?",

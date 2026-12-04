@@ -1228,7 +1228,11 @@
     "footnoteEmptyEdit": "Dołącz folder, aby agent mógł pracować nad twoim projektem.",
     "a11yWithFolderEditable": "Folder projektu {{folder}}, dołączony do edycji. Zmień go lub odłącz.",
     "a11yWithFolderWorktree": "Folder projektu {{folder}}, edytowany w osobnym worktree. Zmień go lub odłącz.",
-    "folderNotFound": "Ten folder nie istnieje: {{path}}"
+    "folderNotFound": "Ten folder nie istnieje: {{path}}",
+    "pendingNote": "{{folder}} zostanie dołączony po zakończeniu bieżącego przebiegu. Trwające zadanie zachowuje folder, z którym się rozpoczęło.",
+    "pendingApplyNow": "Zatrzymaj i kontynuuj z nim",
+    "pendingCancel": "Anuluj",
+    "pendingToast": "{{folder}} zostanie dołączony po zakończeniu bieżącego przebiegu."
   },
   "coworkEmpty": {
     "title": "Nad czym pracujemy?",

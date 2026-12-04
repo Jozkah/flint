@@ -1212,7 +1212,11 @@
     "footnoteEmptyEdit": "Allega una cartella per far lavorare l'agente sul tuo progetto.",
     "a11yWithFolderEditable": "Cartella del progetto {{folder}}, allegata in modifica. Cambiala o scollegala.",
     "a11yWithFolderWorktree": "Cartella del progetto {{folder}}, modificata tramite un worktree separato. Cambiala o scollegala.",
-    "folderNotFound": "Questa cartella non esiste: {{path}}"
+    "folderNotFound": "Questa cartella non esiste: {{path}}",
+    "pendingNote": "{{folder}} verrà allegata al termine dell'esecuzione corrente. L'attività in corso mantiene la cartella con cui è partita.",
+    "pendingApplyNow": "Interrompi e continua con questa",
+    "pendingCancel": "Annulla",
+    "pendingToast": "{{folder}} verrà allegata al termine dell'esecuzione corrente."
   },
   "coworkEmpty": {
     "title": "Su cosa lavoriamo?",

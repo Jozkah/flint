@@ -1189,7 +1189,11 @@
     "footnoteEmptyEdit": "Lampirkan folder agar agen dapat mengerjakan proyek Anda.",
     "a11yWithFolderEditable": "Folder proyek {{folder}}, dilampirkan untuk diedit. Ubah atau lepaskan.",
     "a11yWithFolderWorktree": "Folder proyek {{folder}}, diedit melalui worktree terpisah. Ubah atau lepaskan.",
-    "folderNotFound": "Folder itu tidak ada: {{path}}"
+    "folderNotFound": "Folder itu tidak ada: {{path}}",
+    "pendingNote": "{{folder}} akan dilampirkan saat proses saat ini selesai. Tugas yang berjalan tetap memakai folder awalnya.",
+    "pendingApplyNow": "Hentikan dan lanjutkan dengannya",
+    "pendingCancel": "Batal",
+    "pendingToast": "{{folder}} akan dilampirkan saat proses saat ini selesai."
   },
   "coworkEmpty": {
     "title": "Apa yang kita kerjakan?",
