@@ -143,7 +143,7 @@ When it finishes, the installers are in `src-tauri/target/release/bundle/`:
 
 - Windows: an `.exe` under `nsis\` and an `.msi` under `msi\` (the app itself is `src-tauri\target\release\Flint-Desktop.exe`)
 - macOS: a `.dmg` under `dmg/` and the `.app` under `macos/`
-- Linux: `.deb` and `.AppImage` files under `deb/` and `appimage/`
+- Linux: `.deb`, `.rpm` and `.AppImage` files under `deb/`, `rpm/` and `appimage/`
 
 ## Updating to the latest code
 

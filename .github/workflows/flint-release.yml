@@ -174,7 +174,7 @@ jobs:
             engine_variant: metal
             rust_targets: 'aarch64-apple-darwin'
             mac_arch: arm64
-          # AppImage + .deb. 22.04 keeps the glibc floor low.
+          # AppImage + .deb + .rpm. 22.04 keeps the glibc floor low.
           - name: linux-x64
             os: ubuntu-22.04
             engine_variant: vulkan
@@ -447,7 +447,7 @@ jobs:
         run: |
           mkdir -p dist
           find src-tauri/target -path '*/release/bundle/*' -type f \
-            \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' \) \
+            \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) \
             -exec cp {} dist/ \;
           ls -l dist
           if [ -z "$(ls -A dist)" ]; then

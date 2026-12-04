@@ -11,7 +11,7 @@ surfaces come from the same design tokens used by the app.
 | Windows NSIS | Full interactive wizard: welcome, installation options, existing-install maintenance, progress, completion, uninstall confirmation/progress/completion. Follows Windows light/dark app mode and scales to 100/125/150/200% DPI. | `windows/flint-ui.nsh`, wired through `../tauri.bundle.windows.nsis.template` |
 | Windows MSI | Full custom wizard: welcome, install location, progress, done, uninstall, cancel and error dialogs, light only. Windows Installer draws the install-path field and the progress bar. | `wix/flint-ui.wxs`, `wix/main.wxs`, set in `../tauri.windows.conf.json` |
 | macOS DMG | Finder backdrop and icon positions. | `dmg/`, set in `../tauri.macos.conf.json` |
-| Linux | AppImage, deb and Flatpak have no installer wizard UI. | |
+| Linux | AppImage, deb, rpm and Flatpak have no installer wizard UI. | |
 
 ## Windows NSIS
 

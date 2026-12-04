@@ -166,7 +166,7 @@ export function Install() {
           </p>
           <Callout>Local models on macOS need Apple silicon (M1 or later). On Intel Macs you can still use cloud providers.</Callout>
           <h3>Linux</h3>
-          <p>The release has an AppImage and a .deb. Choose the one that fits your distribution.</p>
+          <p>The release has an AppImage, a .deb (Debian, Ubuntu) and an .rpm (Fedora, RHEL, openSUSE). Choose the one that fits your distribution.</p>
         </>
       ),
     },
