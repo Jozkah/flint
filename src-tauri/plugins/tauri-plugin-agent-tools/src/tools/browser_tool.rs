@@ -53,6 +53,15 @@ pub fn class_of(args: &Value) -> Class {
     }
 }
 
+/// Whether an `open` names something the browser may load: a page on this
+/// machine, with valid `allow_origins`. Any other `open` is refused by the
+/// handler before a browser starts, so the gate does not ask about it: no
+/// answer could allow it, and a run nobody watches would record it as
+/// "needs approval" instead of the real reason.
+pub fn open_is_loadable(args: &Value) -> bool {
+    session::parse_origins(args).is_ok()
+}
+
 /// The registry key and lifecycle scope for a call: one session per run.
 pub fn caller_of(ctx: &ToolContext<'_>) -> Caller {
     let scope = ctx.cancel.as_ref().map(|t| t.scope().clone());

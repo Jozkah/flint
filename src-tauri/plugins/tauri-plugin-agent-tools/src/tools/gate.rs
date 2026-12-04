@@ -1286,6 +1286,12 @@ fn stage_per_tool(c: &GateCtx) -> Option<Decision> {
                     gated(PromptKind::Write, grants)
                 }
             }
+            // An outside site, or a malformed open: no answer could allow it,
+            // so it goes to the handler, which refuses it with the reason and
+            // starts no browser (like a host_ssh call that does not parse).
+            crate::tools::browser_tool::Class::Open if !crate::tools::browser_tool::open_is_loadable(args) => {
+                Decision::Allow
+            }
             crate::tools::browser_tool::Class::Open
             | crate::tools::browser_tool::Class::Evaluate => Decision::Prompt(PromptKind::Ask),
         });
@@ -1452,10 +1458,12 @@ fn always_asks(name: &str, args: &serde_json::Value) -> bool {
         "local_http" => local_http::parse(args).is_ok(),
         "host_ssh" => host_ssh::plan(args).is_ok(),
         "host_powershell" => host_powershell::plan(args).is_ok(),
-        "browser" => matches!(
-            browser_tool::class_of(args),
-            browser_tool::Class::Open | browser_tool::Class::Evaluate
-        ),
+        "browser" => match browser_tool::class_of(args) {
+            // An open the handler refuses anyway (an outside site) is not asked.
+            browser_tool::Class::Open => browser_tool::open_is_loadable(args),
+            browser_tool::Class::Evaluate => true,
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -2023,6 +2031,17 @@ mod tests {
         assert_eq!(decide(json!({"action": "click", "ref": "e1"}), &grants), Decision::Allow);
         assert_eq!(decide(open, &grants), Decision::Prompt(PromptKind::Ask));
         assert_eq!(decide(eval, &grants), Decision::Prompt(PromptKind::Ask));
+        // An open no answer could allow (an outside site, a bad allow_origins)
+        // is not put to anyone: the handler refuses it with the real reason
+        // before any browser starts. Asked, an unattended run recorded it as
+        // "needs approval" and told the model to stop.
+        for bad in [
+            json!({"action": "open", "url": "https://www.ikea.com/"}),
+            json!({"action": "open"}),
+            json!({"action": "open", "url": "http://localhost:3000/", "allow_origins": ["https://api.example.com"]}),
+        ] {
+            assert_eq!(decide(bad.clone(), &SessionGrants::default()), Decision::Allow, "{bad}");
+        }
         // A misspelt action is not a way to skip the question.
         assert_ne!(decide(json!({"action": "snapshots"}), &SessionGrants::default()), Decision::Allow);
         assert_ne!(decide(json!({}), &SessionGrants::default()), Decision::Allow);
