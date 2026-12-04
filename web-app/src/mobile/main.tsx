@@ -16,6 +16,7 @@ import { EventSocket, eventsUrl } from './api/events'
 import { localPairingStore, mirrorToken } from './api/storage'
 import { idbSet, TOKEN_KEY } from './api/idb'
 import { registerServiceWorker } from './sw/register'
+import { startInstallCapture } from './state/install'
 import { app, handleEvent, installRuntime } from './state/app'
 import { invalidate } from './state/rpc'
 import { readPairingFragment } from './state/router'
@@ -36,6 +37,8 @@ import {
 } from './shell'
 
 applyIosClass()
+// Before any await: Chrome may offer the install dialog right after load.
+startInstallCapture()
 applyTheme()
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme)
 const root = createRoot(document.getElementById('root')!)

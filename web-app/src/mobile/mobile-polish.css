@@ -154,3 +154,27 @@
 .attchip.error { border-color: var(--destructive); }
 .attchip button { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 0; background: transparent; color: inherit; }
 label.opt { cursor: pointer; }
+
+/* Installed (Home Screen) app on any platform: behave like a native app, not
+ * a page. No long-press callout or text selection on app chrome; messages,
+ * code and fields stay selectable. ios.css already does this on iOS. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html {
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
+  }
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  input,
+  textarea,
+  [contenteditable],
+  .msg,
+  .md,
+  code,
+  pre {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
