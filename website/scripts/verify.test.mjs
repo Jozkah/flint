@@ -121,7 +121,10 @@ test('legal pages exist, say the right things, and are linked from every footer'
   assert.match(v('license'), /Menlo Research/)
   assert.match(v('license'), /Copyright 2026 Jozkah/)
   assert.match(v('security-policy'), /private vulnerability reporting/i)
-  assert.match(v('security-policy'), /0\.9\.x/)
+  // The supported line must match the canonical SECURITY.md, which the page mirrors.
+  const supported = fs.readFileSync(path.join(repo, 'SECURITY.md'), 'utf8').match(/^\|\s*(\d+\.\d+\.x)\s*\|\s*Yes/m)?.[1]
+  assert.ok(supported, 'SECURITY.md has no supported version row')
+  assert.ok(v('security-policy').includes(supported), `security-policy page does not list ${supported} as supported`)
   assert.match(v('accessibility'), /screen-reader pass of the app has not been done/)
   for (const [name, h] of all) for (const p of ['privacy', 'terms', 'license', 'security-policy', 'accessibility']) assert.ok(h.includes(`href="${base}${p}/"`), `${name}: footer lacks ${p}`)
   // The pages must agree with the repository's own legal files.
@@ -129,7 +132,6 @@ test('legal pages exist, say the right things, and are linked from every footer'
   const notice = fs.readFileSync(path.join(repo, 'NOTICE'), 'utf8')
   assert.match(notice, /Copyright 2026 Jozkah/)
   assert.match(notice, /Menlo Research/)
-  assert.match(fs.readFileSync(path.join(repo, 'SECURITY.md'), 'utf8'), /0\.9\.x/)
 })
 
 test('SEO basics are in place and each page is distinct', () => {
