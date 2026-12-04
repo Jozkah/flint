@@ -22,6 +22,7 @@ export const ENGINE_BASIC_KEYS = new Set([
   'ctx_size',
   'fit',
   'fit_target',
+  'gpu_memory_limit',
   'models_max',
   'idle_unload_minutes',
   'timeout',

@@ -43,6 +43,10 @@
     "description": "Quanta memòria (en MiB) deixa lliure l'ajust automàtic a cada GPU per a altres aplicacions i la pantalla. Augmenta-la si el sistema va lent mentre hi ha un model carregat. Només models locals.",
     "placeholder": "1024 o MiB0,MiB1,…"
   },
+  "gpu_memory_limit": {
+    "title": "Límit de memòria de la GPU",
+    "description": "La part màxima de la memòria de cada GPU (en percentatge) que poden fer servir els models locals i la generació d'imatges, perquè la pantalla i les altres aplicacions en conservin prou per continuar responent. L'ajust automàtic deixa la resta lliure, i un model que no hi cap dins del límit més la memòria lliure del sistema es rebutja abans de començar en lloc d'arriscar una fallada del controlador. 100 desactiva el límit."
+  },
   "fit_ctx": {
     "title": "Ajust automàtic: context mínim",
     "description": "La mida de context més petita (en tokens) a què pot reduir l'ajust automàtic quan el model no cap a la memòria. Mai no baixa d'aquest valor i, si el model encara no hi cap, la càrrega falla. No és la mida del context: aquesta es defineix a Mida de context predeterminada o, per model, a Mida del context. Només s'utilitza amb l'ajust automàtic activat i només per a models locals."

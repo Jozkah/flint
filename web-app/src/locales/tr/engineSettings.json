@@ -43,6 +43,10 @@
     "description": "Otomatik sığdırmanın diğer uygulamalar ve ekran için her GPU'da boş bıraktığı bellek miktarı (MiB). Bir model yüklüyken sisteminiz yavaşlıyorsa artırın. Yalnızca yerel modeller.",
     "placeholder": "1024 veya MiB0,MiB1,…"
   },
+  "gpu_memory_limit": {
+    "title": "GPU bellek sınırı",
+    "description": "Yerel modellerin ve görüntü oluşturmanın her GPU'nun belleğinden kullanabileceği en büyük pay (yüzde olarak); böylece ekran ve diğer uygulamalara yeterince kalır ve sistem yanıt vermeye devam eder. Otomatik sığdırma kalanı boş bırakır; sınıra boş sistem belleği eklendiğinde bile sığmayan bir model, sürücü çökmesi riskine girmek yerine başlamadan reddedilir. 100 sınırı kapatır."
+  },
   "fit_ctx": {
     "title": "Otomatik sığdırma: en küçük bağlam",
     "description": "Model belleğe sığmadığında otomatik sığdırmanın inebileceği en küçük bağlam boyutu (token). Bunun altına asla inmez; model yine de sığmazsa yüklenemez. Bu, bağlam boyutunun kendisi değildir: onu Varsayılan bağlam boyutu'nda ya da model bazında Bağlam Boyutu'nda ayarlayın. Yalnızca Otomatik sığdırma açıkken ve yalnızca yerel modeller için kullanılır."

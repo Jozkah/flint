@@ -25,6 +25,16 @@ describe('llama.cpp settings copy', () => {
     expect(byKey('ctx_size').description).toContain('Leave on Auto')
   })
 
+  it('offers a GPU memory limit of 85% right after the memory to keep free', () => {
+    const keys = all.map((s) => s.key)
+    expect(keys.indexOf('gpu_memory_limit')).toBe(keys.indexOf('fit_target') + 1)
+    const limit = byKey('gpu_memory_limit') as Setting & {
+      controllerProps: { value: unknown }
+    }
+    expect(limit.title).toBe('GPU memory limit')
+    expect(limit.controllerProps.value).toBe(85)
+  })
+
   it('never calls the app Jan in user-visible text', () => {
     for (const s of all) {
       expect(`${s.title} ${s.description}`).not.toMatch(/\bJan\b/)

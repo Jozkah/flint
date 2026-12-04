@@ -22,6 +22,9 @@ export const ENGINE_ERROR_CODES = [
   // Auto-fit could not place the model at any context it may choose: a
   // smaller model helps, a smaller context does not.
   'MODEL_DOES_NOT_FIT',
+  // llama.cpp extension only: it refused the load before starting it, since
+  // the model does not fit within the GPU memory limit setting.
+  'MEMORY_LIMIT_EXCEEDED',
   // MLX only (`tauri-plugin-mlx/src/error.rs`): a running server died of a GPU
   // allocation failure on one prompt.
   'PROMPT_OUT_OF_MEMORY',

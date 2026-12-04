@@ -43,6 +43,10 @@
     "description": "How much memory (in MiB) auto-fit leaves free on each GPU for other apps and the display. Lower it (for example 256) to let models use more of your VRAM, or raise it if your system gets sluggish while a model is loaded. It is taken from the memory the GPU reports as free, so a card shows less than its full size when other apps hold some. Each load writes the size and free memory of every GPU to the log. Local models only.",
     "placeholder": "1024 or MiB0,MiB1,…"
   },
+  "gpu_memory_limit": {
+    "title": "GPU memory limit",
+    "description": "The most of each GPU's memory (in percent) local models and image generation may use, so the display and other apps keep enough to stay responsive. Auto-fit keeps the rest free, and a model that cannot fit within the limit plus free system memory is refused before it starts instead of risking a driver crash. 100 turns the limit off."
+  },
   "fit_ctx": {
     "title": "Auto-fit: smallest context",
     "description": "The smallest context size (in tokens) auto-fit may shrink to when the model does not fit in memory. It never goes below this, and the model fails to load if it still does not fit. This is not the context size: set that in Default context size or per model in Context Size. Only used while Auto-fit is on, and only for local models."

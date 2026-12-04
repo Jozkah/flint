@@ -118,6 +118,12 @@ import {
 } from '@janhq/tauri-plugin-llamacpp-api'
 import { overrideAmdVulkanMemory } from './deviceMemory'
 import {
+  gpuMemoryLimitPct,
+  guardedFitTargetsMiB,
+  limitedGpus,
+  loadRefusal,
+} from './memoryGuard'
+import {
   fetchWithTimeout,
   MODEL_SETTINGS_YAML_MAPPING,
   readPersistedLlamacppModels,
@@ -140,6 +146,7 @@ const PRESET_AFFECTING_KEYS = new Set<string>([
   'ctx_size',
   'fit',
   'fit_target',
+  'gpu_memory_limit',
   'fit_ctx',
   'flash_attn',
   'extra_args',
@@ -749,6 +756,19 @@ export default class llamacpp_extension extends AIEngine implements EmbeddingEng
     }
   }
 
+  /** Size of each GPU a load runs on, for the GPU memory limit. */
+  private async gpuDeviceTotalsMiB(): Promise<number[] | undefined> {
+    try {
+      const gpus = limitedGpus(
+        await this.getDevices(),
+        (this.config as { device?: unknown }).device
+      )
+      return gpus.length > 0 ? gpus.map((d) => d.mem) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   /** Total and free system RAM in MiB, for the `auto` prompt cache size. */
   private async systemMemoryMiB(): Promise<{ total?: number; free?: number }> {
     try {
@@ -777,6 +797,7 @@ export default class llamacpp_extension extends AIEngine implements EmbeddingEng
         knownDeviceIds: await this.knownDeviceIds(),
         gpuComputeCapability: await this.gpuComputeCapability(),
         gpuMemoryMiB: await this.gpuMemoryMiB(),
+        gpuDeviceTotalsMiB: await this.gpuDeviceTotalsMiB(),
         systemMemoryMiB: await this.systemMemoryMiB(),
         cpuOnly: await this.cpuOnly(),
       }
@@ -918,6 +939,7 @@ export default class llamacpp_extension extends AIEngine implements EmbeddingEng
         knownDeviceIds: await this.knownDeviceIds(),
         gpuComputeCapability: await this.gpuComputeCapability(),
         gpuMemoryMiB: await this.gpuMemoryMiB(),
+        gpuDeviceTotalsMiB: await this.gpuDeviceTotalsMiB(),
         systemMemoryMiB: await this.systemMemoryMiB(),
         cpuOnly: await this.cpuOnly(),
       }
@@ -2497,21 +2519,77 @@ export default class llamacpp_extension extends AIEngine implements EmbeddingEng
    * Logs what auto-fit has to work with before a load: each GPU's reported
    * size, what is free right now and what the memory to keep free leaves. The
    * engine's own fit lines are trace-level, so this is the only record of why
-   * a model stopped short of the card's VRAM. Best effort: never blocks a load.
+   * a model stopped short of the card's VRAM.
+   *
+   * Then refuses a load that would break the GPU memory limit: one whose
+   * weights cannot fit the VRAM the limit leaves plus free RAM, or that has to
+   * sit wholly on the GPU and does not fit there. An overcommitted GPU can
+   * crash the driver and the display, and then there is no error to retry
+   * from, so this is checked before the load. Readings that fail let it go.
    */
-  private async logFitBudget(modelId: string): Promise<void> {
+  private async checkMemoryBudget(modelId: string): Promise<void> {
+    let gpus: DeviceList[]
     try {
-      const devices = (await this.getDevices()).filter(
-        (d) => !/^cpu/i.test(d.id)
+      gpus = limitedGpus(
+        await this.getDevices(),
+        (this.config as { device?: unknown }).device
       )
-      const lines = describeFitBudget(
-        devices,
-        this.config.fit !== false,
-        this.config.fit_target
-      )
-      for (const line of lines) logger.info(`Loading ${modelId}: ${line}`)
     } catch (e) {
       logger.debug('Could not read device memory for the fit log:', e)
+      return
+    }
+    const fitEnabled = this.config.fit !== false
+    const limitPct = gpuMemoryLimitPct(
+      (this.config as { gpu_memory_limit?: unknown }).gpu_memory_limit
+    )
+    const targets = guardedFitTargetsMiB(
+      this.config.fit_target,
+      gpus.map((d) => d.mem),
+      limitPct
+    )
+    for (const line of describeFitBudget(gpus, fitEnabled, targets.join(','))) {
+      logger.info(`Loading ${modelId}: ${line}`)
+    }
+
+    let mc: ModelConfig | undefined
+    try {
+      mc = await invoke<ModelConfig>('read_yaml', {
+        path: await joinPath([
+          await this.getProviderPath(),
+          'models',
+          modelId,
+          'model.yml',
+        ]),
+      })
+    } catch {
+      return
+    }
+    const ngl = (mc as { n_gpu_layers?: unknown } | undefined)?.n_gpu_layers
+    const refusal = loadRefusal({
+      weightsBytes:
+        (typeof mc?.size_bytes === 'number' ? mc.size_bytes : 0) +
+        (typeof mc?.mmproj_size_bytes === 'number' ? mc.mmproj_size_bytes : 0),
+      gpus,
+      fitTargetsMiB: targets,
+      ramAvailableMiB: (await this.systemMemoryMiB()).free,
+      limitPct,
+      // Every layer goes to the GPU when asked for (-2 or below), or when fit
+      // is off and the layers are left on auto (unset or -1).
+      gpuTakesAllLayers:
+        typeof ngl === 'number' && ngl <= -2
+          ? true
+          : !fitEnabled && (typeof ngl !== 'number' || ngl === -1),
+    })
+    if (!refusal) return
+    const gib = (mib: number) => (mib / 1024).toFixed(1)
+    const details = refusal.allOnGpu
+      ? `${modelId} needs about ${gib(refusal.needMiB)} GiB on the GPU, and the ${limitPct}% GPU memory limit leaves ${gib(refusal.gpuMiB)} GiB.`
+      : `${modelId} needs about ${gib(refusal.needMiB)} GiB, and the ${limitPct}% GPU memory limit leaves ${gib(refusal.gpuMiB)} GiB of GPU memory plus ${gib(refusal.ramMiB)} GiB of free system memory.`
+    logger.warn(`Refusing to load ${modelId}: ${details}`)
+    throw {
+      code: 'MEMORY_LIMIT_EXCEEDED',
+      message: 'The model does not fit within the GPU memory limit.',
+      details,
     }
   }
 
@@ -2533,7 +2611,7 @@ export default class llamacpp_extension extends AIEngine implements EmbeddingEng
       await this.evictChatIfAtCapacity(modelId)
     }
 
-    await this.logFitBudget(modelId)
+    await this.checkMemoryBudget(modelId)
 
     try {
       let info: SessionInfo

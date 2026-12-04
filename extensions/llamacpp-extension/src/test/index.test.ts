@@ -487,6 +487,48 @@ describe('llamacpp_extension', () => {
 
       expect(result).toEqual(expectedSession)
     })
+
+    // An overcommitted GPU can crash the driver and the display, so a model
+    // over the GPU memory limit never reaches the engine.
+    it('refuses a model over the GPU memory limit before the engine sees it', async () => {
+      const { getJanDataFolderPath, joinPath, fs } = await import('@janhq/core')
+      const { invoke } = await import('@tauri-apps/api/core')
+      const apiModule = await import('@janhq/tauri-plugin-llamacpp-api')
+      vi.mocked(fs.existsSync).mockResolvedValue(true)
+      vi.mocked(getJanDataFolderPath).mockResolvedValue('/path/to/jan')
+      vi.mocked(joinPath).mockImplementation((paths) => Promise.resolve(paths.join('/')))
+      extension['config'] = { fit: true, fit_target: '1024', gpu_memory_limit: 85 } as any
+      extension['providerPath'] = '/path/to/jan/llamacpp'
+      vi.mocked(apiModule.engineDevices).mockResolvedValue([
+        { id: 'Vulkan0', name: 'gpu', mem: 12288, free: 11800 },
+      ] as any)
+      vi.spyOn(extension as any, 'systemMemoryMiB').mockResolvedValue({
+        total: 16384,
+        free: 4096,
+      })
+      vi.mocked(apiModule.loadLlamaModel).mockClear()
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        switch (cmd) {
+          case 'plugin:llamacpp|find_session_by_model':
+            return null
+          case 'plugin:llamacpp|get_router_info':
+            return { port: 4000, api_key: 'router-key', pid: 999 }
+          case 'read_yaml':
+            return { model_path: 'big.gguf', size_bytes: 20 * 1024 ** 3 }
+          default:
+            return undefined
+        }
+      })
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ status: 'ok' }),
+      })
+
+      await expect(extension.load('big')).rejects.toMatchObject({
+        code: 'MEMORY_LIMIT_EXCEEDED',
+      })
+      expect(apiModule.loadLlamaModel).not.toHaveBeenCalled()
+    })
   })
 
   describe('load context size (T7-123)', () => {

@@ -43,6 +43,10 @@
     "description": "Kolik paměti (v MiB) ponechá automatické přizpůsobení na každé GPU volné pro ostatní aplikace a displej. Zvyšte, pokud systém při načteném modelu zpomaluje. Pouze lokální modely.",
     "placeholder": "1024 nebo MiB0,MiB1,…"
   },
+  "gpu_memory_limit": {
+    "title": "Limit paměti GPU",
+    "description": "Největší část paměti každé GPU (v procentech), kterou smí lokální modely a generování obrázků použít, aby displeji a ostatním aplikacím zbylo dost a systém dál reagoval. Automatické přizpůsobení nechá zbytek volný a model, který se nevejde do limitu spolu s volnou systémovou pamětí, se odmítne ještě před spuštěním, místo aby riskoval pád ovladače. Hodnota 100 limit vypne."
+  },
   "fit_ctx": {
     "title": "Automatické přizpůsobení: nejmenší kontext",
     "description": "Nejmenší velikost kontextu (v tokenech), na kterou smí automatické přizpůsobení zmenšit kontext, když se model nevejde do paměti. Pod tuto hodnotu nikdy nejde, a pokud se model stále nevejde, načtení selže. Nejde o velikost kontextu: tu nastavíte ve Výchozí velikosti kontextu nebo pro jednotlivé modely ve Velikosti kontextu. Používá se jen při zapnutém automatickém přizpůsobení a jen pro lokální modely."

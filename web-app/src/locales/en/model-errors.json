@@ -26,6 +26,7 @@
     "ENGINE_STOPPED": "The engine stopped unexpectedly. Load the model again to restart it; if it keeps happening, the engine's last output below says why.",
     "OUT_OF_MEMORY": "There is not enough memory to run this model. A smaller model or a smaller context size usually helps.",
     "MODEL_DOES_NOT_FIT": "This model is too large for this device, even at the smallest context automatic fitting is allowed to use. A smaller model or a smaller quantization will load.",
+    "MEMORY_LIMIT_EXCEEDED": "This model does not fit within the GPU memory limit, so Flint did not start it, to keep your system stable. Choose a smaller model or quantization, close other programs that use the GPU, or raise GPU memory limit in the llama.cpp engine settings.",
     "PROMPT_OUT_OF_MEMORY": "The model ran out of GPU memory on this prompt, so its server stopped. Try a shorter context or a smaller model; your next message starts the server again.",
     "INVALID_ARGUMENT": "One of the model's settings is not valid.",
     "IO_ERROR": "A file could not be read or written while starting the model.",

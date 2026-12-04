@@ -1026,6 +1026,27 @@ describe('generatePreset global engine options', () => {
     expect(sec('emb').match(/ubatch-size/g)).toHaveLength(1)
   })
 
+  it('keeps the share of each GPU above the memory limit free through fit-target', async () => {
+    // Default 85%: 15% of a 16 GiB card beats the 1024 MiB fit target.
+    await generatePreset('/p', '/jan', {} as any, { gpuDeviceTotalsMiB: [16384] })
+    expect(globalSection()).toContain('fit-target = 2458')
+    // Per device, in engine order.
+    await generatePreset('/p', '/jan', { gpu_memory_limit: 90 } as any, {
+      gpuDeviceTotalsMiB: [8192, 24576],
+    })
+    expect(globalSection()).toContain('fit-target = 1024,2458')
+    // A larger fit target of the user's own stays.
+    await generatePreset('/p', '/jan', { fit_target: '4096' } as any, {
+      gpuDeviceTotalsMiB: [16384],
+    })
+    expect(globalSection()).toContain('fit-target = 4096')
+    // 100% turns the limit off: fit target as before.
+    await generatePreset('/p', '/jan', { gpu_memory_limit: 100 } as any, {
+      gpuDeviceTotalsMiB: [16384],
+    })
+    expect(globalSection()).not.toContain('fit-target')
+  })
+
   it('auto ubatch leaves models alone without a known GPU', async () => {
     setupModel('m', { size_bytes: 21 * 1024 ** 3 })
     await generatePreset('/p', '/jan', { ubatch_size: 0 } as any)

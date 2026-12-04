@@ -43,6 +43,10 @@
     "description": "Lượng bộ nhớ (MiB) mà tính năng tự động khớp chừa trống trên mỗi GPU cho ứng dụng khác và màn hình. Tăng lên nếu hệ thống bị ì khi đang tải mô hình. Chỉ áp dụng cho mô hình cục bộ.",
     "placeholder": "1024 hoặc MiB0,MiB1,…"
   },
+  "gpu_memory_limit": {
+    "title": "Giới hạn bộ nhớ GPU",
+    "description": "Phần bộ nhớ tối đa của mỗi GPU (tính theo phần trăm) mà mô hình cục bộ và tạo ảnh được dùng, để màn hình và các ứng dụng khác còn đủ bộ nhớ và hệ thống vẫn phản hồi. Tự động điều chỉnh để trống phần còn lại, và mô hình không vừa trong giới hạn cộng với bộ nhớ hệ thống còn trống sẽ bị từ chối trước khi chạy thay vì liều làm treo trình điều khiển. 100 tắt giới hạn."
+  },
   "fit_ctx": {
     "title": "Tự động khớp: ngữ cảnh nhỏ nhất",
     "description": "Kích thước ngữ cảnh nhỏ nhất (tính bằng token) mà tính năng tự động khớp có thể thu nhỏ xuống khi mô hình không vừa bộ nhớ. Không bao giờ thấp hơn giá trị này, và mô hình sẽ không tải được nếu vẫn không vừa. Đây không phải kích thước ngữ cảnh: hãy đặt giá trị đó ở Kích thước ngữ cảnh mặc định hoặc theo từng mô hình ở Kích thước ngữ cảnh. Chỉ dùng khi Tự động khớp đang bật và chỉ cho mô hình cục bộ."

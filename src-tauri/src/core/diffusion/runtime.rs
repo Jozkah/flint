@@ -12,6 +12,7 @@ use super::args::{
 use super::catalog::{self, Kind, ModelDef, Role};
 use super::engine;
 use super::gallery;
+use super::memory;
 use super::progress::{Phase, ProgressTracker, RecordSplitter};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -359,6 +360,8 @@ pub async fn load<R: Runtime>(
     }
     check_can_replace(def.id).await?;
     unload(app).await;
+    // Read after the unload, so the memory the old model held counts as free.
+    let offload = offload_within_limit(app, def, &files, backend, offload).await?;
     emit_state(app, "loading", Some(def.id));
 
     let dir = engine::engine_dir(app, backend);
@@ -452,6 +455,61 @@ pub async fn load<R: Runtime>(
     spawn_idle_watch(app.clone());
     emit_state(app, "loaded", Some(def.id));
     Ok(ResidentInfo { model_id: def.id.to_string(), kind: def.kind, busy: false })
+}
+
+/// The offload policy that keeps `def` within the GPU memory limit (see
+/// `memory`), from the machine as it is right before the engine starts. The
+/// CPU engine uses no graphics memory and is left alone.
+async fn offload_within_limit<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    def: &ModelDef,
+    files: &ModelFiles,
+    backend: catalog::Backend,
+    requested: Offload,
+) -> Result<Offload, String> {
+    if backend == catalog::Backend::Cpu {
+        return Ok(requested);
+    }
+    let settings = crate::core::app::commands::get_jan_data_folder_path(app.clone())
+        .join("llamacpp")
+        .join("settings.json");
+    let limit = std::fs::read_to_string(settings)
+        .map(|s| memory::limit_pct_from_settings(&s))
+        .unwrap_or(memory::DEFAULT_LIMIT_PCT);
+    let size = |p: Option<&PathBuf>| p.and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len());
+    let weights = memory::Weights {
+        diffusion: size(Some(&files.diffusion_model)),
+        encoders: size(files.llm.as_ref())
+            + size(files.t5xxl.as_ref())
+            + size(files.clip_l.as_ref())
+            + size(files.llm_vision.as_ref()),
+        vae: size(Some(&files.vae)),
+    };
+    // Reading the hardware blocks; keep it off the runtime. The GPU with the
+    // most free memory, as the engine's default device is not known here.
+    let (gpu, ram) = tokio::task::spawn_blocking(|| {
+        let gpu = tauri_plugin_hardware::get_system_info()
+            .gpus
+            .iter()
+            .map(|g| g.get_usage())
+            .filter(|u| u.total_memory > 0)
+            .map(|u| (u.total_memory, u.total_memory.saturating_sub(u.used_memory)))
+            .max_by_key(|(_, free)| *free);
+        let ram = Some(tauri_plugin_hardware::available_memory_mb()).filter(|mb| *mb > 0);
+        (gpu, ram)
+    })
+    .await
+    .unwrap_or((None, None));
+    let budget = gpu.map(|(total, free)| memory::vram_budget_mib(total, free, limit));
+    let chosen = memory::plan_offload(def.display_name, requested, weights, budget, ram, limit)?;
+    if chosen != requested {
+        log::info!(
+            "Image engine: {} does not fit the {limit}% GPU memory limit ({:?} MiB free for it); loading with {chosen:?} offload",
+            def.id,
+            budget
+        );
+    }
+    Ok(chosen)
 }
 
 /// Why waiting for the engine to come up ended without it answering.

@@ -24,6 +24,7 @@
     "ENGINE_STOPPED": "El motor s'ha aturat de manera inesperada. Torna a carregar el model per reiniciar-lo; si continua passant, l'última sortida del motor a continuació n'explica el motiu.",
     "OUT_OF_MEMORY": "No hi ha prou memòria per executar aquest model. Normalment ajuda un model més petit o una mida de context més petita.",
     "MODEL_DOES_NOT_FIT": "Aquest model és massa gran per a aquest dispositiu, fins i tot amb el context més petit que pot fer servir l'ajust automàtic. Un model més petit o una quantització més petita sí que es carregarà.",
+    "MEMORY_LIMIT_EXCEEDED": "Aquest model no cap dins del límit de memòria de la GPU, així que Flint no l'ha iniciat per mantenir el sistema estable. Trieu un model o una quantització més petits, tanqueu altres programes que facin servir la GPU o augmenteu el límit de memòria de la GPU a la configuració del motor llama.cpp.",
     "PROMPT_OUT_OF_MEMORY": "El model s'ha quedat sense memòria de GPU amb aquesta petició i el servidor s'ha aturat. Prova un context més curt o un model més petit; el proper missatge tornarà a iniciar el servidor.",
     "INVALID_ARGUMENT": "Un dels paràmetres del model no és vàlid.",
     "IO_ERROR": "No s'ha pogut llegir ni escriure un fitxer en iniciar el model.",

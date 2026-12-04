@@ -43,6 +43,10 @@
     "description": "Jumlah memori (dalam MiB) yang dibiarkan kosong oleh penyesuaian otomatis di setiap GPU untuk aplikasi lain dan tampilan layar. Naikkan jika sistem terasa lambat saat model dimuat. Hanya untuk model lokal.",
     "placeholder": "1024 atau MiB0,MiB1,…"
   },
+  "gpu_memory_limit": {
+    "title": "Batas memori GPU",
+    "description": "Bagian terbesar memori setiap GPU (dalam persen) yang boleh dipakai model lokal dan pembuatan gambar, agar layar dan aplikasi lain tetap punya cukup memori dan sistem tetap responsif. Penyesuaian otomatis membiarkan sisanya kosong, dan model yang tidak muat dalam batas ditambah memori sistem yang kosong ditolak sebelum dimulai alih-alih berisiko membuat driver crash. 100 mematikan batas."
+  },
   "fit_ctx": {
     "title": "Penyesuaian otomatis: konteks terkecil",
     "description": "Ukuran konteks terkecil (dalam token) yang boleh dicapai penyesuaian otomatis saat model tidak muat di memori. Nilainya tidak pernah di bawah ini, dan model gagal dimuat jika tetap tidak muat. Ini bukan ukuran konteks: atur itu di Ukuran konteks bawaan atau per model di Ukuran Konteks. Hanya dipakai saat Penyesuaian otomatis aktif, dan hanya untuk model lokal."

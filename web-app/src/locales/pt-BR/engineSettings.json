@@ -43,6 +43,10 @@
     "description": "Quanta memória (em MiB) o ajuste automático deixa livre em cada GPU para outros apps e para a tela. Aumente se o sistema ficar lento enquanto um modelo está carregado. Somente modelos locais.",
     "placeholder": "1024 ou MiB0,MiB1,…"
   },
+  "gpu_memory_limit": {
+    "title": "Limite de memória da GPU",
+    "description": "A maior parte da memória de cada GPU (em porcentagem) que modelos locais e a geração de imagens podem usar, para que a tela e outros apps mantenham o suficiente e o sistema continue respondendo. O ajuste automático deixa o restante livre, e um modelo que não cabe no limite mais a memória livre do sistema é recusado antes de iniciar, em vez de arriscar uma falha do driver. 100 desativa o limite."
+  },
   "fit_ctx": {
     "title": "Ajuste automático: contexto mínimo",
     "description": "O menor tamanho de contexto (em tokens) ao qual o ajuste automático pode reduzir quando o modelo não cabe na memória. Ele nunca fica abaixo disso, e o modelo falha ao carregar se ainda não couber. Este não é o tamanho do contexto: defina-o em Tamanho de contexto padrão ou por modelo em Tamanho do contexto. Usado apenas com o ajuste automático ativado e somente para modelos locais."

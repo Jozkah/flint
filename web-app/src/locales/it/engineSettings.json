@@ -43,6 +43,10 @@
     "description": "Quanta memoria (in MiB) l'adattamento automatico lascia libera su ogni GPU per altre app e per lo schermo. Aumentala se il sistema diventa lento mentre un modello è caricato. Solo modelli locali.",
     "placeholder": "1024 oppure MiB0,MiB1,…"
   },
+  "gpu_memory_limit": {
+    "title": "Limite di memoria GPU",
+    "description": "La quota massima della memoria di ogni GPU (in percentuale) che i modelli locali e la generazione di immagini possono usare, così che lo schermo e le altre app ne conservino abbastanza e il sistema resti reattivo. L'adattamento automatico lascia libero il resto, e un modello che non rientra nel limite più la memoria di sistema libera viene rifiutato prima di partire invece di rischiare un crash del driver. 100 disattiva il limite."
+  },
   "fit_ctx": {
     "title": "Adattamento automatico: contesto minimo",
     "description": "La dimensione minima del contesto (in token) a cui l'adattamento automatico può ridursi quando il modello non entra in memoria. Non scende mai al di sotto di questo valore e, se il modello continua a non entrare, il caricamento non riesce. Questa non è la dimensione del contesto: impostala in Dimensione del contesto predefinita o per singolo modello in Dimensione del contesto. Usata solo con l'adattamento automatico attivo e solo per i modelli locali."
