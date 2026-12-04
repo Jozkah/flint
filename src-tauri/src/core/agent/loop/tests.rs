@@ -3923,8 +3923,9 @@ async fn turn_cycle_at_the_cap_asks_for_a_closing_answer_when_enabled() {
     assert!(sent.contains("You are out of turns."), "{sent}");
 }
 
-/// Off (the default), and for a child whatever the project says, the cap
-/// still ends the run with the turn-limit error and no extra request.
+/// Off (when a project turns it off), and for a child whatever the project
+/// says, the cap still ends the run with the turn-limit error and no extra
+/// request.
 #[tokio::test]
 async fn turn_cycle_at_the_cap_keeps_the_error_when_off_or_for_a_child() {
     for (enabled, is_child) in [(false, false), (true, true)] {

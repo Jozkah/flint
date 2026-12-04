@@ -12,7 +12,8 @@
 //!
 //! Subagent children never get it: their parent turns the turn-limit error
 //! into a status of its own, so a child keeps today's error whatever the
-//! project says. Off by default; when off nothing here touches the run.
+//! project says. On by default; a project that sets it off makes nothing here
+//! touch the run.
 //!
 //! The tools stay in the closing request with `tool_choice: "none"` rather
 //! than being dropped, because some providers refuse a history that holds
