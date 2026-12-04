@@ -256,7 +256,7 @@ fn os_install<R: Runtime>(app: &AppHandle<R>, interval: Option<u32>) -> Result<(
     let exe = tauri_plugin_agent_tools::worker::supervisor_binary().map_err(|e| e.message().to_string())?;
     let home = dirs::home_dir().ok_or_else(|| "this user has no home folder".to_string())?;
     let install = os_scheduler::Install::new(
-        exe,
+        os_scheduler::entry_program(os_scheduler::Platform::current(), exe, std::env::var_os("APPIMAGE").as_deref()),
         data_folder(app),
         interval.unwrap_or(os_scheduler::DEFAULT_INTERVAL_MINUTES),
     )
@@ -312,6 +312,24 @@ pub async fn schedule_os_disable<R: Runtime>(
         Ok(os_scheduler::status(platform, &install, &home, &installer, detail))
     })
     .await
+}
+
+/// At startup: repoint an installed entry whose program is gone (see
+/// [`os_scheduler::heal`]). Never installs one.
+pub fn heal_os_entry<R: Runtime>(app: &AppHandle<R>) {
+    if os_scheduler::Platform::current() != os_scheduler::Platform::Linux {
+        return;
+    }
+    let Ok((install, home)) = os_install(app, None) else {
+        return;
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        match os_scheduler::heal(os_scheduler::Platform::current(), &install, &home, &os_scheduler::SystemInstaller) {
+            Ok(true) => log::info!("schedule: pointed the systemd entry at {}", install.exe.display()),
+            Ok(false) => {}
+            Err(e) => log::warn!("schedule: could not repoint the systemd entry: {e}"),
+        }
+    });
 }
 
 #[cfg(test)]

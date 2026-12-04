@@ -474,6 +474,7 @@ pub fn os(action: &str, interval_minutes: Option<u32>, yes: bool, json: bool) ->
     let home = dirs::home_dir().ok_or_else(|| io("this user has no home folder".into()))?;
     let platform = osx::Platform::current();
     let installer = osx::SystemInstaller;
+    let exe = osx::entry_program(platform, exe, std::env::var_os("APPIMAGE").as_deref());
     let install = osx::Install::new(exe, data_folder(), interval_minutes.unwrap_or(osx::DEFAULT_INTERVAL_MINUTES))
         .with_headless_host(osx::headless_host(platform, &installer, &osx::system_root()));
     let status = |detail: Option<String>| osx::status(platform, &install, &home, &installer, detail);
