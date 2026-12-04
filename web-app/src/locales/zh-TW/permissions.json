@@ -232,6 +232,19 @@
     "tabRemembered": "已記住",
     "tabActivity": "活動"
   },
+  "chatMode": {
+    "label": "權限模式",
+    "menuTitle": "此聊天的工具權限",
+    "useDefault": "使用預設值（{{mode}}）",
+    "useDefaultDesc": "遵循 設定 > 權限。",
+    "ask": "詢問",
+    "askDesc": "每次呼叫工具前詢問。",
+    "auto": "自動",
+    "autoDesc": "執行讀取和列出等安全呼叫；對寫入、命令和其他敏感呼叫進行詢問。",
+    "bypass": "略過",
+    "bypassDesc": "不經詢問執行每次工具呼叫，直到 Flint 關閉。",
+    "bypassWarning": "略過會不經詢問執行此聊天中的每次工具呼叫，包括主機命令（PowerShell、WSL、SSH、安裝）、破壞性命令、會寫入或傳送的 MCP 工具、專案資料夾外的寫入以及 git push。計畫模式、你撰寫的拒絕規則、支出上限和機密遮蔽仍會拒絕。此設定持續到 Flint 關閉。要為此聊天開啟略過嗎？"
+  },
   "badge": {
     "reachesRemote": "存取 {{target}}",
     "destructive": "破壞性",

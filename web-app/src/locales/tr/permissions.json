@@ -232,6 +232,19 @@
     "tabRemembered": "Hatırlananlar",
     "tabActivity": "Etkinlik"
   },
+  "chatMode": {
+    "label": "İzin modu",
+    "menuTitle": "Bu sohbet için araç izinleri",
+    "useDefault": "Varsayılanı kullan ({{mode}})",
+    "useDefaultDesc": "Ayarlar > İzinler'i izler.",
+    "ask": "Sor",
+    "askDesc": "Her araç çağrısından önce sor.",
+    "auto": "Otomatik",
+    "autoDesc": "Okuma ve listeleme gibi güvenli çağrıları çalıştır; yazma, komut ve diğer hassas çağrılar için sor.",
+    "bypass": "Atla",
+    "bypassDesc": "Flint kapanana kadar her araç çağrısını sormadan çalıştır.",
+    "bypassWarning": "Atla, bu sohbetteki her araç çağrısını sormadan çalıştırır; ana makine komutları (PowerShell, WSL, SSH, kurulumlar), yıkıcı komutlar, yazan veya gönderen MCP araçları, proje klasörü dışına yazma ve git push dahil. Plan modu, yazdığınız reddetme kuralları, harcama sınırları ve gizli bilgi karartma yine reddeder. Flint kapanana kadar sürer. Bu sohbet için Atla açılsın mı?"
+  },
   "badge": {
     "reachesRemote": "{{target}} hedefine ulaşır",
     "destructive": "Yıkıcı",

@@ -458,10 +458,10 @@ export async function approveBrowserTool(
   if (refusal) return refusal
   const alwaysAsk =
     browserAlwaysAsks(cls) ||
-    useToolApproval.getState().permissionMode === 'auto-approve'
+    useToolApproval.getState().permissionModeFor(threadId) === 'auto-approve'
   if (
     options.unattended &&
-    useToolApproval.getState().permissionMode !== 'bypass'
+    useToolApproval.getState().permissionModeFor(threadId) !== 'bypass'
   ) {
     return alwaysAsk
       ? `browser ${cls} was not run: it must be approved by the user every time, and nobody is available to ask. Ask the user to open the page, or to run this in a mode that asks.`
@@ -533,7 +533,7 @@ export async function approveSecretWrite(
   }
   if (findings.length === 0) return {}
 
-  const mode = useToolApproval.getState().permissionMode
+  const mode = useToolApproval.getState().permissionModeFor(threadId)
   if (options.approvalSource === 'bypass' || mode === 'bypass') {
     return { source: 'bypass' }
   }
@@ -805,7 +805,7 @@ export async function approveHostAction(
   const approval = useToolApproval.getState()
   if (
     options.unattended &&
-    approval.permissionMode !== 'bypass' &&
+    approval.permissionModeFor(threadId) !== 'bypass' &&
     (!similar ||
       (!approval.isSimilarCallApproved(similar.key) &&
         !approval.isToolApproved(threadId, similar.key)))

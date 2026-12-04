@@ -232,6 +232,19 @@
     "tabRemembered": "Recordat",
     "tabActivity": "Activitat"
   },
+  "chatMode": {
+    "label": "Mode de permisos",
+    "menuTitle": "Permisos d'eines per a aquest xat",
+    "useDefault": "Usa el predeterminat ({{mode}})",
+    "useDefaultDesc": "Segueix Configuració > Permisos.",
+    "ask": "Pregunta",
+    "askDesc": "Pregunta abans de cada crida d'eina.",
+    "auto": "Automàtic",
+    "autoDesc": "Executa les crides segures, com llegir i llistar; pregunta per les escriptures, les ordres i altres crides sensibles.",
+    "bypass": "Omet",
+    "bypassDesc": "Executa totes les crides d'eines sense preguntar, fins que es tanqui Flint.",
+    "bypassWarning": "Ometre executa totes les crides d'eines d'aquest xat sense preguntar, incloses les ordres de l'amfitrió (PowerShell, WSL, SSH, instal·lacions), les ordres destructives, les eines MCP que escriuen o envien, les escriptures fora de la carpeta del projecte i els git push. El mode de planificació, les regles de denegació que has escrit, els límits de despesa i l'ocultació de secrets continuen rebutjant. Dura fins que es tanqui Flint. Vols activar Ometre per a aquest xat?"
+  },
   "badge": {
     "reachesRemote": "Arriba a {{target}}",
     "destructive": "Destructiu",

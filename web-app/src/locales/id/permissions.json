@@ -232,6 +232,19 @@
     "tabRemembered": "Diingat",
     "tabActivity": "Aktivitas"
   },
+  "chatMode": {
+    "label": "Mode izin",
+    "menuTitle": "Izin alat untuk chat ini",
+    "useDefault": "Gunakan default ({{mode}})",
+    "useDefaultDesc": "Mengikuti Pengaturan > Izin.",
+    "ask": "Tanya",
+    "askDesc": "Tanya sebelum setiap panggilan alat.",
+    "auto": "Otomatis",
+    "autoDesc": "Jalankan panggilan aman seperti membaca dan membuat daftar; tanya untuk penulisan, perintah, dan panggilan sensitif lainnya.",
+    "bypass": "Lewati",
+    "bypassDesc": "Jalankan setiap panggilan alat tanpa bertanya, sampai Flint ditutup.",
+    "bypassWarning": "Lewati menjalankan setiap panggilan alat di chat ini tanpa bertanya, termasuk perintah host (PowerShell, WSL, SSH, instalasi), perintah destruktif, alat MCP yang menulis atau mengirim, penulisan di luar folder proyek, dan git push. Mode rencana, aturan tolak yang Anda tulis, batas pengeluaran, dan penyamaran rahasia tetap menolak. Ini berlaku sampai Flint ditutup. Aktifkan Lewati untuk chat ini?"
+  },
   "badge": {
     "reachesRemote": "Menjangkau {{target}}",
     "destructive": "Destruktif",

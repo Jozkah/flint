@@ -316,7 +316,7 @@ export async function runAccessRequest(
   }
 
   const decision =
-    (opts.bypass || useToolApproval.getState().permissionMode === 'bypass')
+    (opts.bypass || useToolApproval.getState().permissionModeFor(threadId) === 'bypass')
       ? 'session'
       : await useAccessRequests.getState().ask(
           {

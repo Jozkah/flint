@@ -232,6 +232,19 @@
     "tabRemembered": "Remembered",
     "tabActivity": "Activity"
   },
+  "chatMode": {
+    "label": "Permission mode",
+    "menuTitle": "Tool permissions for this chat",
+    "useDefault": "Use default ({{mode}})",
+    "useDefaultDesc": "Follow Settings > Permissions.",
+    "ask": "Ask",
+    "askDesc": "Ask before every tool call.",
+    "auto": "Auto",
+    "autoDesc": "Run safe calls such as reading and listing; ask for writes, commands and other sensitive calls.",
+    "bypass": "Bypass",
+    "bypassDesc": "Run every tool call without asking, until Flint closes.",
+    "bypassWarning": "Bypass runs every tool call in this chat without asking, including host commands (PowerShell, WSL, SSH, installs), destructive commands, MCP tools that write or send, writes outside the project folder and git pushes. Plan mode, deny rules you wrote, spend caps and secret redaction still refuse. It lasts until Flint closes. Turn Bypass on for this chat?"
+  },
   "badge": {
     "reachesRemote": "Reaches {{target}}",
     "destructive": "Destructive",

@@ -232,6 +232,19 @@
     "tabRemembered": "Mémorisé",
     "tabActivity": "Activité"
   },
+  "chatMode": {
+    "label": "Mode d'autorisation",
+    "menuTitle": "Autorisations des outils pour cette discussion",
+    "useDefault": "Utiliser la valeur par défaut ({{mode}})",
+    "useDefaultDesc": "Suit Paramètres > Autorisations.",
+    "ask": "Demander",
+    "askDesc": "Demander avant chaque appel d'outil.",
+    "auto": "Automatique",
+    "autoDesc": "Exécute les appels sûrs comme la lecture et le listage ; demande pour les écritures, les commandes et les autres appels sensibles.",
+    "bypass": "Contourner",
+    "bypassDesc": "Exécute chaque appel d'outil sans demander, jusqu'à la fermeture de Flint.",
+    "bypassWarning": "Contourner exécute chaque appel d'outil de cette discussion sans demander, y compris les commandes de l'hôte (PowerShell, WSL, SSH, installations), les commandes destructrices, les outils MCP qui écrivent ou envoient, les écritures hors du dossier du projet et les git push. Le mode plan, les règles de refus que vous avez écrites, les plafonds de dépense et le masquage des secrets refusent toujours. Cela dure jusqu'à la fermeture de Flint. Activer Contourner pour cette discussion ?"
+  },
   "badge": {
     "reachesRemote": "Accède à {{target}}",
     "destructive": "Destructif",

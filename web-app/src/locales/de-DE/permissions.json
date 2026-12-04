@@ -232,6 +232,19 @@
     "tabRemembered": "Gemerkt",
     "tabActivity": "Aktivität"
   },
+  "chatMode": {
+    "label": "Berechtigungsmodus",
+    "menuTitle": "Tool-Berechtigungen für diesen Chat",
+    "useDefault": "Standard verwenden ({{mode}})",
+    "useDefaultDesc": "Folgt Einstellungen > Berechtigungen.",
+    "ask": "Fragen",
+    "askDesc": "Vor jedem Tool-Aufruf fragen.",
+    "auto": "Automatisch",
+    "autoDesc": "Sichere Aufrufe wie Lesen und Auflisten ausführen; bei Schreibzugriffen, Befehlen und anderen sensiblen Aufrufen fragen.",
+    "bypass": "Umgehen",
+    "bypassDesc": "Jeden Tool-Aufruf ohne Nachfrage ausführen, bis Flint geschlossen wird.",
+    "bypassWarning": "Umgehen führt jeden Tool-Aufruf in diesem Chat ohne Nachfrage aus, auch Host-Befehle (PowerShell, WSL, SSH, Installationen), destruktive Befehle, MCP-Tools, die schreiben oder senden, Schreibzugriffe außerhalb des Projektordners und git push. Planmodus, von dir geschriebene Verbotsregeln, Ausgabenlimits und das Schwärzen von Geheimnissen lehnen weiterhin ab. Es gilt, bis Flint geschlossen wird. Umgehen für diesen Chat aktivieren?"
+  },
   "badge": {
     "reachesRemote": "Erreicht {{target}}",
     "destructive": "Destruktiv",

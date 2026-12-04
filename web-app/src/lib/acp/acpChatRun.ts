@@ -21,8 +21,8 @@ type PermissionEvent = Extract<AcpEvent, { type: 'permission' }>
 
 /** Chat grants an agent's tool permissions itself only when calls are not
  * asked about (auto-approve, bypass). */
-export const acpChatAutoAllow = (): boolean =>
-  useToolApproval.getState().permissionMode !== 'ask'
+export const acpChatAutoAllow = (threadId?: string): boolean =>
+  useToolApproval.getState().permissionModeFor(threadId) !== 'ask'
 
 /** The option an approval picks: allow once, else allow always; a refusal
  * picks reject once, else declines without an option. */
@@ -108,7 +108,7 @@ export function runAcpChatTurn(
       text,
       history,
       sessionVars: threadMcpVars(turn.threadId),
-      autoAllow: turn.autoAllow ?? acpChatAutoAllow(),
+      autoAllow: turn.autoAllow ?? acpChatAutoAllow(turn.threadId),
       abortSignal: turn.abortSignal,
       messageMetadata: turn.messageMetadata,
       onPermission: (event) =>

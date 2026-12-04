@@ -24,6 +24,7 @@ import {
 } from '@/hooks/useAutoApproveLimit'
 import { rememberCommand, repeatCommandKey } from '@/lib/repeatedCommand'
 import { similarToolCall } from '@/lib/similarToolCall'
+import { modeAnswersPending } from '@/lib/chatPermissionMode'
 import { commandEditable } from '@/lib/commandEditable'
 import {
   EVERYWHERE_CHOICE,
@@ -254,6 +255,13 @@ type ToolApprovalRequestsState = {
    */
   allowPendingForThread: (threadId: string) => void
   /**
+   * Answer, once, the approvals a chat is waiting on that its current
+   * permission mode would not have asked about. For the moment a person
+   * switches the chat's mode: Auto approve answers the safe calls, Bypass
+   * answers all but option pickers and held prompts.
+   */
+  applyModeToPending: (threadId: string) => void
+  /**
    * Replace the command a pending `bash` request will run, if it is allowed
    * once. A no-op for a stale request, another tool, or a blank command.
    */
@@ -383,7 +391,7 @@ export const useToolApprovalRequests = create<ToolApprovalRequestsState>()(
         !serverName &&
         !context?.secret &&
         secretWriteProbe &&
-        useToolApproval.getState().permissionMode !== 'bypass' &&
+        useToolApproval.getState().permissionModeFor(threadId) !== 'bypass' &&
         !context?.signal?.aborted
       ) {
         const probe = secretWriteProbe
@@ -432,7 +440,7 @@ export const useToolApprovalRequests = create<ToolApprovalRequestsState>()(
           return
         }
         const settings = useToolApproval.getState()
-        const permissionMode = settings.permissionMode ?? 'ask'
+        const permissionMode = settings.permissionModeFor(threadId)
         const approve = () => {
           if (serverName && serverFingerprint) {
             set((s) => ({
@@ -746,6 +754,23 @@ export const useToolApprovalRequests = create<ToolApprovalRequestsState>()(
             : {}),
         }
       })
+    },
+
+    applyModeToPending: (threadId) => {
+      const mode = useToolApproval.getState().permissionModeFor(threadId)
+      const { pending, queued } = get()
+      const answered = [
+        ...Object.values(pending),
+        ...Object.values(queued).flat(),
+      ].filter((e) => e.threadId === threadId && modeAnswersPending(mode, e))
+      for (const entry of answered) {
+        if (mode === 'bypass') {
+          set((s) => ({
+            bypassedCalls: remember(s.bypassedCalls, [[entry.toolCallId, true]]),
+          }))
+        }
+        get().resolveApproval(entry.toolCallId, 'allow-once', entry.requestId)
+      }
     },
 
     allowPendingForThread: (threadId) => {

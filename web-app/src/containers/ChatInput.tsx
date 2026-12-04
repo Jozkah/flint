@@ -52,6 +52,7 @@ import { ComposerToolControls } from '@/containers/ComposerToolControls'
 import { ComposerReasoningMenu } from '@/containers/ComposerReasoningMenu'
 import { REASONING_MENU_PROVIDERS } from '@/lib/reasoningMenu'
 import { ComposerSendButton } from '@/containers/ComposerSendButton'
+import { ComposerPermissionMode } from '@/containers/ComposerPermissionMode'
 import {
   ComposerErrorLine,
   PathOfferBanner,
@@ -662,6 +663,13 @@ const ChatInput = memo(function ChatInput({
     reasoningDefault,
   })
 
+  // A chat's own tool permission mode. Surfaces that bring their own run
+  // controls (Cowork) keep theirs instead.
+  const permissionControl =
+    currentThreadId && !belowLeft && !belowLeftWithEffort ? (
+      <ComposerPermissionMode threadId={currentThreadId} />
+    ) : null
+
   return (
     <div className="relative" data-composer>
       <div className="relative">
@@ -1188,7 +1196,7 @@ const ChatInput = memo(function ChatInput({
       {/* Under the composer, as Claude lays it out: what the run may do on the
           left; the reasoning effort and the model on the right. Wraps, never
           clips. */}
-      {(belowLeft || belowLeftWithEffort || modelControl || effortLevels.length > 0) && (
+      {(belowLeft || belowLeftWithEffort || modelControl || effortLevels.length > 0 || permissionControl) && (
         <div
           data-testid="composer-model-row"
           className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-1"
@@ -1212,6 +1220,7 @@ const ChatInput = memo(function ChatInput({
           {/* Takes the room left beside the run controls and shrinks the model
               name into it, wrapping only when less than 7rem is left. */}
           <div className="ml-auto flex min-w-0 max-w-full flex-[1_1_7rem] items-center justify-end gap-1">
+            {permissionControl}
             {!belowLeftWithEffort && effortControl}
             {modelControl && (
               <div className="flex min-w-20 max-w-64 shrink justify-end">

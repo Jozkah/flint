@@ -232,6 +232,19 @@
     "tabRemembered": "기억됨",
     "tabActivity": "활동"
   },
+  "chatMode": {
+    "label": "권한 모드",
+    "menuTitle": "이 채팅의 도구 권한",
+    "useDefault": "기본값 사용 ({{mode}})",
+    "useDefaultDesc": "설정 > 권한을 따릅니다.",
+    "ask": "묻기",
+    "askDesc": "모든 도구 호출 전에 묻습니다.",
+    "auto": "자동",
+    "autoDesc": "읽기, 목록 보기 같은 안전한 호출은 실행하고, 쓰기, 명령 및 기타 민감한 호출은 묻습니다.",
+    "bypass": "우회",
+    "bypassDesc": "Flint를 닫을 때까지 모든 도구 호출을 묻지 않고 실행합니다.",
+    "bypassWarning": "우회는 이 채팅의 모든 도구 호출을 묻지 않고 실행합니다. 호스트 명령(PowerShell, WSL, SSH, 설치), 파괴적인 명령, 쓰거나 보내는 MCP 도구, 프로젝트 폴더 밖 쓰기, git push도 포함됩니다. 계획 모드, 직접 작성한 거부 규칙, 지출 한도, 비밀 정보 가리기는 계속 거부합니다. Flint를 닫을 때까지 유지됩니다. 이 채팅에서 우회를 켤까요?"
+  },
   "badge": {
     "reachesRemote": "{{target}}에 접근",
     "destructive": "파괴적",
