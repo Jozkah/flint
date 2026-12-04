@@ -651,8 +651,8 @@ pub(crate) struct AgentSection {
     /// When a top-level run reaches `max_turns` while the model is still
     /// calling tools, make one more request with tool use withheld and return
     /// that reply as the answer (`finish_reason: "turn_limit_exceeded"`)
-    /// instead of failing with the turn-limit error. Default false. Subagent
-    /// runs always keep the error. See `turn_limit`.
+    /// instead of failing with the turn-limit error. Default true (honoured in
+    /// every build). Subagent runs always keep the error. See `turn_limit`.
     #[serde(default)]
     pub final_answer_on_limit: Option<bool>,
     /// Checks a run must pass before it may hand back a final answer: files
