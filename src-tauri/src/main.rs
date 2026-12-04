@@ -63,10 +63,31 @@ fn main() {
     // worker (and any other child) inherits directories added by fix_path_env.
     let _ = fix_path_env::fix();
 
+    // `Flint-Desktop cli ...` runs the bundled `flint` CLI. An AppImage's only
+    // stable path is the `.AppImage` file, which starts this binary, so the
+    // "run when the app is closed" entry runs `$APPIMAGE cli schedule tick`
+    // (see core::schedule::os_scheduler::entry_program).
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).is_some_and(|a| a == "cli") {
+        run_cli_and_exit();
+    }
+
     // Exits early if invoked as the Windows sandbox helper for a `bash` tool call.
     tauri_plugin_agent_tools::run_sandbox_helper_if_requested();
 
     app_lib::run();
+}
+
+/// Replace this process with the bundled CLI, passing every argument on.
+#[cfg(target_os = "linux")]
+fn run_cli_and_exit() -> ! {
+    use std::os::unix::process::CommandExt;
+    let error = match tauri_plugin_agent_tools::worker::supervisor_binary() {
+        Ok(cli) => std::process::Command::new(cli).args(std::env::args_os().skip(1)).exec().to_string(),
+        Err(e) => e.message().to_string(),
+    };
+    eprintln!("error: {error}");
+    std::process::exit(1);
 }
 
 #[cfg(windows)]

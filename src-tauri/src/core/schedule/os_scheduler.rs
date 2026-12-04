@@ -18,6 +18,7 @@
 //! the machine go through [`Installer`], so tests use a fake and install
 //! nothing.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -128,6 +129,18 @@ impl Install {
         let mut parts = vec![quote(&self.exe.to_string_lossy())];
         parts.extend(self.tick_args().iter().map(|a| quote(a)));
         parts.join(" ")
+    }
+}
+
+/// The program the entry runs, given the `flint` CLI and the `APPIMAGE`
+/// variable. Inside an AppImage the CLI sits under the image's mount
+/// (`/tmp/.mount_XXXX/...`), which is new on every launch and gone once the app
+/// quits, so the entry runs the `.AppImage` file instead; its main binary hands
+/// `cli ...` on to the bundled CLI (see `main.rs`).
+pub fn entry_program(platform: Platform, cli: PathBuf, appimage: Option<&OsStr>) -> PathBuf {
+    match appimage {
+        Some(image) if platform == Platform::Linux && !image.is_empty() => PathBuf::from(image),
+        _ => cli,
     }
 }
 
@@ -260,6 +273,26 @@ pub fn systemd_service(i: &Install) -> String {
     )
 }
 
+/// The program in a service's `ExecStart=` line, undoing [`systemd_quote`].
+fn systemd_program(service: &str) -> Option<String> {
+    let line = service.lines().find_map(|l| l.strip_prefix("ExecStart=\""))?;
+    let mut out = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => out.push(chars.next()?),
+            '%' | '$' => {
+                // `%%` and `$$` are one character.
+                chars.next();
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    None
+}
+
 pub fn systemd_timer(i: &Install) -> String {
     format!(
         "[Unit]\nDescription=Check Flint scheduled tasks every {m} minutes\n\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec={m}min\nUnit={unit}.service\n\n[Install]\nWantedBy=timers.target\n",
@@ -370,6 +403,10 @@ pub trait Installer {
     fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<(), String>;
     fn remove_file(&self, path: &Path) -> Result<(), String>;
     fn file_exists(&self, path: &Path) -> bool;
+    /// A file's text; `None` when it is missing or unreadable.
+    fn read_file(&self, _path: &Path) -> Option<String> {
+        None
+    }
     /// Run a program; `Ok` when it exited 0, `Err` with its output otherwise.
     fn run(&self, program: &str, args: &[String]) -> Result<String, String>;
 }
@@ -394,6 +431,10 @@ impl Installer for SystemInstaller {
 
     fn file_exists(&self, path: &Path) -> bool {
         path.exists()
+    }
+
+    fn read_file(&self, path: &Path) -> Option<String> {
+        std::fs::read_to_string(path).ok()
     }
 
     fn run(&self, program: &str, args: &[String]) -> Result<String, String> {
@@ -534,6 +575,29 @@ pub fn enable(platform: Platform, i: &Install, home: &Path, installer: &dyn Inst
         }
     }
     Ok(())
+}
+
+/// Linux: point an installed service whose program no longer exists (an
+/// AppImage that was moved, or an entry made before AppImages were handled,
+/// which named the image's temporary mount) at `i`'s program. Only the service
+/// is rewritten, so the timer and its interval stay as the person set them. An
+/// entry whose program still exists is left alone. True when it rewrote.
+pub fn heal(platform: Platform, i: &Install, home: &Path, installer: &dyn Installer) -> Result<bool, String> {
+    if platform != Platform::Linux {
+        return Ok(false);
+    }
+    let (path, _) = systemd_paths(home);
+    let Some(current) = installer.read_file(&path) else {
+        return Ok(false);
+    };
+    let wanted = systemd_service(i);
+    let gone = systemd_program(&current).is_some_and(|p| !installer.file_exists(Path::new(&p)));
+    if current == wanted || !gone {
+        return Ok(false);
+    }
+    installer.write_file(&path, wanted.as_bytes())?;
+    installer.run("systemctl", &["--user".to_string(), "daemon-reload".to_string()])?;
+    Ok(true)
 }
 
 /// Unregister, then remove every file. Not finding anything to unregister is
@@ -775,6 +839,9 @@ Microsoft Windows [Version 10.0.26100.1234]
         fn file_exists(&self, path: &Path) -> bool {
             self.files.borrow().contains_key(path)
         }
+        fn read_file(&self, path: &Path) -> Option<String> {
+            self.files.borrow().get(path).map(|b| String::from_utf8_lossy(b).to_string())
+        }
         fn run(&self, program: &str, args: &[String]) -> Result<String, String> {
             let line = format!("{program} {}", args.join(" "));
             self.calls.borrow_mut().push(line.clone());
@@ -828,6 +895,65 @@ Microsoft Windows [Version 10.0.26100.1234]
     fn disabling_when_nothing_is_installed_is_not_an_error() {
         let fake = Fake::default();
         disable(Platform::Windows, &install(), Path::new("/h"), &fake).unwrap();
+    }
+
+    #[test]
+    fn inside_an_appimage_the_entry_runs_the_appimage_file() {
+        let cli = PathBuf::from("/tmp/.mount_AbC123/usr/lib/Flint/resources/bin/flint");
+        let image = std::ffi::OsStr::new("/home/u/Apps/Flint.AppImage");
+        assert_eq!(entry_program(Platform::Linux, cli.clone(), Some(image)), PathBuf::from("/home/u/Apps/Flint.AppImage"));
+        // Not an AppImage, an empty variable, or another platform: the CLI itself.
+        assert_eq!(entry_program(Platform::Linux, cli.clone(), None), cli);
+        assert_eq!(entry_program(Platform::Linux, cli.clone(), Some(std::ffi::OsStr::new(""))), cli);
+        assert_eq!(entry_program(Platform::MacOs, cli.clone(), Some(image)), cli);
+        // The arguments after it are the same, so the image's main binary can hand them on.
+        let i = Install::new(entry_program(Platform::Linux, cli, Some(image)), "/d".into(), 5);
+        assert!(systemd_service(&i).contains("ExecStart=\"/home/u/Apps/Flint.AppImage\" \"cli\" \"schedule\" \"tick\""));
+    }
+
+    #[test]
+    fn the_program_is_read_back_from_a_service() {
+        assert_eq!(systemd_program(&systemd_service(&install())).as_deref(), Some("/opt/Flint App/flint"));
+        let odd = Install::new("/x/%h$HOME/a\"b\\c".into(), "/d".into(), 5);
+        assert_eq!(systemd_program(&systemd_service(&odd)).as_deref(), Some("/x/%h$HOME/a\"b\\c"));
+        assert_eq!(systemd_program("[Service]\nType=oneshot\n"), None);
+    }
+
+    #[test]
+    fn a_service_pointing_at_a_gone_program_is_rewritten() {
+        let home = Path::new("/home/u");
+        let fake = Fake::default();
+        let old = Install::new("/tmp/.mount_old/usr/lib/Flint/resources/bin/flint".into(), "/d".into(), 15);
+        enable(Platform::Linux, &old, home, &fake).unwrap();
+        let (service, timer) = systemd_paths(home);
+        let timer_before = fake.files.borrow()[&timer].clone();
+        let now = Install::new("/home/u/Apps/Flint.AppImage".into(), "/d".into(), DEFAULT_INTERVAL_MINUTES);
+        fake.files.borrow_mut().insert(now.exe.clone(), Vec::new());
+        fake.calls.borrow_mut().clear();
+        assert_eq!(heal(Platform::Linux, &now, home, &fake), Ok(true));
+        assert_eq!(fake.files.borrow()[&service], systemd_service(&now).into_bytes());
+        // The timer, and so the interval the person chose, is left alone.
+        assert_eq!(fake.files.borrow()[&timer], timer_before);
+        assert_eq!(*fake.calls.borrow(), vec!["systemctl --user daemon-reload".to_string()]);
+        // Already right: nothing to do.
+        assert_eq!(heal(Platform::Linux, &now, home, &fake), Ok(false));
+    }
+
+    #[test]
+    fn heal_leaves_a_working_or_absent_entry_alone() {
+        let home = Path::new("/home/u");
+        let fake = Fake::default();
+        // Nothing installed: nothing written.
+        assert_eq!(heal(Platform::Linux, &install(), home, &fake), Ok(false));
+        assert!(fake.files.borrow().is_empty());
+        // Installed at a program that still exists (another copy of Flint): kept.
+        let other = Install::new("/opt/other/flint".into(), "/d".into(), 5);
+        enable(Platform::Linux, &other, home, &fake).unwrap();
+        fake.files.borrow_mut().insert(other.exe.clone(), Vec::new());
+        assert_eq!(heal(Platform::Linux, &install(), home, &fake), Ok(false));
+        assert_eq!(fake.files.borrow()[&systemd_paths(home).0], systemd_service(&other).into_bytes());
+        // Never on other platforms.
+        assert_eq!(heal(Platform::MacOs, &install(), home, &fake), Ok(false));
     }
 
     #[test]

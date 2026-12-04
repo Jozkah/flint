@@ -1536,6 +1536,8 @@ pub fn build_app() -> tauri::App {
             // Scheduled tasks: catch-up pass now, then a tick every 30s.
             #[cfg(desktop)]
             core::schedule::driver::start(app.handle().clone());
+            #[cfg(desktop)]
+            core::schedule::commands::heal_os_entry(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
