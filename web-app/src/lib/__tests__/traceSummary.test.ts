@@ -182,4 +182,12 @@ describe('toolSentence', () => {
     expect(toolSentence(tool('bash', { command: 'git   status' }))).toBe('Ran git status')
     expect(toolSentence(tool('memory_read', {}))).toBe('Used memory read')
   })
+
+  it('reads MCP filesystem tools like the built-in ones', () => {
+    expect(toolSentence(tool('read_text_file', { path: 'C:\\hv\\src\\main.c' }))).toBe('Read main.c')
+    expect(toolSentence(tool('mcp__filesystem__read_text_file', { path: 'a/b.h' }))).toBe('Read b.h')
+    expect(toolSentence(tool('list_directory', { path: 'C:\\hv\\src\\hooks' }))).toBe('Listed hooks')
+    expect(toolSentence(tool('read_multiple_files', { paths: ['a.c', 'b.c'] }))).toBe('Read 2 files')
+    expect(toolSentence(tool('list_allowed_directories', {}))).toBe('Listed allowed folders')
+  })
 })
