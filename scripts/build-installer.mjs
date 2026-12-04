@@ -249,7 +249,7 @@ if (isWindows) {
 // ---------------------------------------------------------------------------
 // 3. Report where the installers are.
 // ---------------------------------------------------------------------------
-const wanted = ['-setup.exe', '.msi', '.dmg', '.deb', '.AppImage']
+const wanted = ['-setup.exe', '.msi', '.dmg', '.deb', '.rpm', '.AppImage']
 const targetDir = path.join(root, 'src-tauri', 'target')
 // target/release/bundle, or target/<triple>/release/bundle for a macOS build.
 const bundleDirs = [path.join(targetDir, 'release', 'bundle')]

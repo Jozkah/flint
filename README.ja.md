@@ -75,6 +75,10 @@ Janはオープンソースの優れたAIを使いやすい製品として提供
     <td><a href='https://github.com/Jozkah/flint/releases/latest'>jan.deb</a></td>
   </tr>
   <tr>
+    <td><b>Linux (rpm)</b></td>
+    <td><a href='https://github.com/Jozkah/flint/releases/latest'>jan.rpm</a></td>
+  </tr>
+  <tr>
     <td><b>Linux (AppImage)</b></td>
     <td><a href='https://github.com/Jozkah/flint/releases/latest'>jan.AppImage</a></td>
   </tr>

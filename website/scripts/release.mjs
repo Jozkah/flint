@@ -18,6 +18,7 @@ const kind = (n) => {
   if (/\.dmg$/i.test(n)) return ['macos', 'Disk image (.dmg)', 0]
   if (/\.AppImage$/i.test(n)) return ['linux', 'AppImage', 0]
   if (/\.deb$/i.test(n)) return ['linux', '.deb', 1]
+  if (/\.rpm$/i.test(n)) return ['linux', '.rpm', 2]
   return null
 }
 
