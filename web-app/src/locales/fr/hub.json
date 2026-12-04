@@ -117,5 +117,21 @@
       "q2": "Très faible empreinte, avec le plus grand compromis de qualité",
       "other": "Modèle GGUF quantifié"
     }
+  },
+  "starter": {
+    "title": "Recommandés pour commencer",
+    "intro": "De petits modèles rapides à télécharger qui tournent sur la plupart des ordinateurs. Choisissez-en un et discutez en quelques minutes.",
+    "bestHere": "Meilleur départ ici",
+    "use": {
+      "chat": "Discussion",
+      "tools": "Outils et tâches web",
+      "reasoning": "Raisonnement",
+      "vision": "Images"
+    },
+    "models": {
+      "qwen3-1.7b": "Le plus rapide. Discussion au quotidien et appels d'outils simples, même sur un portable sans carte graphique.",
+      "gemma-4-e2b": "Discussion conviviale au quotidien, qui sait aussi lire les images.",
+      "qwen3-4b": "Le plus capable ici. Appels d'outils fiables pour les tâches d'agent, comme consulter une page web et comparer un prix."
+    }
   }
 }

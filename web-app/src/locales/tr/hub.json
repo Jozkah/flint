@@ -117,5 +117,21 @@
       "q2": "Çok küçük ayak izi, en büyük kalite ödünüyle",
       "other": "Nicemlenmiş GGUF modeli"
     }
+  },
+  "starter": {
+    "title": "Başlamak için önerilenler",
+    "intro": "Hızlı inen ve çoğu bilgisayarda çalışan küçük modeller. Birini seçin, birkaç dakikada sohbete başlayın.",
+    "bestHere": "Burada en iyi başlangıç",
+    "use": {
+      "chat": "Sohbet",
+      "tools": "Araç kullanımı ve web görevleri",
+      "reasoning": "Akıl yürütme",
+      "vision": "Görseller"
+    },
+    "models": {
+      "qwen3-1.7b": "En hızlısı. Günlük sohbet ve basit araç çağrıları, ekran kartı olmayan bir dizüstünde bile.",
+      "gemma-4-e2b": "Görselleri de okuyabilen samimi günlük sohbet.",
+      "qwen3-4b": "Buradaki en yetenekli. Bir web sayfasını kontrol edip fiyat karşılaştırmak gibi ajan görevleri için güvenilir araç çağrıları."
+    }
   }
 }

@@ -53,6 +53,7 @@ import { useSpotlight } from '@/hooks/useSpotlight'
 import { DialogDeleteAllModels } from '@/containers/dialogs/DeleteAllModels'
 import { HuggingFaceDownloadAction } from '@/containers/HuggingFaceDownloadAction'
 import { PausedDownloads } from '@/containers/PausedDownloads'
+import { StarterModels } from '@/containers/StarterModels'
 import { route } from '@/constants/routes'
 import { useGeneralSetting } from '@/hooks/useGeneralSetting'
 import { useFitContext } from '@/hooks/useFitContext'
@@ -77,17 +78,16 @@ import {
 import {
   bestGroup,
   fitBasis,
+  fitLabel,
   fitOfGroup,
+  fitTone,
   loadRepoArchitecture,
   repoFit,
   repoFitsHardware,
   type FitContext,
   type GroupFit,
 } from '@/lib/huggingfaceFit'
-import {
-  type FitVerdict,
-  type KvArchitecture,
-} from '@/lib/modelCompatibility'
+import { type KvArchitecture } from '@/lib/modelCompatibility'
 import { Select } from '@/components/ui/select'
 
 export const Route = createFileRoute(route.hub.index)({
@@ -100,21 +100,6 @@ function formatCount(value: number): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`
   return String(value)
-}
-
-function fitLabel(verdict: FitVerdict, t: (key: string) => string): string {
-  if (verdict === 'fits') return t('sweep:hub.fitsInMemory')
-  if (verdict === 'fits-partial-offload') return t('sweep:hub.partialOffload')
-  if (verdict === 'tight') return t('sweep:hub.tightFit')
-  if (verdict === 'exceeds') return t('sweep:hub.mayExceed')
-  return t('sweep:hub.fitUnknown')
-}
-
-function fitTone(verdict: FitVerdict): 'ok' | 'warn' | 'err' | 'neutral' {
-  if (verdict === 'fits') return 'ok'
-  if (verdict === 'fits-partial-offload' || verdict === 'tight') return 'warn'
-  if (verdict === 'exceeds') return 'err'
-  return 'neutral'
 }
 
 const SELECT =
@@ -486,6 +471,10 @@ function ModelDiscoverRoute() {
       <main ref={parentRef} className="-mr-3 min-h-0 flex-1 overflow-y-auto py-4 pr-8 pl-5">
         <div className="mx-auto w-full max-w-6xl">
           <PausedDownloads />
+          {/* A new user's shortcut; gone once they search or filter. */}
+          {!debouncedQuery && !filtersActive && (
+            <StarterModels live className="mb-5" />
+          )}
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span aria-live="polite">
               {loading

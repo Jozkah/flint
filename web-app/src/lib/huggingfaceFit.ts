@@ -174,3 +174,20 @@ export function loadRepoArchitecture(
   architectures.set(repo, pending)
   return pending
 }
+
+/** The short fit label a Hub card shows for a verdict. */
+export function fitLabel(verdict: FitVerdict, t: (key: string) => string): string {
+  if (verdict === 'fits') return t('sweep:hub.fitsInMemory')
+  if (verdict === 'fits-partial-offload') return t('sweep:hub.partialOffload')
+  if (verdict === 'tight') return t('sweep:hub.tightFit')
+  if (verdict === 'exceeds') return t('sweep:hub.mayExceed')
+  return t('sweep:hub.fitUnknown')
+}
+
+/** The chip tone that goes with a verdict. */
+export function fitTone(verdict: FitVerdict): 'ok' | 'warn' | 'err' | 'neutral' {
+  if (verdict === 'fits') return 'ok'
+  if (verdict === 'fits-partial-offload' || verdict === 'tight') return 'warn'
+  if (verdict === 'exceeds') return 'err'
+  return 'neutral'
+}

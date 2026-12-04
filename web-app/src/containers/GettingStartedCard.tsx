@@ -20,6 +20,7 @@ import {
 } from '@/lib/onboarding'
 import { TermHint } from '@/containers/TermHint'
 import { ModelSetupCard } from '@/containers/ModelSetupCard'
+import { StarterModels } from '@/containers/StarterModels'
 import { useSettingsSearch } from '@/hooks/useSettingsSearch'
 import { useInterfaceSettings } from '@/hooks/useInterfaceSettings'
 
@@ -186,6 +187,7 @@ export function GettingStartedCard({ resume = true }: { resume?: boolean }) {
           {!allDone && current === 'choose-model' && (
             <div className="px-0.5 pt-1 pb-2">
               <ModelSetupCard />
+              <StarterModels className="mt-4" />
             </div>
           )}
         </FrameBody>

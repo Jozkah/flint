@@ -117,5 +117,21 @@
       "q2": "Ingombro molto ridotto con il maggior compromesso di qualità",
       "other": "Modello GGUF quantizzato"
     }
+  },
+  "starter": {
+    "title": "Consigliati per iniziare",
+    "intro": "Modelli piccoli che si scaricano in fretta e funzionano sulla maggior parte dei computer. Scegline uno e inizia a chattare in pochi minuti.",
+    "bestHere": "Il miglior inizio qui",
+    "use": {
+      "chat": "Chat",
+      "tools": "Uso di strumenti e attività web",
+      "reasoning": "Ragionamento",
+      "vision": "Immagini"
+    },
+    "models": {
+      "qwen3-1.7b": "Il più veloce. Chat quotidiana e semplici chiamate a strumenti, anche su un portatile senza scheda grafica.",
+      "gemma-4-e2b": "Chat quotidiana cordiale che sa leggere anche le immagini.",
+      "qwen3-4b": "Il più capace qui. Chiamate a strumenti affidabili per attività da agente, come controllare una pagina web e confrontare un prezzo."
+    }
   }
 }

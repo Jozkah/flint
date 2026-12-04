@@ -117,5 +117,21 @@
       "q2": "Very small footprint with the largest quality trade-off",
       "other": "Quantized GGUF model"
     }
+  },
+  "starter": {
+    "title": "Recommended to start",
+    "intro": "Small models that download fast and run on most computers. Pick one and start chatting in a few minutes.",
+    "bestHere": "Best start here",
+    "use": {
+      "chat": "Chat",
+      "tools": "Tool use & web tasks",
+      "reasoning": "Reasoning",
+      "vision": "Images"
+    },
+    "models": {
+      "qwen3-1.7b": "Fastest. Everyday chat and simple tool calls, even on a laptop without a graphics card.",
+      "gemma-4-e2b": "Friendly everyday chat that can also read images.",
+      "qwen3-4b": "Most capable here. Reliable tool calls for agent tasks like checking a web page and comparing a price."
+    }
   }
 }
