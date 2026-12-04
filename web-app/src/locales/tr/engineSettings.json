@@ -147,11 +147,12 @@
   },
   "lazy_mode": {
     "title": "Tembel Tensör Okuma",
-    "description": "Büyük, mimariye özgü işaretli tensörlerin (ör. katman başına gömmeler) satırlarını bellekte tutmak yerine gerektiğinde diskten okur. Otomatik, 4 GiB üzerinde uygular. mmap gerektirir.",
+    "description": "Büyük, mimariye özgü işaretli tensörlerin (ör. katman başına gömmeler) satırlarını bellekte tutmak yerine gerektiğinde diskten okur. Otomatik, 4 GiB üzerinde uygular. mmap gerektirir. Sığarsa RAM'de tut, model boş RAM'e sığdığında bunları bellekte tutar, sığmadığında diskten okur.",
     "options": {
       "auto": "Otomatik",
       "on": "Açık",
-      "off": "Kapalı"
+      "off": "Kapalı",
+      "fit": "Sığarsa RAM'de tut"
     }
   },
   "mlock": {

@@ -289,6 +289,28 @@ export function autoCacheRamMiB(
   return Math.max(1024, Math.min(8192, Math.floor(mib / 512) * 512))
 }
 
+/**
+ * `lazy_mode = fit`: keep a model's arch-marked tensors (per-layer and engram
+ * embedding tables) resident when the whole model fits in the RAM that was free
+ * at launch, and read them from disk on demand when it does not. The whole
+ * model stands in for those tensors because the preset never reads tensor
+ * sizes; it is the larger number, so a table that is kept resident always fits.
+ * Headroom is 10% of total RAM, at least 2 GiB, for the OS, the prompt cache
+ * and other apps. Undefined (llama.cpp's own auto) when the size or the free
+ * RAM is unknown.
+ */
+export function lazyModeForRam(
+  modelBytes: number,
+  freeMiB: number | undefined,
+  totalMiB: number | undefined
+): 'on' | 'off' | undefined {
+  if (!(modelBytes > 0) || freeMiB === undefined || !(freeMiB >= 0)) {
+    return undefined
+  }
+  const headroomMiB = Math.max(2048, (totalMiB ?? 0) * 0.1)
+  return modelBytes / (1024 * 1024) + headroomMiB <= freeMiB ? 'off' : 'on'
+}
+
 function isAutoUbatch(v: unknown): boolean {
   return !(typeof v === 'number' && Number.isFinite(v) && v > 0)
 }
@@ -1025,7 +1047,8 @@ export async function generatePreset(
   }
   // lazy-mode default = auto (on for arch-marked tensors above 4 GiB). Needs
   // mmap, so it is silently inert with `no_mmap` on; `off` is the pre-0.4.0
-  // behaviour of always keeping those tensors resident.
+  // behaviour of always keeping those tensors resident. `fit` is Flint's own
+  // value and is decided per model below (lazyModeForRam).
   if (config.lazy_mode === 'on' || config.lazy_mode === 'off') {
     lines.push(`lazy-mode = ${config.lazy_mode}`)
   }
@@ -1334,6 +1357,15 @@ export async function generatePreset(
     }
     if (typeof mc.n_cpu_ffn === 'number' && mc.n_cpu_ffn > 0) {
       lines.push(`n-cpu-ffn = ${Math.floor(mc.n_cpu_ffn)}`)
+    }
+    if (config.lazy_mode === 'fit') {
+      const lazy = lazyModeForRam(
+        (typeof mc.size_bytes === 'number' ? mc.size_bytes : 0) +
+          (typeof mc.mmproj_size_bytes === 'number' ? mc.mmproj_size_bytes : 0),
+        opts.systemMemoryMiB?.free,
+        opts.systemMemoryMiB?.total
+      )
+      if (lazy) lines.push(`lazy-mode = ${lazy}`)
     }
     // moe-cache-mib default = 0 (off): a GPU cache for the experts that
     // cpu-moe / n-cpu-moe keep in host memory. Per-model only, never in [*]:

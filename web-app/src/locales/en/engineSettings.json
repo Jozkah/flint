@@ -151,11 +151,12 @@
   },
   "lazy_mode": {
     "title": "Lazy Tensor Reading",
-    "description": "Read the rows of large arch-marked tensors (e.g. per-layer embeddings) from disk on demand instead of keeping them in memory. Auto applies it above 4 GiB. Requires mmap.",
+    "description": "Read the rows of large arch-marked tensors (e.g. per-layer embeddings) from disk on demand instead of keeping them in memory. Auto applies it above 4 GiB. Keep in RAM if it fits keeps them in memory when the model fits in free RAM, and reads them from disk when it does not. Requires mmap.",
     "options": {
       "auto": "Auto",
       "on": "On",
-      "off": "Off"
+      "off": "Off",
+      "fit": "Keep in RAM if it fits"
     }
   },
   "mlock": {

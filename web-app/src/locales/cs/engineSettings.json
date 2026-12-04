@@ -147,11 +147,12 @@
   },
   "lazy_mode": {
     "title": "Líné čtení tenzorů",
-    "description": "Čte řádky velkých tenzorů označených architekturou (např. embeddingy pro jednotlivé vrstvy) z disku podle potřeby místo jejich držení v paměti. Auto to použije nad 4 GiB. Vyžaduje mmap.",
+    "description": "Čte řádky velkých tenzorů označených architekturou (např. embeddingy pro jednotlivé vrstvy) z disku podle potřeby místo jejich držení v paměti. Auto to použije nad 4 GiB. Vyžaduje mmap. Ponechat v RAM, pokud se vejde je drží v paměti, když se model vejde do volné RAM, jinak je čte z disku.",
     "options": {
       "auto": "Auto",
       "on": "Zapnuto",
-      "off": "Vypnuto"
+      "off": "Vypnuto",
+      "fit": "Ponechat v RAM, pokud se vejde"
     }
   },
   "mlock": {
