@@ -186,13 +186,23 @@
     "failed": "No s'ha pogut generar un títol."
   },
   "convertToCowork": {
-    "menu": "Converteix a Cowork",
-    "title": "Convertir a Cowork?",
-    "description": "La conversa es converteix en una nova sessió de Cowork. Què ha de passar amb aquest xat?",
-    "keep": "Conserva el xat",
-    "delete": "Elimina el xat",
-    "done": "S'ha convertit en una sessió de Cowork.",
-    "failed": "Res a convertir: aquest xat no té missatges."
+    "menu": "Continua a Cowork",
+    "title": "Continua a Cowork",
+    "description": "Obre una sessió nova de Cowork que continua aquest xat. El xat no es modifica.",
+    "keep": "Continua a Cowork",
+    "delete": "Continua i suprimeix el xat",
+    "done": "S'ha continuat en una sessió nova de Cowork.",
+    "failed": "No hi ha res per traspassar: aquest xat no té missatges.",
+    "loading": "S'està llegint el xat…",
+    "carries": "Es traspassen: {{messages}} missatges, {{tools}} crides d'eines amb els resultats.",
+    "model": "S'executa amb {{model}}.",
+    "folder": "Carpeta de treball",
+    "noFolder": "Cap carpeta",
+    "chooseFolder": "Tria…",
+    "clearFolder": "Esborra",
+    "lostAttachments": "Adjunts omesos (àudio, vídeo o imatges enllaçades): {{count}}",
+    "lostToolImages": "Imatges retornades per eines, omeses (el text del resultat sí es traspassa): {{count}}",
+    "unfinishedCalls": "Crides d'eines sense resultat al xat, marcades com a no acabades: {{count}}"
   },
   "fork": {
     "chat": "Bifurca el xat",

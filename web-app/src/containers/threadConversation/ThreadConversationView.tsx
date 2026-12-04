@@ -56,6 +56,7 @@ import { WidgetHostContext, type WidgetHost } from '@/lib/visualize/hostContext'
 import { chatFoldersOf } from '@/lib/chatFolders'
 import { PathRootsContext } from '@/lib/codeOpen'
 import { ChatFoldersChip } from '@/containers/ChatFoldersChip'
+import { ContinueInCoworkButton } from '@/containers/ContinueInCoworkButton'
 import DropdownModelProvider from '@/containers/DropdownModelProvider'
 import { TemporaryChatBanner } from '@/containers/TemporaryChatBanner'
 import { GuestRequestsBanner } from '@/containers/GuestRequestsBanner'
@@ -338,6 +339,12 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+        )}
+        {!isSplit && threadId !== TEMPORARY_CHAT_ID && chatMessages.length > 0 && (
+          <ContinueInCoworkButton
+            threadId={threadId}
+            className="size-[30px] max-sm:hidden"
+          />
         )}
         {!isSplit && (
           <DropdownMenu>

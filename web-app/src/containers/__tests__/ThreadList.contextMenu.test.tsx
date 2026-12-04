@@ -26,14 +26,20 @@ vi.mock('@/i18n/react-i18next-compat', () => ({
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn() } }))
 
-vi.mock('@/hooks/useThreads', () => ({
-  useThreads: (selector: any) =>
-    selector({
-      deleteThread: vi.fn(),
-      renameThread: vi.fn(),
-      updateThread: vi.fn(),
-    }),
-}))
+vi.mock('@/hooks/useThreads', () => {
+  const state = {
+    threads: {},
+    deleteThread: vi.fn(),
+    renameThread: vi.fn(),
+    updateThread: vi.fn(),
+  }
+  // Zustand hook shape: callable with a selector, plus getState(), which
+  // ConvertToCoworkDialog reads when its menu item opens it.
+  const useThreads = Object.assign((selector: any) => selector(state), {
+    getState: () => state,
+  })
+  return { useThreads }
+})
 
 vi.mock('@/hooks/useMessages', () => ({
   useMessages: (selector: any) =>

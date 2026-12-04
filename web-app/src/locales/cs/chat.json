@@ -195,13 +195,23 @@
     "failed": "Název se nepodařilo vygenerovat."
   },
   "convertToCowork": {
-    "menu": "Převést do Cowork",
-    "title": "Převést do Cowork?",
-    "description": "Konverzace se stane novou relací Cowork. Co se má stát s tímto chatem?",
-    "keep": "Ponechat chat",
-    "delete": "Smazat chat",
-    "done": "Převedeno na relaci Cowork.",
-    "failed": "Není co převádět: tento chat nemá žádné zprávy."
+    "menu": "Pokračovat v Cowork",
+    "title": "Pokračovat v Cowork",
+    "description": "Otevře novou relaci Cowork, která naváže na tento chat. Samotný chat se nezmění.",
+    "keep": "Pokračovat v Cowork",
+    "delete": "Pokračovat a smazat chat",
+    "done": "Pokračuje se v nové relaci Cowork.",
+    "failed": "Není co přenést: tento chat nemá žádné zprávy.",
+    "loading": "Načítání chatu…",
+    "carries": "Přeneseno: zprávy {{messages}}, volání nástrojů s výsledky {{tools}}.",
+    "model": "Běží na {{model}}.",
+    "folder": "Pracovní složka",
+    "noFolder": "Žádná složka",
+    "chooseFolder": "Vybrat…",
+    "clearFolder": "Vymazat",
+    "lostAttachments": "Vynechané přílohy (zvuk, video nebo odkazované obrázky): {{count}}",
+    "lostToolImages": "Vynechané obrázky vrácené nástroji (textové výsledky se přenesou): {{count}}",
+    "unfinishedCalls": "Volání nástrojů bez výsledku v chatu, označená jako nedokončená: {{count}}"
   },
   "fork": {
     "chat": "Rozvětvit chat",

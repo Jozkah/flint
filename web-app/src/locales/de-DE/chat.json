@@ -177,13 +177,23 @@
     "failed": "Es konnte kein Titel generiert werden."
   },
   "convertToCowork": {
-    "menu": "In Cowork umwandeln",
-    "title": "In Cowork umwandeln?",
-    "description": "Die Unterhaltung wird zu einer neuen Cowork-Sitzung. Was soll mit diesem Chat geschehen?",
-    "keep": "Chat behalten",
-    "delete": "Chat löschen",
-    "done": "In eine Cowork-Sitzung umgewandelt.",
-    "failed": "Nichts umzuwandeln: Dieser Chat enthält keine Nachrichten."
+    "menu": "In Cowork fortsetzen",
+    "title": "In Cowork fortsetzen",
+    "description": "Öffnet eine neue Cowork-Sitzung, die an diesen Chat anknüpft. Der Chat selbst bleibt unverändert.",
+    "keep": "In Cowork fortsetzen",
+    "delete": "Fortsetzen und Chat löschen",
+    "done": "In einer neuen Cowork-Sitzung fortgesetzt.",
+    "failed": "Nichts zu übernehmen: Dieser Chat hat keine Nachrichten.",
+    "loading": "Chat wird gelesen…",
+    "carries": "Übernommen: {{messages}} Nachrichten, {{tools}} Tool-Aufrufe mit Ergebnissen.",
+    "model": "Läuft mit {{model}}.",
+    "folder": "Arbeitsordner",
+    "noFolder": "Kein Ordner",
+    "chooseFolder": "Auswählen…",
+    "clearFolder": "Entfernen",
+    "lostAttachments": "Ausgelassene Anhänge (Audio, Video oder verlinkte Bilder): {{count}}",
+    "lostToolImages": "Von Tools gelieferte Bilder, ausgelassen (die Textergebnisse werden übernommen): {{count}}",
+    "unfinishedCalls": "Tool-Aufrufe ohne Ergebnis im Chat, als nicht abgeschlossen markiert: {{count}}"
   },
   "fork": {
     "chat": "Chat verzweigen",

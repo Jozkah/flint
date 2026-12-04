@@ -177,13 +177,23 @@
     "failed": "제목을 생성할 수 없습니다."
   },
   "convertToCowork": {
-    "menu": "Cowork로 변환",
-    "title": "Cowork로 변환할까요?",
-    "description": "이 대화가 새 Cowork 세션이 됩니다. 이 채팅은 어떻게 할까요?",
-    "keep": "채팅 유지",
-    "delete": "채팅 삭제",
-    "done": "Cowork 세션으로 변환했습니다.",
-    "failed": "변환할 내용이 없습니다: 이 채팅에는 메시지가 없습니다."
+    "menu": "Cowork에서 계속",
+    "title": "Cowork에서 계속",
+    "description": "이 채팅을 이어받는 새 Cowork 세션을 엽니다. 채팅 자체는 바뀌지 않습니다.",
+    "keep": "Cowork에서 계속",
+    "delete": "계속하고 채팅 삭제",
+    "done": "새 Cowork 세션에서 계속합니다.",
+    "failed": "가져올 내용이 없습니다: 이 채팅에는 메시지가 없습니다.",
+    "loading": "채팅을 읽는 중…",
+    "carries": "가져온 항목: 메시지 {{messages}}개, 결과가 있는 도구 호출 {{tools}}개.",
+    "model": "{{model}}에서 실행됩니다.",
+    "folder": "작업 폴더",
+    "noFolder": "폴더 없음",
+    "chooseFolder": "선택…",
+    "clearFolder": "지우기",
+    "lostAttachments": "제외된 첨부 파일(오디오, 동영상, 링크 이미지): {{count}}",
+    "lostToolImages": "도구가 반환한 이미지 제외(텍스트 결과는 포함): {{count}}",
+    "unfinishedCalls": "채팅에 결과가 없는 도구 호출(완료되지 않음으로 표시): {{count}}"
   },
   "fork": {
     "chat": "채팅 분기",
