@@ -420,6 +420,13 @@
     "new": "新增房間"
   },
   "install": {
+    "banner": {
+      "prompt": "從主畫面以全螢幕開啟",
+      "ios": "點一下「分享」，再選擇「加入主畫面」",
+      "install": "安裝",
+      "how": "怎麼做",
+      "dismiss": "關閉"
+    },
     "cap": "主畫面 App",
     "button": "安裝 Flint",
     "installed": "已安裝",

@@ -420,6 +420,13 @@
     "new": "Yeni oda"
   },
   "install": {
+    "banner": {
+      "prompt": "Ana Ekrandan tam ekran açın",
+      "ios": "Paylaş'a, ardından Ana Ekrana Ekle'ye dokunun",
+      "install": "Yükle",
+      "how": "Nasıl",
+      "dismiss": "Kapat"
+    },
     "cap": "Ana Ekran uygulaması",
     "button": "Flint'i yükle",
     "installed": "Yüklendi",

@@ -420,6 +420,13 @@
     "new": "Neuer Raum"
   },
   "install": {
+    "banner": {
+      "prompt": "Im Vollbild vom Home-Bildschirm öffnen",
+      "ios": "Tippe auf Teilen, dann auf Zum Home-Bildschirm",
+      "install": "Installieren",
+      "how": "So geht's",
+      "dismiss": "Schließen"
+    },
     "cap": "App auf dem Home-Bildschirm",
     "button": "Flint installieren",
     "installed": "Installiert",

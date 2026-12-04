@@ -504,6 +504,13 @@
     "new": "New room"
   },
   "install": {
+    "banner": {
+      "prompt": "Open it full screen from your Home Screen",
+      "ios": "Tap Share, then Add to Home Screen",
+      "install": "Install",
+      "how": "How",
+      "dismiss": "Dismiss"
+    },
     "cap": "Home Screen app",
     "button": "Install Flint",
     "installed": "Installed",

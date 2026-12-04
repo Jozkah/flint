@@ -425,6 +425,13 @@
     "new": "Sala nova"
   },
   "install": {
+    "banner": {
+      "prompt": "Obre-la a pantalla completa des de la pantalla d'inici",
+      "ios": "Toca Comparteix i després Afegeix a la pantalla d'inici",
+      "install": "Instal·la",
+      "how": "Com",
+      "dismiss": "Descarta"
+    },
     "cap": "App a la pantalla d'inici",
     "button": "Instal·la Flint",
     "installed": "Instal·lada",

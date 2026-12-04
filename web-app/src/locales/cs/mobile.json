@@ -430,6 +430,13 @@
     "new": "Nová místnost"
   },
   "install": {
+    "banner": {
+      "prompt": "Otevírejte ho z plochy na celou obrazovku",
+      "ios": "Klepněte na Sdílet a pak na Přidat na plochu",
+      "install": "Instalovat",
+      "how": "Jak",
+      "dismiss": "Zavřít"
+    },
     "cap": "Aplikace na ploše",
     "button": "Nainstalovat Flint",
     "installed": "Nainstalováno",

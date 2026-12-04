@@ -430,6 +430,13 @@
     "new": "Nowy pokój"
   },
   "install": {
+    "banner": {
+      "prompt": "Otwieraj ją na pełnym ekranie z ekranu głównego",
+      "ios": "Stuknij Udostępnij, a potem Do ekranu początkowego",
+      "install": "Zainstaluj",
+      "how": "Jak",
+      "dismiss": "Zamknij"
+    },
     "cap": "Aplikacja na ekranie głównym",
     "button": "Zainstaluj Flint",
     "installed": "Zainstalowano",

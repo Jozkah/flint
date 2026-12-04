@@ -425,6 +425,13 @@
     "new": "Phòng mới"
   },
   "install": {
+    "banner": {
+      "prompt": "Mở toàn màn hình từ Màn hình chính",
+      "ios": "Chạm Chia sẻ, rồi Thêm vào MH chính",
+      "install": "Cài đặt",
+      "how": "Cách làm",
+      "dismiss": "Đóng"
+    },
     "cap": "Ứng dụng trên Màn hình chính",
     "button": "Cài đặt Flint",
     "installed": "Đã cài đặt",

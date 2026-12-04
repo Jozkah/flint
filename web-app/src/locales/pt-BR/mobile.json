@@ -425,6 +425,13 @@
     "new": "Nova sala"
   },
   "install": {
+    "banner": {
+      "prompt": "Abra em tela cheia pela tela inicial",
+      "ios": "Toque em Compartilhar e depois em Adicionar à Tela de Início",
+      "install": "Instalar",
+      "how": "Como",
+      "dismiss": "Dispensar"
+    },
     "cap": "App na tela inicial",
     "button": "Instalar Flint",
     "installed": "Instalado",

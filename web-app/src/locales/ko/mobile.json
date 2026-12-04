@@ -415,6 +415,13 @@
     "new": "새 룸"
   },
   "install": {
+    "banner": {
+      "prompt": "홈 화면에서 전체 화면으로 여세요",
+      "ios": "공유를 탭한 다음 홈 화면에 추가를 선택하세요",
+      "install": "설치",
+      "how": "방법",
+      "dismiss": "닫기"
+    },
     "cap": "홈 화면 앱",
     "button": "Flint 설치",
     "installed": "설치됨",

@@ -415,6 +415,13 @@
     "new": "Ruang baru"
   },
   "install": {
+    "banner": {
+      "prompt": "Buka layar penuh dari Layar Utama",
+      "ios": "Ketuk Bagikan, lalu Tambah ke Layar Utama",
+      "install": "Instal",
+      "how": "Caranya",
+      "dismiss": "Tutup"
+    },
     "cap": "Aplikasi Layar Utama",
     "button": "Instal Flint",
     "installed": "Terinstal",

@@ -420,6 +420,13 @@
     "new": "新建房间"
   },
   "install": {
+    "banner": {
+      "prompt": "从主屏幕全屏打开",
+      "ios": "点按“共享”，然后选择“添加到主屏幕”",
+      "install": "安装",
+      "how": "怎么做",
+      "dismiss": "关闭"
+    },
     "cap": "主屏幕应用",
     "button": "安装 Flint",
     "installed": "已安装",

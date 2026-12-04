@@ -425,6 +425,13 @@
     "new": "Nuova stanza"
   },
   "install": {
+    "banner": {
+      "prompt": "Aprila a schermo intero dalla schermata Home",
+      "ios": "Tocca Condividi, poi Aggiungi alla schermata Home",
+      "install": "Installa",
+      "how": "Come",
+      "dismiss": "Chiudi"
+    },
     "cap": "App nella schermata Home",
     "button": "Installa Flint",
     "installed": "Installata",

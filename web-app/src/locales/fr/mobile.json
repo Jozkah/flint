@@ -425,6 +425,13 @@
     "new": "Nouvelle salle"
   },
   "install": {
+    "banner": {
+      "prompt": "Ouvrez-la en plein écran depuis l'écran d'accueil",
+      "ios": "Touchez Partager, puis Sur l'écran d'accueil",
+      "install": "Installer",
+      "how": "Comment",
+      "dismiss": "Fermer"
+    },
     "cap": "App sur l'écran d'accueil",
     "button": "Installer Flint",
     "installed": "Installée",

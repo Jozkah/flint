@@ -115,10 +115,47 @@ export function useInstallMode(): InstallMode {
   return useSyncExternalStore(subscribe, () => snapshot)
 }
 
+/** Where the Home screen banner remembers it was dismissed. Per origin, so a
+ * phone that reaches the computer by two addresses may see it twice. */
+export const BANNER_DISMISSED_KEY = 'flint-install-banner-dismissed'
+
+let bannerDismissed: boolean | null = null
+
+function readDismissed(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(BANNER_DISMISSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+/** The Home screen offers installing only where one tap or the Share menu
+ * does it: a page that cannot be installed has nothing to suggest. */
+export function bannerShows(mode: InstallMode, dismissed: boolean): boolean {
+  return !dismissed && (mode === 'prompt' || mode === 'ios')
+}
+
+export function dismissInstallBanner() {
+  bannerDismissed = true
+  try {
+    globalThis.localStorage?.setItem(BANNER_DISMISSED_KEY, '1')
+  } catch {
+    // Private mode: hidden for this page load only.
+  }
+  emit()
+}
+
+export function useInstallBanner(): boolean {
+  const mode = useInstallMode()
+  const dismissed = useSyncExternalStore(subscribe, () => (bannerDismissed ??= readDismissed()))
+  return bannerShows(mode, dismissed)
+}
+
 /** Test hook: forget captured state. */
 export function resetInstallForTests() {
   deferred = null
   justInstalled = false
   snapshot = 'manual'
+  bannerDismissed = null
   listeners.clear()
 }

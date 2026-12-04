@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { installMode, promptInstall, resetInstallForTests, startInstallCapture, type InstallEnv } from '../state/install'
+import { BANNER_DISMISSED_KEY, bannerShows, dismissInstallBanner, installMode, promptInstall, resetInstallForTests, startInstallCapture, type InstallEnv } from '../state/install'
 import manifest from '../../../mobile-public/manifest.webmanifest?raw'
 
 const env = (o: Partial<InstallEnv>): InstallEnv => ({ standalone: false, isSecureContext: true, ios: false, canPrompt: false, ...o })
@@ -37,6 +37,25 @@ describe('install capture', () => {
     expect(await promptInstall()).toBe(true)
     expect(e.prompt).toHaveBeenCalledTimes(1)
     expect(await promptInstall()).toBe(false)
+  })
+})
+
+describe('install banner', () => {
+  afterEach(() => {
+    resetInstallForTests()
+    localStorage.removeItem(BANNER_DISMISSED_KEY)
+  })
+
+  it('shows only where installing is one tap or the Share menu', () => {
+    expect(bannerShows('prompt', false)).toBe(true)
+    expect(bannerShows('ios', false)).toBe(true)
+    for (const m of ['installed', 'manual', 'insecure'] as const) expect(bannerShows(m, false)).toBe(false)
+  })
+
+  it('stays hidden once dismissed', () => {
+    expect(bannerShows('prompt', true)).toBe(false)
+    dismissInstallBanner()
+    expect(localStorage.getItem(BANNER_DISMISSED_KEY)).toBe('1')
   })
 })
 
