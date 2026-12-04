@@ -65,7 +65,11 @@ pub struct ShellConfig {
 /// own note and [`chaining_unavailable_error`] give after the fact.
 pub const POWERSHELL_SYNTAX_NOTE: &str = "Windows PowerShell 5.1 syntax: chain with `;` \
 (or `a; if ($?) { b }` to stop on failure), never `&&`/`||`; read env vars as `$env:NAME`; \
-discard output with `2>$null`, not `2>nul`.";
+discard output with `2>$null`, not `2>nul`. To run multi-line code, save it to a file and run \
+the file (e.g. write `script.py`, then `python script.py`); never paste multi-line code into \
+`python -c \"...\"` or `-Command`, where the first newline ends the command and the following \
+lines run as separate shell commands (the usual cause of `'import' is not recognized`). `wmic` \
+is removed on current Windows (24H2 and later) -- use `Get-CimInstance` instead.";
 
 /// Resolved shell for this process, computed once. Prefers a real `bash`
 /// (matching the tool's name and documented guidance) and falls back to a
