@@ -24,6 +24,7 @@
     "ENGINE_STOPPED": "El motor se detuvo de forma inesperada. Carga el modelo de nuevo para reiniciarlo; si sigue ocurriendo, la última salida del motor que aparece abajo explica el motivo.",
     "OUT_OF_MEMORY": "No hay memoria suficiente para ejecutar este modelo. Un modelo más pequeño o un tamaño de contexto menor suele ayudar.",
     "MODEL_DOES_NOT_FIT": "Este modelo es demasiado grande para este dispositivo, incluso con el contexto más pequeño que puede usar el ajuste automático. Un modelo más pequeño o una cuantización más pequeña sí se cargará.",
+    "MEMORY_LIMIT_EXCEEDED": "Este modelo no cabe en el límite de memoria de la GPU, así que Flint no lo inició para mantener estable el sistema. Elige un modelo o una cuantización más pequeños, cierra otros programas que usen la GPU o aumenta el límite de memoria de la GPU en la configuración del motor llama.cpp.",
     "PROMPT_OUT_OF_MEMORY": "El modelo se quedó sin memoria de GPU con este mensaje y su servidor se detuvo. Prueba un contexto más corto o un modelo más pequeño; tu próximo mensaje vuelve a iniciar el servidor.",
     "INVALID_ARGUMENT": "Uno de los ajustes del modelo no es válido.",
     "IO_ERROR": "No se pudo leer o escribir un archivo al iniciar el modelo.",

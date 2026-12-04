@@ -19,6 +19,7 @@ import { gpuFlashAttnDefault, resolveKvCacheTypes } from './kvCache'
 import { readGgufMetadata } from '@janhq/tauri-plugin-llamacpp-api'
 import type { LlamacppConfig, ModelConfig } from '@janhq/tauri-plugin-llamacpp-api'
 import { detectExpertCountFromGgufMeta } from './util'
+import { gpuMemoryLimitPct, guardedFitTargetsMiB } from './memoryGuard'
 
 /** Bumped when how the expert count is read changes, so models are rechecked. */
 export const EXPERT_CHECK_VERSION = 1
@@ -628,6 +629,12 @@ export async function generatePreset(
      */
     gpuMemoryMiB?: number
     /**
+     * Size in MiB of each GPU a load runs on, in the order llama.cpp numbers
+     * them. With it the fit target grows to keep the share of each card above
+     * the GPU memory limit free. Unset when there is no GPU or it is unknown.
+     */
+    gpuDeviceTotalsMiB?: readonly number[]
+    /**
      * Every model runs on the CPU backend: the engine reports no GPU, or the
      * device setting is `none`. Drives the CPU KV cache default.
      */
@@ -717,13 +724,28 @@ export async function generatePreset(
   if (config.fit === false) {
     lines.push('fit = off')
   }
-  // fit-target default = '1024' (MiB per device)
+  // fit-target default = '1024' (MiB per device). The GPU memory limit raises
+  // it to the share of each card above the limit, so fit leaves the display
+  // and other apps that much. Read loosely: older plugin API builds have no
+  // type for gpu_memory_limit.
+  const limitPct = gpuMemoryLimitPct(
+    (config as { gpu_memory_limit?: unknown }).gpu_memory_limit
+  )
+  const guardedTargets =
+    limitPct < 100 && opts.gpuDeviceTotalsMiB?.length
+      ? guardedFitTargetsMiB(config.fit_target, opts.gpuDeviceTotalsMiB, limitPct)
+      : undefined
+  const fitTargetValue = guardedTargets
+    ? new Set(guardedTargets).size === 1
+      ? String(guardedTargets[0])
+      : guardedTargets.join(',')
+    : config.fit_target
   if (
-    typeof config.fit_target === 'string' &&
-    config.fit_target.length > 0 &&
-    config.fit_target !== '1024'
+    typeof fitTargetValue === 'string' &&
+    fitTargetValue.length > 0 &&
+    fitTargetValue !== '1024'
   ) {
-    lines.push(`fit-target = ${escapeIniValue(config.fit_target)}`)
+    lines.push(`fit-target = ${escapeIniValue(fitTargetValue)}`)
   }
   // fit-ctx default = 4096
   const fitCtxNum =
@@ -737,8 +759,11 @@ export async function generatePreset(
   }
   const fitCtxFloor =
     Number.isFinite(fitCtxNum) && fitCtxNum > 0 ? fitCtxNum : 4096
-  // A per-device list ("1024,2048") is read by its first entry.
-  const fitTargetMiB = fitTargetFirstMiB(config.fit_target)
+  // A per-device list ("1024,2048") is read by its first entry; with the GPU
+  // memory limit applied, by the largest card's, which gpuMemoryMiB describes.
+  const fitTargetMiB = guardedTargets
+    ? Math.max(...guardedTargets)
+    : fitTargetFirstMiB(config.fit_target)
   // ctx-size: llama.cpp's own default loads the model's full trained context,
   // which can OOM on a large-context model, so a conservative cap stands in.
   // There is no engine-level context setting to read here -- per-model

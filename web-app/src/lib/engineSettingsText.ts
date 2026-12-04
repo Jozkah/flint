@@ -14,6 +14,7 @@ export const ENGINE_SETTINGS_WITH_INFO = new Set([
   'ctx_size',
   'fit',
   'fit_target',
+  'gpu_memory_limit',
   'fit_ctx',
 ])
 

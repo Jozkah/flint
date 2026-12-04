@@ -43,6 +43,10 @@
     "description": "Ile pamięci (w MiB) automatyczne dopasowanie pozostawia wolnej na każdym GPU dla innych aplikacji i ekranu. Zwiększ, jeśli system zwalnia, gdy model jest załadowany. Tylko modele lokalne.",
     "placeholder": "1024 lub MiB0,MiB1,…"
   },
+  "gpu_memory_limit": {
+    "title": "Limit pamięci GPU",
+    "description": "Największa część pamięci każdego GPU (w procentach), jaką mogą zająć modele lokalne i generowanie obrazów, aby ekranowi i innym aplikacjom zostało dość pamięci, a system dalej reagował. Automatyczne dopasowanie zostawia resztę wolną, a model, który nie mieści się w limicie wraz z wolną pamięcią systemu, zostaje odrzucony przed startem, zamiast ryzykować awarię sterownika. 100 wyłącza limit."
+  },
   "fit_ctx": {
     "title": "Automatyczne dopasowanie: minimalny kontekst",
     "description": "Najmniejszy rozmiar kontekstu (w tokenach), do którego automatyczne dopasowanie może go zmniejszyć, gdy model nie mieści się w pamięci. Nigdy nie schodzi poniżej tej wartości, a jeśli model nadal się nie mieści, ładowanie się nie powiedzie. To nie jest rozmiar kontekstu: ustaw go w polu Domyślny rozmiar kontekstu lub dla konkretnego modelu w polu Rozmiar kontekstu. Używane tylko przy włączonym automatycznym dopasowaniu i tylko dla modeli lokalnych."

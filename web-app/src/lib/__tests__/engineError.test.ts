@@ -202,6 +202,18 @@ describe('describeEngineError', () => {
     )
   })
 
+  // The llama.cpp extension refuses a load over the GPU memory limit itself,
+  // before the engine runs, so the driver is never pushed into a crash.
+  it('describes a load refused by the GPU memory limit, with its numbers', () => {
+    const text = describeEngineError({
+      code: 'MEMORY_LIMIT_EXCEEDED',
+      message: 'The model does not fit within the GPU memory limit.',
+      details: 'm needs about 20.0 GiB',
+    })
+    expect(text).toContain('model-errors:engine.MEMORY_LIMIT_EXCEEDED')
+    expect(text).toContain('m needs about 20.0 GiB')
+  })
+
   it('has a key for every code the engine can emit', () => {
     for (const code of ENGINE_ERROR_CODES) {
       mockT.mockClear()

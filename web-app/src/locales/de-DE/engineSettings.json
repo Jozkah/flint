@@ -43,6 +43,10 @@
     "description": "Wie viel Speicher (in MiB) die Auto-Anpassung auf jeder GPU für andere Apps und die Anzeige frei lässt. Erhöhen Sie den Wert, wenn Ihr System träge wird, solange ein Modell geladen ist. Nur lokale Modelle.",
     "placeholder": "1024 oder MiB0,MiB1,…"
   },
+  "gpu_memory_limit": {
+    "title": "GPU-Speicherlimit",
+    "description": "Der größte Anteil des Speichers jeder GPU (in Prozent), den lokale Modelle und die Bildgenerierung nutzen dürfen, damit Anzeige und andere Apps genug behalten und das System reaktionsfähig bleibt. Die Auto-Anpassung hält den Rest frei, und ein Modell, das nicht in das Limit plus freien Arbeitsspeicher passt, wird vor dem Start abgelehnt, statt einen Treiberabsturz zu riskieren. 100 schaltet das Limit aus."
+  },
   "fit_ctx": {
     "title": "Auto-Anpassung: kleinster Kontext",
     "description": "Die kleinste Kontextgröße (in Tokens), auf die die Auto-Anpassung schrumpfen darf, wenn das Modell nicht in den Speicher passt. Sie geht nie darunter, und passt das Modell dann immer noch nicht, schlägt das Laden fehl. Dies ist nicht die Kontextgröße: Diese legen Sie unter Standard-Kontextgröße oder pro Modell unter Kontextgröße fest. Wird nur bei aktiver Auto-Anpassung und nur für lokale Modelle verwendet."

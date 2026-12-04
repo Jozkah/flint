@@ -24,6 +24,7 @@
     "ENGINE_STOPPED": "Le moteur s'est arrêté de manière inattendue. Rechargez le modèle pour le redémarrer ; si le problème persiste, la dernière sortie du moteur ci-dessous en indique la cause.",
     "OUT_OF_MEMORY": "La mémoire est insuffisante pour exécuter ce modèle. Un modèle plus petit ou une taille de contexte plus petite aide généralement.",
     "MODEL_DOES_NOT_FIT": "Ce modèle est trop volumineux pour cet appareil, même avec le plus petit contexte que l'ajustement automatique peut utiliser. Un modèle plus petit ou une quantification plus petite se chargera.",
+    "MEMORY_LIMIT_EXCEEDED": "Ce modèle ne tient pas dans la limite de mémoire GPU, Flint ne l'a donc pas démarré afin de garder votre système stable. Choisissez un modèle ou une quantification plus petits, fermez les autres programmes qui utilisent le GPU, ou augmentez la limite de mémoire GPU dans les paramètres du moteur llama.cpp.",
     "PROMPT_OUT_OF_MEMORY": "Le modèle a manqué de mémoire GPU sur ce prompt, son serveur s'est donc arrêté. Essayez un contexte plus court ou un modèle plus petit ; votre prochain message redémarre le serveur.",
     "INVALID_ARGUMENT": "L'un des paramètres du modèle n'est pas valide.",
     "IO_ERROR": "Un fichier n'a pas pu être lu ou écrit au démarrage du modèle.",
