@@ -49,7 +49,7 @@
       },
       "rpm": {
         "files": {
-          "usr/bin/bun": "resources/bin/bun"
+          "/usr/bin/bun": "resources/bin/bun"
         }
       }
     }
