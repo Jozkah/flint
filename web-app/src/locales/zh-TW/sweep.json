@@ -77,6 +77,14 @@
     "downloadFailedWith": "下載失敗：{{error}}",
     "downloadStartFailed": "無法開始下載模型",
     "downloaded": "已下載",
+    "engineMayNotWork": "可能無法執行",
+    "engineMayNotWorkReason": {
+      "noGguf": "此儲存庫沒有 GGUF 檔案，而本機引擎執行的是 GGUF 模型。",
+      "notChat": "此模型用於 {{task}}，而非聊天。檔案或許能載入，但聊天回覆可能無法正常運作。",
+      "unknownArchitecture": "Hugging Face 未提供此模型的架構，因此無法確定引擎能否載入它。"
+    },
+    "engineUnsupported": "此引擎版本不支援（{{architecture}}）",
+    "engineUnsupportedTitle": "內建的 llama.cpp（{{tag}}）無法載入 {{architecture}} 架構，需要更新的引擎。",
     "fitUnknown": "適配情況不明",
     "fitsInMemory": "可放入記憶體",
     "fitsMyHardware": "適合我的硬體",

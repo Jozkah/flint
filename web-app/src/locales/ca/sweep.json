@@ -79,6 +79,14 @@
     "downloadFailedWith": "La baixada ha fallat: {{error}}",
     "downloadStartFailed": "No s’ha pogut iniciar la baixada del model",
     "downloaded": "Baixats",
+    "engineMayNotWork": "Pot no funcionar",
+    "engineMayNotWorkReason": {
+      "noGguf": "Aquest repositori no té cap fitxer GGUF, i el motor local executa models GGUF.",
+      "notChat": "Aquest model està fet per a {{task}}, no per xatejar. El fitxer pot carregar-se, però les respostes de xat poden no funcionar.",
+      "unknownArchitecture": "Hugging Face no indica l'arquitectura d'aquest model, així que no se sap si el motor el pot carregar."
+    },
+    "engineUnsupported": "No compatible amb aquesta versió del motor ({{architecture}})",
+    "engineUnsupportedTitle": "El llama.cpp inclòs ({{tag}}) no pot carregar l'arquitectura {{architecture}}. Cal un motor més nou.",
     "fitUnknown": "Compatibilitat desconeguda",
     "fitsInMemory": "Cap a la memòria",
     "fitsMyHardware": "Compatibles amb el meu maquinari",

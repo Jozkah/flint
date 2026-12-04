@@ -6,7 +6,7 @@
 import type { SpecDraftKind } from '@janhq/core'
 import { startHuggingFaceBundle } from '@/hooks/useHuggingFaceDownloads'
 import { chooseDraft, chooseMmproj, type HuggingFaceFileGroup } from '@/lib/huggingface'
-import { findUnsupportedArchitecture } from '@/lib/unsupportedArchitecture'
+import { findUnsupportedArchitecture, listedUnsupportedArchitecture } from '@/lib/unsupportedArchitecture'
 import { recordHuggingFaceInstall } from '@/lib/huggingfaceRegistry'
 import type { DownloadFinish } from '@/lib/interruptedDownloads'
 import { ExtensionManager } from '@/lib/extension'
@@ -40,14 +40,22 @@ export async function startGgufBundle(input: {
    * download. Left out, no check is made.
    */
   confirmUnsupported?: (architecture: string) => Promise<boolean>
+  /**
+   * The architecture the Hub listing reported. When the engine lacks it the
+   * question is asked without reading the header, which a gated repository
+   * or a dropped connection can refuse.
+   */
+  knownArchitecture?: string | null
 }): Promise<void> {
   const { bundleId, repo, revision, modelId, group, groups, token, replace, models } = input
   if (input.confirmUnsupported) {
-    const architecture = await findUnsupportedArchitecture({
-      repo,
-      revision,
-      filename: group.primary.name,
-    })
+    const architecture =
+      listedUnsupportedArchitecture(input.knownArchitecture) ??
+      (await findUnsupportedArchitecture({
+        repo,
+        revision,
+        filename: group.primary.name,
+      }))
     if (architecture && !(await input.confirmUnsupported(architecture))) return
   }
   const mmproj = chooseMmproj(groups)

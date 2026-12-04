@@ -80,6 +80,14 @@
     "downloadFailedWith": "Stahování se nezdařilo: {{error}}",
     "downloadStartFailed": "Stahování modelu se nepodařilo spustit",
     "downloaded": "Stažené",
+    "engineMayNotWork": "Nemusí fungovat",
+    "engineMayNotWorkReason": {
+      "noGguf": "Tento repozitář nemá žádný soubor GGUF a místní engine spouští modely GGUF.",
+      "notChat": "Tento model je určen pro {{task}}, ne pro chat. Soubor se možná načte, ale odpovědi v chatu nemusí fungovat.",
+      "unknownArchitecture": "Hugging Face neuvádí architekturu tohoto modelu, takže není jasné, zda ji engine dokáže načíst."
+    },
+    "engineUnsupported": "Tato verze enginu není podporována ({{architecture}})",
+    "engineUnsupportedTitle": "Přibalený llama.cpp ({{tag}}) neumí načíst architekturu {{architecture}}. Je potřeba novější engine.",
     "fitUnknown": "Slučitelnost neznámá",
     "fitsInMemory": "Vejde se do paměti",
     "fitsMyHardware": "Vhodné pro můj hardware",

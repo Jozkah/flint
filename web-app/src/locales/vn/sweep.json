@@ -79,6 +79,14 @@
     "downloadFailedWith": "Tải xuống thất bại: {{error}}",
     "downloadStartFailed": "Không thể bắt đầu tải mô hình",
     "downloaded": "Đã tải xuống",
+    "engineMayNotWork": "Có thể không hoạt động",
+    "engineMayNotWorkReason": {
+      "noGguf": "Kho này không có tệp GGUF nào, trong khi công cụ cục bộ chạy mô hình GGUF.",
+      "notChat": "Mô hình này được tạo cho {{task}}, không phải để trò chuyện. Tệp có thể tải được, nhưng câu trả lời trò chuyện có thể không hoạt động.",
+      "unknownArchitecture": "Hugging Face không cho biết kiến trúc của mô hình này, nên chưa rõ công cụ có tải được hay không."
+    },
+    "engineUnsupported": "Phiên bản công cụ này không hỗ trợ ({{architecture}})",
+    "engineUnsupportedTitle": "llama.cpp đi kèm ({{tag}}) không tải được kiến trúc {{architecture}}. Cần công cụ mới hơn.",
     "fitUnknown": "Chưa rõ mức phù hợp",
     "fitsInMemory": "Vừa với bộ nhớ",
     "fitsMyHardware": "Phù hợp phần cứng của tôi",

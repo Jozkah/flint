@@ -25,6 +25,7 @@ import { useTranslation } from '@/i18n/react-i18next-compat'
 import { Button } from '@/components/ui/button'
 import { HuggingFaceAvatar } from '@/containers/HuggingFaceAvatar'
 import { HuggingFaceDownloadAction } from '@/containers/HuggingFaceDownloadAction'
+import { HubEngineSupportChip } from '@/containers/HubEngineSupportChip'
 import { RenderMarkdown } from '@/containers/RenderMarkdown'
 import { route } from '@/constants/routes'
 import { desktopOnlyRoute } from '@/lib/desktopOnlyRoute'
@@ -242,12 +243,13 @@ function HuggingFaceModelDetail() {
                   {modalities.map((value) => <span key={value} className="rounded-md bg-muted px-2 py-1 text-xs capitalize">{value}</span>)}
                   {license && <span className="rounded-md bg-muted px-2 py-1 text-xs">{license}</span>}
                   {model.gated && <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs"><LockKeyhole className="size-3" /> {t('hub:detail.gatedBadge')}</span>}
+                  {!isMlx && <HubEngineSupportChip model={model} />}
                 </div>
               </div>
               {isMlx ? (
                 <HuggingFaceDownloadAction repo={model.id} revision={model.sha} files={files} format="mlx" />
               ) : recommended ? (
-                <HuggingFaceDownloadAction repo={model.id} revision={model.sha} group={recommended} groups={groups} />
+                <HuggingFaceDownloadAction repo={model.id} revision={model.sha} group={recommended} groups={groups} architecture={model.ggufArchitecture} />
               ) : null}
             </div>
 
@@ -306,7 +308,7 @@ function HuggingFaceModelDetail() {
                         <span className="text-xs font-medium" title={fitBasis(fit)}>{t(summary.titleKey)}</span>
                         <p className="mt-0.5 text-[length:calc(var(--ui-font-base)*0.6875)] text-muted-foreground">{t(summary.detailKey, summary.detailValues)}</p>
                       </div>
-                      <div className="flex justify-end"><HuggingFaceDownloadAction repo={model.id} revision={model.sha} group={group} groups={groups} /></div>
+                      <div className="flex justify-end"><HuggingFaceDownloadAction repo={model.id} revision={model.sha} group={group} groups={groups} architecture={model.ggufArchitecture} /></div>
                     </li>
                   )
                 })}
@@ -343,7 +345,7 @@ function HuggingFaceModelDetail() {
                           </td>
                           <td className="px-3 py-3 text-xs tabular-nums text-muted-foreground">{fit.sizeEstimated ? '≈ ' : ''}{formatModelBytes(group.totalSize ?? fit.required.weights)}</td>
                           <td className="px-3 py-3 text-xs text-muted-foreground">{group.multipart ? t('hub:detail.shards', { count: group.files.length }) : t('hub:detail.oneFile')}</td>
-                          <td className="px-3 py-3 text-right"><div className="flex justify-end"><HuggingFaceDownloadAction repo={model.id} revision={model.sha} group={group} groups={groups} /></div></td>
+                          <td className="px-3 py-3 text-right"><div className="flex justify-end"><HuggingFaceDownloadAction repo={model.id} revision={model.sha} group={group} groups={groups} architecture={model.ggufArchitecture} /></div></td>
                         </tr>
                       )
                     })}

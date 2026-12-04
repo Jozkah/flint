@@ -78,6 +78,14 @@
     "downloadFailedWith": "Download failed: {{error}}",
     "downloadStartFailed": "Could not start model download",
     "downloaded": "Downloaded",
+    "engineMayNotWork": "May not work",
+    "engineMayNotWorkReason": {
+      "noGguf": "This repository has no GGUF file, and the local engine runs GGUF models.",
+      "notChat": "This model is built for {{task}}, not chat. Its file may load, but chat replies may not work.",
+      "unknownArchitecture": "Hugging Face does not report this model's architecture, so it is not known whether the engine can load it."
+    },
+    "engineUnsupported": "Not supported by this engine version ({{architecture}})",
+    "engineUnsupportedTitle": "The bundled llama.cpp ({{tag}}) cannot load the {{architecture}} architecture. A newer engine is needed.",
     "fitUnknown": "Fit unknown",
     "fitsInMemory": "Fits in memory",
     "fitsMyHardware": "Fits my hardware",

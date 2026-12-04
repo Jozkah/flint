@@ -143,6 +143,9 @@ pub struct HuggingFaceModel {
     pub created_at: Option<String>,
     pub last_modified: Option<String>,
     pub card_data: Option<serde_json::Value>,
+    /// `general.architecture` of the repository's GGUF, as Hugging Face reads
+    /// it, so the Hub can say before a download that the engine lacks it.
+    pub gguf_architecture: Option<String>,
     pub files: Vec<HuggingFaceFile>,
 }
 
@@ -190,7 +193,33 @@ struct SearchModel {
     card_data: Option<serde_json::Value>,
     #[serde(default)]
     siblings: Vec<RepoSibling>,
+    #[serde(default)]
+    gguf: Option<SearchGguf>,
 }
+
+#[derive(Debug, Deserialize)]
+struct SearchGguf {
+    architecture: Option<String>,
+}
+
+/// The fields a search asks for. `full=true` gives the same ones minus `gguf`,
+/// and Hugging Face does not combine it with `expand`.
+const SEARCH_EXPAND: &[&str] = &[
+    "author",
+    "sha",
+    "downloads",
+    "likes",
+    "gated",
+    "private",
+    "disabled",
+    "tags",
+    "pipeline_tag",
+    "library_name",
+    "createdAt",
+    "lastModified",
+    "siblings",
+    "gguf",
+];
 
 #[derive(Debug, Deserialize)]
 struct RepoInfo {
@@ -525,8 +554,10 @@ pub async fn huggingface_search_models(
         pairs
             .append_pair("sort", "downloads")
             .append_pair("direction", "-1")
-            .append_pair("full", "true")
             .append_pair("limit", &limit);
+        for field in SEARCH_EXPAND {
+            pairs.append_pair("expand[]", field);
+        }
     }
     let response = hf_client(token.as_deref())?
         .get(url)
@@ -558,6 +589,7 @@ pub async fn huggingface_search_models(
             created_at: model.created_at,
             last_modified: model.last_modified,
             card_data: model.card_data,
+            gguf_architecture: model.gguf.and_then(|gguf| gguf.architecture),
             files: model
                 .siblings
                 .into_iter()
@@ -1602,6 +1634,22 @@ pub async fn huggingface_download_model<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_reads_the_gguf_architecture() {
+        let models: Vec<SearchModel> = serde_json::from_str(
+            r#"[{"id":"SkyContact/Janus-Pro-1B-GGUF","gguf":{"total":1,"architecture":"janus"},
+                "siblings":[{"rfilename":"janus-pro-1b-q4_0.gguf"}]},
+               {"id":"o/no-header"}]"#,
+        )
+        .unwrap();
+        let arch: Vec<_> = models
+            .into_iter()
+            .map(|m| m.gguf.and_then(|g| g.architecture))
+            .collect();
+        assert_eq!(arch, vec![Some("janus".to_string()), None]);
+        assert!(SEARCH_EXPAND.contains(&"gguf") && SEARCH_EXPAND.contains(&"siblings"));
+    }
 
     #[derive(Debug)]
     struct Layered(&'static str, Option<Box<dyn std::error::Error + 'static>>);

@@ -25,6 +25,8 @@ export type HuggingFaceModel = {
   createdAt?: string | null
   lastModified?: string | null
   cardData?: Record<string, unknown> | null
+  /** `general.architecture` of the repository's GGUF, as Hugging Face reads it. */
+  ggufArchitecture?: string | null
   files: HuggingFaceFile[]
 }
 
