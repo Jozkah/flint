@@ -221,6 +221,7 @@ import {
   stripRetryErrorWrapper,
 } from '@/lib/chat/transport/transportErrors'
 import { isLocalChatServer } from '@/lib/chat/transport/localServer'
+import { untilAborted } from '@/lib/chat/untilAborted'
 import { UNKNOWN_WINDOW_TOAST_ID } from '@/lib/toastIds'
 
 export {
@@ -1427,7 +1428,20 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    * model could fix (see `shouldFallback`) before any reply content, the same
    * turn is retried on the next model of the fallback chain.
    */
-  async sendMessages(
+  sendMessages(
+    options: SendOptions
+  ): Promise<ReadableStream<UIMessageChunk>> {
+    // The chat stays "submitted" -- Stop shown, nothing stopping -- until this
+    // returns, and the setup below (thread hydration, model load, tool
+    // refresh, context measuring, compaction) can take seconds. Stop ends the
+    // wait at once; a stream that still arrives afterwards is cancelled, which
+    // also ends its request at the server.
+    return untilAborted(this.prepareAndSend(options), options.abortSignal, (stream) => {
+      void stream.cancel().catch(() => {})
+    })
+  }
+
+  private async prepareAndSend(
     options: SendOptions
   ): Promise<ReadableStream<UIMessageChunk>> {
     const newRun = this.pinRunModel(options.messages)

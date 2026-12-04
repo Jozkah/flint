@@ -224,6 +224,14 @@ const refusal = (message: string) => [
 const options = (abortSignal?: AbortSignal) =>
   ({ chatId: 'c', messages: [], trigger: 'submit-message', abortSignal }) as never
 
+// What sendMessages runs once Stop is out of the way: an already-stopped
+// request ends at once there (see custom-chat-transport-stop-setup), so the
+// decisions taken after a stop are checked on the inner send.
+const prepareAndSend = (t: CustomChatTransport, o: never) =>
+  (t as unknown as {
+    prepareAndSend: (o: never) => Promise<ReadableStream<UIMessageChunk>>
+  }).prepareAndSend(o)
+
 class Scripted extends CustomChatTransport {
   script: Array<() => Promise<ReadableStream<UIMessageChunk>>> = []
   retryWindows: Array<unknown> = []
@@ -312,7 +320,7 @@ describe('compact once and resend when the provider refuses for length', () => {
     const controller = new AbortController()
     controller.abort()
     t.script = [async () => streamOf(refusal(overflow)), async () => streamOf(reply)]
-    const out = await drain(await t.sendMessages(options(controller.signal)))
+    const out = await drain(await prepareAndSend(t, options(controller.signal)))
     expect(out.some((c) => c.type === 'error')).toBe(true)
     expect(t.retryWindows).toHaveLength(1)
   })

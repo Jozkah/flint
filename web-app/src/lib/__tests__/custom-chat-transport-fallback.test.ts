@@ -97,6 +97,14 @@ const failure = (errorText: string) => [
 const options = (abortSignal?: AbortSignal) =>
   ({ chatId: 'c', messages: [], trigger: 'submit-message', abortSignal }) as never
 
+// What sendMessages runs once Stop is out of the way: an already-stopped
+// request ends at once there (see custom-chat-transport-stop-setup), so the
+// decisions taken after a stop are checked on the inner send.
+const prepareAndSend = (t: CustomChatTransport, o: never) =>
+  (t as unknown as {
+    prepareAndSend: (o: never) => Promise<ReadableStream<UIMessageChunk>>
+  }).prepareAndSend(o)
+
 describe('fallback chain in CustomChatTransport.sendMessages', () => {
   let t: Harness
   beforeEach(() => {
@@ -187,7 +195,7 @@ describe('fallback chain in CustomChatTransport.sendMessages', () => {
     controller.abort()
     const chunks = failure('Overloaded')
     t.script = [async () => streamOf(chunks)]
-    const out = await drain(await t.sendMessages(options(controller.signal)))
+    const out = await drain(await prepareAndSend(t, options(controller.signal)))
     expect(out).toEqual(chunks)
     expect(t.seen).toHaveLength(1)
   })
