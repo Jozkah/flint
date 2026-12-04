@@ -745,25 +745,53 @@ pub fn supervisor_binary() -> Result<PathBuf, HarnessError> {
     let exe = std::env::current_exe().map_err(|e| {
         HarnessError::new(ErrorKind::Io, format!("this process has no path: {e}")).at(Stage::Job)
     })?;
+    // Only Linux falls back to PATH: there a CLI installed by hand (for
+    // example `~/.local/bin/flint` after a source build) is the usual setup.
+    // Elsewhere a CLI on PATH is more likely another install's, and running a
+    // job on another version's code is worse than naming what is missing.
+    let path = if cfg!(target_os = "linux") { std::env::var_os("PATH") } else { None };
+    supervisor_binary_for(&exe, path.as_deref())
+}
+
+/// [`supervisor_binary`] for a given app executable and, when set, a PATH to
+/// search last.
+fn supervisor_binary_for(exe: &Path, path: Option<&std::ffi::OsStr>) -> Result<PathBuf, HarnessError> {
     // The CLI is `flint`; `jan` is its name from before the rename, and an
     // upgraded install can still have one lying beside the app. The current
     // name wins wherever both are present, so a job never runs on stale code.
     let names: &[&str] = if cfg!(windows) { &["flint.exe", "jan.exe"] } else { &["flint", "jan"] };
     // This binary itself, when it is already the CLI.
     if exe.file_name().is_some_and(|f| names.iter().any(|n| f == *n)) {
-        return Ok(exe);
+        return Ok(exe.to_path_buf());
     }
-    // Beside the app, then where the Windows bundle ships it
-    // (`resources/bin/flint.exe`, per tauri.windows.conf.json).
     let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+    let parent = dir.parent().map(Path::to_path_buf).unwrap_or_default();
+    // Where each bundle puts the CLI's folder, relative to the app:
+    // beside it (a source build), `resources/bin` (Windows), the Linux
+    // packages' `../lib/Flint/resources/bin` (deb, rpm and the AppImage's
+    // `usr/bin` + `usr/lib`), and macOS's `../Resources/resources/bin`.
+    let folders = [
+        dir.clone(),
+        dir.join("resources").join("bin"),
+        parent.join("lib").join("Flint").join("resources").join("bin"),
+        parent.join("Resources").join("resources").join("bin"),
+    ];
     let mut looked = Vec::new();
     for name in names {
-        for candidate in [dir.join(name), dir.join("resources").join("bin").join(name)] {
+        for candidate in folders.iter().map(|f| f.join(name)) {
             if candidate.is_file() {
                 return Ok(candidate);
             }
             looked.push(candidate);
         }
+    }
+    if let Some(path) = path {
+        for name in names {
+            if let Some(found) = std::env::split_paths(path).map(|d| d.join(name)).find(|c| c.is_file()) {
+                return Ok(found);
+            }
+        }
+        looked.push(PathBuf::from(format!("{} on PATH", names[0])));
     }
     Err(HarnessError::new(
         ErrorKind::ToolUnavailable,
@@ -1206,7 +1234,8 @@ mod tests {
         };
         clean();
         // Nothing there: named, with every place that was looked at.
-        let err = supervisor_binary().unwrap_err();
+        // (Without PATH, which on a Linux machine may hold an installed CLI.)
+        let err = supervisor_binary_for(&exe, None).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ToolUnavailable);
         assert!(err.to_string().contains(new_name), "{err}");
         // The bundle location is enough.
@@ -1221,6 +1250,40 @@ mod tests {
         std::fs::write(&beside_new, b"").unwrap();
         assert_eq!(supervisor_binary().unwrap(), beside_new);
         clean();
+    }
+
+    /// The Linux packages put the app in `usr/bin` and its resources in
+    /// `usr/lib/Flint`, and macOS in `Contents/MacOS` and
+    /// `Contents/Resources`: the CLI is found in both. A PATH, when given, is
+    /// searched only after every bundle location.
+    #[test]
+    fn the_supervisor_is_found_in_the_linux_and_macos_bundles_and_then_on_path() {
+        let root = dir("supervisor-layouts");
+        let name = if cfg!(windows) { "flint.exe" } else { "flint" };
+        let place = |p: &Path| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"").unwrap();
+            p.to_path_buf()
+        };
+
+        let app = root.join("usr").join("bin").join("Flint-Desktop");
+        let linux = place(&root.join("usr").join("lib").join("Flint").join("resources").join("bin").join(name));
+        assert_eq!(supervisor_binary_for(&app, None).unwrap(), linux);
+
+        let mac_app = root.join("Flint.app").join("Contents").join("MacOS").join("Flint-Desktop");
+        let mac = place(&root.join("Flint.app").join("Contents").join("Resources").join("resources").join("bin").join(name));
+        assert_eq!(supervisor_binary_for(&mac_app, None).unwrap(), mac);
+
+        let source_app = root.join("target").join("release").join("Flint-Desktop");
+        let on_path = place(&root.join("home").join(".local").join("bin").join(name));
+        let path = std::env::join_paths([root.join("empty"), on_path.parent().unwrap().to_path_buf()]).unwrap();
+        // Without a PATH nothing is found, and the error says where it looked.
+        let err = supervisor_binary_for(&source_app, None).unwrap_err();
+        assert!(err.to_string().contains("lib"), "{err}");
+        assert_eq!(supervisor_binary_for(&source_app, Some(&path)).unwrap(), on_path);
+        // A bundled copy wins over one on PATH.
+        assert_eq!(supervisor_binary_for(&app, Some(&path)).unwrap(), linux);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The secret never leaves the claim: not in the record, not in a listing.
