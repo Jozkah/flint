@@ -117,5 +117,21 @@
       "q2": "Velmi malé nároky na paměť s největším snížením kvality",
       "other": "Kvantizovaný model GGUF"
     }
+  },
+  "starter": {
+    "title": "Doporučeno pro začátek",
+    "intro": "Malé modely, které se rychle stáhnou a poběží na většině počítačů. Vyberte si jeden a za pár minut můžete chatovat.",
+    "bestHere": "Nejlepší začátek zde",
+    "use": {
+      "chat": "Chat",
+      "tools": "Nástroje a webové úlohy",
+      "reasoning": "Uvažování",
+      "vision": "Obrázky"
+    },
+    "models": {
+      "qwen3-1.7b": "Nejrychlejší. Každodenní chat a jednoduchá volání nástrojů, i na notebooku bez grafické karty.",
+      "gemma-4-e2b": "Přívětivý každodenní chat, který umí číst i obrázky.",
+      "qwen3-4b": "Nejschopnější z nabídky. Spolehlivá volání nástrojů pro úlohy agenta, třeba kontrolu webové stránky a porovnání ceny."
+    }
   }
 }

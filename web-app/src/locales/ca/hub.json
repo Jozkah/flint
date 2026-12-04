@@ -117,5 +117,21 @@
       "q2": "Ocupació molt reduïda amb la major pèrdua de qualitat",
       "other": "Model GGUF quantitzat"
     }
+  },
+  "starter": {
+    "title": "Recomanats per començar",
+    "intro": "Models petits que es descarreguen ràpid i funcionen a la majoria d'ordinadors. Tria'n un i comença a xatejar en pocs minuts.",
+    "bestHere": "El millor per començar aquí",
+    "use": {
+      "chat": "Xat",
+      "tools": "Ús d'eines i tasques web",
+      "reasoning": "Raonament",
+      "vision": "Imatges"
+    },
+    "models": {
+      "qwen3-1.7b": "El més ràpid. Xat diari i crides d'eines senzilles, fins i tot en un portàtil sense targeta gràfica.",
+      "gemma-4-e2b": "Xat diari amable que també pot llegir imatges.",
+      "qwen3-4b": "El més capaç d'aquí. Crides d'eines fiables per a tasques d'agent, com revisar una pàgina web i comparar un preu."
+    }
   }
 }

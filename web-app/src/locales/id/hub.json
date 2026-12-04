@@ -117,5 +117,21 @@
       "q2": "Jejak sangat kecil dengan kompromi kualitas terbesar",
       "other": "Model GGUF terkuantisasi"
     }
+  },
+  "starter": {
+    "title": "Disarankan untuk memulai",
+    "intro": "Model kecil yang cepat diunduh dan berjalan di sebagian besar komputer. Pilih satu dan mulai mengobrol dalam beberapa menit.",
+    "bestHere": "Awal terbaik di sini",
+    "use": {
+      "chat": "Obrolan",
+      "tools": "Penggunaan alat & tugas web",
+      "reasoning": "Penalaran",
+      "vision": "Gambar"
+    },
+    "models": {
+      "qwen3-1.7b": "Paling cepat. Obrolan sehari-hari dan panggilan alat sederhana, bahkan di laptop tanpa kartu grafis.",
+      "gemma-4-e2b": "Obrolan sehari-hari yang ramah dan juga bisa membaca gambar.",
+      "qwen3-4b": "Paling mampu di sini. Panggilan alat yang andal untuk tugas agen, seperti memeriksa halaman web dan membandingkan harga."
+    }
   }
 }

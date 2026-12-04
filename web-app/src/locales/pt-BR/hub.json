@@ -117,5 +117,21 @@
       "q2": "Uso muito pequeno com a maior perda de qualidade",
       "other": "Modelo GGUF quantizado"
     }
+  },
+  "starter": {
+    "title": "Recomendados para começar",
+    "intro": "Modelos pequenos que baixam rápido e rodam na maioria dos computadores. Escolha um e comece a conversar em poucos minutos.",
+    "bestHere": "Melhor começo aqui",
+    "use": {
+      "chat": "Chat",
+      "tools": "Uso de ferramentas e tarefas na web",
+      "reasoning": "Raciocínio",
+      "vision": "Imagens"
+    },
+    "models": {
+      "qwen3-1.7b": "O mais rápido. Chat do dia a dia e chamadas de ferramentas simples, até em um notebook sem placa de vídeo.",
+      "gemma-4-e2b": "Chat do dia a dia amigável que também lê imagens.",
+      "qwen3-4b": "O mais capaz aqui. Chamadas de ferramentas confiáveis para tarefas de agente, como verificar uma página e comparar um preço."
+    }
   }
 }

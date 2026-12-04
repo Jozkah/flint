@@ -117,5 +117,21 @@
       "q2": "Bardzo mały rozmiar przy największym spadku jakości",
       "other": "Skwantyzowany model GGUF"
     }
+  },
+  "starter": {
+    "title": "Polecane na start",
+    "intro": "Małe modele, które szybko się pobierają i działają na większości komputerów. Wybierz jeden i zacznij czatować w kilka minut.",
+    "bestHere": "Najlepszy start tutaj",
+    "use": {
+      "chat": "Czat",
+      "tools": "Narzędzia i zadania w sieci",
+      "reasoning": "Rozumowanie",
+      "vision": "Obrazy"
+    },
+    "models": {
+      "qwen3-1.7b": "Najszybszy. Codzienny czat i proste wywołania narzędzi, nawet na laptopie bez karty graficznej.",
+      "gemma-4-e2b": "Przyjazny codzienny czat, który potrafi też czytać obrazy.",
+      "qwen3-4b": "Najbardziej zdolny z listy. Niezawodne wywołania narzędzi w zadaniach agenta, np. sprawdzenie strony i porównanie ceny."
+    }
   }
 }

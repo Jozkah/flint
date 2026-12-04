@@ -117,5 +117,21 @@
       "q2": "Huella muy pequeña con la mayor pérdida de calidad",
       "other": "Modelo GGUF cuantizado"
     }
+  },
+  "starter": {
+    "title": "Recomendados para empezar",
+    "intro": "Modelos pequeños que se descargan rápido y funcionan en la mayoría de los ordenadores. Elige uno y empieza a chatear en pocos minutos.",
+    "bestHere": "El mejor para empezar aquí",
+    "use": {
+      "chat": "Chat",
+      "tools": "Uso de herramientas y tareas web",
+      "reasoning": "Razonamiento",
+      "vision": "Imágenes"
+    },
+    "models": {
+      "qwen3-1.7b": "El más rápido. Chat diario y llamadas a herramientas sencillas, incluso en un portátil sin tarjeta gráfica.",
+      "gemma-4-e2b": "Chat diario amable que también puede leer imágenes.",
+      "qwen3-4b": "El más capaz de aquí. Llamadas a herramientas fiables para tareas de agente, como revisar una página web y comparar un precio."
+    }
   }
 }

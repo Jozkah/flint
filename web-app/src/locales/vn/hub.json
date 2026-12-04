@@ -117,5 +117,21 @@
       "q2": "Rất nhỏ gọn, đổi lại chất lượng giảm nhiều nhất",
       "other": "Mô hình GGUF đã lượng tử hóa"
     }
+  },
+  "starter": {
+    "title": "Gợi ý để bắt đầu",
+    "intro": "Các mô hình nhỏ tải nhanh và chạy được trên hầu hết máy tính. Chọn một mô hình và bắt đầu trò chuyện trong vài phút.",
+    "bestHere": "Khởi đầu tốt nhất ở đây",
+    "use": {
+      "chat": "Trò chuyện",
+      "tools": "Dùng công cụ và tác vụ web",
+      "reasoning": "Suy luận",
+      "vision": "Hình ảnh"
+    },
+    "models": {
+      "qwen3-1.7b": "Nhanh nhất. Trò chuyện hằng ngày và gọi công cụ đơn giản, kể cả trên laptop không có card đồ họa.",
+      "gemma-4-e2b": "Trò chuyện hằng ngày thân thiện, còn đọc được hình ảnh.",
+      "qwen3-4b": "Mạnh nhất ở đây. Gọi công cụ ổn định cho tác vụ agent, như kiểm tra một trang web và so sánh giá."
+    }
   }
 }

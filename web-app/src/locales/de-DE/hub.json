@@ -118,5 +118,21 @@
       "q2": "Sehr kleiner Platzbedarf mit den größten Qualitätseinbußen",
       "other": "Quantisiertes GGUF-Modell"
     }
+  },
+  "starter": {
+    "title": "Zum Einstieg empfohlen",
+    "intro": "Kleine Modelle, die schnell herunterladen und auf den meisten Computern laufen. Wähle eines und chatte in wenigen Minuten.",
+    "bestHere": "Bester Start hier",
+    "use": {
+      "chat": "Chat",
+      "tools": "Werkzeuge & Webaufgaben",
+      "reasoning": "Schlussfolgern",
+      "vision": "Bilder"
+    },
+    "models": {
+      "qwen3-1.7b": "Am schnellsten. Alltags-Chat und einfache Werkzeugaufrufe, sogar auf einem Laptop ohne Grafikkarte.",
+      "gemma-4-e2b": "Freundlicher Alltags-Chat, der auch Bilder lesen kann.",
+      "qwen3-4b": "Das leistungsfähigste hier. Zuverlässige Werkzeugaufrufe für Agentenaufgaben, etwa eine Webseite prüfen und einen Preis vergleichen."
+    }
   }
 }
