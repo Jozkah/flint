@@ -424,6 +424,30 @@
     "empty": "Aún no hay salas.",
     "new": "Nueva sala"
   },
+  "install": {
+    "cap": "App en la pantalla de inicio",
+    "button": "Instalar Flint",
+    "installed": "Instalada",
+    "done": "Flint está en tu pantalla de inicio",
+    "failed": "El navegador no pudo instalar Flint",
+    "unavailable": "Instalar desde el menú del navegador",
+    "ios": {
+      "step1": "1. Toca Compartir en la barra del navegador",
+      "step2": "2. Elige Añadir a pantalla de inicio",
+      "step3": "3. Abre Flint desde la pantalla de inicio"
+    },
+    "sub": {
+      "manual": "Busca Instalar app o Añadir a pantalla de inicio",
+      "insecure": "Necesita una conexión HTTPS de confianza"
+    },
+    "foot": {
+      "installed": "Flint se abre a pantalla completa desde la pantalla de inicio y puede enviar notificaciones.",
+      "prompt": "Flint se abre a pantalla completa desde la pantalla de inicio, como cualquier otra app. Sigue necesitando que tu ordenador esté encendido.",
+      "ios": "Una vez instalada, Flint se abre a pantalla completa y puede enviar notificaciones. Puede que tengas que volver a vincular este teléfono dentro de la app instalada.",
+      "manual": "Este navegador no ofreció un diálogo de instalación. Su menú puede tener Instalar app o Añadir a pantalla de inicio.",
+      "insecure": "Los navegadores solo instalan apps desde una dirección HTTPS de confianza. Conéctate a tu ordenador mediante Tailscale o instala el certificado del ordenador en este teléfono."
+    }
+  },
   "settings": {
     "groups": {
       "phone": "Este teléfono",
@@ -433,6 +457,7 @@
     },
     "rows": {
       "remote": "Acceso remoto",
+      "install": "Instalar app",
       "notifications": "Notificaciones",
       "sound": "Sonido y háptica",
       "reasoning": "Razonamiento y pensamiento",

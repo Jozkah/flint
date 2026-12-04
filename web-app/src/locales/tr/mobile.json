@@ -419,6 +419,30 @@
     "empty": "Burada henüz oda yok.",
     "new": "Yeni oda"
   },
+  "install": {
+    "cap": "Ana Ekran uygulaması",
+    "button": "Flint'i yükle",
+    "installed": "Yüklendi",
+    "done": "Flint Ana Ekranınızda",
+    "failed": "Tarayıcı Flint'i yükleyemedi",
+    "unavailable": "Tarayıcı menüsünden yükleyin",
+    "ios": {
+      "step1": "1. Tarayıcı araç çubuğunda Paylaş'a dokunun",
+      "step2": "2. Ana Ekrana Ekle'yi seçin",
+      "step3": "3. Flint'i Ana Ekrandan açın"
+    },
+    "sub": {
+      "manual": "Uygulamayı yükle veya Ana ekrana ekle seçeneğini arayın",
+      "insecure": "Güvenilir bir HTTPS bağlantısı gerekir"
+    },
+    "foot": {
+      "installed": "Flint Ana Ekrandan tam ekran açılır ve bildirim gönderebilir.",
+      "prompt": "Flint, diğer uygulamalar gibi Ana Ekrandan tam ekran açılır. Bilgisayarınızın yine de açık olması gerekir.",
+      "ios": "Yüklendiğinde Flint tam ekran açılır ve bildirim gönderebilir. Yüklü uygulamada bu telefonu yeniden eşlemeniz gerekebilir.",
+      "manual": "Bu tarayıcı bir yükleme penceresi sunmadı. Menüsünde yine de Uygulamayı yükle veya Ana ekrana ekle bulunabilir.",
+      "insecure": "Tarayıcılar uygulamaları yalnızca güvenilir bir HTTPS adresinden yükler. Bilgisayarınıza Tailscale ile bağlanın veya bilgisayarın sertifikasını bu telefona yükleyin."
+    }
+  },
   "settings": {
     "groups": {
       "phone": "Bu telefon",
@@ -428,6 +452,7 @@
     },
     "rows": {
       "remote": "Uzaktan erişim",
+      "install": "Uygulamayı yükle",
       "notifications": "Bildirimler",
       "sound": "Ses ve dokunsal geri bildirim",
       "reasoning": "Akıl yürütme ve düşünme",

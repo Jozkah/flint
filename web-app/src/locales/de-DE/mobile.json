@@ -419,6 +419,30 @@
     "empty": "Noch keine Räume.",
     "new": "Neuer Raum"
   },
+  "install": {
+    "cap": "App auf dem Home-Bildschirm",
+    "button": "Flint installieren",
+    "installed": "Installiert",
+    "done": "Flint ist auf deinem Home-Bildschirm",
+    "failed": "Der Browser konnte Flint nicht installieren",
+    "unavailable": "Über das Browsermenü installieren",
+    "ios": {
+      "step1": "1. Tippe in der Browserleiste auf Teilen",
+      "step2": "2. Wähle Zum Home-Bildschirm",
+      "step3": "3. Öffne Flint vom Home-Bildschirm"
+    },
+    "sub": {
+      "manual": "Suche nach App installieren oder Zum Startbildschirm hinzufügen",
+      "insecure": "Benötigt eine vertrauenswürdige HTTPS-Verbindung"
+    },
+    "foot": {
+      "installed": "Flint startet im Vollbild vom Home-Bildschirm und kann Mitteilungen senden.",
+      "prompt": "Flint startet im Vollbild vom Home-Bildschirm, wie jede andere App. Dein Computer muss weiterhin eingeschaltet sein.",
+      "ios": "Installiert startet Flint im Vollbild und kann Mitteilungen senden. In der installierten App musst du dieses Telefon eventuell erneut koppeln.",
+      "manual": "Dieser Browser hat keinen Installationsdialog angeboten. Sein Menü enthält eventuell trotzdem App installieren oder Zum Startbildschirm hinzufügen.",
+      "insecure": "Browser installieren Apps nur von einer vertrauenswürdigen HTTPS-Adresse. Verbinde dich über Tailscale mit deinem Computer oder installiere dessen Zertifikat auf diesem Telefon."
+    }
+  },
   "settings": {
     "groups": {
       "phone": "Dieses Handy",
@@ -428,6 +452,7 @@
     },
     "rows": {
       "remote": "Fernzugriff",
+      "install": "App installieren",
       "notifications": "Benachrichtigungen",
       "sound": "Ton & Haptik",
       "reasoning": "Reasoning & Denken",

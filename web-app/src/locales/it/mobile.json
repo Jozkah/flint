@@ -424,6 +424,30 @@
     "empty": "Ancora nessuna stanza qui.",
     "new": "Nuova stanza"
   },
+  "install": {
+    "cap": "App nella schermata Home",
+    "button": "Installa Flint",
+    "installed": "Installata",
+    "done": "Flint è nella schermata Home",
+    "failed": "Il browser non è riuscito a installare Flint",
+    "unavailable": "Installa dal menu del browser",
+    "ios": {
+      "step1": "1. Tocca Condividi nella barra del browser",
+      "step2": "2. Scegli Aggiungi alla schermata Home",
+      "step3": "3. Apri Flint dalla schermata Home"
+    },
+    "sub": {
+      "manual": "Cerca Installa app o Aggiungi a schermata Home",
+      "insecure": "Serve una connessione HTTPS attendibile"
+    },
+    "foot": {
+      "installed": "Flint si apre a schermo intero dalla schermata Home e può inviare notifiche.",
+      "prompt": "Flint si apre a schermo intero dalla schermata Home, come qualsiasi altra app. Il computer deve comunque restare acceso.",
+      "ios": "Una volta installata, Flint si apre a schermo intero e può inviare notifiche. Potrebbe essere necessario abbinare di nuovo questo telefono nell'app installata.",
+      "manual": "Questo browser non ha offerto una finestra di installazione. Il suo menu potrebbe comunque avere Installa app o Aggiungi a schermata Home.",
+      "insecure": "I browser installano app solo da un indirizzo HTTPS attendibile. Raggiungi il computer tramite Tailscale o installa il certificato del computer su questo telefono."
+    }
+  },
   "settings": {
     "groups": {
       "phone": "Questo telefono",
@@ -433,6 +457,7 @@
     },
     "rows": {
       "remote": "Accesso remoto",
+      "install": "Installa app",
       "notifications": "Notifiche",
       "sound": "Suoni e feedback aptico",
       "reasoning": "Ragionamento e pensiero",

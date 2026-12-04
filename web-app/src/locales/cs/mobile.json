@@ -429,6 +429,30 @@
     "empty": "Zatím žádné místnosti.",
     "new": "Nová místnost"
   },
+  "install": {
+    "cap": "Aplikace na ploše",
+    "button": "Nainstalovat Flint",
+    "installed": "Nainstalováno",
+    "done": "Flint je na ploše",
+    "failed": "Prohlížeč nemohl Flint nainstalovat",
+    "unavailable": "Instalace z nabídky prohlížeče",
+    "ios": {
+      "step1": "1. Klepněte na Sdílet v liště prohlížeče",
+      "step2": "2. Zvolte Přidat na plochu",
+      "step3": "3. Otevřete Flint z plochy"
+    },
+    "sub": {
+      "manual": "Hledejte Instalovat aplikaci nebo Přidat na plochu",
+      "insecure": "Vyžaduje důvěryhodné připojení HTTPS"
+    },
+    "foot": {
+      "installed": "Flint se otevírá z plochy na celou obrazovku a může posílat oznámení.",
+      "prompt": "Flint se otevře z plochy na celou obrazovku jako každá jiná aplikace. Počítač musí být stále zapnutý.",
+      "ios": "Po instalaci se Flint otevírá na celou obrazovku a může posílat oznámení. V nainstalované aplikaci možná bude třeba telefon znovu spárovat.",
+      "manual": "Tento prohlížeč nenabídl dialog instalace. V jeho nabídce může být Instalovat aplikaci nebo Přidat na plochu.",
+      "insecure": "Prohlížeče instalují aplikace jen z důvěryhodné adresy HTTPS. Připojte se k počítači přes Tailscale nebo do telefonu nainstalujte certifikát počítače."
+    }
+  },
   "settings": {
     "groups": {
       "phone": "Tento telefon",
@@ -438,6 +462,7 @@
     },
     "rows": {
       "remote": "Vzdálený přístup",
+      "install": "Nainstalovat aplikaci",
       "notifications": "Oznámení",
       "sound": "Zvuk a vibrace",
       "reasoning": "Uvažování a přemýšlení",
