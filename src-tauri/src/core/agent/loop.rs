@@ -3245,13 +3245,19 @@ async fn orchestrate_inner(
         }
     }
     // `[agent] final_answer_on_limit`, top-level runs only (see `turn_limit`).
-    // Honoured in every build (the desktop included), not just the CLI: a
-    // top-level run that reaches a finite `max_turns` while still calling tools
-    // should hand back a usable partial answer, not a bare limit error nobody
-    // sees. Defaults on; a project can still turn it off in agent.toml.
+    // The `[agent]` config section is parsed only in the `cli` build, so the
+    // desktop cannot read the flag. Default it on in both builds (it was a hard
+    // `false` for the desktop before) so a top-level run stopped by a finite
+    // `max_turns` -- the desktop's subagents, scheduled tasks and the API proxy
+    // all run with one -- hands back a usable partial answer instead of a bare
+    // limit error nobody sees. The CLI still honours the flag; a CLI project can
+    // turn it off in agent.toml.
+    #[cfg(feature = "cli")]
     let final_answer_on_limit = agent_cfg.clone()
         .and_then(|cfg| cfg.agent.final_answer_on_limit)
         .unwrap_or(true);
+    #[cfg(not(feature = "cli"))]
+    let final_answer_on_limit = true;
     // `[agent] final_checks`, top-level runs only (see `final_checks`). A
     // declaration that cannot be evaluated refuses the run before any request.
     #[cfg(feature = "cli")]
