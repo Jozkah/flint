@@ -419,6 +419,37 @@
     "empty": "這裡還沒有房間。",
     "new": "新增房間"
   },
+  "install": {
+    "banner": {
+      "prompt": "從主畫面以全螢幕開啟",
+      "ios": "點一下「分享」，再選擇「加入主畫面」",
+      "install": "安裝",
+      "how": "怎麼做",
+      "dismiss": "關閉"
+    },
+    "cap": "主畫面 App",
+    "button": "安裝 Flint",
+    "installed": "已安裝",
+    "done": "Flint 已加入主畫面",
+    "failed": "瀏覽器無法安裝 Flint",
+    "unavailable": "從瀏覽器選單安裝",
+    "ios": {
+      "step1": "1. 點一下瀏覽器工具列中的「分享」",
+      "step2": "2. 選擇「加入主畫面」",
+      "step3": "3. 從主畫面開啟 Flint"
+    },
+    "sub": {
+      "manual": "尋找「安裝應用程式」或「新增至主畫面」",
+      "insecure": "需要受信任的 HTTPS 連線"
+    },
+    "foot": {
+      "installed": "Flint 會從主畫面以全螢幕開啟，並可傳送通知。",
+      "prompt": "Flint 會像其他 App 一樣從主畫面以全螢幕開啟。電腦仍需保持開機。",
+      "ios": "安裝後，Flint 會以全螢幕開啟並可傳送通知。你可能需要在已安裝的 App 中重新配對這支手機。",
+      "manual": "此瀏覽器未提供安裝對話框。其選單中可能仍有「安裝應用程式」或「新增至主畫面」。",
+      "insecure": "瀏覽器只會從受信任的 HTTPS 位址安裝 App。請透過 Tailscale 連線到電腦，或在這支手機上安裝電腦的憑證。"
+    }
+  },
   "settings": {
     "groups": {
       "phone": "這支手機",
@@ -428,6 +459,7 @@
     },
     "rows": {
       "remote": "遠端存取",
+      "install": "安裝 App",
       "notifications": "通知",
       "sound": "聲音與觸覺",
       "reasoning": "推理與思考",

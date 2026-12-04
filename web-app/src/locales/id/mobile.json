@@ -414,6 +414,37 @@
     "empty": "Belum ada ruang di sini.",
     "new": "Ruang baru"
   },
+  "install": {
+    "banner": {
+      "prompt": "Buka layar penuh dari Layar Utama",
+      "ios": "Ketuk Bagikan, lalu Tambah ke Layar Utama",
+      "install": "Instal",
+      "how": "Caranya",
+      "dismiss": "Tutup"
+    },
+    "cap": "Aplikasi Layar Utama",
+    "button": "Instal Flint",
+    "installed": "Terinstal",
+    "done": "Flint ada di Layar Utama Anda",
+    "failed": "Browser tidak dapat menginstal Flint",
+    "unavailable": "Instal dari menu browser",
+    "ios": {
+      "step1": "1. Ketuk Bagikan di bilah browser",
+      "step2": "2. Pilih Tambah ke Layar Utama",
+      "step3": "3. Buka Flint dari Layar Utama"
+    },
+    "sub": {
+      "manual": "Cari Instal aplikasi atau Tambahkan ke Layar utama",
+      "insecure": "Memerlukan koneksi HTTPS tepercaya"
+    },
+    "foot": {
+      "installed": "Flint terbuka layar penuh dari Layar Utama dan dapat mengirim notifikasi.",
+      "prompt": "Flint terbuka layar penuh dari Layar Utama, seperti aplikasi lain. Komputer Anda tetap harus menyala.",
+      "ios": "Setelah diinstal, Flint terbuka layar penuh dan dapat mengirim notifikasi. Anda mungkin perlu memasangkan ulang ponsel ini di aplikasi yang terinstal.",
+      "manual": "Browser ini tidak menawarkan dialog instalasi. Menunya mungkin tetap memiliki Instal aplikasi atau Tambahkan ke Layar utama.",
+      "insecure": "Browser hanya menginstal aplikasi dari alamat HTTPS tepercaya. Hubungi komputer Anda melalui Tailscale, atau instal sertifikat komputer di ponsel ini."
+    }
+  },
   "settings": {
     "groups": {
       "phone": "Ponsel ini",
@@ -423,6 +454,7 @@
     },
     "rows": {
       "remote": "Akses jarak jauh",
+      "install": "Instal aplikasi",
       "notifications": "Notifikasi",
       "sound": "Suara & haptik",
       "reasoning": "Penalaran & berpikir",

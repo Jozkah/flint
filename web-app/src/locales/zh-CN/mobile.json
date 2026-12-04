@@ -419,6 +419,37 @@
     "empty": "这里还没有房间。",
     "new": "新建房间"
   },
+  "install": {
+    "banner": {
+      "prompt": "从主屏幕全屏打开",
+      "ios": "点按“共享”，然后选择“添加到主屏幕”",
+      "install": "安装",
+      "how": "怎么做",
+      "dismiss": "关闭"
+    },
+    "cap": "主屏幕应用",
+    "button": "安装 Flint",
+    "installed": "已安装",
+    "done": "Flint 已添加到主屏幕",
+    "failed": "浏览器无法安装 Flint",
+    "unavailable": "从浏览器菜单安装",
+    "ios": {
+      "step1": "1. 点按浏览器工具栏中的“共享”",
+      "step2": "2. 选择“添加到主屏幕”",
+      "step3": "3. 从主屏幕打开 Flint"
+    },
+    "sub": {
+      "manual": "查找“安装应用”或“添加到主屏幕”",
+      "insecure": "需要受信任的 HTTPS 连接"
+    },
+    "foot": {
+      "installed": "Flint 从主屏幕全屏打开，并可发送通知。",
+      "prompt": "Flint 像其他应用一样从主屏幕全屏打开。电脑仍需保持开启。",
+      "ios": "安装后，Flint 会全屏打开并可发送通知。你可能需要在已安装的应用中重新配对这部手机。",
+      "manual": "此浏览器未提供安装对话框。其菜单中可能仍有“安装应用”或“添加到主屏幕”。",
+      "insecure": "浏览器只会从受信任的 HTTPS 地址安装应用。请通过 Tailscale 连接电脑，或在这部手机上安装电脑的证书。"
+    }
+  },
   "settings": {
     "groups": {
       "phone": "这部手机",
@@ -428,6 +459,7 @@
     },
     "rows": {
       "remote": "远程访问",
+      "install": "安装应用",
       "notifications": "通知",
       "sound": "声音和触感",
       "reasoning": "推理和思考",

@@ -503,6 +503,37 @@
     "empty": "No rooms here yet.",
     "new": "New room"
   },
+  "install": {
+    "banner": {
+      "prompt": "Open it full screen from your Home Screen",
+      "ios": "Tap Share, then Add to Home Screen",
+      "install": "Install",
+      "how": "How",
+      "dismiss": "Dismiss"
+    },
+    "cap": "Home Screen app",
+    "button": "Install Flint",
+    "installed": "Installed",
+    "done": "Flint is on your Home Screen",
+    "failed": "The browser could not install Flint",
+    "unavailable": "Install from the browser menu",
+    "ios": {
+      "step1": "1. Tap Share in the browser toolbar",
+      "step2": "2. Choose Add to Home Screen",
+      "step3": "3. Open Flint from the Home Screen"
+    },
+    "sub": {
+      "manual": "Look for Install app or Add to Home screen",
+      "insecure": "Needs a trusted HTTPS connection"
+    },
+    "foot": {
+      "installed": "Flint runs full screen, opens from your Home Screen and can send notifications.",
+      "prompt": "Flint opens full screen from your Home Screen, like any other app. It still needs your computer to be on.",
+      "ios": "Installed, Flint opens full screen and can send notifications. You may need to pair this phone again inside the installed app.",
+      "manual": "This browser did not offer an install dialog. Its menu may still have Install app or Add to Home screen.",
+      "insecure": "Browsers only install apps from a trusted HTTPS address. Reach your computer through Tailscale, or install the computer's certificate on this phone."
+    }
+  },
   "settings": {
     "groups": {
       "phone": "This phone",
@@ -512,6 +543,7 @@
     },
     "rows": {
       "remote": "Remote access",
+      "install": "Install app",
       "notifications": "Notifications",
       "sound": "Sound & haptics",
       "reasoning": "Reasoning & thinking",

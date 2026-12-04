@@ -9,6 +9,8 @@ import { reachLabel } from '../state/sessions'
 import { THEME_WORD } from '../shell/labels'
 import { isIos } from '../platform'
 import { t } from '../i18n'
+import { useInstallMode } from '../state/install'
+import { shellInvoke } from '../shell'
 
 const sub = (s: string) => () => go({ name: 'settings-sub', sub: s })
 const onOff = (v: boolean | null | undefined) => (v === undefined || v === null ? undefined : v ? t('common.on') : t('common.off'))
@@ -19,6 +21,9 @@ export default function Settings() {
   const computer = useApp((st) => st.computerName) ?? t('common.yourComputerCap')
   const theme = useApp((st) => st.theme)
   const [q, setQ] = useState('')
+  const install = useInstallMode()
+  // The native iOS shell is already an app.
+  const inShell = shellInvoke() !== null
   const loaded = status.data?.modelsLoaded ?? 0
   const match = (label: string) => !q || label.toLowerCase().includes(q.toLowerCase())
   const rows = <T extends { label: string }>(list: T[]) => list.filter((r) => match(r.label))
@@ -47,6 +52,9 @@ export default function Settings() {
       cap: t('settings.groups.phone'),
       rows: rows([
         { label: t('settings.rows.remote'), icon: 'signal-full' as const, val: t('common.on'), onClick: () => go({ name: 'remote' }) },
+        ...(inShell
+          ? []
+          : [{ label: t('settings.rows.install'), icon: 'x-download' as const, val: install === 'installed' ? t('install.installed') : undefined, onClick: sub('install') }]),
         { label: t('settings.rows.notifications'), icon: 'bell' as const, onClick: sub('notifs') },
         { label: t('settings.rows.sound'), icon: 'x-play' as const, onClick: sub('sound') },
         { label: t('settings.rows.reasoning'), icon: 'zap' as const, onClick: sub('reasoning') },

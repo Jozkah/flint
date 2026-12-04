@@ -424,6 +424,37 @@
     "empty": "Chưa có phòng nào ở đây.",
     "new": "Phòng mới"
   },
+  "install": {
+    "banner": {
+      "prompt": "Mở toàn màn hình từ Màn hình chính",
+      "ios": "Chạm Chia sẻ, rồi Thêm vào MH chính",
+      "install": "Cài đặt",
+      "how": "Cách làm",
+      "dismiss": "Đóng"
+    },
+    "cap": "Ứng dụng trên Màn hình chính",
+    "button": "Cài đặt Flint",
+    "installed": "Đã cài đặt",
+    "done": "Flint đã có trên Màn hình chính",
+    "failed": "Trình duyệt không thể cài đặt Flint",
+    "unavailable": "Cài đặt từ menu trình duyệt",
+    "ios": {
+      "step1": "1. Chạm Chia sẻ trên thanh trình duyệt",
+      "step2": "2. Chọn Thêm vào MH chính",
+      "step3": "3. Mở Flint từ Màn hình chính"
+    },
+    "sub": {
+      "manual": "Tìm Cài đặt ứng dụng hoặc Thêm vào màn hình chính",
+      "insecure": "Cần kết nối HTTPS đáng tin cậy"
+    },
+    "foot": {
+      "installed": "Flint mở toàn màn hình từ Màn hình chính và có thể gửi thông báo.",
+      "prompt": "Flint mở toàn màn hình từ Màn hình chính như mọi ứng dụng khác. Máy tính của bạn vẫn cần được bật.",
+      "ios": "Khi đã cài, Flint mở toàn màn hình và có thể gửi thông báo. Bạn có thể cần ghép nối lại điện thoại này trong ứng dụng đã cài.",
+      "manual": "Trình duyệt này không hiển thị hộp thoại cài đặt. Menu của nó vẫn có thể có Cài đặt ứng dụng hoặc Thêm vào màn hình chính.",
+      "insecure": "Trình duyệt chỉ cài ứng dụng từ địa chỉ HTTPS đáng tin cậy. Kết nối tới máy tính qua Tailscale hoặc cài chứng chỉ của máy tính lên điện thoại này."
+    }
+  },
   "settings": {
     "groups": {
       "phone": "Điện thoại này",
@@ -433,6 +464,7 @@
     },
     "rows": {
       "remote": "Truy cập từ xa",
+      "install": "Cài đặt ứng dụng",
       "notifications": "Thông báo",
       "sound": "Âm thanh và rung",
       "reasoning": "Suy luận và suy nghĩ",

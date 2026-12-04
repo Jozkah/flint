@@ -424,6 +424,37 @@
     "empty": "Nenhuma sala ainda.",
     "new": "Nova sala"
   },
+  "install": {
+    "banner": {
+      "prompt": "Abra em tela cheia pela tela inicial",
+      "ios": "Toque em Compartilhar e depois em Adicionar à Tela de Início",
+      "install": "Instalar",
+      "how": "Como",
+      "dismiss": "Dispensar"
+    },
+    "cap": "App na tela inicial",
+    "button": "Instalar Flint",
+    "installed": "Instalado",
+    "done": "O Flint está na sua tela inicial",
+    "failed": "O navegador não conseguiu instalar o Flint",
+    "unavailable": "Instalar pelo menu do navegador",
+    "ios": {
+      "step1": "1. Toque em Compartilhar na barra do navegador",
+      "step2": "2. Escolha Adicionar à Tela de Início",
+      "step3": "3. Abra o Flint pela tela inicial"
+    },
+    "sub": {
+      "manual": "Procure Instalar app ou Adicionar à tela inicial",
+      "insecure": "Precisa de uma conexão HTTPS confiável"
+    },
+    "foot": {
+      "installed": "O Flint abre em tela cheia pela tela inicial e pode enviar notificações.",
+      "prompt": "O Flint abre em tela cheia pela tela inicial, como qualquer outro app. O computador ainda precisa estar ligado.",
+      "ios": "Instalado, o Flint abre em tela cheia e pode enviar notificações. Talvez seja preciso parear este telefone de novo dentro do app instalado.",
+      "manual": "Este navegador não ofereceu uma janela de instalação. O menu dele ainda pode ter Instalar app ou Adicionar à tela inicial.",
+      "insecure": "Navegadores só instalam apps de um endereço HTTPS confiável. Acesse o computador pelo Tailscale ou instale o certificado do computador neste telefone."
+    }
+  },
   "settings": {
     "groups": {
       "phone": "Este celular",
@@ -433,6 +464,7 @@
     },
     "rows": {
       "remote": "Acesso remoto",
+      "install": "Instalar app",
       "notifications": "Notificações",
       "sound": "Som e vibração",
       "reasoning": "Raciocínio e pensamento",

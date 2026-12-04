@@ -10,6 +10,7 @@ import { act, app, back, client, go, openSheet, setTheme, toast, useApp } from '
 import { invalidate, useRpc } from '../state/rpc'
 import { reachLabel } from '../state/sessions'
 import PushSettings from './PushSettings'
+import { promptInstall, useInstallMode } from '../state/install'
 import { t } from '../i18n'
 
 const readOnly = (label: ReactNode, val?: ReactNode, sub = t('settings.changeOnComputer')) => <IRow label={label} val={val} sub={sub} />
@@ -53,6 +54,29 @@ function RemotePage({ s }: { s: SettingsSnapshot | undefined }) {
     </Grp>
     <Grp foot={t('settings.remote.unpairFoot')}>
       <IRow label={<span style={{ color: 'var(--destructive)' }}>{t('settings.remote.unpair')}</span>} onClick={() => void unpair()} testId="unpair" />
+    </Grp>
+  </>
+}
+
+function InstallPage() {
+  const mode = useInstallMode()
+  const install = async () => {
+    try {
+      if (await promptInstall()) toast(t('install.done'))
+    } catch {
+      toast(t('install.failed'))
+    }
+  }
+  return <>
+    <Grp cap={t('install.cap')} foot={t(`install.foot.${mode}`)}>
+      {mode === 'installed' && <IRow icon="check-tick" label={t('install.installed')} />}
+      {mode === 'prompt' && <IRow label={t('install.button')} onClick={() => void install()} testId="install-app" />}
+      {mode === 'ios' && <>
+        <IRow label={t('install.ios.step1')} />
+        <IRow label={t('install.ios.step2')} />
+        <IRow label={t('install.ios.step3')} />
+      </>}
+      {(mode === 'manual' || mode === 'insecure') && <IRow label={t('install.unavailable')} sub={t(`install.sub.${mode}`)} />}
     </Grp>
   </>
 }
@@ -117,6 +141,7 @@ const PAGES: Record<string, Page> = {
   about: [t('settings.rows.about'), (s) => <><div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '10px 0' }}><FlintMark size={72} /><b style={{ fontSize: 20 }}>Flint</b><span className="muted">{t('settings.about.version', { version: s?.version ?? VERSION })}</span></div><Grp><IRow label={t('settings.about.phoneApp')} val={VERSION} /><IRow label={t('settings.about.fork')} val="janhq/jan" /></Grp></>],
   computer: [t('settings.computer.title'), () => <ComputerPage />],
   remote: [t('settings.rows.remote'), (s) => <RemotePage s={s} />],
+  install: [t('settings.rows.install'), () => <InstallPage />],
   notifs: [t('settings.rows.notifications'), () => <><PushSettings /><NotifyRows /></>],
   appearance: [t('settings.rows.appearance'), () => <AppearancePage />],
   sound: [t('settings.rows.sound'), () => <OnComputer what={t('settings.what.sound')} />],

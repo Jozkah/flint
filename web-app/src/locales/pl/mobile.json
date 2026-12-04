@@ -429,6 +429,37 @@
     "empty": "Brak pokoi.",
     "new": "Nowy pokój"
   },
+  "install": {
+    "banner": {
+      "prompt": "Otwieraj ją na pełnym ekranie z ekranu głównego",
+      "ios": "Stuknij Udostępnij, a potem Do ekranu początkowego",
+      "install": "Zainstaluj",
+      "how": "Jak",
+      "dismiss": "Zamknij"
+    },
+    "cap": "Aplikacja na ekranie głównym",
+    "button": "Zainstaluj Flint",
+    "installed": "Zainstalowano",
+    "done": "Flint jest na ekranie głównym",
+    "failed": "Przeglądarka nie mogła zainstalować Flint",
+    "unavailable": "Instalacja z menu przeglądarki",
+    "ios": {
+      "step1": "1. Stuknij Udostępnij na pasku przeglądarki",
+      "step2": "2. Wybierz Do ekranu początkowego",
+      "step3": "3. Otwórz Flint z ekranu głównego"
+    },
+    "sub": {
+      "manual": "Szukaj opcji Zainstaluj aplikację lub Dodaj do ekranu głównego",
+      "insecure": "Wymaga zaufanego połączenia HTTPS"
+    },
+    "foot": {
+      "installed": "Flint otwiera się na pełnym ekranie z ekranu głównego i może wysyłać powiadomienia.",
+      "prompt": "Flint otwiera się na pełnym ekranie z ekranu głównego, jak każda inna aplikacja. Komputer nadal musi być włączony.",
+      "ios": "Po instalacji Flint otwiera się na pełnym ekranie i może wysyłać powiadomienia. W zainstalowanej aplikacji może być konieczne ponowne sparowanie telefonu.",
+      "manual": "Ta przeglądarka nie zaproponowała okna instalacji. Jej menu może nadal zawierać Zainstaluj aplikację lub Dodaj do ekranu głównego.",
+      "insecure": "Przeglądarki instalują aplikacje tylko z zaufanego adresu HTTPS. Połącz się z komputerem przez Tailscale lub zainstaluj certyfikat komputera na tym telefonie."
+    }
+  },
   "settings": {
     "groups": {
       "phone": "Ten telefon",
@@ -438,6 +469,7 @@
     },
     "rows": {
       "remote": "Dostęp zdalny",
+      "install": "Zainstaluj aplikację",
       "notifications": "Powiadomienia",
       "sound": "Dźwięk i haptyka",
       "reasoning": "Rozumowanie i myślenie",

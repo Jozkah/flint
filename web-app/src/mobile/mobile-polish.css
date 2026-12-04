@@ -154,3 +154,54 @@
 .attchip.error { border-color: var(--destructive); }
 .attchip button { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 0; background: transparent; color: inherit; }
 label.opt { cursor: pointer; }
+
+/* Installed (Home Screen) app on any platform: behave like a native app, not
+ * a page. No long-press callout or text selection on app chrome; messages,
+ * code and fields stay selectable. ios.css already does this on iOS. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html {
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
+  }
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  input,
+  textarea,
+  [contenteditable],
+  .msg,
+  .md,
+  code,
+  pre {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
+
+/* Home screen "Install Flint" card (ui/InstallBanner.tsx). */
+.instbanner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 6px 10px 12px;
+  border-radius: 12px;
+  border: 0.8px solid var(--border);
+  background: var(--card);
+}
+.instbanner .txt {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.instbanner b {
+  font-size: 13px;
+  font-weight: 600;
+}
+.instbanner small {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}

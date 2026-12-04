@@ -424,6 +424,37 @@
     "empty": "Encara no hi ha sales.",
     "new": "Sala nova"
   },
+  "install": {
+    "banner": {
+      "prompt": "Obre-la a pantalla completa des de la pantalla d'inici",
+      "ios": "Toca Comparteix i després Afegeix a la pantalla d'inici",
+      "install": "Instal·la",
+      "how": "Com",
+      "dismiss": "Descarta"
+    },
+    "cap": "App a la pantalla d'inici",
+    "button": "Instal·la Flint",
+    "installed": "Instal·lada",
+    "done": "Flint és a la pantalla d'inici",
+    "failed": "El navegador no ha pogut instal·lar Flint",
+    "unavailable": "Instal·la des del menú del navegador",
+    "ios": {
+      "step1": "1. Toca Comparteix a la barra del navegador",
+      "step2": "2. Tria Afegeix a la pantalla d'inici",
+      "step3": "3. Obre Flint des de la pantalla d'inici"
+    },
+    "sub": {
+      "manual": "Cerca Instal·la l'app o Afegeix a la pantalla d'inici",
+      "insecure": "Cal una connexió HTTPS de confiança"
+    },
+    "foot": {
+      "installed": "Flint s'obre a pantalla completa des de la pantalla d'inici i pot enviar notificacions.",
+      "prompt": "Flint s'obre a pantalla completa des de la pantalla d'inici, com qualsevol altra app. Continua necessitant l'ordinador encès.",
+      "ios": "Un cop instal·lada, Flint s'obre a pantalla completa i pot enviar notificacions. Potser hauràs de tornar a vincular aquest telèfon dins de l'app instal·lada.",
+      "manual": "Aquest navegador no ha ofert cap diàleg d'instal·lació. El seu menú encara pot tenir Instal·la l'app o Afegeix a la pantalla d'inici.",
+      "insecure": "Els navegadors només instal·len apps des d'una adreça HTTPS de confiança. Connecta't a l'ordinador per Tailscale o instal·la el certificat de l'ordinador en aquest telèfon."
+    }
+  },
   "settings": {
     "groups": {
       "phone": "Aquest mòbil",
@@ -433,6 +464,7 @@
     },
     "rows": {
       "remote": "Accés remot",
+      "install": "Instal·la l'app",
       "notifications": "Notificacions",
       "sound": "So i vibració",
       "reasoning": "Raonament i pensament",
