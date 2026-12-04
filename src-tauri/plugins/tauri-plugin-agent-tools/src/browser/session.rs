@@ -899,7 +899,7 @@ async fn with_session(caller: &Caller, action: &str, args: &Value, opts: &Option
 
 // --- open / close -----------------------------------------------------------------
 
-fn parse_origins(args: &Value) -> Result<(url::Url, OriginPolicy), String> {
+pub(crate) fn parse_origins(args: &Value) -> Result<(url::Url, OriginPolicy), String> {
     let raw = args.get("url").and_then(Value::as_str).ok_or("browser open needs a `url`.")?;
     let (url, origin) = local_origin(raw).map_err(|e| {
         format!(
