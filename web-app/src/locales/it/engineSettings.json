@@ -147,11 +147,12 @@
   },
   "lazy_mode": {
     "title": "Lettura differita dei tensori",
-    "description": "Legge dal disco su richiesta le righe dei tensori grandi contrassegnati dall'architettura (ad es. gli embedding per layer) invece di tenerle in memoria. Automatico lo applica oltre i 4 GiB. Richiede mmap.",
+    "description": "Legge dal disco su richiesta le righe dei tensori grandi contrassegnati dall'architettura (ad es. gli embedding per layer) invece di tenerle in memoria. Automatico lo applica oltre i 4 GiB. Richiede mmap. Tieni in RAM se ci sta li mantiene in memoria quando il modello entra nella RAM libera, altrimenti li legge dal disco.",
     "options": {
       "auto": "Automatico",
       "on": "Attivo",
-      "off": "Disattivo"
+      "off": "Disattivo",
+      "fit": "Tieni in RAM se ci sta"
     }
   },
   "mlock": {

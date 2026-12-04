@@ -147,11 +147,12 @@
   },
   "lazy_mode": {
     "title": "Lectura diferida de tensores",
-    "description": "Lee bajo demanda desde el disco las filas de los tensores grandes marcados por la arquitectura (p. ej. embeddings por capa) en lugar de mantenerlas en memoria. Auto lo aplica a partir de 4 GiB. Requiere mmap.",
+    "description": "Lee bajo demanda desde el disco las filas de los tensores grandes marcados por la arquitectura (p. ej. embeddings por capa) en lugar de mantenerlas en memoria. Auto lo aplica a partir de 4 GiB. Requiere mmap. Mantener en RAM si cabe los conserva en memoria cuando el modelo cabe en la RAM libre y los lee del disco cuando no.",
     "options": {
       "auto": "Auto",
       "on": "Activado",
-      "off": "Desactivado"
+      "off": "Desactivado",
+      "fit": "Mantener en RAM si cabe"
     }
   },
   "mlock": {

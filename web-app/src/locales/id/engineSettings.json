@@ -147,11 +147,12 @@
   },
   "lazy_mode": {
     "title": "Pembacaan Tensor Tertunda",
-    "description": "Baca baris tensor besar yang ditandai arsitektur (mis. embedding per layer) dari disk sesuai kebutuhan alih-alih menyimpannya di memori. Otomatis menerapkannya di atas 4 GiB. Memerlukan mmap.",
+    "description": "Baca baris tensor besar yang ditandai arsitektur (mis. embedding per layer) dari disk sesuai kebutuhan alih-alih menyimpannya di memori. Otomatis menerapkannya di atas 4 GiB. Memerlukan mmap. Simpan di RAM jika muat menyimpannya di memori saat model muat di RAM kosong, dan membacanya dari disk jika tidak.",
     "options": {
       "auto": "Otomatis",
       "on": "Aktif",
-      "off": "Nonaktif"
+      "off": "Nonaktif",
+      "fit": "Simpan di RAM jika muat"
     }
   },
   "mlock": {

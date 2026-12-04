@@ -72,6 +72,7 @@ import {
   CACHE_RAM_AUTO,
   toModelId,
   isSafePresetSectionId,
+  lazyModeForRam,
 } from './preset'
 
 const CONFIG = {} as any
@@ -400,6 +401,40 @@ describe('generatePreset 0.4.0 keys', () => {
 
     await generatePreset('/p', '/jan', { lazy_mode: 'on' } as any)
     expect(writtenFiles['/p/router.preset.ini']).toContain('lazy-mode = on')
+  })
+
+  // fit is Flint's own value: never written to [*], decided per model from
+  // its size against the RAM that was free at launch.
+  it('resolves lazy-mode = fit per model from free RAM', async () => {
+    setupModel('small', { size_bytes: 4 * 1024 ** 3 })
+    setupModel('big', { size_bytes: 40 * 1024 ** 3 })
+    await generatePreset('/p', '/jan', { lazy_mode: 'fit' } as any, {
+      systemMemoryMiB: { total: 32768, free: 24576 },
+    })
+    const ini = writtenFiles['/p/router.preset.ini']
+    const section = (id: string) =>
+      ini.split(`[${id}]`)[1]?.split(/\r?\n\[/)[0] ?? ''
+    expect(section('*')).not.toContain('lazy-mode')
+    expect(section('small')).toContain('lazy-mode = off')
+    expect(section('big')).toContain('lazy-mode = on')
+  })
+
+  it('leaves lazy-mode = fit to llama.cpp when free RAM is unknown', async () => {
+    setupModel('small', { size_bytes: 4 * 1024 ** 3 })
+    await generatePreset('/p', '/jan', { lazy_mode: 'fit' } as any)
+    expect(writtenFiles['/p/router.preset.ini']).not.toContain('lazy-mode')
+  })
+
+  it('keeps 10% of RAM, at least 2 GiB, free when deciding lazy-mode = fit', () => {
+    const GiB = 1024 ** 3
+    // 16 GiB free, 64 GiB total: headroom 6.4 GiB
+    expect(lazyModeForRam(9 * GiB, 16384, 65536)).toBe('off')
+    expect(lazyModeForRam(10 * GiB, 16384, 65536)).toBe('on')
+    // 8 GiB total: headroom is the 2 GiB floor
+    expect(lazyModeForRam(6 * GiB, 8192, 8192)).toBe('off')
+    expect(lazyModeForRam(6.5 * GiB, 8192, 8192)).toBe('on')
+    expect(lazyModeForRam(0, 8192, 8192)).toBeUndefined()
+    expect(lazyModeForRam(GiB, undefined, 8192)).toBeUndefined()
   })
 
   it('emits kv-unified-per-slot when set, and omits it at 0', async () => {

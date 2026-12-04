@@ -147,11 +147,12 @@
   },
   "lazy_mode": {
     "title": "Leniwe odczytywanie tensorów",
-    "description": "Odczytuje wiersze dużych tensorów oznaczonych przez architekturę (np. embeddingi na warstwę) z dysku na żądanie, zamiast trzymać je w pamięci. Opcja Automatycznie stosuje to powyżej 4 GiB. Wymaga mmap.",
+    "description": "Odczytuje wiersze dużych tensorów oznaczonych przez architekturę (np. embeddingi na warstwę) z dysku na żądanie, zamiast trzymać je w pamięci. Opcja Automatycznie stosuje to powyżej 4 GiB. Wymaga mmap. Trzymaj w RAM, jeśli się zmieści przechowuje je w pamięci, gdy model mieści się w wolnej RAM, a w przeciwnym razie czyta je z dysku.",
     "options": {
       "auto": "Automatycznie",
       "on": "Włączone",
-      "off": "Wyłączone"
+      "off": "Wyłączone",
+      "fit": "Trzymaj w RAM, jeśli się zmieści"
     }
   },
   "mlock": {

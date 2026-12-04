@@ -147,11 +147,12 @@
   },
   "lazy_mode": {
     "title": "Lecture différée des tenseurs",
-    "description": "Lit à la demande depuis le disque les lignes des grands tenseurs marqués par l'architecture (p. ex. embeddings par couche) au lieu de les garder en mémoire. Auto l'applique au-delà de 4 GiB. Nécessite mmap.",
+    "description": "Lit à la demande depuis le disque les lignes des grands tenseurs marqués par l'architecture (p. ex. embeddings par couche) au lieu de les garder en mémoire. Auto l'applique au-delà de 4 GiB. Nécessite mmap. Garder en RAM si possible les conserve en mémoire quand le modèle tient dans la RAM libre, et les lit depuis le disque sinon.",
     "options": {
       "auto": "Auto",
       "on": "Activé",
-      "off": "Désactivé"
+      "off": "Désactivé",
+      "fit": "Garder en RAM si possible"
     }
   },
   "mlock": {

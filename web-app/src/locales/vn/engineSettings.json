@@ -147,11 +147,12 @@
   },
   "lazy_mode": {
     "title": "Đọc tensor trì hoãn",
-    "description": "Đọc các hàng của tensor lớn được đánh dấu theo kiến trúc (ví dụ embedding theo từng lớp) từ đĩa khi cần thay vì giữ trong bộ nhớ. Tự động sẽ áp dụng khi trên 4 GiB. Yêu cầu mmap.",
+    "description": "Đọc các hàng của tensor lớn được đánh dấu theo kiến trúc (ví dụ embedding theo từng lớp) từ đĩa khi cần thay vì giữ trong bộ nhớ. Tự động sẽ áp dụng khi trên 4 GiB. Yêu cầu mmap. Giữ trong RAM nếu đủ chỗ sẽ giữ chúng trong bộ nhớ khi mô hình vừa với RAM trống, nếu không thì đọc từ ổ đĩa.",
     "options": {
       "auto": "Tự động",
       "on": "Bật",
-      "off": "Tắt"
+      "off": "Tắt",
+      "fit": "Giữ trong RAM nếu đủ chỗ"
     }
   },
   "mlock": {

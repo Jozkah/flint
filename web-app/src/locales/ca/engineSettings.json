@@ -147,11 +147,12 @@
   },
   "lazy_mode": {
     "title": "Lectura diferida de tensors",
-    "description": "Llegeix sota demanda des del disc les files dels tensors grans marcats per l'arquitectura (p. ex. embeddings per capa) en lloc de mantenir-les a la memòria. Auto ho aplica a partir de 4 GiB. Requereix mmap.",
+    "description": "Llegeix sota demanda des del disc les files dels tensors grans marcats per l'arquitectura (p. ex. embeddings per capa) en lloc de mantenir-les a la memòria. Auto ho aplica a partir de 4 GiB. Requereix mmap. Mantenir a la RAM si hi cap els conserva en memòria quan el model cap a la RAM lliure, i els llegeix del disc quan no hi cap.",
     "options": {
       "auto": "Auto",
       "on": "Activat",
-      "off": "Desactivat"
+      "off": "Desactivat",
+      "fit": "Mantenir a la RAM si hi cap"
     }
   },
   "mlock": {

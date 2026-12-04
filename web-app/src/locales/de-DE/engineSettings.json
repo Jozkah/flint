@@ -147,11 +147,12 @@
   },
   "lazy_mode": {
     "title": "Verzögertes Tensor-Lesen",
-    "description": "Liest die Zeilen großer, per Architektur markierter Tensoren (z. B. schichtweise Embeddings) bei Bedarf von der Festplatte, statt sie im Speicher zu halten. Auto aktiviert dies ab 4 GiB. Erfordert mmap.",
+    "description": "Liest die Zeilen großer, per Architektur markierter Tensoren (z. B. schichtweise Embeddings) bei Bedarf von der Festplatte, statt sie im Speicher zu halten. Auto aktiviert dies ab 4 GiB. Erfordert mmap. Im RAM halten, wenn es passt behält sie im Speicher, wenn das Modell in den freien RAM passt, und liest sie sonst von der Festplatte.",
     "options": {
       "auto": "Auto",
       "on": "Ein",
-      "off": "Aus"
+      "off": "Aus",
+      "fit": "Im RAM halten, wenn es passt"
     }
   },
   "mlock": {

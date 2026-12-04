@@ -147,11 +147,12 @@
   },
   "lazy_mode": {
     "title": "Leitura sob demanda de tensores",
-    "description": "Lê do disco sob demanda as linhas de tensores grandes marcados pela arquitetura (por exemplo, embeddings por camada), em vez de mantê-las na memória. Automático aplica isso acima de 4 GiB. Requer mmap.",
+    "description": "Lê do disco sob demanda as linhas de tensores grandes marcados pela arquitetura (por exemplo, embeddings por camada), em vez de mantê-las na memória. Automático aplica isso acima de 4 GiB. Requer mmap. Manter na RAM se couber os mantém na memória quando o modelo cabe na RAM livre e os lê do disco quando não cabe.",
     "options": {
       "auto": "Automático",
       "on": "Ativado",
-      "off": "Desativado"
+      "off": "Desativado",
+      "fit": "Manter na RAM se couber"
     }
   },
   "mlock": {
