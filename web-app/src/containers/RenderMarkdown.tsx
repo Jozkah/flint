@@ -125,9 +125,14 @@ function StreamingCode({ node, className, children, ...props }: CodeProps) {
     )
   }
   return (
-    <pre className="mt-1 mb-3 overflow-x-auto rounded-[10px] border-[0.8px] border-border bg-code-bg px-3 py-2.5">
-      <code className={cn('font-mono text-xs leading-[1.6]', className)}>{children}</code>
-    </pre>
+    // The card carries the padding and the inner <pre> scrolls, so a long line
+    // scrolled sideways is clipped inside the padding instead of running
+    // flush against the card's border.
+    <div className="mt-1 mb-3 rounded-[10px] border-[0.8px] border-border bg-code-bg px-3 py-2.5">
+      <pre className="overflow-x-auto">
+        <code className={cn('font-mono text-xs leading-[1.6]', className)}>{children}</code>
+      </pre>
+    </div>
   )
 }
 const STREAMING_COMPONENTS: Components = { code: StreamingCode }

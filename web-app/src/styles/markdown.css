@@ -281,6 +281,11 @@
        expand toggle (data-code-expanded) lifts the cap. */
     max-height: max(8rem, 60vh);
     overflow-y: auto;
+    /* Right inset as a border in the card colour, not padding: padding sits
+       inside the scrollport, so a long line scrolled sideways ran flush to
+       the card edge. A border is outside it, so the line is clipped 1rem in. */
+    padding-right: 0;
+    border-right: 1rem solid var(--color-code-bg);
   }
   [data-code-expanded] [data-streamdown="code-block-body"] {
     max-height: none;
