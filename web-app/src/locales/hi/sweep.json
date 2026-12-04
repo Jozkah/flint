@@ -78,6 +78,14 @@
     "downloadFailedWith": "डाउनलोड विफल रहा: {{error}}",
     "downloadStartFailed": "मॉडल का डाउनलोड शुरू नहीं हो सका",
     "downloaded": "डाउनलोड किए गए",
+    "engineMayNotWork": "शायद काम न करे",
+    "engineMayNotWorkReason": {
+      "noGguf": "इस रिपॉज़िटरी में कोई GGUF फ़ाइल नहीं है, और लोकल इंजन GGUF मॉडल चलाता है।",
+      "notChat": "यह मॉडल {{task}} के लिए बना है, चैट के लिए नहीं। फ़ाइल लोड हो सकती है, पर चैट जवाब शायद काम न करें।",
+      "unknownArchitecture": "Hugging Face इस मॉडल का आर्किटेक्चर नहीं बताता, इसलिए पता नहीं कि इंजन इसे लोड कर सकता है या नहीं।"
+    },
+    "engineUnsupported": "इस इंजन संस्करण में समर्थित नहीं ({{architecture}})",
+    "engineUnsupportedTitle": "साथ आया llama.cpp ({{tag}}) {{architecture}} आर्किटेक्चर लोड नहीं कर सकता। नया इंजन चाहिए।",
     "fitUnknown": "फ़िट अज्ञात",
     "fitsInMemory": "मेमोरी में समा जाता है",
     "fitsMyHardware": "मेरे हार्डवेयर पर चलने वाले",

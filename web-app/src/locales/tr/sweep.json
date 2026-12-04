@@ -78,6 +78,14 @@
     "downloadFailedWith": "İndirme başarısız oldu: {{error}}",
     "downloadStartFailed": "Model indirmesi başlatılamadı",
     "downloaded": "İndirilenler",
+    "engineMayNotWork": "Çalışmayabilir",
+    "engineMayNotWorkReason": {
+      "noGguf": "Bu depoda GGUF dosyası yok ve yerel motor GGUF modellerini çalıştırır.",
+      "notChat": "Bu model sohbet için değil, {{task}} için yapılmıştır. Dosya yüklenebilir ama sohbet yanıtları çalışmayabilir.",
+      "unknownArchitecture": "Hugging Face bu modelin mimarisini bildirmiyor, bu yüzden motorun onu yükleyip yükleyemeyeceği bilinmiyor."
+    },
+    "engineUnsupported": "Bu motor sürümü desteklemiyor ({{architecture}})",
+    "engineUnsupportedTitle": "Birlikte gelen llama.cpp ({{tag}}) {{architecture}} mimarisini yükleyemez. Daha yeni bir motor gerekiyor.",
     "fitUnknown": "Uyumluluk bilinmiyor",
     "fitsInMemory": "Belleğe sığar",
     "fitsMyHardware": "Donanımıma uyanlar",

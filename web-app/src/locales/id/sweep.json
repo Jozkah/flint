@@ -77,6 +77,14 @@
     "downloadFailedWith": "Unduhan gagal: {{error}}",
     "downloadStartFailed": "Tidak dapat memulai pengunduhan model",
     "downloaded": "Sudah diunduh",
+    "engineMayNotWork": "Mungkin tidak berfungsi",
+    "engineMayNotWorkReason": {
+      "noGguf": "Repositori ini tidak memiliki file GGUF, sedangkan mesin lokal menjalankan model GGUF.",
+      "notChat": "Model ini dibuat untuk {{task}}, bukan untuk obrolan. Filenya mungkin bisa dimuat, tetapi balasan obrolan mungkin tidak berfungsi.",
+      "unknownArchitecture": "Hugging Face tidak mencantumkan arsitektur model ini, jadi belum diketahui apakah mesin bisa memuatnya."
+    },
+    "engineUnsupported": "Tidak didukung oleh versi mesin ini ({{architecture}})",
+    "engineUnsupportedTitle": "llama.cpp bawaan ({{tag}}) tidak dapat memuat arsitektur {{architecture}}. Diperlukan mesin yang lebih baru.",
     "fitUnknown": "Kecocokan tidak diketahui",
     "fitsInMemory": "Muat di memori",
     "fitsMyHardware": "Cocok dengan perangkat keras saya",

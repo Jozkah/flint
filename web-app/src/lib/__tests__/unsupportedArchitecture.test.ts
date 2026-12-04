@@ -12,6 +12,7 @@ import {
 } from '@/lib/llamaArchitectures.generated'
 import {
   findUnsupportedArchitecture,
+  hubEngineSupport,
   huggingFaceFileUrl,
   isArchitectureSupported,
 } from '@/lib/unsupportedArchitecture'
@@ -75,6 +76,68 @@ describe('findUnsupportedArchitecture', () => {
   })
 })
 
+describe('hubEngineSupport', () => {
+  const repo = (over: Record<string, unknown> = {}) =>
+    ({
+      id: 'o/m-GGUF',
+      tags: ['gguf'],
+      pipelineTag: 'text-generation',
+      files: [{ name: 'm-Q4_K_M.gguf' }],
+      ggufArchitecture: 'qwen3',
+      ...over,
+    }) as never
+
+  it('says nothing about a supported architecture', () => {
+    expect(hubEngineSupport(repo())).toEqual({ kind: 'supported' })
+    // Inkling 2 arrived with the b12845 engine.
+    expect(hubEngineSupport(repo({ ggufArchitecture: 'inkling2_loop' }))).toEqual({ kind: 'supported' })
+  })
+
+  it('names an architecture the engine lacks, from the listing alone', () => {
+    // SkyContact/Janus-Pro-1B-GGUF: the whole multimodal model in one file.
+    expect(hubEngineSupport(repo({ ggufArchitecture: 'janus' }))).toEqual({
+      kind: 'unsupported',
+      architecture: 'janus',
+    })
+  })
+
+  it('warns about an image generator whose language half loads as llama', () => {
+    // mradermacher/Janus-Pro-1B-GGUF: llama header, tagged text-to-image.
+    expect(
+      hubEngineSupport(repo({ ggufArchitecture: 'llama', pipelineTag: 'text-to-image' }))
+    ).toEqual({ kind: 'uncertain', reason: 'notChat' })
+    expect(hubEngineSupport(repo({ pipelineTag: 'any-to-any' }))).toEqual({
+      kind: 'uncertain',
+      reason: 'notChat',
+    })
+  })
+
+  it('warns when no GGUF file or no architecture is listed', () => {
+    expect(hubEngineSupport(repo({ files: [{ name: 'model.safetensors' }], ggufArchitecture: null }))).toEqual({
+      kind: 'uncertain',
+      reason: 'noGguf',
+    })
+    expect(hubEngineSupport(repo({ ggufArchitecture: undefined }))).toEqual({
+      kind: 'uncertain',
+      reason: 'unknownArchitecture',
+    })
+  })
+
+  it('does not take a projector or control vector header for the model', () => {
+    for (const aux of ['clip', 'controlvector']) {
+      expect(hubEngineSupport(repo({ ggufArchitecture: aux }))).toEqual({
+        kind: 'uncertain',
+        reason: 'unknownArchitecture',
+      })
+    }
+  })
+
+  it('does not judge MLX repositories or files it has not seen', () => {
+    expect(hubEngineSupport(repo({ tags: ['mlx'], ggufArchitecture: null }))).toEqual({ kind: 'supported' })
+    expect(hubEngineSupport(repo({ files: [], ggufArchitecture: 'qwen3' }))).toEqual({ kind: 'supported' })
+  })
+})
+
 describe('startGgufBundle', () => {
   const file = { name: 'm-Q4_K_M.gguf', size: 10, sha256: null } as never
   const group = { id: 'g', files: [file], primary: file, kind: 'model', multipart: false } as never
@@ -101,6 +164,16 @@ describe('startGgufBundle', () => {
     confirmUnsupported.mockResolvedValue(true)
     await startGgufBundle({ ...base, confirmUnsupported })
     expect(startBundle).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks from the listed architecture when the header cannot be read', async () => {
+    const { readGgufMetadata } = await import('@janhq/tauri-plugin-llamacpp-api')
+    vi.mocked(readGgufMetadata).mockRejectedValue(new Error('401'))
+    startBundle.mockClear()
+    const confirmUnsupported = vi.fn().mockResolvedValue(false)
+    await startGgufBundle({ ...base, knownArchitecture: 'janus', confirmUnsupported })
+    expect(confirmUnsupported).toHaveBeenCalledWith('janus')
+    expect(startBundle).not.toHaveBeenCalled()
   })
 
   it('downloads without asking when the architecture is supported', async () => {

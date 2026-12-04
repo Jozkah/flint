@@ -32,6 +32,7 @@ import { Segmented } from '@/components/ui/segmented'
 import { HuggingFaceLogo } from '@/components/icons/HuggingFaceLogo'
 import { HubVariantList } from '@/containers/HubVariantList'
 import { HubTaskChips } from '@/containers/HubTaskChips'
+import { HubEngineSupportChip } from '@/containers/HubEngineSupportChip'
 import { type HubTaskId } from '@/lib/hubTasks'
 import {
   applyFilters,
@@ -683,6 +684,7 @@ function ModelDiscoverRoute() {
                                   <LockKeyhole /> {t('sweep:hub.gated')}
                                 </Chip>
                               )}
+                              <HubEngineSupportChip model={model} />
                             </span>
                             <span className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-muted-foreground">
                               <span className="inline-flex items-center gap-1">
@@ -732,6 +734,7 @@ function ModelDiscoverRoute() {
                               revision={model.sha}
                               group={recommended}
                               groups={groups}
+                              architecture={model.ggufArchitecture}
                               compact
                             />
                           ) : null}
@@ -886,6 +889,7 @@ function ModelDiscoverRoute() {
                                         revision={model.sha}
                                         group={group}
                                         groups={groups}
+                                        architecture={model.ggufArchitecture}
                                         compact
                                       />
                                     </div>

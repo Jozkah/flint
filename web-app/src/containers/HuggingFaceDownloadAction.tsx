@@ -51,6 +51,8 @@ export type HuggingFaceDownloadActionProps = {
   groups?: HuggingFaceFileGroup[]
   files?: HuggingFaceFile[]
   format?: 'gguf' | 'mlx'
+  /** The GGUF architecture the Hub listing reported, if any. */
+  architecture?: string | null
   compact?: boolean
   className?: string
 }
@@ -62,6 +64,7 @@ export function HuggingFaceDownloadAction({
   groups = [],
   files = [],
   format = 'gguf',
+  architecture,
   compact = false,
   className,
 }: HuggingFaceDownloadActionProps) {
@@ -159,6 +162,7 @@ export function HuggingFaceDownloadAction({
         replace: updateAvailable,
         models: serviceHub.models(),
         confirmUnsupported: confirmUnsupportedArchitecture,
+        knownArchitecture: architecture,
       })
     } catch (error) {
       toast.error(t('sweep:hub.downloadStartFailed'), {

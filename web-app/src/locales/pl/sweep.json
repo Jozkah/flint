@@ -80,6 +80,14 @@
     "downloadFailedWith": "Pobieranie nie powiodło się: {{error}}",
     "downloadStartFailed": "Nie udało się rozpocząć pobierania modelu",
     "downloaded": "Pobrane",
+    "engineMayNotWork": "Może nie działać",
+    "engineMayNotWorkReason": {
+      "noGguf": "To repozytorium nie ma pliku GGUF, a lokalny silnik uruchamia modele GGUF.",
+      "notChat": "Ten model jest przeznaczony do {{task}}, a nie do czatu. Plik może się wczytać, ale odpowiedzi czatu mogą nie działać.",
+      "unknownArchitecture": "Hugging Face nie podaje architektury tego modelu, więc nie wiadomo, czy silnik zdoła go wczytać."
+    },
+    "engineUnsupported": "Nieobsługiwane przez tę wersję silnika ({{architecture}})",
+    "engineUnsupportedTitle": "Dołączony llama.cpp ({{tag}}) nie wczyta architektury {{architecture}}. Potrzebny jest nowszy silnik.",
     "fitUnknown": "Dopasowanie nieznane",
     "fitsInMemory": "Mieści się w pamięci",
     "fitsMyHardware": "Pasują do mojego sprzętu",
