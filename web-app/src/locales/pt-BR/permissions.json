@@ -232,6 +232,19 @@
     "tabRemembered": "Lembrado",
     "tabActivity": "Atividade"
   },
+  "chatMode": {
+    "label": "Modo de permissão",
+    "menuTitle": "Permissões de ferramentas para este chat",
+    "useDefault": "Usar o padrão ({{mode}})",
+    "useDefaultDesc": "Segue Configurações > Permissões.",
+    "ask": "Perguntar",
+    "askDesc": "Perguntar antes de cada chamada de ferramenta.",
+    "auto": "Automático",
+    "autoDesc": "Executa chamadas seguras, como ler e listar; pergunta em gravações, comandos e outras chamadas sensíveis.",
+    "bypass": "Ignorar",
+    "bypassDesc": "Executa todas as chamadas de ferramenta sem perguntar, até o Flint fechar.",
+    "bypassWarning": "Ignorar executa todas as chamadas de ferramenta deste chat sem perguntar, incluindo comandos do host (PowerShell, WSL, SSH, instalações), comandos destrutivos, ferramentas MCP que gravam ou enviam, gravações fora da pasta do projeto e git push. O modo de planejamento, as regras de negação que você escreveu, os limites de gasto e a ocultação de segredos continuam recusando. Dura até o Flint fechar. Ativar Ignorar para este chat?"
+  },
   "badge": {
     "reachesRemote": "Alcança {{target}}",
     "destructive": "Destrutivo",

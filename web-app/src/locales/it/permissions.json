@@ -232,6 +232,19 @@
     "tabRemembered": "Ricordato",
     "tabActivity": "Attività"
   },
+  "chatMode": {
+    "label": "Modalità permessi",
+    "menuTitle": "Permessi degli strumenti per questa chat",
+    "useDefault": "Usa predefinita ({{mode}})",
+    "useDefaultDesc": "Segue Impostazioni > Permessi.",
+    "ask": "Chiedi",
+    "askDesc": "Chiedi prima di ogni chiamata a uno strumento.",
+    "auto": "Automatica",
+    "autoDesc": "Esegue le chiamate sicure come lettura ed elenco; chiede per scritture, comandi e altre chiamate sensibili.",
+    "bypass": "Ignora",
+    "bypassDesc": "Esegue ogni chiamata a uno strumento senza chiedere, fino alla chiusura di Flint.",
+    "bypassWarning": "Ignora esegue ogni chiamata a uno strumento in questa chat senza chiedere, compresi i comandi dell'host (PowerShell, WSL, SSH, installazioni), i comandi distruttivi, gli strumenti MCP che scrivono o inviano, le scritture fuori dalla cartella del progetto e i git push. La modalità piano, le regole di divieto che hai scritto, i limiti di spesa e l'oscuramento dei segreti continuano a rifiutare. Dura fino alla chiusura di Flint. Attivare Ignora per questa chat?"
+  },
   "badge": {
     "reachesRemote": "Raggiunge {{target}}",
     "destructive": "Distruttivo",

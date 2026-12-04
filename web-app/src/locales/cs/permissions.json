@@ -232,6 +232,19 @@
     "tabRemembered": "Zapamatováno",
     "tabActivity": "Aktivita"
   },
+  "chatMode": {
+    "label": "Režim oprávnění",
+    "menuTitle": "Oprávnění nástrojů pro tento chat",
+    "useDefault": "Použít výchozí ({{mode}})",
+    "useDefaultDesc": "Řídit se Nastavení > Oprávnění.",
+    "ask": "Ptát se",
+    "askDesc": "Ptát se před každým voláním nástroje.",
+    "auto": "Automaticky",
+    "autoDesc": "Spouštět bezpečná volání, jako je čtení a výpis; ptát se u zápisů, příkazů a dalších citlivých volání.",
+    "bypass": "Obejít",
+    "bypassDesc": "Spouštět všechna volání nástrojů bez ptaní, dokud se Flint nezavře.",
+    "bypassWarning": "Obejití spustí všechna volání nástrojů v tomto chatu bez ptaní, včetně příkazů hostitele (PowerShell, WSL, SSH, instalace), destruktivních příkazů, nástrojů MCP, které zapisují nebo odesílají, zápisů mimo složku projektu a git push. Režim plánování, vámi napsaná zakazující pravidla, limity útraty a skrývání tajných údajů nadále odmítají. Platí, dokud se Flint nezavře. Zapnout pro tento chat Obejití?"
+  },
   "badge": {
     "reachesRemote": "Dosáhne na {{target}}",
     "destructive": "Destruktivní",

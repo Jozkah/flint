@@ -232,6 +232,19 @@
     "tabRemembered": "Zapamiętane",
     "tabActivity": "Aktywność"
   },
+  "chatMode": {
+    "label": "Tryb uprawnień",
+    "menuTitle": "Uprawnienia narzędzi dla tego czatu",
+    "useDefault": "Użyj domyślnego ({{mode}})",
+    "useDefaultDesc": "Zgodnie z Ustawienia > Uprawnienia.",
+    "ask": "Pytaj",
+    "askDesc": "Pytaj przed każdym wywołaniem narzędzia.",
+    "auto": "Automatyczny",
+    "autoDesc": "Wykonuj bezpieczne wywołania, takie jak odczyt i listowanie; pytaj o zapisy, polecenia i inne wrażliwe wywołania.",
+    "bypass": "Pomijaj",
+    "bypassDesc": "Wykonuj każde wywołanie narzędzia bez pytania, do zamknięcia Flint.",
+    "bypassWarning": "Pomijanie wykonuje każde wywołanie narzędzia w tym czacie bez pytania, w tym polecenia hosta (PowerShell, WSL, SSH, instalacje), polecenia destrukcyjne, narzędzia MCP, które zapisują lub wysyłają, zapisy poza folderem projektu i git push. Tryb planu, napisane przez Ciebie reguły odmowy, limity wydatków i ukrywanie sekretów nadal odmawiają. Działa do zamknięcia Flint. Włączyć pomijanie dla tego czatu?"
+  },
   "badge": {
     "reachesRemote": "Sięga do {{target}}",
     "destructive": "Destrukcyjne",

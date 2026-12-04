@@ -232,6 +232,19 @@
     "tabRemembered": "Đã ghi nhớ",
     "tabActivity": "Hoạt động"
   },
+  "chatMode": {
+    "label": "Chế độ quyền",
+    "menuTitle": "Quyền công cụ cho cuộc trò chuyện này",
+    "useDefault": "Dùng mặc định ({{mode}})",
+    "useDefaultDesc": "Theo Cài đặt > Quyền.",
+    "ask": "Hỏi",
+    "askDesc": "Hỏi trước mỗi lệnh gọi công cụ.",
+    "auto": "Tự động",
+    "autoDesc": "Chạy các lệnh gọi an toàn như đọc và liệt kê; hỏi với thao tác ghi, lệnh và các lệnh gọi nhạy cảm khác.",
+    "bypass": "Bỏ qua",
+    "bypassDesc": "Chạy mọi lệnh gọi công cụ mà không hỏi, cho đến khi Flint đóng.",
+    "bypassWarning": "Bỏ qua sẽ chạy mọi lệnh gọi công cụ trong cuộc trò chuyện này mà không hỏi, bao gồm lệnh máy chủ (PowerShell, WSL, SSH, cài đặt), lệnh phá hủy, công cụ MCP ghi hoặc gửi dữ liệu, ghi bên ngoài thư mục dự án và git push. Chế độ lập kế hoạch, quy tắc từ chối bạn đã viết, giới hạn chi tiêu và che giấu bí mật vẫn từ chối. Hiệu lực cho đến khi Flint đóng. Bật Bỏ qua cho cuộc trò chuyện này?"
+  },
   "badge": {
     "reachesRemote": "Truy cập {{target}}",
     "destructive": "Phá hủy",

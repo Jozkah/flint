@@ -232,6 +232,19 @@
     "tabRemembered": "Recordado",
     "tabActivity": "Actividad"
   },
+  "chatMode": {
+    "label": "Modo de permisos",
+    "menuTitle": "Permisos de herramientas para este chat",
+    "useDefault": "Usar el predeterminado ({{mode}})",
+    "useDefaultDesc": "Sigue Ajustes > Permisos.",
+    "ask": "Preguntar",
+    "askDesc": "Preguntar antes de cada llamada a una herramienta.",
+    "auto": "Automático",
+    "autoDesc": "Ejecuta las llamadas seguras, como leer y listar; pregunta en escrituras, comandos y otras llamadas sensibles.",
+    "bypass": "Omitir",
+    "bypassDesc": "Ejecuta todas las llamadas a herramientas sin preguntar, hasta que se cierre Flint.",
+    "bypassWarning": "Omitir ejecuta todas las llamadas a herramientas de este chat sin preguntar, incluidos los comandos del host (PowerShell, WSL, SSH, instalaciones), los comandos destructivos, las herramientas MCP que escriben o envían, las escrituras fuera de la carpeta del proyecto y los git push. El modo de planificación, las reglas de denegación que escribiste, los límites de gasto y el ocultamiento de secretos siguen rechazando. Dura hasta que se cierre Flint. ¿Activar Omitir para este chat?"
+  },
   "badge": {
     "reachesRemote": "Llega a {{target}}",
     "destructive": "Destructivo",
