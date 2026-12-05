@@ -198,8 +198,13 @@ export function useProviderDetail() {
     () =>
       isLlamacpp
         ? filteredModels.filter((m) => (m as any).embedding !== true)
-        : filteredModels.slice(0, modelLimit),
-    [isLlamacpp, filteredModels, modelLimit]
+        : // Only page when the "Show more" footer is there to reach the rest:
+          // a list of 13 to 20 models has no footer, so cutting it at one page
+          // hid models with no way to see them.
+          canFilterModels
+          ? filteredModels.slice(0, modelLimit)
+          : filteredModels,
+    [isLlamacpp, canFilterModels, filteredModels, modelLimit]
   )
   const groupModels = isEngineProvider && canFilterModels
   const modelEntries = useMemo(() => {
