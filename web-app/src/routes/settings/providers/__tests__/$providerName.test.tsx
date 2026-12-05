@@ -546,6 +546,13 @@ describe('ProviderDetail route', () => {
         expect(screen.queryByRole('textbox', { name: /filterModels/ })).toBeNull()
       })
 
+      it('shows every model of a list too short to page (13 to 20)', () => {
+        h.openaiProvider.models = many(19)
+        renderComponent()
+        expect(screen.getAllByTestId(/^edit-model-/)).toHaveLength(19)
+        expect(screen.queryByText('providers:showMoreModels')).toBeNull()
+      })
+
       it('pages a long list and filters it by name', () => {
         h.openaiProvider.models = many(120)
         renderComponent()
