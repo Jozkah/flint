@@ -1690,6 +1690,129 @@ async fn an_exhausted_budget_stops_the_run_before_the_next_tool_call() {
     );
 }
 
+/// With `final_answer_on_limit` on, an exhausted token budget mid-tool-call
+/// ends with one tool-free closing answer instead of dangling tool calls.
+#[tokio::test]
+async fn an_exhausted_budget_asks_for_a_closing_answer_when_enabled() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    // The crossing turn only calls a tool (no text) and reports usage past the
+    // ceiling, so without a closing answer the run would end with no account.
+    let over_budget = json!({
+        "choices": [{
+            "message": {
+                "content": "",
+                "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": { "name": "search", "arguments": "{}" }
+                }]
+            },
+            "finish_reason": "tool_calls"
+        }],
+        "usage": { "total_tokens": 5_000, "prompt_tokens": 4_000, "completion_tokens": 1_000 }
+    });
+    let closing = json!({ "choices": [{
+        "message": { "content": "searched once; the rest is unfinished" },
+        "finish_reason": "stop"
+    }]});
+    let model = MockModel::new(vec![over_budget, closing]);
+    let tool = MockTool::default();
+    let mut budget = SessionBudget::new(Some(100));
+    let mut body = json!({});
+    crate::core::agent::turn_limit::annotate(&mut body, true, false);
+
+    let result = run_turn_cycle(
+        &tx,
+        &body,
+        "m",
+        &[],
+        vec![json!({ "role": "user", "content": "hi" })],
+        8,
+        &mut budget,
+        &model,
+        &tool,
+        crate::core::agent::plan::RunMode::Normal,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("the closing answer is the run's answer");
+
+    assert!(budget.exhausted(), "the mock reported usage past the ceiling");
+    assert!(
+        tool.calls.lock().unwrap().is_empty(),
+        "a run past its ceiling must not dispatch further tool calls"
+    );
+    // The run ends with the closing answer, marked as a token-budget stop and
+    // carrying no unanswered tool calls.
+    assert_eq!(
+        result["choices"][0]["message"]["content"],
+        "searched once; the rest is unfinished"
+    );
+    assert_eq!(result["choices"][0]["finish_reason"], "budget_exceeded");
+    assert_eq!(result["choices"][0]["budget_kind"], "tokens");
+    assert!(
+        result["choices"][0]["message"].get("tool_calls").is_none(),
+        "the closing answer carries no tool calls"
+    );
+    // Exactly the crossing turn, then one closing request with tool use off.
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1]["tool_choice"], "none");
+}
+
+/// With the closing answer off (the flag unset), an exhausted token budget
+/// still stops with the crossing turn as-is and no extra request.
+#[tokio::test]
+async fn an_exhausted_budget_without_the_flag_makes_no_closing_request() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let over_budget = json!({
+        "choices": [{
+            "message": {
+                "content": "starting",
+                "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": { "name": "search", "arguments": "{}" }
+                }]
+            },
+            "finish_reason": "tool_calls"
+        }],
+        "usage": { "total_tokens": 5_000, "prompt_tokens": 4_000, "completion_tokens": 1_000 }
+    });
+    let model = MockModel::new(vec![
+        over_budget,
+        json!({ "choices": [{ "message": { "content": "kept going" }, "finish_reason": "stop" }] }),
+    ]);
+    let tool = MockTool::default();
+    let mut budget = SessionBudget::new(Some(100));
+
+    let result = run_turn_cycle(
+        &tx,
+        &json!({}),
+        "m",
+        &[],
+        vec![json!({ "role": "user", "content": "hi" })],
+        8,
+        &mut budget,
+        &model,
+        &tool,
+        crate::core::agent::plan::RunMode::Normal,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result["choices"][0]["message"]["content"], "starting");
+    assert_eq!(result["choices"][0]["finish_reason"], "budget_exceeded");
+    assert_eq!(model.requests.lock().unwrap().len(), 1, "no closing request when the flag is off");
+}
+
 /// The same run, under a ceiling it never reaches, is unaffected.
 #[tokio::test]
 async fn a_run_inside_its_budget_is_not_stopped() {

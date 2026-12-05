@@ -33,6 +33,11 @@ pub(crate) const FINISH_REASON: &str = "turn_limit_exceeded";
 pub(crate) const OUT_OF_TURNS_NOTE: &str =
     "You are out of turns. Say what you did, what is unfinished and what to do next.";
 
+/// What the model is told on the closing request when the token budget, rather
+/// than the turn count, is what stopped the run.
+pub(crate) const OUT_OF_BUDGET_NOTE: &str =
+    "You are out of budget for this run. Say what you did, what is unfinished and what to do next.";
+
 /// Set or clear the body key for this run: only a top-level run whose project
 /// enabled it gets the closing answer. A child's key is always cleared, so it
 /// cannot inherit one from a body it was built from.

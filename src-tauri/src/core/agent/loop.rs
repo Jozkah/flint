@@ -5808,6 +5808,55 @@ Address it and continue."
             let _ = events.send(StreamEvent::MessagesUpdated {
                 messages: conversation_messages.clone(),
             });
+            // The crossing turn was still calling tools, so it carries no
+            // account of itself -- an interactive run (no turn cap, bounded only
+            // by this budget) would otherwise end with dangling tool calls and
+            // no answer. When the closing answer is enabled (the same
+            // `final_answer_on_limit` switch as the turn limit) and the money
+            // ceiling is not also crossed, spend one short tool-free request so
+            // the run still ends with a usable answer. The token ceiling is a
+            // soft bound for this single bounded request -- the reserved
+            // headroom -- while the money ceiling is never crossed for it.
+            if crate::core::agent::turn_limit::enabled(json_body) && !budget.over_cost_ceiling() {
+                use crate::core::agent::turn_limit as tl;
+                crate::core::agent::reminder::attach(&mut conversation_messages, tl::OUT_OF_BUDGET_NOTE);
+                let request = tl::without_tool_use(build_completion_request(
+                    model_id,
+                    &conversation_messages,
+                    openai_tools,
+                    json_body,
+                    None,
+                ));
+                match model.invoke(&request, events).await {
+                    Ok(closing) => {
+                        let usage = Usage::from_completion(&closing);
+                        if let Some(usage) = usage.clone() {
+                            let _ = events.send(StreamEvent::TurnUsage {
+                                usage,
+                                execution_id:
+                                    crate::core::agent::correlation::execution_id_of(&closing),
+                            });
+                        }
+                        budget.record(&usage);
+                        let _ = events.send(StreamEvent::MessagesUpdated {
+                            messages: conversation_messages.clone(),
+                        });
+                        // Terminal answer: tool calls dropped (none will run),
+                        // marked as a token-budget stop like the fallback below.
+                        let mut answer = halted_with(closing, "budget_exceeded");
+                        if let Some(choice) =
+                            answer.pointer_mut("/choices/0").and_then(|c| c.as_object_mut())
+                        {
+                            choice.insert("budget_kind".to_string(), serde_json::json!("tokens"));
+                        }
+                        return Ok(answer);
+                    }
+                    Err(e) if e.is_cancellation() => return Err(e),
+                    Err(e) => {
+                        log::warn!("agent: the closing answer at the token budget failed: {e}")
+                    }
+                }
+            }
             // Marked like the cost ceiling's stop, so every surface reports a
             // budget stop rather than a finished run. The crossing turn is
             // kept whole, its unrun tool calls included, so the transcript
