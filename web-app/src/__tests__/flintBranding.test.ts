@@ -59,6 +59,15 @@ describe('Flint branding', () => {
       'src-tauri/src/core/server/proxy.rs',
       'src-tauri/static/openapi.json',
       'src-tauri/src/core/agent/lsp.rs',
+      'src-tauri/src/core/agent/desktop_bridge.rs',
+      'src-tauri/src/core/agent/loop/local_tools.rs',
+      'src-tauri/src/core/cli/agent_status.rs',
+      'src-tauri/src/core/mcp/oauth.rs',
+      'src-tauri/src/core/mcp/server/mod.rs',
+      'src-tauri/plugins/tauri-plugin-agent-tools/src/project_init.rs',
+      'src-tauri/plugins/tauri-plugin-agent-tools/src/tools/schemas/builtin.json',
+      'extensions/assistant-extension/package.json',
+      'web-app/src/containers/extensions/ExtensionIcon.tsx',
     ]
     const stalePhrases = [
       'Open Jan',
@@ -79,6 +88,19 @@ describe('Flint branding', () => {
       "productName: 'Jan Assistant'",
       ' - Jan',
       '"name": "Jan"',
+      '"productName": "Jan Assistant"',
+      "'Jan Assistant'",
+      "Jan's editor",
+      "Jan's diff UI",
+      'Jan appends',
+      'Jan adds it',
+      'Jan ready',
+      'Jan - action required',
+      'return to Jan',
+      'Notes for Jan',
+      'decided by Jan',
+      "Jan's built-in agent tools",
+      'Jan API Server Endpoints',
     ]
     const stale = files.flatMap((file) => {
       const text = readFileSync(join(REPO, file), 'utf8')

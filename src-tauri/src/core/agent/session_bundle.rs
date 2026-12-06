@@ -36,13 +36,13 @@ const DROPPED_SESSION_KEYS: [&str; 8] = [
 
 pub fn check_header(bundle: &Value) -> Result<(), String> {
     if bundle.get("format").and_then(Value::as_str) != Some(FORMAT) {
-        return Err("this file is not a Jan session export".into());
+        return Err("this file is not a Flint session export".into());
     }
     match bundle.get("schemaVersion").and_then(Value::as_u64) {
         Some(SCHEMA_VERSION) => {}
         Some(other) => {
             return Err(format!(
-                "this export uses schema version {other}, which this version of Jan does not understand"
+                "this export uses schema version {other}, which this version of Flint does not understand"
             ))
         }
         None => return Err("this export does not say which schema version it uses".into()),

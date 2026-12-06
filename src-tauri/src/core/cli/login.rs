@@ -186,7 +186,7 @@ fn piped_empty_message() -> String {
 
 fn cancelled_message() -> String {
     "sign-in cancelled. Run `flint login` when you have a key, or configure a provider manually \
-     with `flint config set`.\nAlready running a model locally? Point Jan at the desktop app's API \
+     with `flint config set`.\nAlready running a model locally? Point Flint at the desktop app's API \
      server:\n  flint config set --provider jan --base-url http://localhost:1337/v1 --model <model>"
         .to_string()
 }

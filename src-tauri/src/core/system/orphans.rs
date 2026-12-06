@@ -298,7 +298,7 @@ pub fn sweep_orphaned_engines(data_folder: &Path) -> usize {
         };
         let name = process.name().to_string_lossy();
         log::warn!(
-            "Killing {name} left running by a previous Jan: pid {pid}, parent {:?}",
+            "Killing {name} left running by a previous Flint: pid {pid}, parent {:?}",
             process.parent()
         );
         if process.kill() {

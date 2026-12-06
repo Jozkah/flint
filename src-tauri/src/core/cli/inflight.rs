@@ -472,7 +472,7 @@ pub fn recovered_conversation(checkpoint: &Checkpoint, choice: InterruptedChoice
 
 /// How a recovery note begins, so neither the model nor a reader of the
 /// transcript mistakes it for something the person typed.
-pub const NOTE_PREFIX: &str = "Note from Jan (not typed by the user): ";
+pub const NOTE_PREFIX: &str = "Note from Flint (not typed by the user): ";
 
 /// Forget a thread's checkpoint once its recovery has been taken.
 pub fn clear(thread_dir: &Path) {

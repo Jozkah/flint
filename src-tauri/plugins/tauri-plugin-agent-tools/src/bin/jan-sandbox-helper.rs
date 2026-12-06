@@ -21,7 +21,7 @@ fn main() {
     // Returns only when the argv is not a helper request.
     tauri_plugin_agent_tools::run_sandbox_helper_if_requested();
     eprintln!(
-        "jan-sandbox-helper: this program only runs Jan's confined-spawn requests, \
+        "jan-sandbox-helper: this program only runs Flint's confined-spawn requests, \
          and was given something else."
     );
     std::process::exit(2);

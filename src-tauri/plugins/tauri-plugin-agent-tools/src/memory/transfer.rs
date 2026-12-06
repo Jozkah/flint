@@ -121,9 +121,9 @@ impl ImportError {
             ImportError::TooLarge { limit } => {
                 format!("the file is larger than a memory export can be ({limit} bytes)")
             }
-            ImportError::NotAnExport => "this file is not a Jan memory export".to_string(),
+            ImportError::NotAnExport => "this file is not a Flint memory export".to_string(),
             ImportError::UnsupportedVersion(v) => format!(
-                "this memory export is version {v}; this Jan reads version {VERSION}"
+                "this memory export is version {v}; this Flint reads version {VERSION}"
             ),
             ImportError::Malformed(why) => format!("the memory export is damaged: {why}"),
         }

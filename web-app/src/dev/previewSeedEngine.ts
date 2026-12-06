@@ -596,7 +596,7 @@ function patchEngineServices() {
 const ENGINE_EXTENSIONS = [
   [
     '@janhq/assistant-extension',
-    'Jan Assistant',
+    'Flint Assistant',
     '1.0.2',
     'Powers the default AI assistant that works with all your installed models.',
   ],

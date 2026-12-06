@@ -662,7 +662,7 @@ pub fn render(report: &Report) -> String {
         }
         if model.estimated_dispatches > 0 {
             out.push_str(&format!(
-                "      {} of those were Jan's own estimate, not the provider's count\n",
+                "      {} of those were Flint's own estimate, not the provider's count\n",
                 model.estimated_dispatches
             ));
         }
@@ -759,7 +759,7 @@ mod tests {
         let model = &report.by_model[0];
         assert_eq!(model.dispatches, 2);
         assert_eq!(model.estimated_dispatches, 1);
-        assert!(render(&report).contains("Jan's own estimate"));
+        assert!(render(&report).contains("Flint's own estimate"));
     }
 
     #[test]

@@ -203,7 +203,7 @@ pub fn authorize_roots(
     // so no spelling of a user folder passes for a worktree.
     if main_writable && !capability() && !is_owned_worktree(&root, data_folder) {
         return Err(format!(
-            "this platform can only confine a run to a Jan-managed worktree ({}), \
+            "this platform can only confine a run to a Flint-managed worktree ({}), \
              so editing {} directly is not available; choose Managed worktree instead",
             jail::backend().as_str(),
             root.display()

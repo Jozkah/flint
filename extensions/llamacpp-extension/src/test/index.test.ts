@@ -254,7 +254,7 @@ describe('llamacpp_extension', () => {
       vi.mocked(fs.fileStat).mockResolvedValue({ isDirectory: true, size: 0 })
       vi.mocked(invoke).mockImplementation(async (cmd: string, args?: any) => {
         if (cmd === 'read_yaml' && String(args?.path).includes('/linked/')) {
-          throw 'Path D:\\models\\linked\\model.yml is outside of Jan data folder C:\\jan'
+          throw 'Path D:\\models\\linked\\model.yml is outside of Flint data folder C:\\jan'
         }
         if (cmd === 'read_yaml') {
           return { model_path: 'good/model.gguf', name: 'Good', size_bytes: 5 }

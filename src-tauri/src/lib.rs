@@ -1441,7 +1441,7 @@ pub fn build_app() -> tauri::App {
                     std::thread::sleep(STARTUP_SWEEP_DELAY);
                     let killed = core::system::orphans::sweep_orphaned_engines(&data_folder);
                     if killed > 0 {
-                        log::warn!("Reaped {killed} engine process(es) left by a previous Jan");
+                        log::warn!("Reaped {killed} engine process(es) left by a previous Flint");
                     }
                 });
             }

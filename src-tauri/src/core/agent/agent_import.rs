@@ -229,7 +229,7 @@ fn map_tools(value: Option<&serde_yaml::Value>, notes: &mut Vec<String>) -> Opti
         unknown.sort();
         unknown.dedup();
         notes.push(format!(
-            "these tools have no Jan equivalent and were not imported: {}",
+            "these tools have no Flint equivalent and were not imported: {}",
             unknown.join(", ")
         ));
     }
@@ -308,7 +308,7 @@ fn apply_permission(
             None => {
                 if restriction(value) == Some("deny") {
                     return Err(format!(
-                        "permission '{key}' is denied, and Jan has no tool for it to narrow; \
+                        "permission '{key}' is denied, and Flint has no tool for it to narrow; \
                          importing would give the agent more than its author allowed"
                     ));
                 }
@@ -478,20 +478,20 @@ fn read_markdown(path: &Path, skipped: &mut Vec<String>) -> Result<Option<Import
 fn note_unmapped(fm: &AgentFrontmatter, notes: &mut Vec<String>) {
     if let Some(t) = &fm.temperature {
         notes.push(format!(
-            "temperature ({}) was not imported: Jan has no per-subagent temperature",
+            "temperature ({}) was not imported: Flint has no per-subagent temperature",
             serde_yaml::to_string(t).unwrap_or_default().trim()
         ));
     }
     if fm.permission.is_some() {
         notes.push(
             "per-agent permission rules were only partly imported: deny/ask on a tool removed \
-             that tool, but allow rules and patterns were not carried; in Jan a subagent runs \
+             that tool, but allow rules and patterns were not carried; in Flint a subagent runs \
              under the run's own permissions, narrowed by its tool list"
                 .to_string(),
         );
     }
     if fm.color.is_some() {
-        notes.push("color was not imported: Jan does not colour subagents".to_string());
+        notes.push("color was not imported: Flint does not colour subagents".to_string());
     }
     for key in fm.rest.keys() {
         notes.push(format!("'{key}' is not a key this understands, and was not imported"));

@@ -172,7 +172,7 @@ pub(crate) fn validate_project_root(raw: &Path, data_folder: &Path) -> Result<Pa
                     }
                 }
             }
-            return Err("the project folder overlaps the Jan data folder".into());
+            return Err("the project folder overlaps the Flint data folder".into());
         }
     }
     for part in [canonical.join(".jan"), canonical.join(".jan").join("agent")] {

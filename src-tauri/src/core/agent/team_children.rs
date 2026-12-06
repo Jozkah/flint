@@ -327,7 +327,7 @@ fn verify(record: &ChildRecord, roots: &Path) -> Result<WorktreeRecord, ChildErr
     if !inside {
         return Err(ChildError::new(
             ChildErrorKind::NotManaged,
-            format!("{} is not a worktree Jan manages", record.worktree_path),
+            format!("{} is not a worktree Flint manages", record.worktree_path),
         ));
     }
     let wt = as_worktree(record);
@@ -645,7 +645,7 @@ fn incomplete(record: &ChildRecord, state: ChildState) -> Option<ChildError> {
         ChildState::Completed | ChildState::Running => return None,
         ChildState::Failed => "failed",
         ChildState::Cancelled => "was cancelled",
-        ChildState::Interrupted => "was interrupted when Jan stopped",
+        ChildState::Interrupted => "was interrupted when Flint stopped",
     };
     Some(ChildError::new(
         ChildErrorKind::Incomplete,

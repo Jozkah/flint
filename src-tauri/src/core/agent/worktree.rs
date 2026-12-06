@@ -688,7 +688,7 @@ pub fn ensure_with(
         .map_err(|e| format!("could not create {}: {e}", worktrees_root.display()))?;
     if !contained(&path, worktrees_root) {
         return Err(format!(
-            "{} would resolve outside the folder Jan owns",
+            "{} would resolve outside the folder Flint owns",
             path.display()
         ));
     }

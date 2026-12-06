@@ -842,7 +842,7 @@ pub(crate) fn prepare_agent_session(
     {
         return Err(format!(
             "model '{model}' is only offered by '{local}', a local engine the Flint CLI cannot \
-             start itself. To use it, run the model in the Jan desktop app with its API server \
+             start itself. To use it, run the model in the Flint desktop app with its API server \
              enabled and point a provider at it:\n  \
              flint config set --provider jan --base-url http://localhost:1337/v1 --model {model}\n\
              Or pick a model from `flint cli models list`."

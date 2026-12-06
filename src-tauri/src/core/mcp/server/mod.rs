@@ -413,7 +413,7 @@ impl ServerHandler for JanToolServer {
         ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("jan", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Jan's built-in agent tools, confined to one project root. Filesystem paths \
+                "Flint's built-in agent tools, confined to one project root. Filesystem paths \
                  are resolved against that root and a path escaping it is refused. Tools that \
                  would need an interactive approval return an error instead of blocking.",
             )

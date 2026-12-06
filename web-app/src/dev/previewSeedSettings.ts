@@ -320,7 +320,7 @@ function seedExtensions() {
   const manager = ExtensionManager.getInstance()
   if (manager.listExtensions().length > 0) return
   const list: [string, string, string, string][] = [
-    ['@janhq/assistant-extension', 'Jan Assistant', '1.0.2', 'Powers the default AI assistant that works with all your installed models.'],
+    ['@janhq/assistant-extension', 'Flint Assistant', '1.0.2', 'Powers the default AI assistant that works with all your installed models.'],
     ['@janhq/conversational-extension', 'Conversational', '1.0.0', 'Enables conversations and state persistence via your file system.'],
     ['@janhq/llamacpp-extension', 'llama.cpp Inference Engine', '1.0.1', 'This extension enables llama.cpp chat completion API calls'],
     ['@janhq/mlx-extension', 'MLX Inference Engine', '1.0.0', 'This extension enables MLX-Swift inference on Apple Silicon Macs'],

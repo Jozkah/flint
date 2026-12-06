@@ -1518,7 +1518,7 @@ fn proposal_from_worktree(
     };
     if !inside {
         return Err(proposal_failure(format!(
-            "{} is not a worktree Jan manages",
+            "{} is not a worktree Flint manages",
             record.path
         )));
     }
@@ -3316,7 +3316,7 @@ async fn pick_bundle_path(save: bool) -> Option<std::path::PathBuf> {
     if let Some(scripted) = crate::core::filesystem::smoke_dialog::scripted_response() {
         return scripted.and_then(|v| v.as_str().map(std::path::PathBuf::from));
     }
-    let dialog = crate::core::filesystem::picker::AsyncFileDialog::new().add_filter("Jan session", &["json"]);
+    let dialog = crate::core::filesystem::picker::AsyncFileDialog::new().add_filter("Flint session", &["json"]);
     if save {
         dialog
             .set_file_name("session.jan-session.json")

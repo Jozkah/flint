@@ -30,6 +30,13 @@ describe('migrateLegacyDefaultAssistant', () => {
     expect(out.description).not.toContain('Jan is a helpful')
   })
 
+  it('migrates the legacy description stored with a typographic apostrophe', () => {
+    const out = migrateLegacyDefaultAssistant(
+      legacyDefault({ name: 'Flint', description: LEGACY_DESCRIPTION.replace("'", '\u2019') })
+    )
+    expect(out.description).toBe(defaultAssistant.description)
+  })
+
   it('is idempotent — an already-migrated Flint default is returned unchanged', () => {
     const flint = legacyDefault({
       name: 'Flint',

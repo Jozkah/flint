@@ -135,7 +135,7 @@ impl<U: DesktopUi> DesktopBridge<U> {
         vec![
             json!({
                 "name": "open_file",
-                "description": "Open a workspace file in Jan's editor at an optional line and column. The path must be inside the current workspace; an absolute or escaping path is refused.",
+                "description": "Open a workspace file in Flint's editor at an optional line and column. The path must be inside the current workspace; an absolute or escaping path is refused.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -160,7 +160,7 @@ impl<U: DesktopUi> DesktopBridge<U> {
             }),
             json!({
                 "name": "show_diff",
-                "description": "Show a diff for a workspace file in Jan's diff UI and return a diff id. The path must be inside the workspace.",
+                "description": "Show a diff for a workspace file in Flint's diff UI and return a diff id. The path must be inside the workspace.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

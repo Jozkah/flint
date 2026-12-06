@@ -248,7 +248,7 @@ impl UndoError {
     /// For the person. Always says whether anything was written.
     pub fn message(&self) -> String {
         match self {
-            UndoError::NotFound => "that turn changed no files Jan can undo".into(),
+            UndoError::NotFound => "that turn changed no files Flint can undo".into(),
             UndoError::AlreadyUndone => "that turn's changes are already undone".into(),
             UndoError::NotUndone => "that turn's changes have not been undone, so there is nothing to redo".into(),
             UndoError::OutOfScope(paths) => format!(
