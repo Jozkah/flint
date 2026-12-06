@@ -12,6 +12,8 @@ import { offerToEnableMentionedServers } from '@/lib/mcpMention'
 import { modelKey, unavailableModels } from '@/lib/modelReplace'
 import { currentDescriber } from '@/lib/imageDescription'
 import { needsWeb } from '@/lib/needsWeb'
+import { mcpWebSearchAvailable } from '@/lib/rivalSearch'
+import { useMCPServers } from '@/hooks/useMCPServers'
 import { withdrawApprovalsForSteering } from '@/lib/chatSteering'
 import { resolveReplyModel } from '@/lib/resolveReplyModel'
 import { boundProvider, boundProviderOff } from '@/lib/threadModelBinding'
@@ -241,7 +243,14 @@ export function useComposerSend(deps: ComposerSendDeps) {
     // part of the message and must survive the clear.
     const draftAtStart = latestPromptRef.current
     setWebOffPrompt(null)
-    if (!allowNoWeb && !webSearchEnabled && needsWeb(typed)) {
+    // An enabled web search MCP server (RivalSearchMCP) is web access too:
+    // with built-in search off on purpose, it is what the model searches with.
+    if (
+      !allowNoWeb &&
+      !webSearchEnabled &&
+      !mcpWebSearchAvailable(useMCPServers.getState().mcpServers) &&
+      needsWeb(typed)
+    ) {
       setWebOffPrompt(typed)
       return
     }

@@ -314,7 +314,12 @@
     "moveDown": "Pindah ke bawah",
     "removeEntry": "Hapus",
     "addEntry": "Tambah penyedia",
-    "emptyChain": "Tidak ada penyedia yang aktif, jadi pencarian web akan gagal. Tambahkan atau aktifkan satu."
+    "emptyChain": "Tidak ada penyedia yang aktif, jadi pencarian web akan gagal. Tambahkan atau aktifkan satu.",
+    "mcpServer": "Server MCP {{provider}}",
+    "mcpServerDesc": "Pencarian berjalan di server MCP Anda \"{{server}}\". Halaman yang dibuka model diambil langsung.",
+    "mcpServerMissing": "Belum ada server {{provider}}. Tambahkan RivalSearchMCP di Pengaturan > Server MCP (tersedia sebagai saran), lalu kembali.",
+    "openMcpServers": "Buka Server MCP",
+    "useFirst": "Pakai {{provider}} lebih dulu"
   },
   "visualize": {
     "title": "Widget visual",

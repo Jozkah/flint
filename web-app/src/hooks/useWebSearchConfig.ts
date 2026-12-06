@@ -13,6 +13,11 @@ export type WebSearchProviderMeta = {
   requiresEndpoint?: boolean
   /** Nothing to configure: no API key, no instance URL, no account. */
   noSetup?: boolean
+  /**
+   * Runs on an MCP server the user added (RivalSearchMCP) instead of the
+   * websearch plugin. Its `endpoints` value is that server's name, optional.
+   */
+  viaMcp?: boolean
 }
 
 export const WEB_SEARCH_PROVIDERS: WebSearchProviderMeta[] = [
@@ -70,6 +75,16 @@ export const WEB_SEARCH_PROVIDERS: WebSearchProviderMeta[] = [
     homepage: 'duckduckgo.com',
     noSetup: true,
   },
+  {
+    // RivalSearchMCP: keyless search through the user's own Rival MCP server
+    // (Settings > MCP Servers). Searches only; pages are fetched directly.
+    id: 'rival',
+    label: 'RivalSearchMCP',
+    keyless: true,
+    secretKey: '',
+    homepage: 'github.com/damionrashford/RivalSearchMCP',
+    viaMcp: true,
+  },
 ]
 
 export const DEFAULT_SEARCH_PROVIDER = 'exa'
@@ -124,6 +139,27 @@ export const legacyChain = (provider: string): SearchChainEntry[] => {
   }
 }
 
+/** Whether a chain entry runs on an MCP server rather than the plugin. */
+export const isMcpProvider = (provider: string) =>
+  WEB_SEARCH_PROVIDERS.some((p) => p.id === provider && p.viaMcp)
+
+/**
+ * The part of a built chain the websearch plugin runs. Fetching a page and
+ * image search never go through an MCP provider: when nothing else is left,
+ * DuckDuckGo's reader (a direct fetch of the page) stands in, so choosing
+ * Rival alone still lets the model read the pages it found.
+ */
+export type BuiltChainEntry = { provider: string; apiKey?: string; endpoint?: string }
+
+export const pluginChain = (
+  chain: BuiltChainEntry[],
+  fallback = true
+): BuiltChainEntry[] => {
+  const native = chain.filter((e) => !isMcpProvider(e.provider))
+  if (native.length > 0 || !fallback || chain.length === 0) return native
+  return [{ provider: 'duckduckgo' }]
+}
+
 export const DEFAULT_SEARCH_CHAIN: SearchChainEntry[] = [
   { provider: 'exa', useKey: false, enabled: true },
   { provider: 'duckduckgo', useKey: false, enabled: true },
@@ -143,6 +179,8 @@ export const buildSearchChain = (state: {
     if (!e.enabled) return []
     const meta = getProviderMeta(e.provider)
     const endpoint = state.endpoints[meta.id]?.trim() || undefined
+    // The MCP server is found when the search runs (it may be added later).
+    if (meta.viaMcp) return [{ provider: meta.id, endpoint }]
     if (meta.requiresEndpoint && !endpoint) return []
     if (entryUsesKey(e)) {
       const apiKey = state.apiKeys[meta.id]?.trim()

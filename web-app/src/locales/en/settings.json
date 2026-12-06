@@ -315,7 +315,12 @@
     "moveDown": "Move down",
     "removeEntry": "Remove",
     "addEntry": "Add provider",
-    "emptyChain": "No provider is on, so web search will fail. Add or turn one on."
+    "emptyChain": "No provider is on, so web search will fail. Add or turn one on.",
+    "mcpServer": "{{provider}} MCP server",
+    "mcpServerDesc": "Searches run on your MCP server \"{{server}}\". Pages the model opens are fetched directly.",
+    "mcpServerMissing": "No {{provider}} server is set up. Add RivalSearchMCP in Settings > MCP Servers (it is offered there as a suggestion), then come back.",
+    "openMcpServers": "Open MCP Servers",
+    "useFirst": "Use {{provider}} first"
   },
   "visualize": {
     "title": "Visual widgets",

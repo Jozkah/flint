@@ -76,6 +76,12 @@ export const DEFAULT_MCP_SETTINGS: MCPSettings = {
 type MCPServerStoreState = {
   open: boolean
   mcpServers: MCPServers
+  /**
+   * The server list as this window last loaded or saved it: sent with each
+   * save as the merge base, so a server added elsewhere since (the phone, the
+   * `flint` CLI) is kept instead of being read as one this window deleted.
+   */
+  savedServers: MCPServers | null
   settings: MCPSettings
   loading: boolean
   getServerConfig: (key: string) => MCPServerConfig | undefined
@@ -95,9 +101,29 @@ type MCPServerStoreState = {
   syncServersAndRestart: () => Promise<void>
 }
 
+/**
+ * The save request: the list to save plus the list it was edited from. The
+ * base moves on as the request is made, not when it returns, so two saves in
+ * a row each carry the list the one before them sent.
+ */
+function savePayload(
+  get: () => MCPServerStoreState,
+  set: (partial: Partial<MCPServerStoreState>) => void
+): string {
+  const { mcpServers, settings, savedServers } = get()
+  set({ savedServers: { ...mcpServers } })
+  return JSON.stringify({
+    mcpServers,
+    mcpSettings: settings,
+    // Absent before the first load: the backend then uses its own view.
+    ...(savedServers ? { mcpBase: savedServers } : {}),
+  })
+}
+
 export const useMCPServers = create<MCPServerStoreState>()((set, get) => ({
   open: true,
   mcpServers: {}, // Start with empty object
+  savedServers: null,
   settings: { ...DEFAULT_MCP_SETTINGS },
   loading: false,
   setLeftPanel: (value) => set({ open: value }),
@@ -148,7 +174,8 @@ export const useMCPServers = create<MCPServerStoreState>()((set, get) => ({
     }),
   // Replaces the whole record: a server the loaded config no longer lists
   // must leave the store too.
-  setServers: (servers) => set({ mcpServers: { ...servers } }),
+  setServers: (servers) =>
+    set({ mcpServers: { ...servers }, savedServers: { ...servers } }),
   setSettings: (settings) =>
     set(() => ({
       settings: {
@@ -178,21 +205,12 @@ export const useMCPServers = create<MCPServerStoreState>()((set, get) => ({
       }
     }),
   syncServers: async () => {
-    const { mcpServers, settings } = get()
-    await getServiceHub().mcp().updateMCPConfig(
-      JSON.stringify({
-        mcpServers,
-        mcpSettings: settings,
-      })
-    )
+    await getServiceHub().mcp().updateMCPConfig(savePayload(get, set))
   },
   syncServersAndRestart: async () => {
-    const { mcpServers, settings } = get()
-    await getServiceHub().mcp().updateMCPConfig(
-      JSON.stringify({
-        mcpServers,
-        mcpSettings: settings,
-      })
-    ).then(() => getServiceHub().mcp().restartMCPServers())
+    await getServiceHub()
+      .mcp()
+      .updateMCPConfig(savePayload(get, set))
+      .then(() => getServiceHub().mcp().restartMCPServers())
   },
 }))

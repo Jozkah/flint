@@ -1,5 +1,12 @@
 import { webSearch, webFetch, imageSearch } from '@janhq/tauri-plugin-websearch-api'
-import { buildSearchChain, useWebSearchConfig } from '@/hooks/useWebSearchConfig'
+import {
+  buildSearchChain,
+  isMcpProvider,
+  pluginChain,
+  useWebSearchConfig,
+  type BuiltChainEntry,
+} from '@/hooks/useWebSearchConfig'
+import { rivalSearch } from './rivalSearch'
 import { errorText } from './errorText'
 
 export const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch', 'image_search'])
@@ -168,24 +175,25 @@ export async function executeWebTool(
     if (toolName === 'web_search') {
       const query = typeof input?.query === 'string' ? input.query : ''
       const count = typeof input?.count === 'number' ? input.count : undefined
-      const results = await webSearch(query, count, apiKey, searchProvider, endpoint, chainArg)
-      return {
-        content: {
-          kind: 'web',
-          query,
-          results: results.map((r) => ({
-            url: r.url,
-            title: r.title,
-            text: r.snippet,
-            published_date: r.published_at,
-          })),
-        },
+      if (!chainArg.some((e) => isMcpProvider(e.provider))) {
+        const results = await webSearch(query, count, apiKey, searchProvider, endpoint, chainArg)
+        return webPayload(query, results)
       }
+      return await searchMixedChain(query, count, chainArg, (part) =>
+        webSearch(query, count, apiKey, searchProvider, endpoint, part)
+      )
     }
     if (toolName === 'image_search') {
       const query = typeof input?.query === 'string' ? input.query : ''
       const count = typeof input?.count === 'number' ? input.count : undefined
-      const images = await imageSearch(query, count, apiKey, searchProvider, endpoint, chainArg)
+      const images = await imageSearch(
+        query,
+        count,
+        apiKey,
+        searchProvider,
+        endpoint,
+        pluginChain(chainArg)
+      )
       if (images.length === 0) {
         return { content: `No images found for "${query}". Answer without one.` }
       }
@@ -210,7 +218,7 @@ export async function executeWebTool(
       }
       let page: Awaited<ReturnType<typeof webFetch>>
       try {
-        page = await webFetch(url, apiKey, searchProvider, endpoint, chainArg)
+        page = await webFetch(url, apiKey, searchProvider, endpoint, pluginChain(chainArg))
       } catch (e) {
         // A provider rate limit says nothing about the URL: the backend's own
         // gate already refuses calls until the cool-down ends, and a retry
@@ -237,6 +245,72 @@ export async function executeWebTool(
   } catch (e) {
     return { error: messageOf(e) }
   }
+}
+
+type PluginResult = Awaited<ReturnType<typeof webSearch>>[number]
+
+function webPayload(
+  query: string,
+  results: { url: string; title: string; snippet: string; published_at?: string | null }[]
+) {
+  return {
+    content: {
+      kind: 'web',
+      query,
+      results: results.map((r) => ({
+        url: r.url,
+        title: r.title,
+        text: r.snippet,
+        published_date: r.published_at,
+      })),
+    },
+  }
+}
+
+/**
+ * A chain with an MCP provider (Rival) in it: each run of plugin entries goes
+ * to the plugin as one chain, the MCP entry to its server, in the user's
+ * order. The first step with results answers; an empty or failed step falls
+ * through to the next, as the plugin's own chain does.
+ */
+export async function searchMixedChain(
+  query: string,
+  count: number | undefined,
+  chain: BuiltChainEntry[],
+  runPlugin: (part: BuiltChainEntry[]) => Promise<PluginResult[]>
+): Promise<WebToolResult> {
+  const steps: BuiltChainEntry[][] = []
+  for (const entry of chain) {
+    const last = steps[steps.length - 1]
+    if (!isMcpProvider(entry.provider) && last && !isMcpProvider(last[0].provider)) {
+      last.push(entry)
+    } else {
+      steps.push([entry])
+    }
+  }
+  let lastError: unknown
+  let emptyText: string | undefined
+  for (const step of steps) {
+    try {
+      if (isMcpProvider(step[0].provider)) {
+        const outcome = await rivalSearch(query, count, step[0].endpoint)
+        if (outcome.kind === 'results') return webPayload(query, outcome.results)
+        if (outcome.text.trim()) {
+          emptyText = outcome.text
+          // Text without links still answers when nothing after it does.
+          continue
+        }
+      } else {
+        const results = await runPlugin(step)
+        if (results.length > 0) return webPayload(query, results)
+      }
+    } catch (e) {
+      lastError = e
+    }
+  }
+  if (emptyText) return { content: emptyText }
+  if (lastError) throw lastError
+  return webPayload(query, [])
 }
 
 /** Whether the websearch plugin rejected with its rate-limit kind. */

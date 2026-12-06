@@ -315,7 +315,12 @@
     "moveDown": "아래로 이동",
     "removeEntry": "제거",
     "addEntry": "제공자 추가",
-    "emptyChain": "켜진 제공자가 없어 웹 검색이 실패합니다. 하나를 추가하거나 켜세요."
+    "emptyChain": "켜진 제공자가 없어 웹 검색이 실패합니다. 하나를 추가하거나 켜세요.",
+    "mcpServer": "{{provider}} MCP 서버",
+    "mcpServerDesc": "검색은 MCP 서버 \"{{server}}\"에서 실행됩니다. 모델이 여는 페이지는 직접 가져옵니다.",
+    "mcpServerMissing": "{{provider}} 서버가 설정되지 않았습니다. 설정 > MCP 서버에서 RivalSearchMCP를 추가한 뒤 돌아오세요(추천 항목으로 표시됩니다).",
+    "openMcpServers": "MCP 서버 열기",
+    "useFirst": "{{provider}} 먼저 사용"
   },
   "visualize": {
     "title": "시각 위젯",

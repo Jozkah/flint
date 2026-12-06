@@ -1,4 +1,4 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import { route } from '@/constants/routes'
 import {
   SettingsPageBody,
@@ -32,6 +32,8 @@ import {
   type WebSearchProviderMeta,
 } from '@/hooks/useWebSearchConfig'
 import { Icon } from '@/components/ui/icon'
+import { useMCPServers } from '@/hooks/useMCPServers'
+import { findRivalServer, isRivalServer } from '@/lib/rivalSearch'
 
 
 export const Route = createFileRoute(route.settings.web_search)({
@@ -69,9 +71,12 @@ const iconButton =
 function SearchOrder() {
   const { t } = useTranslation()
   const { searchChain, apiKeys, endpoints, setSearchChain } = useWebSearchConfig()
+  const mcpServers = useMCPServers((s) => s.mcpServers)
   const runnable = (entry: SearchChainEntry) =>
-    buildSearchChain({ searchChain: [{ ...entry, enabled: true }], apiKeys, endpoints })
-      .length > 0
+    getProviderMeta(entry.provider).viaMcp
+      ? !!findRivalServer(mcpServers, endpoints[entry.provider])
+      : buildSearchChain({ searchChain: [{ ...entry, enabled: true }], apiKeys, endpoints })
+          .length > 0
   const label = (e: Pick<SearchChainEntry, 'provider' | 'useKey'>) => {
     const meta = getProviderMeta(e.provider)
     const both = meta.keyless && !!meta.secretKey
@@ -189,6 +194,86 @@ function SearchOrder() {
   )
 }
 
+/**
+ * Setup for a provider that runs on an MCP server (RivalSearchMCP): which
+ * configured server its searches go to, and a way to put it in the order.
+ */
+function McpProviderSetup({ provider }: { provider: WebSearchProviderMeta }) {
+  const { t } = useTranslation()
+  const { endpoints, setEndpoint, searchChain, setSearchChain } = useWebSearchConfig()
+  const mcpServers = useMCPServers((s) => s.mcpServers)
+  const picked = endpoints[provider.id] ?? ''
+  const server = findRivalServer(mcpServers, picked)
+  const candidates = Object.entries(mcpServers)
+    .filter(([name, config]) => isRivalServer(name, config))
+    .map(([name]) => name)
+  const inChain = searchChain.some((e) => e.provider === provider.id && e.enabled)
+  const putFirst = () =>
+    setSearchChain([
+      { provider: provider.id, useKey: false, enabled: true },
+      ...searchChain.filter((e) => e.provider !== provider.id),
+    ])
+  return (
+    <CardItem
+      anchor={WEB_SEARCH_PROVIDER_CONFIG_ANCHOR}
+      title={t('settings:webSearch.mcpServer', { provider: provider.label })}
+      className="block"
+      description={
+        <div className="space-y-2">
+          <p>
+            {server
+              ? t('settings:webSearch.mcpServerDesc', {
+                  provider: provider.label,
+                  server,
+                })
+              : t('settings:webSearch.mcpServerMissing', {
+                  provider: provider.label,
+                })}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {candidates.length > 1 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" className="gap-2 pointer-coarse:h-11">
+                    <span className="truncate">{server}</span>
+                    <Icon name="arrow-down" size={12} className="opacity-70" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-56">
+                  {candidates.map((name) => (
+                    <DropdownMenuItem
+                      key={name}
+                      className={cn(
+                        'cursor-pointer my-0.5',
+                        server === name && 'bg-accent'
+                      )}
+                      onClick={() => setEndpoint(provider.id, name)}
+                    >
+                      <span className="truncate">{name}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {!server && (
+              <Button variant="outline" asChild className="pointer-coarse:h-11">
+                <Link to={route.settings.mcp_servers}>
+                  {t('settings:webSearch.openMcpServers')}
+                </Link>
+              </Button>
+            )}
+            {!inChain && (
+              <Button variant="outline" onClick={putFirst} className="pointer-coarse:h-11">
+                {t('settings:webSearch.useFirst', { provider: provider.label })}
+              </Button>
+            )}
+          </div>
+        </div>
+      }
+    />
+  )
+}
+
 function WebSearchContent() {
   const { t } = useTranslation()
   const [showKey, setShowKey] = useState(false)
@@ -265,7 +350,9 @@ function WebSearchContent() {
               one branch is ever mounted and the id stays unique — while a
               wrapper would make the row both first and last child and
               strip the card's dividers. */}
-          {provider.noSetup ? (
+          {provider.viaMcp ? (
+            <McpProviderSetup provider={provider} />
+          ) : provider.noSetup ? (
             <CardItem
               anchor={WEB_SEARCH_PROVIDER_CONFIG_ANCHOR}
               title={t('settings:webSearch.noSetup', {

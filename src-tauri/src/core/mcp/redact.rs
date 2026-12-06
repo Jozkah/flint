@@ -77,7 +77,7 @@ fn mask_map(map: &Map<String, Value>) -> Map<String, Value> {
 }
 
 /// A copy of one server entry with its secret env/header values masked.
-fn redact_server(server: &Value) -> Value {
+pub(crate) fn redact_server(server: &Value) -> Value {
     let Some(obj) = server.as_object() else {
         return server.clone();
     };

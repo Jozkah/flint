@@ -316,7 +316,12 @@
     "moveDown": "Xuống",
     "removeEntry": "Xóa",
     "addEntry": "Thêm nhà cung cấp",
-    "emptyChain": "Không có nhà cung cấp nào được bật nên tìm kiếm web sẽ thất bại. Hãy thêm hoặc bật một nhà cung cấp."
+    "emptyChain": "Không có nhà cung cấp nào được bật nên tìm kiếm web sẽ thất bại. Hãy thêm hoặc bật một nhà cung cấp.",
+    "mcpServer": "Máy chủ MCP {{provider}}",
+    "mcpServerDesc": "Tìm kiếm chạy trên máy chủ MCP \"{{server}}\" của bạn. Các trang mô hình mở được tải trực tiếp.",
+    "mcpServerMissing": "Chưa thiết lập máy chủ {{provider}}. Thêm RivalSearchMCP trong Cài đặt > Máy chủ MCP (có sẵn dưới dạng gợi ý), rồi quay lại.",
+    "openMcpServers": "Mở Máy chủ MCP",
+    "useFirst": "Dùng {{provider}} trước"
   },
   "visualize": {
     "title": "Widget trực quan",

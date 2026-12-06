@@ -315,7 +315,12 @@
     "moveDown": "Aşağı taşı",
     "removeEntry": "Kaldır",
     "addEntry": "Sağlayıcı ekle",
-    "emptyChain": "Açık sağlayıcı yok, bu yüzden web araması başarısız olacak. Bir tane ekleyin veya açın."
+    "emptyChain": "Açık sağlayıcı yok, bu yüzden web araması başarısız olacak. Bir tane ekleyin veya açın.",
+    "mcpServer": "{{provider}} MCP sunucusu",
+    "mcpServerDesc": "Aramalar \"{{server}}\" MCP sunucunuzda çalışır. Modelin açtığı sayfalar doğrudan alınır.",
+    "mcpServerMissing": "Kurulu bir {{provider}} sunucusu yok. RivalSearchMCP'yi Ayarlar > MCP Sunucuları'ndan ekleyin (orada öneri olarak sunulur), sonra geri dönün.",
+    "openMcpServers": "MCP Sunucularını aç",
+    "useFirst": "Önce {{provider}} kullan"
   },
   "visualize": {
     "title": "Görsel widget'lar",

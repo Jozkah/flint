@@ -26,7 +26,7 @@ describe('useMCPServers', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useMCPServers.setState({
-      open: true, mcpServers: {}, settings: { ...DEFAULT_MCP_SETTINGS },
+      open: true, mcpServers: {}, savedServers: null, settings: { ...DEFAULT_MCP_SETTINGS },
       loading: false,
     })
   })
@@ -174,6 +174,34 @@ describe('useMCPServers', () => {
       expect(mockUpdateMCPConfig).toHaveBeenCalledWith(
         JSON.stringify({ mcpServers: { test: config }, mcpSettings: result.current.settings })
       )
+    })
+  })
+
+  describe('merge base', () => {
+    it('sends the list it loaded, so a server added elsewhere is not read as deleted', async () => {
+      const { result } = renderHook(() => useMCPServers())
+      const a = makeConfig()
+      act(() => { result.current.setServers({ a }) })
+      act(() => { result.current.editServer('a', { ...a, active: false }) })
+      await act(async () => { await result.current.syncServers() })
+      const sent = JSON.parse(mockUpdateMCPConfig.mock.calls[0][0])
+      expect(sent.mcpBase).toEqual({ a })
+      expect(sent.mcpServers.a.active).toBe(false)
+    })
+
+    it('moves the base on with each save, in the order they are sent', async () => {
+      const { result } = renderHook(() => useMCPServers())
+      const a = makeConfig()
+      act(() => { result.current.setServers({ a }) })
+      act(() => { result.current.addServer('b', a) })
+      const first = result.current.syncServers()
+      act(() => { result.current.deleteServer('a') })
+      const second = result.current.syncServers()
+      await act(async () => { await Promise.all([first, second]) })
+      const [one, two] = mockUpdateMCPConfig.mock.calls.map((c) => JSON.parse(c[0]))
+      expect(Object.keys(one.mcpBase)).toEqual(['a'])
+      expect(Object.keys(two.mcpBase).sort()).toEqual(['a', 'b'])
+      expect(Object.keys(two.mcpServers)).toEqual(['b'])
     })
   })
 

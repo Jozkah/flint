@@ -315,7 +315,12 @@
     "moveDown": "下へ移動",
     "removeEntry": "削除",
     "addEntry": "プロバイダーを追加",
-    "emptyChain": "有効なプロバイダーがないため、ウェブ検索は失敗します。追加するか有効にしてください。"
+    "emptyChain": "有効なプロバイダーがないため、ウェブ検索は失敗します。追加するか有効にしてください。",
+    "mcpServer": "{{provider}} の MCP サーバー",
+    "mcpServerDesc": "検索は MCP サーバー「{{server}}」で実行されます。モデルが開くページは直接取得されます。",
+    "mcpServerMissing": "{{provider}} サーバーが設定されていません。設定 > MCP サーバーで RivalSearchMCP を追加してから戻ってください（候補として表示されます）。",
+    "openMcpServers": "MCP サーバーを開く",
+    "useFirst": "{{provider}} を最初に使う"
   },
   "visualize": {
     "title": "ビジュアルウィジェット",

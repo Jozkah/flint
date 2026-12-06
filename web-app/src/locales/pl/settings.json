@@ -317,7 +317,12 @@
     "moveDown": "Przesuń w dół",
     "removeEntry": "Usuń",
     "addEntry": "Dodaj dostawcę",
-    "emptyChain": "Żaden dostawca nie jest włączony, więc wyszukiwanie w sieci się nie powiedzie. Dodaj lub włącz jednego."
+    "emptyChain": "Żaden dostawca nie jest włączony, więc wyszukiwanie w sieci się nie powiedzie. Dodaj lub włącz jednego.",
+    "mcpServer": "Serwer MCP {{provider}}",
+    "mcpServerDesc": "Wyszukiwania działają na Twoim serwerze MCP „{{server}}”. Strony otwierane przez model są pobierane bezpośrednio.",
+    "mcpServerMissing": "Nie skonfigurowano serwera {{provider}}. Dodaj RivalSearchMCP w Ustawienia > Serwery MCP (jest tam sugerowany), potem wróć.",
+    "openMcpServers": "Otwórz serwery MCP",
+    "useFirst": "Używaj najpierw {{provider}}"
   },
   "visualize": {
     "title": "Widżety wizualne",
