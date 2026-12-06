@@ -315,7 +315,12 @@
     "moveDown": "Nach unten",
     "removeEntry": "Entfernen",
     "addEntry": "Anbieter hinzufügen",
-    "emptyChain": "Kein Anbieter ist aktiv, daher schlägt die Websuche fehl. Füge einen hinzu oder aktiviere einen."
+    "emptyChain": "Kein Anbieter ist aktiv, daher schlägt die Websuche fehl. Füge einen hinzu oder aktiviere einen.",
+    "mcpServer": "{{provider}}-MCP-Server",
+    "mcpServerDesc": "Suchen laufen über deinen MCP-Server „{{server}}“. Seiten, die das Modell öffnet, werden direkt abgerufen.",
+    "mcpServerMissing": "Kein {{provider}}-Server eingerichtet. Füge RivalSearchMCP unter Einstellungen > MCP-Server hinzu (dort als Vorschlag angeboten) und komm dann zurück.",
+    "openMcpServers": "MCP-Server öffnen",
+    "useFirst": "{{provider}} zuerst verwenden"
   },
   "visualize": {
     "title": "Visuelle Widgets",

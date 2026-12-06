@@ -317,7 +317,12 @@
     "moveDown": "Posunout dolů",
     "removeEntry": "Odebrat",
     "addEntry": "Přidat poskytovatele",
-    "emptyChain": "Žádný poskytovatel není zapnutý, takže webové vyhledávání selže. Přidejte nebo zapněte nějakého."
+    "emptyChain": "Žádný poskytovatel není zapnutý, takže webové vyhledávání selže. Přidejte nebo zapněte nějakého.",
+    "mcpServer": "MCP server {{provider}}",
+    "mcpServerDesc": "Vyhledávání běží na vašem MCP serveru „{{server}}“. Stránky, které model otevře, se stahují přímo.",
+    "mcpServerMissing": "Není nastaven žádný server {{provider}}. Přidejte RivalSearchMCP v Nastavení > MCP servery (nabízí se tam jako návrh) a vraťte se.",
+    "openMcpServers": "Otevřít MCP servery",
+    "useFirst": "Použít nejdřív {{provider}}"
   },
   "visualize": {
     "title": "Vizuální widgety",

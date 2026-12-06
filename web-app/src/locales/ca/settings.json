@@ -318,7 +318,12 @@
     "moveDown": "Mou avall",
     "removeEntry": "Elimina",
     "addEntry": "Afegeix proveïdor",
-    "emptyChain": "No hi ha cap proveïdor actiu, així que la cerca web fallarà. Afegeix-ne o activa'n un."
+    "emptyChain": "No hi ha cap proveïdor actiu, així que la cerca web fallarà. Afegeix-ne o activa'n un.",
+    "mcpServer": "Servidor MCP de {{provider}}",
+    "mcpServerDesc": "Les cerques s'executen al teu servidor MCP \"{{server}}\". Les pàgines que obre el model es baixen directament.",
+    "mcpServerMissing": "No hi ha cap servidor de {{provider}} configurat. Afegeix RivalSearchMCP a Configuració > Servidors MCP (s'hi ofereix com a suggeriment) i torna.",
+    "openMcpServers": "Obre els servidors MCP",
+    "useFirst": "Fes servir {{provider}} primer"
   },
   "visualize": {
     "title": "Ginys visuals",

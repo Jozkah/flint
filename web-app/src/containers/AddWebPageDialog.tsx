@@ -15,7 +15,7 @@ import {
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import type { ServiceHub } from '@/services'
 import { useServiceHub } from '@/hooks/useServiceHub'
-import { buildSearchChain, useWebSearchConfig } from '@/hooks/useWebSearchConfig'
+import { buildSearchChain, pluginChain, useWebSearchConfig } from '@/hooks/useWebSearchConfig'
 import { ExtensionManager } from '@/lib/extension'
 import { ExtensionTypeEnum, type VectorDBExtension } from '@janhq/core'
 import {
@@ -39,7 +39,7 @@ export function urlSourceDeps(serviceHub: ServiceHub): UrlSourceDeps {
         apiKeys[searchProvider] || undefined,
         searchProvider,
         endpoints[searchProvider] || undefined,
-        buildSearchChain(config)
+        pluginChain(buildSearchChain(config))
       )
     },
     saveFile: (name, text) =>

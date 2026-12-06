@@ -315,7 +315,12 @@
     "moveDown": "下移",
     "removeEntry": "移除",
     "addEntry": "添加提供商",
-    "emptyChain": "没有启用任何提供商，网页搜索将会失败。请添加或启用一个。"
+    "emptyChain": "没有启用任何提供商，网页搜索将会失败。请添加或启用一个。",
+    "mcpServer": "{{provider}} MCP 服务器",
+    "mcpServerDesc": "搜索在你的 MCP 服务器“{{server}}”上运行。模型打开的网页会直接获取。",
+    "mcpServerMissing": "尚未设置 {{provider}} 服务器。请在 设置 > MCP 服务器 中添加 RivalSearchMCP（那里有推荐项），然后返回。",
+    "openMcpServers": "打开 MCP 服务器",
+    "useFirst": "优先使用 {{provider}}"
   },
   "visualize": {
     "title": "可视化小组件",

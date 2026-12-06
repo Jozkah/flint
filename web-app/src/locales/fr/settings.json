@@ -316,7 +316,12 @@
     "moveDown": "Descendre",
     "removeEntry": "Retirer",
     "addEntry": "Ajouter un fournisseur",
-    "emptyChain": "Aucun fournisseur n'est activé, la recherche web échouera. Ajoutez-en ou activez-en un."
+    "emptyChain": "Aucun fournisseur n'est activé, la recherche web échouera. Ajoutez-en ou activez-en un.",
+    "mcpServer": "Serveur MCP {{provider}}",
+    "mcpServerDesc": "Les recherches passent par votre serveur MCP « {{server}} ». Les pages ouvertes par le modèle sont récupérées directement.",
+    "mcpServerMissing": "Aucun serveur {{provider}} n'est configuré. Ajoutez RivalSearchMCP dans Paramètres > Serveurs MCP (proposé en suggestion), puis revenez.",
+    "openMcpServers": "Ouvrir les serveurs MCP",
+    "useFirst": "Utiliser {{provider}} en premier"
   },
   "visualize": {
     "title": "Widgets visuels",

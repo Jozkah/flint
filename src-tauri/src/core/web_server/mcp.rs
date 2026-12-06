@@ -208,6 +208,18 @@ pub async fn save_config(host: &Host, text: &str) -> Result<(), String> {
         return Err("configuration must be a JSON object".into());
     }
     let before = saved_servers();
+    // A page that sends the list it loaded gets the desktop's three-way merge:
+    // a server added or changed elsewhere since then is kept rather than
+    // replaced by that page's older copy of the file.
+    if let Some(base) = document
+        .as_object_mut()
+        .and_then(|o| o.remove("mcpBase"))
+        .and_then(|v| v.as_object().cloned())
+    {
+        let ours = servers_of(&document);
+        let merged = crate::core::mcp::merge::merge_mcp_servers(&base, &ours, &before);
+        document["mcpServers"] = Value::Object(merged);
+    }
     unmask(&mut document, &before);
     let incoming = servers_of(&document);
     for (name, config) in &incoming {

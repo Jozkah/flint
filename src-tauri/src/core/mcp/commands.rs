@@ -1782,42 +1782,7 @@ fn remember_desktop_view(path: &Path, servers: Option<&Value>) {
     }
 }
 
-/// Three-way merge of the server list. `base` is what the desktop last saw,
-/// `ours` is what it wants to save, `disk` is the file as it is now.
-/// A server the desktop did not touch (same in `ours` and `base`) takes the
-/// disk version, including being absent because another writer removed it;
-/// a server the desktop added, edited or removed takes the desktop's version;
-/// a server only on disk (added elsewhere) is kept.
-pub(super) fn merge_mcp_servers(
-    base: &Map<String, Value>,
-    ours: &Map<String, Value>,
-    disk: &Map<String, Value>,
-) -> Map<String, Value> {
-    let mut merged = Map::new();
-    for (name, value) in ours {
-        if base.get(name) == Some(value) {
-            if let Some(on_disk) = disk.get(name) {
-                merged.insert(name.clone(), on_disk.clone());
-            }
-        } else {
-            merged.insert(name.clone(), value.clone());
-        }
-    }
-    for (name, value) in disk {
-        if merged.contains_key(name) || ours.contains_key(name) {
-            continue;
-        }
-        if base.contains_key(name) {
-            // The desktop removed it: only honour that if the disk copy is the
-            // one the desktop saw, otherwise another writer changed it since.
-            if base.get(name) == Some(value) {
-                continue;
-            }
-        }
-        merged.insert(name.clone(), value.clone());
-    }
-    merged
-}
+pub(super) use super::merge::merge_mcp_servers;
 
 fn read_disk_servers(path: &Path) -> Option<Map<String, Value>> {
     let text = fs::read_to_string(path).ok()?;
@@ -1984,6 +1949,12 @@ pub async fn save_mcp_configs<R: Runtime>(
         config_object.insert("mcpServers".to_string(), json!({}));
     }
 
+    // The server list this renderer last loaded or saved, sent with the save.
+    // It is the merge base, never part of the file.
+    let sent_base = config_object
+        .remove("mcpBase")
+        .and_then(|v| v.as_object().cloned());
+
     // #118: merge with the file as it is now instead of overwriting it with
     // the desktop's startup snapshot, so concurrent `flint mcp` edits survive.
     let ours = config_object
@@ -1991,10 +1962,16 @@ pub async fn save_mcp_configs<R: Runtime>(
         .and_then(|v| v.as_object())
         .cloned()
         .unwrap_or_default();
-    let base = desktop_views()
-        .lock()
-        .ok()
-        .and_then(|views| views.get(&path).cloned());
+    // The renderer's own base wins over the process-wide view: that view also
+    // moves on reads whose result never reaches the renderer's list, and then
+    // a server added elsewhere (Settings on the phone, `flint mcp add`) looked
+    // like one the desktop had deleted, and the next save dropped it.
+    let base = sent_base.or_else(|| {
+        desktop_views()
+            .lock()
+            .ok()
+            .and_then(|views| views.get(&path).cloned())
+    });
     if let (Some(base), Some(disk)) = (base, read_disk_servers(&path)) {
         let merged = merge_mcp_servers(&base, &ours, &disk);
         config_object.insert("mcpServers".to_string(), Value::Object(merged));

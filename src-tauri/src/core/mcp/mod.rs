@@ -18,6 +18,7 @@ pub mod allowlist;
 pub mod netguard;
 pub mod launch;
 pub mod lazy;
+pub mod merge;
 // The lock files are addressed through `AppHandle::path()`, so this module is
 // desktop-only; the CLI does not run the AppHandle-driven server lifecycle.
 #[cfg(not(feature = "cli"))]
