@@ -155,7 +155,13 @@ import {
   DEFAULT_COMPACTION_POLICY,
   compactThresholdFor,
 } from '@/lib/compactionPolicy'
-import { toolsForConversation, toolsForWindow } from '@/lib/leanTools'
+import { toolsForWindow } from '@/lib/leanTools'
+import {
+  chatGroupsToOffer,
+  recordChatHeldGroups,
+  splitChatTools,
+  type ChatToolSplit,
+} from '@/lib/chatToolGroups'
 import { SMALL_CONTEXT_MEMORY_CHARS, smallContextActive } from '@/lib/smallContext'
 import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
 import {
@@ -518,6 +524,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   private loadedTools: Record<string, Tool> | null = null
   /** Saved subagent names the chat's `task` tool offers, for its prompt. */
   protected delegationNames: string[] = []
+  /** Tools held back from the request being built (`lib/chatToolGroups.ts`). */
+  private heldChatTools: ChatToolSplit<Tool>['held'] = []
   private toolsCacheKey: string | null = null
   /** Kept until the set changes again, so the prompt prefix stays stable. */
   private mcpChangeText: string | null = null
@@ -899,7 +907,11 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
 
   /** Tools this surface holds back from the request, for the context popover. */
   protected heldBackForBreakdown(): { name: string; group: string; schema: unknown }[] {
-    return []
+    return this.heldChatTools.map(({ name, group, tool }) => ({
+      name,
+      group,
+      schema: { description: tool.description, inputSchema: tool.inputSchema },
+    }))
   }
 
   /**
@@ -990,7 +1002,9 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       ? 'Host and workspace shell tools are off in this chat. If the user asks for one, explain that they can enable Agent Tools in Settings. Do not claim the command ran. Studio picture tools (make a picture, list pictures, open one in the editor) are off too: if the user asks for a Studio picture, say in one sentence that they can turn those on in Settings > Agent Tools, and do not claim a picture was made.'
       : this.tools && 'host_powershell' in this.tools
         ? 'host_powershell is available for an explicit request to run PowerShell on this computer. It asks for approval before execution.'
-        : 'host_powershell is not offered in this request. Do not claim the command ran.'
+        : this.heldChatTools.some((t) => t.name === 'host_powershell')
+          ? 'For an explicit request to run PowerShell on this computer, load the "host" group with enable_tools first; host_powershell then asks for approval before execution.'
+          : 'host_powershell is not offered in this request. Do not claim the command ran.'
     // Taught only when the tool is really offered, as Cowork does.
     const delegation =
       this.tools && 'task' in this.tools ? subagentGuide(this.delegationNames, { team: false }) : undefined
@@ -2027,17 +2041,24 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     // Memory is read once the window is known: a small window takes less of it.
     await this.refreshMemory(this.smallContext ? SMALL_CONTEXT_MEMORY_CHARS : undefined)
     const leanWindows = useLeanToolsConfig.getState().leanSmallWindows
-    // Specialist host/browser tools wait until the conversation asks for them.
-    // Chat only: a surface with its own tool gating (Cowork's groups and
-    // `enable_tools`) must not have a second, differently-triggered filter
-    // stacked on top of it.
+    // Specialist tool groups (browser, host, git, subagents, pictures...) wait
+    // until the conversation asks for them or the model loads them with
+    // `enable_tools` (lib/chatToolGroups.ts). Only with the agent tools on:
+    // without them there is nothing worth a loader tool. Chat only: Cowork
+    // has its own groups and must not get a second filter on top.
+    this.heldChatTools = []
     if (this.appliesChatToolGating()) {
-      this.tools = toolsForConversation(
+      const split = splitChatTools(
         this.tools,
-        messagesToConvert,
-        useLeanToolsConfig.getState().leanSpecialist,
+        useLeanToolsConfig.getState().leanSpecialist &&
+          useAgentToolsConfig.getState().agentToolsEnabled
+          ? chatGroupsToOffer(messagesToConvert)
+          : undefined,
         (name) => this.toolServers.has(name)
       )
+      this.tools = split.tools as Record<string, Tool>
+      this.heldChatTools = split.held
+      recordChatHeldGroups(this.threadId, split.heldGroups)
     }
     // Snapshot after the conversation gating: what small-context mode saves is
     // measured against the set the chat would otherwise send.
