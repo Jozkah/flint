@@ -65,7 +65,7 @@ impl Quorum {
                 Ok(n) => Quorum::AtLeast(n),
                 Err(_) => {
                     return Err(refuse(format!(
-                        "the quorum {other:?} is not one Jan understands: all, majority, or a number of approvals"
+                        "the quorum {other:?} is not one Flint understands: all, majority, or a number of approvals"
                     )))
                 }
             },
@@ -178,7 +178,7 @@ pub fn check_request(
             return Err(HarnessError::new(
                 ErrorKind::PermissionDenied,
                 match read_only {
-                    None => format!("{reviewer:?} is not a subagent Jan knows"),
+                    None => format!("{reviewer:?} is not a subagent Flint knows"),
                     Some(_) => format!(
                         "{reviewer:?} can change files or run commands; only read-only reviewers may sit on a consensus gate"
                     ),

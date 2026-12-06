@@ -4037,7 +4037,7 @@ allowed_tools = [\"read\"]
             let p = Path::new(&c.path).canonicalize().unwrap();
             assert!(
                 p.starts_with(&roots),
-                "{} is outside Jan's worktrees",
+                "{} is outside Flint's worktrees",
                 c.path
             );
             assert!(!p.starts_with(&root), "the checkout is inside the project");

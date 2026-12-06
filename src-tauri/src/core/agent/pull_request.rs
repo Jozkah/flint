@@ -279,7 +279,7 @@ pub fn section(change: &Change) -> String {
         out.push_str("\n(The list is cut; the branch changes more than is shown.)\n");
     }
     out.push_str(&format!(
-        "\nHead: {}. This section is kept in step with the branch by Jan; write outside the markers.\n{END}",
+        "\nHead: {}. This section is kept in step with the branch by Flint; write outside the markers.\n{END}",
         &change.head[..change.head.len().min(12)]
     ));
     out
@@ -293,7 +293,7 @@ pub fn compose(title: &str, body: &str, change: &Change) -> Result<(String, Stri
     }
     let body = body.trim();
     if body.contains(BEGIN) || body.contains(END) {
-        return Err(refuse(ErrorKind::InvalidInput, "the description cannot contain Jan's change markers; that section is written from the branch"));
+        return Err(refuse(ErrorKind::InvalidInput, "the description cannot contain Flint's change markers; that section is written from the branch"));
     }
     if scrub(title) != title || scrub(body) != body {
         return Err(refuse(ErrorKind::InvalidInput, "the title or description carries something that looks like a credential"));

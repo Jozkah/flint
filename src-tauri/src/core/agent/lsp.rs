@@ -848,7 +848,7 @@ impl LspPool {
                 LspError::new(
                     LspErrorKind::ServerUnavailable,
                     format!(
-                        "{} is not on PATH, so {} files cannot be asked about. Jan does not install language servers.",
+                        "{} is not on PATH, so {} files cannot be asked about. Flint does not install language servers.",
                         spec.program, spec.language
                     ),
                 )
@@ -889,7 +889,7 @@ impl LspPool {
                         "not answering; replaced on next use".to_string()
                     }
                 }
-                None if on_path.is_none() => "not on PATH (not installed by Jan)".to_string(),
+                None if on_path.is_none() => "not on PATH (not installed by Flint)".to_string(),
                 None => "not started (starts on first use)".to_string(),
             };
             out.push_str(&format!(

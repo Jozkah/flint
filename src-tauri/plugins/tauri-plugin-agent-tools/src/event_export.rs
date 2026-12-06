@@ -283,7 +283,7 @@ pub fn inspect(path: &Path) -> Result<InspectReport, ExportError> {
     let not_export = |m: &str| ExportError::new(ExportErrorKind::NotAnExport, m.to_string());
     let meta = std::fs::symlink_metadata(path).map_err(|_| not_export("there is no export at that path"))?;
     if is_link(&meta) || !meta.is_dir() {
-        return Err(not_export("an export is the folder Jan wrote"));
+        return Err(not_export("an export is the folder Flint wrote"));
     }
     let mut names = Vec::new();
     for entry in std::fs::read_dir(path).map_err(io)? {

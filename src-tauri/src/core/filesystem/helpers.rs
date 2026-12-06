@@ -152,7 +152,7 @@ pub fn resolve_path_within_jan_data_folder(
 
     if !canonical_path.starts_with(&canonical_data) {
         return Err(format!(
-            "Path {} is outside of Jan data folder {}",
+            "Path {} is outside of Flint data folder {}",
             canonical_path.display(),
             canonical_data.display()
         ));
@@ -283,7 +283,7 @@ mod tests {
         assert!(lexical.is_file(), "the model is on disk through the junction");
         let result = resolve_path_within_jan_data_folder(&data, &lexical.to_string_lossy());
         assert!(
-            result.as_ref().is_err_and(|e| e.contains("outside of Jan data folder")),
+            result.as_ref().is_err_and(|e| e.contains("outside of Flint data folder")),
             "{result:?}"
         );
         // Remove the junction itself, never what it points at.

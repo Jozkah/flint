@@ -1444,7 +1444,7 @@ impl CompositeToolInvoker {
         match text("action").as_str() {
             "status" => {
                 let Some(record) = recorded else {
-                    return "no pull request has been opened from this branch by Jan".to_string();
+                    return "no pull request has been opened from this branch by Flint".to_string();
                 };
                 let head = match pr::change(&root, &record.base) {
                     Ok(change) => change.head,
@@ -1485,7 +1485,7 @@ impl CompositeToolInvoker {
                     Err(e) => return failed(&e),
                 };
                 let Some(record) = recorded else {
-                    return "ERROR [not_found]: no pull request has been opened from this branch by Jan; create one first".to_string();
+                    return "ERROR [not_found]: no pull request has been opened from this branch by Flint; create one first".to_string();
                 };
                 let change = match pr::change(&root, &record.base) {
                     Ok(c) => c,

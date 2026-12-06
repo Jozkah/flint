@@ -590,7 +590,7 @@
     "type": "function",
     "function": {
       "name": "memory_propose",
-      "description": "Propose remembering a durable fact you inferred from the conversation, such as a stated preference or a project convention. Whether it is saved or shown to the user for approval is decided by Jan, not by you. Never propose credentials, tokens, passwords or anything the user asked to keep private. One fact per call, in a single short sentence.",
+      "description": "Propose remembering a durable fact you inferred from the conversation, such as a stated preference or a project convention. Whether it is saved or shown to the user for approval is decided by Flint, not by you. Never propose credentials, tokens, passwords or anything the user asked to keep private. One fact per call, in a single short sentence.",
       "parameters": {
         "type": "object",
         "properties": {

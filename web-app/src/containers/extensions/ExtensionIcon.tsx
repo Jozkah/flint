@@ -110,7 +110,7 @@ const ICONS: Record<string, IconDef> = {
       </Glyph>
     ),
   },
-  'Jan Assistant': {
+  'Flint Assistant': {
     from: '#f59e0b',
     to: '#ea580c',
     glyph: (

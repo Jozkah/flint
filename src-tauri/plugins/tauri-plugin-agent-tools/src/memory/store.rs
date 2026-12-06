@@ -49,9 +49,9 @@ impl Loaded {
         match (self.skipped_unreadable, self.skipped_newer_schema) {
             (0, 0) => None,
             (bad, 0) => Some(format!("{what}: {bad} damaged record(s) were skipped")),
-            (0, newer) => Some(format!("{what}: {newer} record(s) from a newer Jan were left untouched")),
+            (0, newer) => Some(format!("{what}: {newer} record(s) from a newer Flint were left untouched")),
             (bad, newer) => Some(format!(
-                "{what}: {bad} damaged record(s) skipped, {newer} from a newer Jan left untouched"
+                "{what}: {bad} damaged record(s) skipped, {newer} from a newer Flint left untouched"
             )),
         }
     }

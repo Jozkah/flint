@@ -262,7 +262,7 @@ pub fn render() -> String {
     let mut out = String::from("What this harness writes down:\n\n");
     for owner in [Owner::DataFolder, Owner::Project, Owner::UserChosen] {
         let heading = match owner {
-            Owner::DataFolder => "In the Jan data folder",
+            Owner::DataFolder => "In the Flint data folder",
             Owner::Project => "In the project, under .jan/agent",
             Owner::UserChosen => "Where the person chose",
         };
@@ -431,7 +431,7 @@ mod tests {
             assert!(text.contains(store.location), "{} is not shown", store.location);
             assert!(text.contains(store.migration.as_str()));
         }
-        assert!(text.contains("In the Jan data folder"));
+        assert!(text.contains("In the Flint data folder"));
         assert!(text.contains("In the project"));
     }
 }

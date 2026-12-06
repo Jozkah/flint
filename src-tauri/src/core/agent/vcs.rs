@@ -203,7 +203,7 @@ pub(crate) fn refuse_filter_programs(repo: &Path) -> Result<(), String> {
             || (lower.starts_with("merge.") && last == "driver");
         if program && !is_git_lfs_filter(&key, &value) {
             return Err(format!(
-                "this repository's own git config sets `{key}`, which makes git run a program on the files it stages or checks out; Jan does not snapshot or check out this repository, so undo is not available for it. Remove that setting to restore it."
+                "this repository's own git config sets `{key}`, which makes git run a program on the files it stages or checks out; Flint does not snapshot or check out this repository, so undo is not available for it. Remove that setting to restore it."
             ));
         }
     }
@@ -218,7 +218,7 @@ pub(crate) fn refuse_program_config(repo: &Path) -> Result<(), VcsError> {
             return Err(VcsError::new(
                 VcsErrorKind::WouldDiscard,
                 format!(
-                    "this repository's own git config sets `{key}`, which makes git run a program; Jan's git tools do not run in it. Remove that setting, or use git yourself."
+                    "this repository's own git config sets `{key}`, which makes git run a program; Flint's git tools do not run in it. Remove that setting, or use git yourself."
                 ),
             ));
         }

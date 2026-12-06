@@ -89,7 +89,7 @@ export class TauriAppService extends DefaultAppService {
 
       return appConfiguration?.data_folder
     } catch (error) {
-      console.error('Failed to get Jan data folder:', error)
+      console.error('Failed to get Flint data folder:', error)
       return undefined
     }
   }
@@ -103,7 +103,7 @@ export class TauriAppService extends DefaultAppService {
         | undefined = await window.core?.api?.getAppConfigurations()
       return appConfiguration?.unavailable_data_folder || undefined
     } catch (error) {
-      console.error('Failed to get Jan data folder:', error)
+      console.error('Failed to get Flint data folder:', error)
       return undefined
     }
   }

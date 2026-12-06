@@ -3921,7 +3921,7 @@ async fn handle_models(cmd: ModelsCommands) {
             {
                 eprintln!(
                     "None of these models is reachable from the CLI: they run inside the \
-                     Jan app. Enable the app's Local API Server and point the CLI at it:\n  \
+                     Flint app. Enable the app's Local API Server and point the CLI at it:\n  \
                      flint config set --provider jan --base-url http://localhost:1337/v1 --model <model>"
                 );
             }

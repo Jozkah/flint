@@ -293,13 +293,13 @@ pub(super) fn project_tool_offers() -> Vec<(ProjectToolGate, serde_json::Value)>
                 "type": "function",
                 "function": {
                     "name": "pull_request",
-                    "description": "Open a pull request for the current branch, keep its description in step with the branch, or check whether it is. `create` takes a one-line `title`, a `body` you write about why, and the `base` branch (default main); Jan appends a section listing the branch's commits and files and records the pull request. `sync` rewrites only that section after new commits are pushed, keeping everything written outside it. `status` says whether the description is in step. The branch must already be pushed and in step with its remote -- this never pushes. It never comments, requests reviewers or merges.",
+                    "description": "Open a pull request for the current branch, keep its description in step with the branch, or check whether it is. `create` takes a one-line `title`, a `body` you write about why, and the `base` branch (default main); Flint appends a section listing the branch's commits and files and records the pull request. `sync` rewrites only that section after new commits are pushed, keeping everything written outside it. `status` says whether the description is in step. The branch must already be pushed and in step with its remote -- this never pushes. It never comments, requests reviewers or merges.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "action": { "type": "string", "enum": ["create", "sync", "status"] },
                             "title": { "type": "string" },
-                            "body": { "type": "string", "description": "Why the change is made. Do not repeat the commit or file list; Jan adds it." },
+                            "body": { "type": "string", "description": "Why the change is made. Do not repeat the commit or file list; Flint adds it." },
                             "base": { "type": "string", "description": "The branch to propose into. Default main." }
                         },
                         "required": ["action"]

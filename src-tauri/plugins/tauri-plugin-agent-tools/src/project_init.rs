@@ -365,7 +365,7 @@ fn render_draft(
         }
     }
     draft.push_str(
-        "\n## Notes for Jan\n\n- Conventions to follow, files not to touch, how to check a change.\n",
+        "\n## Notes for Flint\n\n- Conventions to follow, files not to touch, how to check a change.\n",
     );
     draft
 }
@@ -627,7 +627,7 @@ mod tests {
         assert_eq!(shape, MIXED_EXPECTED, "\n{shape}");
     }
 
-    const MIXED_EXPECTED: &str = "# crate-name\n\nfrom node\n\n## What is here\n\n- Languages: Rust (2 files), Python (1 file)\n- Top level: `src/`, `app.sln`, `Cargo.toml`, `Dockerfile`, `go.mod`, `Makefile`, `package.json`, `pyproject.toml`, `README.md`, `yarn.lock`\n\n## How it is built and tested\n\n- Node scripts (package.json): `yarn dev`\n- A Node workspace: package.json declares `workspaces`\n- Rust crate (Cargo.toml): `cargo build`, `cargo test`\n- Python project (pyproject.toml)\n- Go module (go.mod): `go build ./...`, `go test ./...`\n- make targets: `make all`, `make build`\n- A Dockerfile at the root\n- .NET solution (.sln) at the root\n\n## Notes for Jan\n\n- Conventions to follow, files not to touch, how to check a change.\n\n--read [\"package.json\", \"Cargo.toml\", \"pyproject.toml\", \"go.mod\", \"Makefile\", \"README.md\"]\n--not [\"ignored by .gitignore, or dependency and build output (node_modules, target, dist, ...): skipped by design\"]\n--files 12";
+    const MIXED_EXPECTED: &str = "# crate-name\n\nfrom node\n\n## What is here\n\n- Languages: Rust (2 files), Python (1 file)\n- Top level: `src/`, `app.sln`, `Cargo.toml`, `Dockerfile`, `go.mod`, `Makefile`, `package.json`, `pyproject.toml`, `README.md`, `yarn.lock`\n\n## How it is built and tested\n\n- Node scripts (package.json): `yarn dev`\n- A Node workspace: package.json declares `workspaces`\n- Rust crate (Cargo.toml): `cargo build`, `cargo test`\n- Python project (pyproject.toml)\n- Go module (go.mod): `go build ./...`, `go test ./...`\n- make targets: `make all`, `make build`\n- A Dockerfile at the root\n- .NET solution (.sln) at the root\n\n## Notes for Flint\n\n- Conventions to follow, files not to touch, how to check a change.\n\n--read [\"package.json\", \"Cargo.toml\", \"pyproject.toml\", \"go.mod\", \"Makefile\", \"README.md\"]\n--not [\"ignored by .gitignore, or dependency and build output (node_modules, target, dist, ...): skipped by design\"]\n--files 12";
 
     #[test]
     fn a_rust_workspace_is_described_without_running_anything() {

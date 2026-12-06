@@ -195,7 +195,7 @@ async fn wildcard_trusted_hosts_still_refuse_a_foreign_host_header() {
 
 const EXPECTED: &str = r#"
 GET /v1/models -> 200 cors=Some("http://localhost:1420") "{\"object\":\"list\",\"data\":[]}"
-GET /v1/openapi.json -> 200 cors=None "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"Jan API Server Endpoints"
+GET /v1/openapi.json -> 200 cors=None "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"Flint API Server Endpoints"
 GET /v1/ -> 200 cors=Some("http://localhost:1420") "\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UT"
 GET /v1/nope -> 404 cors=Some("http://localhost:1420") "Not Found"
 POST /v1/messages -> 400 cors=Some("http://localhost:1420") "Invalid JSON body: expected ident at line 1 column 2"

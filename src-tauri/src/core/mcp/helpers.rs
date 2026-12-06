@@ -589,7 +589,7 @@ async fn schedule_mcp_start_task<R: Runtime>(
                 }
                 Ok(false) => {
                     return Err(format!(
-                        "Port {} is already in use. Please close the application using this port or restart Jan.",
+                        "Port {} is already in use. Please close the application using this port or restart Flint.",
                         port
                     ));
                 }
@@ -1258,7 +1258,7 @@ pub async fn kill_orphaned_mcp_process_with_app<R: Runtime>(
 
     if !jan_utils::network::is_orphaned_mcp_process(&process_info) {
         log::warn!(
-            "Port {} occupied by non-Jan process '{}' (PID {})",
+            "Port {} occupied by non-Flint process '{}' (PID {})",
             port,
             process_info.name,
             process_info.pid

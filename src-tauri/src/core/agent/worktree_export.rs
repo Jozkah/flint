@@ -203,7 +203,7 @@ pub fn export(
     if !managed {
         return Err(ExportError::new(
             ExportErrorKind::NotManaged,
-            format!("{} is not a worktree Jan manages", record.path),
+            format!("{} is not a worktree Flint manages", record.path),
         ));
     }
     let state = worktree::state(record);

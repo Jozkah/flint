@@ -817,13 +817,13 @@ pub fn create_process_requirement(code: i32, missing_env: &[&str]) -> String {
             if missing_env.is_empty() {
                 "The environment block handed to the sandbox is missing a variable \
                  Windows needs in order to create a sandboxed process. This is a \
-                 fault in Jan's environment builder, not in the shell installation."
+                 fault in Flint's environment builder, not in the shell installation."
                     .to_string()
             } else {
                 format!(
                     "The environment block handed to the sandbox is missing {}, \
                      which Windows needs to resolve the sandbox's own storage. This \
-                     is a fault in Jan's environment builder, not in the shell \
+                     is a fault in Flint's environment builder, not in the shell \
                      installation.",
                     missing_env.join(", ")
                 )
@@ -1355,8 +1355,8 @@ mod win {
     /// SID does not depend on whether network was allowed.
     fn ensure_profile(moniker: &str) -> Result<ContainerSid, String> {
         let name = wide(OsStr::new(moniker));
-        let display = wide(OsStr::new("Jan agent tools"));
-        let description = wide(OsStr::new("Sandbox for the Jan agent's shell tool"));
+        let display = wide(OsStr::new("Flint agent tools"));
+        let description = wide(OsStr::new("Sandbox for the Flint agent's shell tool"));
         let mut sid: PSID = std::ptr::null_mut();
         // SAFETY: the three strings are NUL-terminated and alive for the call; no capabilities are passed (null, 0); `sid` is a local out-pointer.
         let hr = unsafe {
@@ -2317,7 +2317,7 @@ mod win {
                         "the sandbox has nowhere to put its private profile",
                     )
                     .with_requirement(
-                        "LOCALAPPDATA is not set for the Jan process, so neither the \
+                        "LOCALAPPDATA is not set for the Flint process, so neither the \
                          sandbox's storage nor its home directory can be located.",
                     )
                 })?;
@@ -2402,7 +2402,7 @@ mod win {
             );
             match missing {
                 Some(name) => failure.with_requirement(format!(
-                    "{name} is not set for the Jan process. Windows needs it to create \
+                    "{name} is not set for the Flint process. Windows needs it to create \
                      a sandboxed process; without it CreateProcessW fails with \
                      ERROR_ENVVAR_NOT_FOUND (203)."
                 )),

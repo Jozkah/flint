@@ -76,12 +76,18 @@ You have tools to search for and access real-time, up-to-date data. Use them. Se
 Current date: {{current_date}}`
 const LEGACY_DEFAULT_ASSISTANT_DESCRIPTION =
   "Jan is a helpful desktop assistant that can reason through complex tasks and use tools to complete them on the user's behalf."
+/**
+ * The assistant extension seeded the record with a typographic apostrophe
+ * ("user’s"), so installs from before the rename hold that spelling, not the
+ * ASCII one above. Compare with apostrophes folded so both are recognised.
+ */
+const foldApostrophes = (s: string | undefined) => s?.replace(/[\u2018\u2019]/g, "'")
 
 /** Returns a rebranded copy when `a` is the untouched legacy default, else `a`. */
 export const migrateLegacyDefaultAssistant = (a: Assistant): Assistant => {
   if (a.id !== defaultAssistant.id) return a
   const renamed = a.name === LEGACY_DEFAULT_ASSISTANT_NAME
-  const redescribed = a.description === LEGACY_DEFAULT_ASSISTANT_DESCRIPTION
+  const redescribed = foldApostrophes(a.description) === LEGACY_DEFAULT_ASSISTANT_DESCRIPTION
   const reavatar = !a.avatar || a.avatar === '👋'
   const reinstructed = a.instructions === LEGACY_DEFAULT_ASSISTANT_INSTRUCTIONS
   if (!renamed && !redescribed && !reavatar && !reinstructed) return a

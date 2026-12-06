@@ -1889,7 +1889,7 @@ export default class llamacpp_extension extends AIEngine implements EmbeddingEng
         modelInfos.push(modelInfo)
       } catch (err) {
         logger.warn(`list: skipping model ${modelId}: ${String(err)}`)
-        if (String(err).includes('outside of Jan data folder')) {
+        if (/outside of (?:Jan|Flint) data folder/.test(String(err))) {
           skipped.push({
             id: modelId,
             path: await joinPath([modelsDir, modelId]),
