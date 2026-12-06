@@ -69,6 +69,11 @@
   </keywords>
 
   <releases>
+    <release version="1.2.0" date="2026-12-06">
+      <description>
+        <p>Flint 1.2: external ACP coding agents in Chat, Cowork, Rooms and Campaigns, llama.cpp b13023 with Qwen4, a GPU memory limit, leaner chat tool lists, Studio upscaling, an .rpm package and a large round of fixes.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-11-12">
       <description>
         <p>Flint 1.1: a data-safety and privacy pass, a custom llama-server option, llama.cpp b12219, subagent and workflow tools in Cowork, a reorganized Settings, and a large round of fixes found by real-model testing.</p>
