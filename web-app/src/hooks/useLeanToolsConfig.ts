@@ -11,7 +11,7 @@ type LeanToolsConfigState = {
    */
   leanSmallWindows: boolean
   setLeanSmallWindows: (value: boolean) => void
-  /** Hold the specialist host and browser tools back until a chat asks for them. */
+  /** Hold specialist tool groups back until a chat asks for them (`lib/chatToolGroups.ts`). */
   leanSpecialist: boolean
   setLeanSpecialist: (value: boolean) => void
   /** Leaner prompt, skills, memory and tools for a window of 64K or less (`lib/smallContext.ts`). */

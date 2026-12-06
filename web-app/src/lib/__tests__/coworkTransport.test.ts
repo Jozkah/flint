@@ -464,15 +464,16 @@ describe('Cowork and chat tool gating', () => {
   })
 
   it('does not run chat specialist gating on top of its own groups', async () => {
-    const { toolsForConversation } = await import('../leanTools')
+    const { chatGroupsToOffer, splitChatTools } = await import('../chatToolGroups')
     const t = new CoworkChatTransport('s1', config({ offerGroups: ['browser', 'computer'] }))
     await t.refreshTools()
     expect(
       (t as unknown as { appliesChatToolGating: () => boolean }).appliesChatToolGating()
     ).toBe(false)
-    // The chat filter alone would strip the browser: it has no https trigger.
+    // The chat filter alone would hold the computer group back for this message.
     const user = { role: 'user', parts: [{ type: 'text', text: 'open https://example.com' }] }
-    expect(Object.keys(toolsForConversation(t.advertisedTools, [user], true))).not.toContain('browser')
+    const chat = splitChatTools(t.advertisedTools, chatGroupsToOffer([user]))
+    expect(Object.keys(chat.tools)).not.toContain('computer')
     expect(Object.keys(t.advertisedTools)).toEqual(expect.arrayContaining(['browser', 'computer']))
   })
 

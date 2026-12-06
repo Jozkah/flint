@@ -1,5 +1,6 @@
 import { mcpFailureText } from '@/lib/mcpToolResult'
 import { MCP_FIND_TOOLS_NAME, runMcpFindTools } from '@/lib/mcp-orchestrator/tool-budget'
+import { ENABLE_TOOLS_NAME, runChatEnableTools } from '@/lib/chatToolGroups'
 import { setThreadMcpVars, threadMcpVars } from '@/lib/mcpSessionScope'
 import { ensureMcpVariables, variablesDeclinedError } from '@/lib/mcpVariablePrompt'
 import { missingVariables } from '@/lib/mcpSessionVars'
@@ -421,6 +422,9 @@ export function runChatToolLoop(
         if (toolName === MCP_FIND_TOOLS_NAME) {
           const found = runMcpFindTools(threadId, toolCall.input)
           result = found.isError ? { error: found.output } : { content: found.output }
+        } else if (toolName === ENABLE_TOOLS_NAME) {
+          // Opens held tool groups; the next request offers them.
+          result = runChatEnableTools(threadId, toolCall.input)
         } else if (isNativeWebToolInRun(toolName, threadId)) {
           // Bound a fetched page to the window this model has, as for MCP
           // results below, so a small-context model is not flooded.
