@@ -1,3 +1,28 @@
+# Flint 1.2.0
+
+The release after 1.1.0. It covers everything merged since. The full list is in the [v1.2.0 release notes](https://github.com/Jozkah/flint/releases/tag/v1.2.0).
+
+## Highlights
+
+- External coding agents over the Agent Client Protocol (ACP), such as OpenCode, can stand in for a model in Chat, Cowork, Rooms and Campaigns. Set them up under Model Providers > Agents, pick the model an agent uses, give an agent Flint's own tools over MCP, and let an agent coordinate a campaign.
+- llama.cpp is updated to b13023, which loads Qwen4 models. A GPU memory limit (85 percent by default) keeps loads from overcommitting the GPU, Lazy Tensor Reading can keep tables in RAM when the model fits, a custom `llama-server` can be browsed to and checked, and hybrid LFM2/LFM3 models no longer look far too big to fit.
+- Chat sends fewer tool definitions. Browser, git, host, subagent, image and other specialist tools are held back until the conversation calls for them or the model loads them with `enable_tools`, which cuts a one-word chat's tool schemas from about 14K to about 4K tokens.
+- MCP tools stay within a context budget in Chat, Cowork and Rooms, so a server with hundreds of tools no longer overflows the request. MCP server configs can use per-session `{{name}}` variables.
+- RivalSearchMCP is a Web Search provider in Settings > Web Search, and MCP servers you added elsewhere are kept.
+- Chat gains a per-chat tool permission mode (Ask or Auto), Continue in Cowork that carries the tool calls, model and folder over, and a Stop that ends the run at once.
+- Studio can upscale a picture or only a selected area (Real-ESRGAN x4plus), take a dropped picture, repaint a selected area, and saves through a save dialog.
+- Hub recommends three small starter models with one-click download and flags models the bundled engine cannot load before anything is downloaded.
+- Linux gets an `.rpm` beside the `.deb` and AppImage, and scheduled tasks work from an AppImage and from the Linux and macOS bundles. The macOS app is ad-hoc signed, so Gatekeeper no longer calls it damaged.
+- The phone app under Remote Access can be installed, with an install prompt and an app-like standalone mode.
+- Leftover "Jan" text in tool messages, the CLI, MCP sign-in and the sandbox now says Flint, and installs from before the rename get the Flint default assistant description.
+- Agent runs that hit the turn limit or run out of token budget now end with a closing answer instead of a bare error, and models are steered off multi-line `python -c` and `wmic` on Windows.
+
+## Behavior changes
+
+- Chat holds specialist tool groups back until they are needed; a model that needs one calls `enable_tools`.
+- A model load that would use more than the GPU memory limit is refused with the numbers. Set the limit to 100 to turn it off.
+- A `browser` open that can never load is refused with the reason instead of asking for approval.
+
 # Flint 1.1.0
 
 The release after 1.0.1. It covers everything merged since, including a long round of testing against real local and hosted models. The full list is in the [v1.1.0 release notes](https://github.com/Jozkah/flint/releases/tag/v1.1.0).
