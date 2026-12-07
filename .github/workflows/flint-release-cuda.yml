@@ -153,8 +153,10 @@ jobs:
             exit 0
           fi
           prefix="$RUNNER_TEMP/cuda"
+          # cuda_nvml_dev only adds nvml.h: ggml-cuda includes it since b12921 and
+          # loads the NVML library itself at run time.
           bash src-tauri/build-utils/fetch-cuda-redist.sh "$CUDA_REDIST_VERSION" "$prefix" \
-            cuda_nvcc cuda_crt cuda_cudart cuda_cccl libnvvm libcublas
+            cuda_nvcc cuda_crt cuda_cudart cuda_cccl cuda_nvml_dev libnvvm libcublas
           # The Linux archives put libraries in lib/; nvcc looks in lib64/.
           if [ -d "$prefix/lib" ] && [ ! -e "$prefix/lib64" ]; then ln -s lib "$prefix/lib64"; fi
           if [ "$RUNNER_OS" = Windows ]; then
