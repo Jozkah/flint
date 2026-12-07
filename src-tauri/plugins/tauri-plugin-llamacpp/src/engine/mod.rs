@@ -333,8 +333,8 @@ mod tests {
 
     #[test]
     fn pin_constants_are_populated_from_build_rs() {
-        assert_eq!(PINNED_TAG, "b13023");
-        assert_eq!(PINNED_BUILD_NUMBER, "13023");
+        assert_eq!(PINNED_TAG, "b13054");
+        assert_eq!(PINNED_BUILD_NUMBER, "13054");
         assert_eq!(PINNED_VERSION, "1.1.1");
         assert_eq!(PINNED_COMMIT.len(), 40, "commit should be a full sha");
     }
