@@ -189,21 +189,19 @@ export function forgetServerWindow(baseUrl: string | null | undefined): void {
 
 async function getJson(
   url: string,
+  signal: AbortSignal,
   headers?: Record<string, string>
 ): Promise<unknown | null> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  if (signal.aborted) return null
   try {
     const response = await providerFetch(url, {
       method: 'GET',
       ...(headers ? { headers } : {}),
-      signal: controller.signal,
+      signal,
     })
     return response.ok ? await response.json() : null
   } catch {
     return null
-  } finally {
-    clearTimeout(timer)
   }
 }
 
@@ -228,14 +226,18 @@ export async function fetchServerWindow(
   const pending = inFlight.get(key)
   if (pending) return pending
 
+  // One limit for all the questions: a message waits for the answer.
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  const { signal } = controller
   const request = (async () => {
-    const fromProps = parseServerWindow(await getJson(props, headers))
+    const fromProps = parseServerWindow(await getJson(props, signal, headers))
     if (fromProps != null) return fromProps
-    const listed = parseModelsWindow(await getJson(models, headers), modelId)
+    const listed = parseModelsWindow(await getJson(models, signal, headers), modelId)
     if (listed != null) return listed
     const { origin } = new URL(models)
     for (const path of ['/api/v0/models', '/api/v1/models']) {
-      const loaded = parseLmStudioWindow(await getJson(origin + path, headers), modelId)
+      const loaded = parseLmStudioWindow(await getJson(origin + path, signal, headers), modelId)
       if (loaded != null) return loaded
     }
     return null
@@ -246,6 +248,7 @@ export async function fetchServerWindow(
     cache.set(key, { at: Date.now(), tokens })
     return tokens
   } finally {
+    clearTimeout(timer)
     inFlight.delete(key)
   }
 }

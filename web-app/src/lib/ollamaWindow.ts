@@ -156,13 +156,13 @@ export async function fetchOllamaWindow(
 const LOAD_TIMEOUT_MS = 600_000
 const loadTried = new Map<string, number>()
 
-/** Have Ollama load a model: a generate request without a prompt does just that. */
+/** Have Ollama load a model: a generate request without a prompt does just that. False when it did not. */
 async function loadModel(
   origin: string,
   modelId: string,
   headers?: Record<string, string>,
   signal?: AbortSignal
-): Promise<void> {
+): Promise<boolean> {
   const controller = new AbortController()
   const stop = () => controller.abort()
   const timer = setTimeout(stop, LOAD_TIMEOUT_MS)
@@ -176,8 +176,10 @@ async function loadModel(
       signal: controller.signal,
     })
     await response.text()
+    return response.ok
   } catch {
     // Stopped, or a server that cannot: the request itself will say why.
+    return false
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', stop)
@@ -203,8 +205,7 @@ export async function loadOllamaWindow(
   const key = `${origin}|${modelId}`
   if (Date.now() - (loadTried.get(key) ?? -Infinity) < TTL_MS) return null
   loadTried.set(key, Date.now())
-  await loadModel(origin, modelId, headers, signal)
-  if (signal?.aborted) return null
+  if (!(await loadModel(origin, modelId, headers, signal))) return null
   cache.delete(key)
   return fetchOllamaWindow(baseUrl, modelId, headers)
 }

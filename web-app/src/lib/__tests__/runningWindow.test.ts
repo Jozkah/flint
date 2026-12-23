@@ -149,6 +149,12 @@ describe('a model in Ollama', () => {
     expect(asked().filter((p) => p === '/api/generate')).toHaveLength(1)
   })
 
+  it('is not asked about any further when it is down', async () => {
+    h.fetch.mockRejectedValue(new Error('connection refused'))
+    expect(await runningWindow('ollama', 'qwen3:8b')).toBeNull()
+    expect(asked()).toEqual(['/api/ps', '/api/show', '/api/generate'])
+  })
+
   it('stops waiting for the load when the user presses Stop', async () => {
     const stop = new AbortController()
     h.fetch.mockImplementation((url: string, init: { signal?: AbortSignal }) => {
