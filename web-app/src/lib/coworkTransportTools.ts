@@ -111,7 +111,8 @@ export function leanBuiltinTools(
 ): { tools: Record<string, Tool>; held: Record<string, Tool> } {
   const split = splitToolGroups(
     built,
-    config.offerGroups ? new Set(config.offerGroups) : undefined
+    config.offerGroups ? new Set(config.offerGroups) : undefined,
+    config.smallWindow
   )
   const tools: Record<string, Tool> = { ...split.lean }
   if (split.heldGroups.length > 0) {

@@ -15,7 +15,13 @@ import { useCampaignStore } from '@/hooks/useCampaigns'
 import { COWORK_SLOT_ID } from '@/constants/models'
 import { AGENT_TOOL_NAMES, sandboxEnforces } from '@/lib/agentTools'
 import { applyWebSearchToTools, buildCoworkTools, coworkToolSignature } from '@/lib/coworkTools'
-import { groupOf, withoutEnable, type ToolGroupId } from '@/lib/coworkToolGroups'
+import {
+  groupOf,
+  groupsToOffer,
+  splitToolGroups,
+  withoutEnable,
+  type ToolGroupId,
+} from '@/lib/coworkToolGroups'
 import { refreshSkillCatalog, skillCatalogBlock } from '@/lib/skillCatalog'
 import {
   latestUserText,
@@ -289,6 +295,46 @@ export class CoworkChatTransport extends CustomChatTransport {
     return added
   }
 
+  /**
+   * The model's window turned out to be small: the rest of the run is sent
+   * fewer tools, and a shorter skill list.
+   *
+   * Only once in a run, as it re-reads the prompt from the top. What the run
+   * already works with stays: `offer`, what it started with and what it opened.
+   */
+  narrowToSmallWindow(offer: readonly ToolGroupId[]): void {
+    // A campaign session on a small window has a set of its own (`slim`).
+    if (this.config.smallWindow || this.config.slim || !this.config.offerGroups) return
+    const started = configWithSkillGroups(this.config, this.activeSkills).offerGroups ?? []
+    this.config = {
+      ...this.config,
+      offerGroups: [...new Set([...started, ...offer])],
+      smallWindow: true,
+    }
+    if (!this.frozenTools) return
+    const { lean, held } = splitToolGroups(
+      this.childToolSet,
+      new Set(this.config.offerGroups),
+      true
+    )
+    this.heldTools = held
+    this.frozenTools = this.composeFrozen(lean)
+    this.advertised =
+      Object.keys(this.mcpOverlay).length > 0
+        ? { ...this.frozenTools, ...this.mcpOverlay }
+        : null
+    this.tools = this.advertised ?? this.frozenTools
+  }
+
+  protected override fitSmallWindow(messages: UIMessage[]): void {
+    this.narrowToSmallWindow(groupsToOffer({ text: '', history: messages }))
+  }
+
+  /** The groups this run works with: those it started with and those it opened. */
+  get neededGroups(): ToolGroupId[] {
+    return [...new Set([...(this.config.offerGroups ?? []), ...this.openGroups])]
+  }
+
   /** Lean set plus opened groups, with `enable_tools` last (or gone when none is held). */
   private composeFrozen(base: Record<string, Tool>): Record<string, Tool> {
     return composeFrozenTools(base, this.heldTools, this.openGroups)
@@ -443,7 +489,7 @@ export class CoworkChatTransport extends CustomChatTransport {
    */
   protected override skillTextsInPrompt(): string[] {
     return [
-      skillCatalogBlock(undefined, this.config.readOnlyFolder),
+      skillCatalogBlock(undefined, this.config.readOnlyFolder, this.config.smallWindow),
       skillActivationBlock(this.activeSkills),
     ]
   }

@@ -35,6 +35,8 @@ export type CoworkPreRunInput = {
     subagentNames: string[]
     /** Groups a run would start with; omitted measures the full set. */
     offerGroups?: readonly ToolGroupId[]
+    /** A run on a small window holds back more of them. */
+    smallWindow?: boolean
   }
   /** The backend's schemas when already read, else null (never fetched here). */
   backendSchemas: readonly ToolSchema[] | null
@@ -48,7 +50,8 @@ export function coworkPreRunContext(
   const built = coworkToolsFromSchemas(input.backendSchemas ?? [], input.tools)
   const split = splitToolGroups(
     built,
-    input.tools.offerGroups ? new Set(input.tools.offerGroups) : undefined
+    input.tools.offerGroups ? new Set(input.tools.offerGroups) : undefined,
+    input.tools.smallWindow
   )
   return estimatePreRunContext({
     systemPrompt: buildCoworkSystemPrompt(input.prompt),

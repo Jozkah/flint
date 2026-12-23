@@ -146,6 +146,7 @@ export function childRunnerOptions(ctx: ChildRunnerOptionsContext): ChildRunnerE
         })
     },
     parentTools: () => transport.childToolSet,
+    neededGroups: () => transport.neededGroups,
     anchorMessageId,
     lane: {
       queue: (callId, name, waiting) =>

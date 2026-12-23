@@ -26,7 +26,7 @@ export function childCompaction(child: {
   providerId: string
   modelId: string
   model: LanguageModel
-  /** The window its parent's run plans against, when it uses the same model. */
+  /** The window its model runs in, or its parent's run plans against; null when nobody said. */
   window?: number | null
   folder?: string | null
 }): ChildCompaction {

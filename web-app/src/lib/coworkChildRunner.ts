@@ -67,8 +67,12 @@ import {
   type MemoryDeps,
   type MemoryScope,
 } from '@/lib/coworkSubagentMemory'
+import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
 import { currentSubagentSettings } from '@/hooks/useSubagentSettings'
 import { clampMaxConcurrent, clampMaxDepth } from '@/lib/subagentSettings'
+import { groupsToOffer, splitToolGroups, type ToolGroupId } from '@/lib/coworkToolGroups'
+import { runningWindow } from '@/lib/runningWindow'
+import { smallContextActive } from '@/lib/smallContext'
 import { checkLaunch, type LaunchInfo } from '@/lib/coworkSubagentLaunchGate'
 import type { CoworkMode } from '@/lib/coworkMode'
 import { labelSubagentOutput } from '@/lib/coworkSubagentSafety'
@@ -121,6 +125,12 @@ export type ChildRunnerEnv = {
   providerOptions: () => RunSubagentOptions['providerOptions']
   /** The tools the parent advertised; a child gets these, narrowed. */
   parentTools: () => Record<string, Tool>
+  /**
+   * The tool groups the run itself works with. With this, a child on a small
+   * window gets those and what its task calls for, not every group there is.
+   * Absent where a surface hands out a short list anyway.
+   */
+  neededGroups?: () => readonly ToolGroupId[]
   anchorMessageId: () => string | undefined
   /**
    * `spawn` is this child's place in the spawn tree; a surface that lets
@@ -234,6 +244,34 @@ export async function resolveChildConfig(
 }
 
 /**
+ * The run's tools as this child is offered them. On a small window that is the
+ * core set, what its task calls for and what the run works with: the whole set
+ * takes most of 16K, and a child has no `enable_tools` to ask for more. A
+ * definition or a call that names its tools has chosen already.
+ */
+function offeredTools(
+  env: Pick<ChildRunnerEnv, 'parentTools' | 'neededGroups' | 'definitions'>,
+  req: SubagentRequest,
+  task: { systemPrompt: string; history: UIMessage[]; window: number | null }
+): Record<string, Tool> {
+  const all = env.parentTools()
+  const saved = env.definitions.find((d) => d.name === req.subagent_name)
+  if (
+    !env.neededGroups ||
+    req.allowed_tools?.length ||
+    saved?.allowed_tools?.length ||
+    !smallContextActive(useLeanToolsConfig.getState().smallContextMode, task.window)
+  ) {
+    return all
+  }
+  const called = groupsToOffer({
+    text: `${task.systemPrompt}\n${req.description}`,
+    history: task.history,
+  })
+  return splitToolGroups(all, new Set([...env.neededGroups(), ...called]), true).lean
+}
+
+/**
  * An editing child, foreground, in a mode that would ask: one question first.
  * True when it may start (no gate on this surface, or the user approved).
  */
@@ -304,7 +342,16 @@ export function createChildRunner(env: ChildRunnerEnv): ChildRunner {
       }
     }
     const { choice, effortChoice } = await resolveChildConfig(env, resolved, req, forking)
-    const approved = await askEditingChildApproval(env, resolved, {
+    // A model of its own runs in a window of its own.
+    const window = choice.model
+      ? await runningWindow(choice.providerId ?? '', choice.modelId, env.signal)
+      : (env.window?.() ?? null)
+    const tools = offeredTools(env, req, {
+      systemPrompt: resolved.systemPrompt,
+      history: (forking ? env.fork?.history() : remembered?.messages) ?? [],
+      window,
+    })
+    const approved = await askEditingChildApproval({ ...env, parentTools: () => tools }, resolved, {
       spawn,
       model: choice.modelId,
       foreground: req.background !== true && parentTaskId === undefined,
@@ -512,7 +559,7 @@ export function createChildRunner(env: ChildRunnerEnv): ChildRunner {
           providerId: choice.providerId ?? '',
           modelId: choice.modelId,
           model: childModel,
-          window: choice.model ? null : env.window?.(),
+          window,
           folder: setup.system.readOnlyFolder,
         }),
         maxConcurrent,
@@ -552,7 +599,7 @@ ${req.description}`
           !forking && effortChoice && 'model' in effortChoice
             ? effortChoice.providerOptions
             : env.providerOptions(),
-        parentTools: env.parentTools(),
+        parentTools: tools,
         system: setup.system,
         signal: childAbort.signal,
         sessionTokens: 0,

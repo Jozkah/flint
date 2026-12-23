@@ -88,6 +88,70 @@ describe('splitToolGroups', () => {
   })
 })
 
+/**
+ * The core set alone is about 11K tokens, so a run on a local model with a 16K
+ * window was refused a few steps in, and one with a project folder at once.
+ */
+describe('a small window', () => {
+  const tools = {
+    read: 1,
+    bash: 1,
+    ask: 1,
+    todo: 1,
+    skill_read: 1,
+    web_search: 1,
+    browser: 1,
+    task: 1,
+    workflow: 1,
+    await_task: 1,
+    spawn_session: 1,
+    chat_read: 1,
+    campaign_plan: 1,
+    git: 1,
+    enter_worktree: 1,
+    memory_write: 1,
+    show_widget: 1,
+    image_search: 1,
+  }
+
+  it('starts with what any task needs and holds the rest of the core set back', () => {
+    const { lean, held, heldGroups } = splitToolGroups(tools, new Set(), true)
+    expect(Object.keys(lean)).toEqual(['read', 'bash', 'ask', 'todo', 'skill_read', 'web_search'])
+    expect(Object.keys(held)).toHaveLength(12)
+    expect(heldGroups).toEqual(
+      expect.arrayContaining(['browser', 'subagents', 'sessions', 'campaign', 'git', 'memory', 'widgets'])
+    )
+  })
+
+  it('leaves the core set alone in every other window', () => {
+    const { lean, heldGroups } = splitToolGroups(tools, new Set())
+    expect(Object.keys(lean)).toEqual(Object.keys(tools).filter((n) => n !== 'browser'))
+    expect(heldGroups).toEqual(['browser'])
+  })
+
+  it('gives a run the tools its request or its session calls for', () => {
+    const offered = (text: string) => groupsToOffer({ text })
+    expect(offered('fix the typo, then commit and push')).toContain('git')
+    expect(offered('have two agents look at this in parallel')).toContain('subagents')
+    expect(offered('I want to run this as a Flint campaign')).toContain('campaign')
+    expect(offered('remember that I use yarn')).toContain('memory')
+    expect(offered('draw a chart of the results')).toContain('widgets')
+    expect(offered('<conversation-mention id="t1">')).toContain('sessions')
+    expect(groupsToOffer({ text: 'go on', history: [called('task')] })).toContain('subagents')
+    const { lean } = splitToolGroups(tools, new Set(offered('commit and push')), true)
+    expect(lean).toHaveProperty('git')
+    expect(lean).not.toHaveProperty('task')
+  })
+})
+
+describe('the messaging group', () => {
+  it('is not called for by "tell me", which most requests say', () => {
+    expect(groupsToOffer({ text: 'Read it back and tell me how many lines it has.' })).toEqual([])
+    expect(groupsToOffer({ text: 'Tell us what you changed' })).toEqual([])
+    expect(groupsToOffer({ text: 'tell the planner I am done' })).toContain('messaging')
+  })
+})
+
 describe('enable_tools', () => {
   it('lists only the groups still held', () => {
     const tool = enableToolsTool(['team', 'browser']) as { description: string }

@@ -14,6 +14,12 @@
  * offered, and a tool the user turned off is absent either way. Subagents are
  * not narrowed by this (`coworkChildTools`), so delegation loses nothing.
  *
+ * On a small window the core set is itself too much: with the instructions it
+ * is about 14K tokens, so a model running in 16K was refused a few steps in.
+ * There the groups marked `smallWindowOnly` wait behind `enable_tools` too. A
+ * subagent has no `enable_tools`: on a small window it starts with the core set,
+ * what its task calls for and what the run itself works with.
+ *
  * The advertised set is frozen for a run (a change to the tool JSON discards
  * the prompt prefix on each of its many prefills), so groups are decided once
  * when the run starts. `enable_tools` is the one deliberate exception: it
@@ -32,6 +38,12 @@ export type ToolGroupId =
   | 'devops'
   | 'repo'
   | 'extras'
+  | 'subagents'
+  | 'sessions'
+  | 'campaign'
+  | 'git'
+  | 'memory'
+  | 'widgets'
 
 type GroupSpec = {
   /** Exact tool names. */
@@ -42,7 +54,14 @@ type GroupSpec = {
   subject: string
   /** An opening message or earlier user turn that mentions the subject. */
   trigger: RegExp
+  /** Part of the core set: held back only where the model's window is small. */
+  smallWindowOnly?: true
 }
+
+const TEAM_TRIGGER =
+  /\b(teams?|agents?|subagents?|swarm|parallel|delegat\w*|crew|fan.?out|reviewers?)\b/i
+const REPO_TRIGGER =
+  /\b(git|github|repos?|repository|branch(es)?|commits?|diff|clone|pull request|prs?|merge|rebase)\b/i
 
 export const TOOL_GROUPS: Readonly<Record<ToolGroupId, GroupSpec>> = {
   browser: {
@@ -75,14 +94,14 @@ export const TOOL_GROUPS: Readonly<Record<ToolGroupId, GroupSpec>> = {
   team: {
     tools: ['team'],
     subject: 'run several subagents as a declared set with dependencies',
-    trigger:
-      /\b(teams?|agents?|subagents?|swarm|parallel|delegat\w*|crew|fan.?out|reviewers?)\b/i,
+    trigger: TEAM_TRIGGER,
   },
   messaging: {
     tools: [...SESSION_MESSAGING_TOOL_NAMES],
     subject: 'message, list, wait on or stop other sessions',
+    // "tell me" is how most requests end, and asks for no other session.
     trigger:
-      /\b(messages?|messaging|sessions?|other (chats?|conversations?)|conversations?|repl(y|ies)|inbox|tell|send)\b/i,
+      /\b(messages?|messaging|sessions?|other (chats?|conversations?)|conversations?|repl(y|ies)|inbox|tell(?!\s+(me|us)\b)|send)\b/i,
   },
   host: {
     tools: [
@@ -105,13 +124,50 @@ export const TOOL_GROUPS: Readonly<Record<ToolGroupId, GroupSpec>> = {
   repo: {
     tools: ['git_inspect', 'git_clone'],
     subject: 'inspect or clone a git repository',
-    trigger:
-      /\b(git|github|repos?|repository|branch(es)?|commits?|diff|clone|pull request|prs?|merge|rebase)\b/i,
+    trigger: REPO_TRIGGER,
   },
   extras: {
     tools: ['screenshot', 'open_in_browser', 'list_plugins', 'memory_propose', 'skill_write'],
     subject: 'render a page, open in browser, list plugins, propose memory, write a skill',
     trigger: /\b(screenshots?|preview|plugins?|propose|skills?|remember|memory)\b/i,
+  },
+  subagents: {
+    tools: ['task', 'await_task', 'task_status', 'cancel_task', 'answer_subagent', 'workflow'],
+    subject: 'give part of the work to subagents, run a saved workflow',
+    trigger: new RegExp(`${TEAM_TRIGGER.source}|\\bworkflows?\\b`, 'i'),
+    smallWindowOnly: true,
+  },
+  sessions: {
+    tools: ['spawn_session', 'chat_read'],
+    subject: 'start another session, read an earlier chat',
+    trigger: /\b(sessions?|chats?|conversations?)\b/i,
+    smallWindowOnly: true,
+  },
+  campaign: {
+    tools: [],
+    prefix: 'campaign_',
+    subject: 'split a large job into tasks that run in sessions of their own',
+    trigger: /\bcampaigns?\b|\bcampaign_/i,
+    smallWindowOnly: true,
+  },
+  git: {
+    tools: ['git', 'enter_worktree', 'exit_worktree'],
+    subject: 'commit, branch, push, open a pull request, work in a worktree',
+    trigger: new RegExp(`${REPO_TRIGGER.source}|\\b(push|worktrees?)\\b`, 'i'),
+    smallWindowOnly: true,
+  },
+  memory: {
+    tools: ['memory_write', 'memory_list', 'memory_read'],
+    subject: 'remember facts across sessions, read what was remembered',
+    trigger: /\b(remember|forget|memor(y|ies)|notes?)\b/i,
+    smallWindowOnly: true,
+  },
+  widgets: {
+    tools: ['show_widget', 'visualize_read_me', 'image_search'],
+    subject: 'draw a chart, diagram or small app in the reply; find pictures',
+    trigger:
+      /\b(widgets?|charts?|graphs?|plots?|diagrams?|visuali[sz]\w*|dashboards?|images?|pictures?|photos?)\b/i,
+    smallWindowOnly: true,
   },
 }
 
@@ -224,11 +280,13 @@ export type SplitTools<T> = {
 
 /**
  * Split a built tool set into what a run advertises and what it holds back.
- * `offer` undefined means lean is off: everything is advertised.
+ * `offer` undefined means lean is off: everything is advertised. On a small
+ * window the groups marked `smallWindowOnly` are held back as well.
  */
 export function splitToolGroups<T>(
   tools: Record<string, T>,
-  offer: ReadonlySet<ToolGroupId> | undefined
+  offer: ReadonlySet<ToolGroupId> | undefined,
+  smallWindow = false
 ): SplitTools<T> {
   if (!offer) return { lean: tools, held: {}, heldGroups: [] }
   const lean: Record<string, T> = {}
@@ -236,7 +294,7 @@ export function splitToolGroups<T>(
   const heldGroups = new Set<ToolGroupId>()
   for (const [name, tool] of Object.entries(tools)) {
     const group = groupOf(name)
-    if (group && !offer.has(group)) {
+    if (group && !offer.has(group) && (smallWindow || !TOOL_GROUPS[group].smallWindowOnly)) {
       held[name] = tool
       heldGroups.add(group)
     } else {

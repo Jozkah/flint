@@ -16,6 +16,7 @@ vi.mock('@/lib/coworkTools', async (orig) => ({
 import { CoworkChatTransport } from '../coworkTransport'
 import { CHAT_SLOT_ID, COWORK_SLOT_ID } from '@/constants/models'
 import { useModelProvider } from '@/hooks/useModelProvider'
+import { setCachedSkillCatalog } from '@/lib/skillCatalog'
 
 const config = (over = {}) => ({
   planMode: false,
@@ -447,6 +448,75 @@ describe('lean Cowork tool set', () => {
     expect(t.heldBackTools.map((h) => h.name).sort()).toEqual(
       ['host_query', 'send_message', 'team']
     )
+  })
+})
+
+describe('Cowork tools on a small window', () => {
+  const full = () => ({ read: {}, bash: {}, git: {}, task: {}, browser: {} })
+  const names = (t: CoworkChatTransport) => Object.keys(t.advertisedTools)
+
+  beforeEach(() => {
+    buildCoworkTools.mockReset()
+    buildCoworkTools.mockImplementation(async () => full())
+    sandboxEnforces.mockReturnValue(true)
+  })
+
+  it('starts without the tools that would fill the window', async () => {
+    const t = new CoworkChatTransport('s1', config({ offerGroups: [], smallWindow: true }))
+    await t.refreshTools()
+    expect(names(t)).toEqual(['read', 'bash', 'enable_tools'])
+    expect(t.openGroupsNow(['git'])).toEqual(['git'])
+    expect(names(t)).toEqual(['read', 'bash', 'git', 'enable_tools'])
+  })
+
+  it('drops them mid-run once the server has named a small window', async () => {
+    const t = new CoworkChatTransport('s1', config({ offerGroups: [] }))
+    await t.refreshTools()
+    t.openGroupsNow(['browser'])
+    expect(names(t)).toEqual(['read', 'bash', 'git', 'task', 'browser'])
+
+    t.narrowToSmallWindow(['git'])
+    // At once, as the refused request is measured and sent again right away.
+    expect(names(t)).toEqual(['read', 'bash', 'git', 'browser', 'enable_tools'])
+    await t.refreshTools()
+    expect(names(t)).toEqual(['read', 'bash', 'git', 'browser', 'enable_tools'])
+    expect(t.openGroupsNow(['subagents'])).toEqual(['task'])
+    expect(names(t)).toContain('task')
+  })
+
+  it('leaves a campaign session the set it was already cut down to', async () => {
+    const t = new CoworkChatTransport('s1', config({ offerGroups: [], slim: 'coordinator' }))
+    await t.refreshTools()
+    const before = names(t)
+    t.narrowToSmallWindow([])
+    expect(names(t)).toEqual(before)
+  })
+
+  it('says which groups the run works with, for its subagents', async () => {
+    const t = new CoworkChatTransport('s1', config({ offerGroups: ['git'], smallWindow: true }))
+    await t.refreshTools()
+    t.openGroupsNow(['browser'])
+    expect(t.neededGroups).toEqual(['git', 'browser'])
+  })
+
+  it('names the installed skills without describing each', async () => {
+    buildCoworkTools.mockImplementation(async () => ({ ...full(), skill_read: {} }))
+    setCachedSkillCatalog([
+      { name: 'deploy', description: 'Ship the app to production, step by step' },
+    ] as never)
+    try {
+      const prompt = async (over: object) => {
+        const t = new CoworkChatTransport('s1', config(over))
+        await t.refreshTools()
+        return t.forkSystemPrompt([])
+      }
+      expect(await prompt({})).toContain('step by step')
+      const small = await prompt({ smallWindow: true })
+      expect(small).toContain('deploy')
+      expect(small).not.toContain('step by step')
+    } finally {
+      setCachedSkillCatalog(null)
+    }
   })
 })
 

@@ -95,6 +95,19 @@ describe('coworkPreRunContext', () => {
     expect(contextKey(total)).toBe('common:readiness.tokensEstimated')
   })
 
+  it('counts what a run on a small window would start with, not the whole set', () => {
+    const at = (smallWindow: boolean) => {
+      const base = input({ backendSchemas: [schema('read'), schema('git')] })
+      return coworkPreRunContext({
+        ...base,
+        tools: { ...base.tools, offerGroups: [], smallWindow },
+      })
+    }
+    expect(tokens(at(true).categories.tools)).toBeLessThan(
+      tokens(at(false).categories.tools) / 2
+    )
+  })
+
   it('leaves the conversation unknown when the session already has history', () => {
     const ctx = coworkPreRunContext(
       input({ backendSchemas: [schema('read')], messages: null })

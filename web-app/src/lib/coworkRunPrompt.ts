@@ -73,7 +73,7 @@ export function coworkRunPrompt(input: CoworkRunPromptInput): string {
     bashAvailable: sandboxEnforces(),
     subagentNames: config.allowSubagents ? config.subagentNames : [],
     webSearch: config.webSearch,
-    skillsBlock: skillCatalogBlock(undefined, config.readOnlyFolder),
+    skillsBlock: skillCatalogBlock(undefined, config.readOnlyFolder, config.smallWindow),
     skillActivationBlock: skillActivationBlock(input.activeSkills),
     workProfileBlock: useWorkProfiles.getState().blockFor(threadId),
     assistantProfileBlock: assistantProfile,

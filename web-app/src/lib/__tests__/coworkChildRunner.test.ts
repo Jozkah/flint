@@ -1,6 +1,30 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const { runSubagent } = vi.hoisted(() => ({ runSubagent: vi.fn() }))
+const { runSubagent, compaction, runningWindow, otherModel } = vi.hoisted(() => ({
+  runSubagent: vi.fn(),
+  compaction: vi.fn(() => undefined),
+  runningWindow: vi.fn(async (): Promise<number | null> => null),
+  /** Set to give the child a model of its own. */
+  otherModel: { current: null as null | { provider: string; id: string } },
+}))
+vi.mock('@/lib/cowork/run/childCompaction', () => ({ childCompaction: compaction }))
+vi.mock('@/lib/runningWindow', () => ({ runningWindow }))
+vi.mock('@/lib/subagentChoice', async (orig) => {
+  const actual = await orig<typeof import('../subagentChoice')>()
+  return {
+    ...actual,
+    prepareChildChoice: async (input: Parameters<typeof actual.prepareChildChoice>[0]) => ({
+      ...(await actual.prepareChildChoice(input)),
+      ...(otherModel.current
+        ? {
+            model: {} as never,
+            modelId: otherModel.current.id,
+            providerId: otherModel.current.provider,
+          }
+        : {}),
+    }),
+  }
+})
 vi.mock('@/lib/coworkSubagent', async (orig) => ({
   ...(await orig<typeof import('../coworkSubagent')>()),
   runSubagent,
@@ -283,6 +307,86 @@ describe('createChildRunner', () => {
     // `bash` is outside the parent's tools, so it is intersected away: the
     // settings add a prompt block and nothing else.
     expect(runSubagent.mock.calls[0][0].resolved.allowedTools).toEqual(['read'])
+  })
+})
+
+// Every tool of the run, some 10K tokens of them, went to each subagent: on a
+// model running in 16K it was refused before it had done anything.
+describe('a subagent on a small window', () => {
+  const all = { read: {}, write: {}, bash: {}, docker: {}, browser: {}, git: {}, memory_write: {} }
+  const small = (over: Partial<ChildRunnerEnv> = {}) =>
+    env({
+      parentTools: () => all as never,
+      window: () => 16_384,
+      neededGroups: () => [],
+      ...over,
+    })
+  const given = () => Object.keys(runSubagent.mock.calls.at(-1)![0].parentTools)
+  beforeEach(() => {
+    answers('x')
+    compaction.mockClear()
+    runningWindow.mockReset()
+    runningWindow.mockResolvedValue(null)
+    otherModel.current = null
+  })
+  afterEach(() => {
+    otherModel.current = null
+  })
+
+  it('starts with the core tools and those its task calls for', async () => {
+    await createChildRunner(small())('a', {
+      subagent_name: 'explorer',
+      description: 'Commit the change and push the branch',
+    })
+    expect(given()).toEqual(['read', 'write', 'bash', 'git'])
+  })
+
+  it('keeps what the run itself works with', async () => {
+    await createChildRunner(small({ neededGroups: () => ['devops'] }))('b', {
+      subagent_name: 'explorer',
+      description: 'See why the web service does not start',
+    })
+    expect(given()).toEqual(['read', 'write', 'bash', 'docker'])
+  })
+
+  it('keeps every tool its definition or the call names', async () => {
+    const definitions = [{ ...defs[0], allowed_tools: ['read', 'browser'] }]
+    await createChildRunner(small({ definitions }))('c', {
+      subagent_name: 'explorer',
+      description: 'd',
+    })
+    expect(given()).toEqual(Object.keys(all))
+    await createChildRunner(small())('d', {
+      subagent_name: 'explorer',
+      description: 'd',
+      allowed_tools: ['read', 'docker'],
+    })
+    expect(given()).toEqual(Object.keys(all))
+  })
+
+  it('gets them all where they fit, or on a surface that has few to start with', async () => {
+    await createChildRunner(small({ window: () => 200_000 }))('e', {
+      subagent_name: 'explorer',
+      description: 'd',
+    })
+    expect(given()).toEqual(Object.keys(all))
+    await createChildRunner(small({ neededGroups: undefined }))('f', {
+      subagent_name: 'explorer',
+      description: 'd',
+    })
+    expect(given()).toEqual(Object.keys(all))
+  })
+
+  it('goes by the window of its own model, when it runs on another one', async () => {
+    otherModel.current = { provider: 'mine', id: 'tiny' }
+    runningWindow.mockResolvedValue(8_192)
+    await createChildRunner(small({ window: () => 200_000 }))('g', {
+      subagent_name: 'explorer',
+      description: 'd',
+    })
+    expect(runningWindow).toHaveBeenCalledWith('mine', 'tiny', expect.any(AbortSignal))
+    expect(given()).toEqual(['read', 'write', 'bash'])
+    expect(compaction).toHaveBeenCalledWith(expect.objectContaining({ window: 8_192 }))
   })
 })
 
