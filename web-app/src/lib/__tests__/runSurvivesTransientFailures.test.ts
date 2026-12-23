@@ -236,7 +236,7 @@ describe('a Cowork run over a server that falters', () => {
   it('finishes an answer whose connection dropped, as one message', async () => {
     const s = server(
       drops([says('The answer'), says(' is')]),
-      sends(says('forty-two.'), delta({}, 'stop'))
+      sends(says('is forty-two.'), delta({}, 'stop'))
     )
     const out = await run(s.model)
     expect(out.outcome.stoppedBy).toBe('done')

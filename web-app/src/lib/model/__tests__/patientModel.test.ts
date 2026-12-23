@@ -31,6 +31,8 @@ const write = tool({
 
 type Read = {
   text: string
+  /** The pieces the text came in. */
+  pieces: string[]
   /** Every part, by kind, consecutive repeats folded. */
   kinds: string[]
   toolCalls: { id: string; input: unknown }[]
@@ -47,6 +49,7 @@ async function read(
   const started = Date.now()
   const out: Read = {
     text: '',
+    pieces: [],
     kinds: [],
     toolCalls: [],
     finishReason: undefined,
@@ -64,7 +67,10 @@ async function read(
     })
     for await (const part of result.fullStream) {
       if (out.kinds.at(-1) !== part.type) out.kinds.push(part.type)
-      if (part.type === 'text-delta') out.text += part.text
+      if (part.type === 'text-delta') {
+        out.text += part.text
+        out.pieces.push(part.text)
+      }
       if (part.type === 'tool-call') {
         out.toolCalls.push({ id: part.toolCallId, input: part.input })
       }
@@ -163,11 +169,11 @@ describe('a server that is down', () => {
     expect(out.tookMs).toBeLessThan(10_000)
     // Not once its reply has begun: nobody else can finish that.
     const begun = serverOf([
-      drops([says('Half')]),
+      drops([says('Half of')]),
       ...repeat(5, httpError(503, 'down')),
-      sends(says('done'), delta({}, 'stop')),
+      sends(says('of it'), delta({}, 'stop')),
     ])
-    expect((await settled(read(patient(begun.model, { fallback: true })))).text).toBe('Half done')
+    expect((await settled(read(patient(begun.model, { fallback: true })))).text).toBe('Half of it')
   })
 
   it('is asked again when it says to, not sooner', async () => {
@@ -203,6 +209,35 @@ describe('a server that is down', () => {
       read(listening(patient(s.model), { onWait: (w) => heard.push(w && w.reason) }))
     )
     expect(heard).toEqual(['down', null])
+  })
+})
+
+describe('a reply that comes in', () => {
+  it('is shown word by word, each once it is whole', async () => {
+    const s = serverOf([
+      sends(says('The la'), says('mp was l'), says('it'), says('. Then'), delta({}, 'stop')),
+    ])
+    const out = await settled(read(patient(s.model)))
+    expect(out.pieces).toEqual(['The ', 'lamp was ', 'lit. ', 'Then'])
+  })
+
+  it('is shown to its last word before anything else is', async () => {
+    const s = serverOf([
+      sends(says('Let me'), calls('call_1', 'write', '{"path":"a"}'), delta({}, 'tool_calls')),
+    ])
+    const out = await settled(read(patient(s.model)))
+    expect(out.text).toBe('Let me')
+    expect(out.kinds.lastIndexOf('text-delta')).toBeLessThan(out.kinds.indexOf('tool-input-start'))
+  })
+
+  it('waits for no space where there is none', async () => {
+    for (const [reply, first] of [
+      ['灯塔很高', '灯塔很高'],
+      ['a'.repeat(50), 'a'.repeat(50)],
+    ]) {
+      const s = serverOf([sends(says(reply), says('b'), delta({}, 'stop'))])
+      expect((await settled(read(patient(s.model)))).pieces).toEqual([first, 'b'])
+    }
   })
 })
 
@@ -256,7 +291,7 @@ describe('a connection that drops', () => {
   it('in the middle of the reply is picked up where it stopped, as one reply', async () => {
     const s = serverOf([
       drops([says('The answer'), says(' is')]),
-      sends(thinks('hm'), says('forty-two.'), delta({}, 'stop')),
+      sends(thinks('hm'), says('is forty-two.'), delta({}, 'stop')),
     ])
     const out = await settled(read(patient(s.model)))
     expect(out).toMatchObject({
@@ -276,12 +311,34 @@ describe('a connection that drops', () => {
 
   it('again and again still loses nothing already written', async () => {
     const s = serverOf([
-      drops([says('one')]),
-      drops([says('two')]),
+      drops([says('one,')]),
+      drops([says('two,')]),
       sends(says('three'), delta({}, 'stop')),
     ])
-    expect((await settled(read(patient(s.model)))).text).toBe('one two three')
-    expect(said(s.sent[2])[1]).toBe('assistant: one ')
+    expect((await settled(read(patient(s.model)))).text).toBe('one, two, three')
+    expect(said(s.sent[2])[1]).toBe('assistant: one, two,')
+  })
+
+  it('leaves no half word or begun line behind that the rest does not finish', async () => {
+    for (const [cut, rest, whole] of [
+      ['ships through |treach|er', 'dark waters.', 'ships through dark waters.'],
+      ['It is| **|impor', '**vital** to know.', 'It is **vital** to know.'],
+      ['It |is **|impor', ' vital to know.', 'It is vital to know.'],
+      ['see |(|Fig', '(page 2)', 'see (page 2)'],
+      ['call |foo(|ba', 'x) again', 'call foo(x) again'],
+      ['a |multi|-|ele', 'part lens', 'a multi-part lens'],
+      ['Capitals:|\n|4|.| **|R', '4. **London**', 'Capitals:\n4. **London**'],
+      ['if (a) {|\n|    |ret', '\n    b()', 'if (a) {\n    b()'],
+      ['It all changed |with the |r', 'the start of steam', 'It all changed with the start of steam'],
+      // Not one word was whole: the question is asked again.
+      ['Ligh', 'A lighthouse', 'A lighthouse'],
+    ]) {
+      const s = serverOf([
+        drops(cut.split('|').map((piece) => says(piece))),
+        sends(says(rest), delta({}, 'stop')),
+      ])
+      expect((await settled(read(patient(s.model)))).text).toBe(whole)
+    }
   })
 
   it('inside a word leaves that word whole', async () => {
@@ -323,7 +380,7 @@ describe('a connection that drops', () => {
         answers('up'),
         drops([says(half)]),
         cut,
-        sends(says('slept all day.'), delta({}, 'stop')),
+        sends(says('who slept all day.'), delta({}, 'stop')),
       ])
       const model = patient(s.model)
       await settled(read(model))
@@ -332,14 +389,14 @@ describe('a connection that drops', () => {
     }
     // Nor when that was the last try.
     const s = serverOf([drops([says(half)]), drops([says('The lamp')])])
-    expect((await settled(read(patient(s.model)))).text).toBe(half)
+    expect((await settled(read(patient(s.model)))).text).toBe(half.replace('who', ''))
   })
 
   it('gives out what was held back before anything that follows it', async () => {
     // Said before, so it could have been the start of a repeat.
     const s = serverOf([
       drops([says('It is done? It is')]),
-      sends(says('done'), calls('call_1', 'write', '{"path":"a"}'), delta({}, 'tool_calls')),
+      sends(says('is done'), calls('call_1', 'write', '{"path":"a"}'), delta({}, 'tool_calls')),
     ])
     const out = await settled(read(patient(s.model)))
     expect(out.text).toBe('It is done? It is done')
@@ -409,13 +466,13 @@ describe('a connection that drops', () => {
 
   it('goes back to asking in words when the server will not take a prefill', async () => {
     const s = serverOf([
-      drops([says('Half')]),
+      drops([says('Half of')]),
       httpError(400, 'Assistant response prefill is incompatible with enable_thinking.'),
-      sends(says('done'), delta({}, 'stop')),
+      sends(says('of it'), delta({}, 'stop')),
     ])
     const out = await settled(read(patient(s.model, { resume: 'prefill' })))
-    expect(out.text).toBe('Half done')
-    expect(said(s.sent[1]).at(-1)).toBe('assistant: Half')
+    expect(out.text).toBe('Half of it')
+    expect(said(s.sent[1]).at(-1)).toBe('assistant: Half of')
     expect(said(s.sent[2]).at(-1)).toBe(`user: ${continuePrompt('Half')}`)
   })
 
@@ -512,10 +569,10 @@ describe('a stream that ends or goes wrong without the connection dropping', () 
     expect((await settled(read(patient(silent.model, { server: 'a' })))).text).toBe('All of it.')
     expect(silent.sent).toHaveLength(1)
 
-    const usual = serverOf([answers('First.'), sends(says('Half')), answers('done')])
+    const usual = serverOf([answers('First.'), sends(says('Half of')), answers('of it')])
     const model = patient(usual.model, { server: 'b' })
     await settled(read(model))
-    expect((await settled(read(model))).text).toBe('Half done')
+    expect((await settled(read(model))).text).toBe('Half of it')
   })
 
   it('is not failed by one event nobody can read', async () => {

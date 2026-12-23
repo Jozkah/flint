@@ -154,7 +154,7 @@ describe('Chat over a server that falters', () => {
   it('finishes a reply whose connection dropped, as the one reply it is', async () => {
     serve('main', [
       drops([says('The answer'), says(' is')]),
-      sends(says('forty-two.'), delta({}, 'stop')),
+      sends(says('is forty-two.'), delta({}, 'stop')),
     ])
     const out = await settled(reply(new Transport('sys', 'thread-1')))
     expect(out.error).toBeUndefined()

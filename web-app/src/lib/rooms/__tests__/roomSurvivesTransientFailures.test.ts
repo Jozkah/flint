@@ -168,7 +168,7 @@ describe('a room over a server that falters', () => {
 
   it('finishes a reply whose connection dropped', async () => {
     const { said } = await run(
-      [[drops([says('I would'), says(' keep')]), sends(says('it.'), delta({}, 'stop'))]],
+      [[drops([says('I would'), says(' keep')]), sends(says('keep it.'), delta({}, 'stop'))]],
       { turns: 1 }
     )
     expect(said.map((m) => [m.status, m.text])).toEqual([['complete', 'I would keep it.']])

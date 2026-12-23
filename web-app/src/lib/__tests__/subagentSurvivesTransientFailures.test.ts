@@ -195,7 +195,7 @@ describe('a subagent over a server that falters', () => {
   it('finishes an answer whose connection dropped', async () => {
     const parent = parentOf(
       drops([says('The config'), says(' is')]),
-      sends(says('here.'), delta({}, 'stop'))
+      sends(says('is here.'), delta({}, 'stop'))
     )
     expect((await run(parent.model)).output).toContain('The config is here.')
   })

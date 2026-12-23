@@ -123,6 +123,12 @@ async fn answer(listener: TcpListener, replies: Vec<String>) -> Vec<Value> {
     sent
 }
 
+/// A reply that drops after `cut`, and what the model goes on with.
+async fn answer_with(listener: TcpListener, cut: [&str; 3], rest: &str) -> Vec<Value> {
+    let begun: Vec<Value> = cut.iter().map(|piece| says(piece)).collect();
+    answer(listener, vec![dropped(&begun), whole(&[says(rest), stops("stop")])]).await
+}
+
 async fn listen(at: &str) -> (TcpListener, SocketAddr) {
     let listener = TcpListener::bind(at).await.expect("bind");
     let addr = listener.local_addr().expect("addr");
@@ -259,6 +265,28 @@ async fn a_word_that_was_cut_in_half_is_whole_again() {
     assert_eq!(sent[1]["messages"][1]["content"], "It led ships through ");
 }
 
+/// Asked to go on, a model takes another word as often as not, so none may be
+/// left standing that it does not finish.
+#[tokio::test]
+async fn no_half_word_is_left_behind_that_the_rest_does_not_finish() {
+    for (cut, rest, answer) in [
+        (["It led ships through", " treach", "er"], "dark waters.", "It led ships through dark waters."),
+        (["It is", " **", "impor"], "**vital** to know.", "It is **vital** to know."),
+        (["a multi", "-", "ele"], "part lens", "a multi-part lens"),
+        (["Capitals:", "\n4.", " **R"], "4. **London**", "Capitals:\n4. **London**"),
+        (["if (a) {", "\n", "    ret"], "\n    b()", "if (a) {\n    b()"),
+        (["It changed with", " the", " r"], "the start of it", "It changed with the start of it"),
+    ] {
+        let (listener, addr) = listen("127.0.0.1:0").await;
+        let server = tokio::spawn(answer_with(listener, cut, rest));
+        let (tx, rx) = mpsc::unbounded_channel();
+        let completion = ask(&url(addr), &tx).await.expect("the reply is gone on with");
+        assert_eq!(text_of(&completion), answer);
+        assert_eq!(told(rx), answer);
+        server.await.expect("server");
+    }
+}
+
 /// Two drops in a row, the second while the model was still finding its place.
 #[tokio::test]
 async fn a_repeat_that_is_itself_cut_off_leaves_no_trace() {
@@ -269,7 +297,7 @@ async fn a_repeat_that_is_itself_cut_off_leaves_no_trace() {
         vec![
             dropped(&[says(half)]),
             dropped(&[says("The keeper")]),
-            whole(&[says("slept all day."), stops("stop")]),
+            whole(&[says("and slept all day."), stops("stop")]),
         ],
     ));
     let (tx, rx) = mpsc::unbounded_channel();
@@ -289,7 +317,7 @@ async fn text_held_back_is_shown_before_what_follows_it() {
         listener,
         vec![
             dropped(&[says("Is it done? It is")]),
-            whole(&[says("done"), calls("c1", "{\"path\":\"a.rs\"}"), stops("tool_calls")]),
+            whole(&[says("is done"), calls("c1", "{\"path\":\"a.rs\"}"), stops("tool_calls")]),
         ],
     ));
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -304,7 +332,7 @@ async fn text_held_back_is_shown_before_what_follows_it() {
             _ => {}
         }
     }
-    assert_eq!(told, ["Is it done? It is", " done", "c1"]);
+    assert_eq!(told, ["Is it done? It ", "is ", "done", "c1"]);
     server.await.expect("server");
 }
 
@@ -351,14 +379,14 @@ async fn a_reply_that_breaks_off_every_time_is_reported() {
     let (listener, addr) = listen("127.0.0.1:0").await;
     let server = tokio::spawn(answer(
         listener,
-        ["One", "two", "three", "four"].map(|t| dropped(&[says(t)])).to_vec(),
+        ["One,", "two,", "three,", "four"].map(|t| dropped(&[says(t)])).to_vec(),
     ));
     let (tx, rx) = mpsc::unbounded_channel();
     let error = ask(&url(addr), &tx).await.expect_err("it never finished");
     assert!(error.contains("Upstream request failed"), "{error}");
-    assert_eq!(told(rx), "One two three four");
+    assert_eq!(told(rx), "One, two, three, four");
     let sent = server.await.expect("server");
-    assert_eq!(sent[3]["messages"][1]["content"], "One two ", "one partial reply, not three");
+    assert_eq!(sent[3]["messages"][1]["content"], "One, two, three,", "one partial reply, not three");
     assert_eq!(sent[3]["messages"].as_array().map(Vec::len), Some(3));
 }
 

@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use super::continuation::{ask_for_the_rest, whole_words, Rest};
+use super::continuation::{ask_for_the_rest, whole_len, whole_words, Rest};
 use super::events::StreamEvent;
 use super::genai_bridge::{next_delay, request, ChatPlan};
 use super::verification::strip_reasoning;
@@ -48,6 +48,9 @@ pub(super) async fn see_through<'a>(
             Err(ended) => ended,
         };
         if drops >= ended.pick_ups {
+            // Held back as a possible repeat, it never showed that it was none.
+            reply.rest = None;
+            reply.let_go(events);
             return Err(ended.error);
         }
         let delay = next_delay(drops, None, rand::random::<f64>());
@@ -91,6 +94,13 @@ struct Reply {
     before: Written,
     /// By the request under way.
     now: Written,
+    /// What has come in since: half a word perhaps, or the mark a line begins
+    /// with. It is shown once it is whole. When the connection drops there, the
+    /// model takes another word as often as not, and this one would be left
+    /// standing.
+    loose: String,
+    /// Whether the request before broke off inside a word.
+    mid_word: bool,
     /// What of its text is new, when it goes on with an answer.
     rest: Option<Rest>,
 }
@@ -121,9 +131,12 @@ impl Reply {
         while let Some(mut event) = heard.recv().await {
             match &mut event {
                 StreamEvent::Token { text } => {
-                    if let Some(rest) = &mut self.rest {
-                        *text = rest.take(text);
+                    match &mut self.rest {
+                        Some(rest) => self.loose.push_str(&rest.take(text)),
+                        None => self.loose.push_str(text),
                     }
+                    let half = self.loose.split_off(whole_len(&self.loose));
+                    *text = std::mem::replace(&mut self.loose, half);
                     if text.is_empty() {
                         continue;
                     }
@@ -136,9 +149,10 @@ impl Reply {
         }
     }
 
-    /// Hand on the text that was held back as a possible repeat and is none.
+    /// Hand on the text that was held back: it is over, or something follows.
     fn let_go(&mut self, events: &mpsc::UnboundedSender<StreamEvent>) {
-        let text = self.rest.as_mut().map(Rest::end).unwrap_or_default();
+        let mut text = std::mem::take(&mut self.loose);
+        text.push_str(&self.rest.as_mut().map(Rest::end).unwrap_or_default());
         if !text.is_empty() {
             self.now.text.push_str(&text);
             let _ = events.send(StreamEvent::Token { text });
@@ -150,6 +164,7 @@ impl Reply {
     /// an answer in a set format, whose two halves would not parse as one.
     fn broke_off(&mut self, body: &Value) {
         let now = std::mem::take(&mut self.now);
+        self.mid_word = !std::mem::take(&mut self.loose).is_empty();
         self.before.text.push_str(&now.text);
         let set_format = body.pointer("/response_format/type").is_some_and(|kind| kind != "text");
         if set_format || strip_reasoning(&self.before.text).trim().is_empty() {
@@ -158,7 +173,7 @@ impl Reply {
             return;
         }
         self.before.reasoning = both(&self.before.reasoning, &now.reasoning);
-        self.rest = Some(Rest::of(&self.before.text));
+        self.rest = Some(Rest::of(&self.before.text, self.mid_word));
     }
 
     /// The completion of the whole reply, from that of its last request.
@@ -168,7 +183,7 @@ impl Reply {
         }
         if let Some(message) = completion.pointer_mut("/choices/0/message") {
             let content = message["content"].as_str().unwrap_or_default();
-            let mut rest = Rest::of(&self.before.text);
+            let mut rest = Rest::of(&self.before.text, self.mid_word);
             let text = [self.before.text.as_str(), &rest.take(content), &rest.end()].concat();
             message["content"] = json!(text);
             let thought = message["reasoning_content"].as_str().unwrap_or_default();

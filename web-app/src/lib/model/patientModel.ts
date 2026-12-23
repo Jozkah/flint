@@ -8,6 +8,7 @@ import type {
 } from '@ai-sdk/provider'
 import {
   buildContinuationMessages,
+  wholeLength,
   withoutRepeats,
   type ContinuationStrategy,
 } from '@/lib/chat/transport/continuation'
@@ -338,6 +339,14 @@ async function patientStream(
 
   // What the reader has been given so far.
   let text = ''
+  /**
+   * What has come in since: half a word perhaps, or the mark a line begins with.
+   * It is shown once it is whole. When the connection drops there, the model
+   * takes another word as often as not, and this one would be left standing.
+   */
+  let loose = ''
+  /** The text part all of that is in. */
+  let textPart = ''
   let thought = ''
   let wholeCalls = 0
   /** The provider ran a tool of its own: asking again could run it twice. */
@@ -373,6 +382,14 @@ async function patientStream(
    */
   let ending: Part | null = null
 
+  /** Shows what was held back of the text: it is over, or something else follows. */
+  const flush = () => {
+    const rest = loose + (goingOn?.rest.end() ?? '')
+    loose = ''
+    text += rest
+    if (rest) queue.push({ type: 'text-delta', id: textPart, delta: rest })
+  }
+
   const close = (open: Set<string>, type: 'reasoning-end' | 'text-end') => {
     for (const id of open) queue.push({ type, id })
     open.clear()
@@ -395,6 +412,7 @@ async function patientStream(
       void source.cancel().catch(() => {})
       ending = null
       abandon()
+      flush()
       close(thinking, 'reasoning-end')
       close(writing, 'text-end')
       queue.push({
@@ -405,8 +423,11 @@ async function patientStream(
       over = true
       return null
     }
-    const partial = text.trim() !== ''
-    if (ranItself || drops >= MAX_DROPS || (partial && !how)) {
+    // An engine goes on inside a word; asked in words, a model begins a new one.
+    const partial = () => (how === 'user-turn' ? text : text + loose)
+    const begun = () => partial().trim() !== ''
+    const ask = () => (how && begun() ? resuming(options, partial(), thought, how) : options)
+    if (ranItself || drops >= MAX_DROPS || (begun() && !how)) {
       return { failure: markRetried(failure) }
     }
     try {
@@ -414,19 +435,19 @@ async function patientStream(
       await untilWorthTrying(request, failure, sentTo, drops, 0)
       let next: LanguageModelV3StreamResult
       try {
-        next = await send(partial && how ? resuming(options, text, thought, how) : options)
+        next = await send(ask())
       } catch (refusal) {
         // Not every server goes on from a prefill, and one that does not says
         // the request is invalid. Any of them can be asked in words.
         if (
-          !partial ||
+          !begun() ||
           how === 'user-turn' ||
           classifyFailure(failureFacts(refusal)) !== 'invalid'
         ) {
           throw refusal
         }
         how = 'user-turn'
-        next = await send(resuming(options, text, thought, how))
+        next = await send(ask())
       }
       void source.cancel().catch(() => {})
       source = next.stream.getReader()
@@ -441,11 +462,16 @@ async function patientStream(
     abandon()
     close(thinking, 'reasoning-end')
     const [part] = writing
-    if (partial && part !== undefined) {
+    // What looked like a repeat until now has not been asked to go on from.
+    goingOn?.rest.end()
+    const midWord = how === 'user-turn' && loose !== ''
+    if (how !== 'user-turn') flush()
+    loose = ''
+    if (begun() && part !== undefined) {
       const before = (prefilled(options, how)?.content ?? [])
         .map((p) => (p.type === 'text' ? p.text : ''))
         .join('')
-      const rest = withoutRepeats(before + text, how === 'user-turn')
+      const rest = withoutRepeats(before + text, how === 'user-turn', midWord)
       goingOn = { part, begun: false, rest }
     } else close(writing, 'text-end')
     return null
@@ -478,14 +504,16 @@ async function patientStream(
         writing.add(part.id)
         return part
       case 'text-delta': {
-        if (!goingOn || part.id !== goingOn.as) {
-          text += part.delta
-          return part
-        }
-        if (part.delta) goingOn.begun = true
-        const piece = goingOn.rest.take(part.delta)
-        text += piece
-        return piece ? { ...part, id: goingOn.part, delta: piece } : null
+        const more = goingOn && part.id === goingOn.as ? goingOn : null
+        if (more && part.delta) more.begun = true
+        textPart = more?.part ?? part.id
+        loose += more ? more.rest.take(part.delta) : part.delta
+        // What the provider says about a piece goes with all there is.
+        const whole = part.providerMetadata ? loose.length : wholeLength(loose)
+        const delta = loose.slice(0, whole)
+        loose = loose.slice(whole)
+        text += delta
+        return delta || part.providerMetadata ? { ...part, id: textPart, delta } : null
       }
       case 'text-end': {
         const id = goingOn && part.id === goingOn.as ? goingOn.part : part.id
@@ -507,11 +535,7 @@ async function patientStream(
 
   /** Queues a part for the reader, after the end of the text before it. */
   const hand = (part: Part | null) => {
-    if (goingOn && (ending || !WITHIN_TEXT.has(part?.type))) {
-      const held = goingOn.rest.end()
-      text += held
-      if (held) queue.push({ type: 'text-delta', id: goingOn.part, delta: held })
-    }
+    if (ending || !WITHIN_TEXT.has(part?.type)) flush()
     const last = ending && pass(ending)
     ending = null
     if (last) queue.push(last)
@@ -595,7 +619,7 @@ async function patientStream(
             // been: only one known to say so was cut off part-way.
             garbled ||
             wholeCalls > 0 ||
-            text.trim() === '' ||
+            (text + loose).trim() === '' ||
             finishers.has(finisher)
           ) {
             const lost = await recover(garbled ?? new Error(CUT_OFF))

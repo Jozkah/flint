@@ -30,19 +30,34 @@ const lastWord = new RegExp(`(?:${IN_WORD}*\\d[.,](?=\\d))*${IN_WORD}+$`, 'u')
 /** A line with nothing on it but what begins a list item, a heading or a row. */
 const BEGUN_LINE = /^[\s\d\-*+>|#_`.:[\])]*$/
 
+/** Marks that open something belong to the word after them. */
+const OPENING = '([{"\'“‘*_~`$'
+
 /**
- * `partial` without its last word, which may be half of one: nothing tells. A
+ * How far `text` is whole: up to the word it ends in, which may be half of one,
+ * or up to the line that has only begun with the mark of its kind.
+ */
+export function wholeLength(text: string): number {
+  const tail = text.slice(-LONGEST_WORD)
+  const at = tail.search(lastWord)
+  if (at === 0 && tail.length === LONGEST_WORD) return text.length
+  let word = at < 0 ? text.length : text.length - tail.length + at
+  let mark = word
+  while (mark > 0 && OPENING.includes(text[mark - 1])) mark--
+  if (mark === 0 || /\s/.test(text[mark - 1])) word = mark
+  const line = text.lastIndexOf('\n', word - 1) + 1
+  const begun = word - line <= LONGEST_WORD && BEGUN_LINE.test(text.slice(line, word))
+  return begun ? line : word
+}
+
+/**
+ * `partial` without its last word: nothing tells whether that is a whole one. A
  * model that is asked in words to go on starts with a whole word, and rather
  * with a whole line than after the mark that begins it. So it is asked from
  * before those and says them again. See `withoutRepeats`.
  */
 export function wholeWords(partial: string): string {
-  const tail = partial.slice(-LONGEST_WORD)
-  const at = tail.search(lastWord)
-  if (at === 0) return partial
-  const kept = at < 0 ? partial : partial.slice(0, at - tail.length)
-  const line = kept.lastIndexOf('\n') + 1
-  const whole = BEGUN_LINE.test(kept.slice(line)) ? kept.slice(0, line) : kept
+  const whole = partial.slice(0, wholeLength(partial))
   return whole.trim() ? whole : partial
 }
 
@@ -140,15 +155,20 @@ export function buildContinuationMessages<M extends ModelMessage>(
   ]
 }
 
+/** What the next word follows at once: a bracket or a mark that opens, a hyphen. */
+const OPENS = /(?:[([{]|(?:^|[\s([{])["'“‘*_~`$]+|[\p{L}\p{N}][-/])$/u
+
 /**
  * The text to put between a partial reply and what resumes it. A prefill
  * resumes mid-word, so nothing is added. A user-turn resume starts fresh: a
  * space unless one side already has whitespace or is in a script that has none,
- * or the new text starts with punctuation that closes the sentence.
+ * or the new text belongs to the last mark, or starts with punctuation that
+ * closes the sentence.
  */
 export function continuationJoin(partial: string, next: string): string {
   if (!partial || !next) return ''
   if (/\s$/.test(partial) || /^\s/.test(next)) return ''
+  if (OPENS.test(partial.slice(-8))) return ''
   if (unspaced.test(partial.slice(-1)) || unspaced.test(next[0])) return ''
   if (/^[.,;:!?)\]}%]/.test(next)) return ''
   return ' '
@@ -169,11 +189,15 @@ const NEARBY = 400
  * start over from the top; an engine may hand back the prefill it was given. The
  * reader has all of that already, so it is held back until the reply gets past
  * it. A second version that turns out different is shown whole, on its own.
+ *
+ * `midWord`: a word had begun right after `before` and was not shown.
  */
-export function withoutRepeats(before: string, newTurn: boolean) {
+export function withoutRepeats(before: string, newTurn: boolean, midWord = false) {
   const all = before.trim()
   const end = before.trimEnd()
-  const spaced = end !== before
+  // The next word goes where `before` ends, or on a line of its own.
+  const ready = midWord || end !== before
+  const newLine = before.slice(end.length).includes('\n')
   // Where the model was told the reply ended, and what it is to say again: a
   // word that may turn out to be a longer one.
   const told = newTurn ? wholeWords(before) : before
@@ -191,7 +215,7 @@ export function withoutRepeats(before: string, newTurn: boolean) {
     const whole = !LETTER.test(said[n] ?? '')
     if (n >= LEAST_REPEAT) return whole || !again
     return (
-      !spaced &&
+      !newLine &&
       whole &&
       /[\p{L}\p{N}]{2}/u.test(said.slice(0, n)) &&
       !LETTER.test(nearby[nearby.length - n - 1] ?? '')
@@ -220,13 +244,14 @@ export function withoutRepeats(before: string, newTurn: boolean) {
     const known = repeated(said)
     if (known) {
       const more = said.slice(known)
-      return spaced ? more.trimStart() || null : more
+      return ready ? more.trimStart() || null : more
     }
     if (!newTurn) return held
     if (said.length >= LEAST_RESTART) {
       if (all.startsWith(said)) return null
       if (all.startsWith(said.slice(0, LEAST_RESTART))) return `\n\n${said}`
     }
+    if (ready) return newLine ? held.replace(/^[^\S\n]*\n/, '') : said
     const join = continuationJoin(before, held)
     // Asked for a line, it wrote another one than the one that had begun.
     return (join && again && told.endsWith('\n') ? '\n' : join) + held

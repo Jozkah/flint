@@ -105,6 +105,14 @@ describe('continuationJoin', () => {
     expect(continuationJoin('engineers', '.')).toBe('')
     expect(continuationJoin('', 'x')).toBe('')
   })
+  it('adds nothing after a mark that opens, or inside a word', () => {
+    for (const before of ['see (', 'It is **', '**', 'called "', 'a multi-', 'and/', 'foo(', '[`']) {
+      expect(continuationJoin(before, 'next'), before).toBe('')
+    }
+    for (const before of ['It is **bold**', 'called "it"', 'see (it)', 'a dash -', '`foo`']) {
+      expect(continuationJoin(before, 'next'), before).toBe(' ')
+    }
+  })
   it('adds nothing in a script that is written without spaces', () => {
     expect(continuationJoin('灯塔在十九世', '纪很重要')).toBe('')
     expect(continuationJoin('the lamp', '，很亮')).toBe('')
@@ -150,6 +158,8 @@ describe('withoutRepeats', () => {
     expect(shown('It all changed with the rise', 'the rise of steam')).toBe(' of steam')
     expect(shown('It all changed with the rise', 'rise of steam')).toBe(' of steam')
     expect(shown('return foo', 'foo(bar)')).toBe('(bar)')
+    // The word after it had begun, and was not shown.
+    expect(shown('It all changed with the ', 'the rise of steam')).toBe('rise of steam')
     // A bracket that closes another one, a row of its own.
     expect(shown('if (a) {\n  b()\n}', '}')).toBe('}')
     expect(shown('| the | end |\n', '| the | next |')).toBe('| the | next |')

@@ -12,6 +12,8 @@ const LEAST_RESTART: usize = 24;
 const NEARBY: usize = 400;
 /// Letters in a row, from here on, are a key or an address and not a word.
 const LONGEST_WORD: usize = 40;
+/// Marks around words. They open before one, after a space or a bracket.
+const QUOTES: &str = "\"'“‘*_~`$";
 
 /// Asks for the rest of a reply that got as far as `partial`. In words and as a
 /// turn of its own, because not every provider can be handed the start of a
@@ -36,11 +38,9 @@ pub(super) fn ask_for_the_rest(partial: &str) -> String {
     )
 }
 
-/// `text` without its last word, which may be half of one: nothing tells. A
-/// model that is asked in words to go on starts with a whole word, and rather
-/// with a whole line than after the mark that begins it. So it is asked from
-/// before those and says them again (see [`Rest`]).
-pub(super) fn whole_words(text: &str) -> &str {
+/// How far `text` is whole, in bytes: up to the word it ends in, which may be
+/// half of one, or up to the line that has only begun with the mark of its kind.
+pub(super) fn whole_len(text: &str) -> usize {
     let in_word = |c: char| (c.is_alphanumeric() || "_'’".contains(c)) && !is_unspaced(c);
     let digit = |c: char| c.is_ascii_digit();
     let mut kept = text.trim_end_matches(in_word);
@@ -52,11 +52,28 @@ pub(super) fn whole_words(text: &str) -> &str {
         kept = number.trim_end_matches(in_word);
     }
     if text[kept.len()..].chars().count() >= LONGEST_WORD {
-        return text;
+        return text.len();
+    }
+    // A mark that opens something belongs to the word after it.
+    let bare = kept.trim_end_matches(|c| "([{".contains(c) || QUOTES.contains(c));
+    if bare.is_empty() || bare.ends_with(char::is_whitespace) {
+        kept = bare;
     }
     let line = kept.rfind('\n').map_or(0, |at| at + 1);
     let begins = |c: char| c.is_whitespace() || digit(c) || "-*+>|#_`.:[])".contains(c);
-    let whole = if kept[line..].chars().all(begins) { &kept[..line] } else { kept };
+    let begun = &kept[line..];
+    if begun.chars().count() <= LONGEST_WORD && begun.chars().all(begins) {
+        return line;
+    }
+    kept.len()
+}
+
+/// `text` without its last word: nothing tells whether that is a whole one. A
+/// model that is asked in words to go on starts with a whole word, and rather
+/// with a whole line than after the mark that begins it. So it is asked from
+/// before those and says them again (see [`Rest`]).
+pub(super) fn whole_words(text: &str) -> &str {
+    let whole = &text[..whole_len(text)];
     if whole.trim().is_empty() {
         return text;
     }
@@ -82,15 +99,26 @@ fn tail(text: &str, chars: usize) -> &str {
     &text[at..]
 }
 
+/// Whether the next word follows `before` at once: after a bracket or a mark
+/// that opens, or a hyphen inside a word.
+fn opens(before: &str) -> bool {
+    let bare = before.trim_end_matches(|c| QUOTES.contains(c));
+    if bare.len() < before.len() && !bare.ends_with(['(', '[', '{']) {
+        return bare.is_empty() || bare.ends_with(char::is_whitespace);
+    }
+    let word = bare.strip_suffix(['-', '/']).unwrap_or_default();
+    bare.ends_with(['(', '[', '{']) || is_letter(word.chars().last())
+}
+
 /// What goes between a reply that broke off and what goes on with it. The
 /// model starts afresh, so usually a space; none where there is one already or
-/// the script has none, or before a mark that closes the sentence.
+/// the script has none, or where a mark belongs to the word on its other side.
 fn join(before: &str, next: &str) -> &'static str {
     let (Some(last), Some(first)) = (before.chars().last(), next.chars().next()) else {
         return "";
     };
     let apart = last.is_whitespace() || first.is_whitespace();
-    if apart || is_unspaced(last) || is_unspaced(first) || ".,;:!?)]}%".contains(first) {
+    if apart || opens(before) || is_unspaced(last) || is_unspaced(first) || ".,;:!?)]}%".contains(first) {
         return "";
     }
     " "
@@ -109,6 +137,8 @@ fn is_letter(c: Option<char>) -> bool {
 #[derive(Default)]
 pub(super) struct Rest {
     before: String,
+    /// A word had begun right after `before` and was not shown.
+    mid_word: bool,
     /// Where in `before` the model was told that the reply ended.
     told: usize,
     held: String,
@@ -116,9 +146,10 @@ pub(super) struct Rest {
 }
 
 impl Rest {
-    pub(super) fn of(before: &str) -> Self {
+    pub(super) fn of(before: &str, mid_word: bool) -> Self {
         Self {
             before: before.into(),
+            mid_word,
             told: whole_words(before).len(),
             ..Self::default()
         }
@@ -156,14 +187,21 @@ impl Rest {
         end.get(self.told..).unwrap_or_default().trim_start()
     }
 
+    /// Whether the next word goes on a line of its own.
+    fn is_new_line(&self) -> bool {
+        self.before[self.before.trim_end().len()..].contains('\n')
+    }
+
     /// What is new in the text held back, or `None` while nothing tells.
     fn new_in_held(&self) -> Option<String> {
+        // The next word goes right where `before` ends.
+        let ready = self.mid_word || self.before.ends_with(char::is_whitespace);
         let start = self.before.trim();
         let said = self.held.trim_start();
         let known = self.repeated(said);
         if known > 0 {
             let more = &said[known..];
-            if !self.before.ends_with(char::is_whitespace) {
+            if !ready {
                 return Some(more.into());
             }
             return Some(more.trim_start())
@@ -177,6 +215,13 @@ impl Rest {
             if start.starts_with(&said[..at + c.len_utf8()]) {
                 return Some(format!("\n\n{said}"));
             }
+        }
+        if ready && self.is_new_line() {
+            let blank = self.held.split_once('\n').filter(|(line, _)| line.trim().is_empty());
+            return Some(blank.map_or(self.held.as_str(), |(_, rest)| rest).into());
+        }
+        if ready {
+            return Some(said.into());
         }
         let mut between = join(&self.before, &self.held);
         // Asked for a line, it wrote another one than the one that had begun.
@@ -225,7 +270,7 @@ impl Rest {
             .zip(words.chars().skip(1))
             .any(|(a, b)| a.is_alphanumeric() && b.is_alphanumeric());
         whole_word
-            && !self.before.ends_with(char::is_whitespace)
+            && !self.is_new_line()
             && !is_letter(nearby[..nearby.len() - n].chars().last())
             && !is_letter(said[n..].chars().next())
     }
@@ -241,9 +286,9 @@ mod tests {
     /// What is shown of `next`, which has to be the same whatever pieces it
     /// comes in.
     fn shown(before: &str, next: &str) -> String {
-        let mut rest = Rest::of(before);
+        let mut rest = Rest::of(before, false);
         let whole = [rest.take(next), rest.end()].concat();
-        let mut rest = Rest::of(before);
+        let mut rest = Rest::of(before, false);
         let mut pieces: Vec<_> = next.chars().map(|c| rest.take(&c.to_string())).collect();
         pieces.push(rest.end());
         assert_eq!(pieces.concat(), whole, "{before:?} + {next:?}");
@@ -282,6 +327,7 @@ mod tests {
             (LAMP, "These structures were often high.", " often high."),
             ("It changed with the rise", "the rise of steam", " of steam"),
             ("It changed with the rise", "rise of steam", " of steam"),
+            ("It changed with the ", "the rise of steam", "rise of steam"),
             ("Für große Häuser", "große Häuser gilt", " gilt"),
             // Words in common are not a repeat.
             (
@@ -320,6 +366,12 @@ mod tests {
                 "Noise** | low |",
             ),
             ("Capitals:\n4. **R", "4. **London**", "\n4. **London**"),
+            // A mark belongs to the word after it, or to the one before.
+            ("see (", "below", "below"),
+            ("It is **", "vital**", "vital**"),
+            ("a multi-", "part lens", "part lens"),
+            ("It is **bold**", "text", " text"),
+            ("see (it)", "below", " below"),
             // No spaces where a script has none.
             ("灯塔在十九世", "纪很重要", "纪很重要"),
             ("| the | end |\n", "| the | next |", "| the | next |"),
@@ -353,6 +405,10 @@ mod tests {
             ("Steps:\n1. **", "Steps:\n"),
             ("Steps:\n- St", "Steps:\n"),
             ("Run it:\n```py", "Run it:\n"),
+            // So is a word in quotes, in bold or in brackets.
+            ("It is **impor", "It is "),
+            ("see (Fig", "see "),
+            ("call foo(ba", "call foo("),
             ("灯塔在十九世", "灯塔在十九世"),
             (&key, &key),
         ] {
