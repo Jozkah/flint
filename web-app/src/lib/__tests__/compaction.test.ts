@@ -271,6 +271,9 @@ describe('isContextLengthError', () => {
     ).toBe(true)
     expect(isContextLengthError(new Error('prompt is too long: 210000 tokens'))).toBe(true)
     expect(isContextLengthError({ message: 'context_length_exceeded' })).toBe(true)
+    // llama-server's wording, with and without the two counts.
+    expect(isContextLengthError('the request exceeds the available context size')).toBe(true)
+    expect(isContextLengthError('input is larger than the max context size')).toBe(true)
     expect(
       isContextLengthError(
         new ContextOverflowError({ status: 'over', window: 10, projected: 20, reserve: 1, overBy: 11 })

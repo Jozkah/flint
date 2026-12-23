@@ -172,7 +172,7 @@ export function compactionHeadroom(
 
 /** Whether a failure is the provider refusing a request for its length. */
 const LENGTH_TEXT =
-  /(context (length|window)|maximum context|prompt is too long|exceeds? the (model'?s )?(context|maximum)|context_length_exceeded)/i
+  /(context (length|window)|max(imum)? context|prompt is too long|exceeds? the (model'?s |available )?(context|maximum)|context_length_exceeded)/i
 
 /**
  * "Too many tokens" alone is also how providers word throttling ("too many
