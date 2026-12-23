@@ -18,6 +18,7 @@
  */
 import type { LanguageModel, Tool, UIMessage } from 'ai'
 import { applyInnerToTurns, type StreamEvent } from '@/hooks/useCoworkRun'
+import { useAppState } from '@/hooks/useAppState'
 import { useCoworkActivity } from '@/hooks/useCoworkActivity'
 import { recordEvents } from '@/lib/eventLog'
 import { CANCELLED_BY_USER } from '@/lib/coworkCancel'
@@ -40,7 +41,9 @@ import {
 } from '@/lib/coworkSubagent'
 import type { SpawnLimits } from '@/lib/coworkSubagent'
 import type { SubagentDefinition } from '@/lib/coworkSubagentRegistry'
+import { childCompaction } from '@/lib/cowork/run/childCompaction'
 import { countToolCalls } from '@/lib/coworkTasks'
+import type { Waiting } from '@/lib/model/patientModel'
 import {
   ASK_PARENT_TOOL_NAME,
   askParent,
@@ -111,6 +114,8 @@ export type ChildRunnerEnv = {
   signal: AbortSignal
   /** The parent's model instance. A second one would be a second load. */
   model: () => LanguageModel | null | undefined
+  /** The window the parent plans against, for a child on the same model. */
+  window?: () => number | null
   /** Whether the parent's model reads images, so a child's tool results may carry them. */
   supportsVision?: () => boolean
   providerOptions: () => RunSubagentOptions['providerOptions']
@@ -483,9 +488,33 @@ export function createChildRunner(env: ChildRunnerEnv): ChildRunner {
                   : false,
             })
           : undefined
+      const ownModel = forking
+        ? undefined
+        : ((effortChoice && 'model' in effortChoice ? effortChoice.model : undefined) ??
+          choice.model)
+      const childModel = ownModel ?? model
+      // A child the run is blocked on has no status line of its own, so its
+      // wait for the model server is shown where the run's would be.
+      let shown: Waiting | null = null
+      const showWait = (wait: Waiting | null) => {
+        const { connectionWaits, updateThreadConnectionWait } = useAppState.getState()
+        if (wait || connectionWaits[env.sessionId] === shown) {
+          updateThreadConnectionWait(env.sessionId, wait)
+        }
+        shown = wait
+      }
       const child = await runSubagent({
         resolved,
         spawn,
+        compact: childCompaction({
+          sessionId: env.sessionId,
+          runId: env.runId,
+          providerId: choice.providerId ?? '',
+          modelId: choice.modelId,
+          model: childModel,
+          window: choice.model ? null : env.window?.(),
+          folder: setup.system.readOnlyFolder,
+        }),
         maxConcurrent,
         // The definition's opening lines go before the parent's message. A
         // resumed child already has them in its history.
@@ -507,9 +536,7 @@ ${req.description}`
         // The same identity the child's dispatched calls carry, for the calls
         // the runner refuses without dispatching.
         activity: setup.activity,
-        model: forking
-          ? model
-          : (effortChoice && 'model' in effortChoice ? effortChoice.model : undefined) ?? choice.model ?? model,
+        model: childModel,
         supportsVision: choice.supportsVision ?? env.supportsVision?.() ?? false,
         ...(!forking && choice.extraSystem.length + preloaded.blocks.length + (memoryBlockText ? 1 : 0) + (siblingBlock ? 1 : 0) > 0
           ? {
@@ -561,6 +588,7 @@ ${req.description}`
             }
           : setup.dispatch,
         events: {
+          ...(req.background ? {} : { onWait: showWait }),
           onQueued: (waiting) => {
             // The dispatching call's item says it is waiting for a slot, in
             // sequence with everything else the run did.

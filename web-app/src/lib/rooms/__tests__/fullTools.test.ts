@@ -176,6 +176,8 @@ describe('delegation in a room', () => {
   const delegation: RoomDelegation = {
     model: () => ({}) as never,
     modelId: 'qwen',
+    providerId: 'gateway',
+    window: 32_768,
     providerOptions: () => undefined,
     turnId: 't1',
     onUsage: vi.fn(),

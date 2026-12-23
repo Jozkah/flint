@@ -195,6 +195,8 @@ export async function streamParticipantReply(
       {
         model: () => languageModel,
         modelId: input.model.id,
+        providerId: input.model.provider,
+        window: contextWindow || null,
         providerOptions: () => reasoning.providerOptions as never,
         turnId: `${Date.now()}`,
         onUsage: (u) => {

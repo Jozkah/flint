@@ -72,7 +72,8 @@ import { recordMemoryUses } from './memoryUses'
 import { getServiceHub, useServiceStore } from '@/hooks/useServiceHub'
 import { DISPATCH_PARAM_KEY, ModelFactory } from './model-factory'
 import { ABANDONED_CALL, attend } from './model/attendModel'
-import { DEFAULT_PATIENCE_MS, withPatience } from './model/patientModel'
+import { DEFAULT_PATIENCE_MS } from './model/patientModel'
+import { patientFor, reviving } from './model/patientFor'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useAssistant } from '@/hooks/useAssistant'
 import { useThreads } from '@/hooks/useThreads'
@@ -229,8 +230,6 @@ import {
   stripRetryErrorWrapper,
 } from '@/lib/chat/transport/transportErrors'
 import { isLocalChatServer } from '@/lib/chat/transport/localServer'
-import { waitForEngineReady } from '@/lib/chat/engineReadiness'
-import { isRecoverableLocalProvider } from '@/lib/chat/turnRecovery'
 import { untilAborted } from '@/lib/chat/untilAborted'
 import { UNKNOWN_WINDOW_TOAST_ID } from '@/lib/toastIds'
 
@@ -1905,30 +1904,13 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
           signal,
           requestId
         )
-      const model = await create(options.abortSignal)
-      // An external agent runs its own tools: asked again, it would run them
-      // again.
-      this.model = isAcpProvider(providerId)
-        ? model
-        : withPatience(model, {
-            forMs: this.patienceMs,
-            server: provider.base_url || providerId,
-            local: isLocalChatServer(providerId, provider.base_url),
-            engine: isRecoverableLocalProvider(providerId),
-            fallback: hasFallback,
-            // A server that ignores the prefill flag writes the reply again
-            // from the start, and here nobody is watching to notice.
-            resume:
-              continuationStrategy(provider) === 'prefill' ? 'prefill' : 'user-turn',
-            ...(this.revivesEngine
-              ? {
-                  revive: async (signal: AbortSignal | undefined) => {
-                    await this.loadAgain(updatedProvider ?? provider, modelId, signal)
-                    return create(signal)
-                  },
-                }
-              : {}),
-          })
+      this.model = patientFor(await create(options.abortSignal), provider, {
+        forMs: this.patienceMs,
+        fallback: hasFallback,
+        ...(this.revivesEngine
+          ? { revive: reviving(modelId, updatedProvider ?? provider, create) }
+          : {}),
+      })
       useAppState.getState().updateLoadingModel(false)
       useAppState.getState().updateThreadLoadingModel(threadId, false)
       useAppState.getState().updateModelLoadProgress(undefined)
@@ -2903,25 +2885,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         // in the Streams spec but not yet in this TS lib's Transformer type.
         ...({ cancel: endIdle } as object),
       })
-    )
-  }
-
-  /** Loads a local model again after its engine went away. */
-  private async loadAgain(
-    provider: ProviderObject,
-    modelId: string,
-    signal: AbortSignal | undefined
-  ): Promise<void> {
-    const ready = await waitForEngineReady({
-      provider,
-      modelId,
-      serviceHub: getServiceHub(),
-      signal,
-    })
-    if (ready.ok) return
-    throw engineFailure(
-      'model-errors:createModelFailed',
-      new Error(ready.error ?? `could not load ${modelId} again: ${ready.reason}`)
     )
   }
 

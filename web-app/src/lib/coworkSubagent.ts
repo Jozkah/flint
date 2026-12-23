@@ -44,6 +44,10 @@ import {
   type PromptFolderAccess,
 } from '@/lib/coworkPrompt'
 import { streamCutOff } from '@/lib/streamFinish'
+import { ABANDONED_CALL, attend } from '@/lib/model/attendModel'
+import type { Waiting } from '@/lib/model/patientModel'
+import { droppedCall } from '@/lib/cowork/run/runStepStream'
+import type { ChildCompaction } from '@/lib/cowork/run/childCompaction'
 import { prepareToolResultImagesForModel } from '@/lib/toolResultImages'
 import type { StreamEvent } from '@/hooks/useCoworkRun'
 
@@ -541,6 +545,8 @@ export type SubagentEvents = {
   onStart: () => void
   /** One event in the child's own transcript lane. */
   onInner: (event: StreamEvent) => void
+  /** The model's server is being waited for, or, with null, no longer. */
+  onWait?: (wait: Waiting | null) => void
   onEnd: (usage: Usage | null) => void
 }
 
@@ -627,6 +633,8 @@ export type RunSubagentOptions = {
    * own (a Room). Absent is the run's own allowance, which is none.
    */
   tokenLimit?: number
+  /** Shortens the child's conversation when it outgrows the window. Absent, it ends there. */
+  compact?: ChildCompaction
 }
 
 export type SubagentResult = {
@@ -634,7 +642,7 @@ export type SubagentResult = {
   output: string
   usage: Usage | null
   isError?: boolean
-  /** The child's whole conversation, for a later follow-up. Absent on a failure. */
+  /** The child's whole conversation, for a later follow-up. Absent when it was stopped. */
   messages?: UIMessage[]
   /** The answer was shortened by `capSubagentOutput`. */
   capped?: boolean
@@ -656,6 +664,9 @@ function childStep(opts: {
   signal: AbortSignal
   /** The closing turn after the loop guard stopped the run: no tool calls. */
   textOnly?: boolean
+  /** Told what the request failed with; the stream carries only its words. */
+  onFailure: (failure: unknown) => void
+  onWait?: SubagentEvents['onWait']
 }): Promise<ReadableStream<UIMessageChunk>> {
   return (async () => {
     // An image in a tool result goes to a model that can see as an image part
@@ -667,11 +678,17 @@ function childStep(opts: {
     const modelMessages = await convertToModelMessages(prepared, {
       ignoreIncompleteToolCalls: true,
     })
+    const attended = attend(opts.model, {
+      onWait: opts.onWait,
+      abandoned: (id) => [droppedCall(id)],
+    })
     const result = streamText({
-      model: opts.model,
+      model: attended.model,
       system: opts.system,
       messages: modelMessages,
       abortSignal: opts.signal,
+      // The model waits for its server itself (`withPatience`).
+      maxRetries: 0,
       ...(opts.providerOptions ? { providerOptions: opts.providerOptions } : {}),
       tools: Object.keys(opts.tools).length > 0 ? opts.tools : undefined,
       toolChoice:
@@ -682,18 +699,23 @@ function childStep(opts: {
           : undefined,
     })
     const usage = createUsageCollector()
-    return result.toUIMessageStream({
-      messageMetadata: ({ part }) => {
-        usage.observe(part)
-        if (part.type !== 'finish') return undefined
-        return {
-          usage: usage.total((part as any).totalUsage),
-          streamCutOff: streamCutOff(part),
-        }
-      },
-      onError: (error) =>
-        error instanceof Error ? error.message : String(error),
-    })
+    return attended.through(
+      result.toUIMessageStream({
+        messageMetadata: ({ part }) => {
+          usage.observe(part)
+          if (part.type !== 'finish') return undefined
+          return {
+            usage: usage.total((part as any).totalUsage),
+            finishReason: part.finishReason,
+            streamCutOff: streamCutOff(part),
+          }
+        },
+        onError: (error) => {
+          opts.onFailure(error)
+          return error instanceof Error ? error.message : String(error)
+        },
+      })
+    )
   })()
 }
 
@@ -767,6 +789,8 @@ export async function runSubagent(
       onText: (delta) => events.onInner({ type: 'token', text: delta }),
       onToolStart: (id, name) =>
         events.onInner({ type: 'tool_call_started', id, name }),
+      onToolDropped: (id) =>
+        events.onInner({ type: 'tool_result', id, content: ABANDONED_CALL, is_error: true }),
       onToolArgsDelta: (id, delta) =>
         events.onInner({ type: 'tool_call_args_delta', id, delta }),
       onToolCall: (call) =>
@@ -785,6 +809,7 @@ export async function runSubagent(
       opts.maxSteps ?? MAX_SUBAGENT_STEPS,
       resolved.maxTurns ?? MAX_SUBAGENT_STEPS
     )
+    let failure: unknown
     const outcome = await runTurn({
       messages,
       signal: opts.signal,
@@ -792,8 +817,9 @@ export async function runSubagent(
       sessionTokens,
       ...(opts.tokenLimit !== undefined ? { sessionTokenLimit: opts.tokenLimit } : {}),
       deps: {
-        sendStep: (msgs, signal, stepOpts) =>
-          childStep({
+        sendStep: (msgs, signal, stepOpts) => {
+          failure = undefined
+          return childStep({
             model: opts.model,
             providerOptions: opts.providerOptions,
             system,
@@ -802,7 +828,14 @@ export async function runSubagent(
             supportsVision: opts.supportsVision,
             signal,
             textOnly: stepOpts?.textOnly,
-          }),
+            onFailure: (error) => {
+              failure = error
+            },
+            onWait: events.onWait,
+          })
+        },
+        stepFailure: () => failure,
+        ...(opts.compact ? { compact: opts.compact({ system, tools }) } : {}),
         dispatch: opts.dispatch,
         activity: opts.activity,
         onBatchFinished: opts.onBatchFinished,
@@ -825,13 +858,22 @@ export async function runSubagent(
     sessionTokens = outcome.sessionTokens
     events.onEnd(outcome.usage)
 
+    // What it had got to goes back with whatever ended it: the parent can
+    // usually finish the errand from there, or send the child on.
+    const unfinished = (why: string) => ({
+      output:
+        why +
+        (finalText ? `\n\nIts last output was:\n${capSubagentOutput(finalText)}` : ''),
+      usage: outcome.usage,
+      isError: true,
+      sessionTokens,
+      messages: outcome.messages,
+      ...(finalText && capSubagentOutput(finalText) !== finalText
+        ? { capped: true, full: finalText }
+        : {}),
+    })
     if (outcome.stoppedBy === 'error') {
-      return {
-        output: outcome.errorText ?? 'the subagent failed',
-        usage: outcome.usage,
-        isError: true,
-        sessionTokens,
-      }
+      return unfinished(outcome.errorText ?? 'the subagent failed')
     }
     if (outcome.stoppedBy === 'aborted') {
       return {
@@ -866,21 +908,12 @@ export async function runSubagent(
                 ? 'a model stream that stopped responding'
                 : 'a repeating loop it could not get out of'
       return {
-        output:
-          `The subagent '${resolved.name}' stopped at ${cap} without finishing.` +
-          (finalText
-            ? `\n\nIts last output was:\n${capSubagentOutput(finalText)}`
-            : ''),
-        usage: outcome.usage,
-        isError: true,
-        sessionTokens,
-        messages: outcome.messages,
+        ...unfinished(
+          `The subagent '${resolved.name}' stopped at ${cap} without finishing.`
+        ),
         // The step budget gets its own label in the Tasks panel; the other
         // limits are the run's, not the child's.
         ...(outcome.stoppedBy === 'steps' ? { stoppedAtLimit: true } : {}),
-        ...(finalText && capSubagentOutput(finalText) !== finalText
-          ? { capped: true, full: finalText }
-          : {}),
       }
     }
     const capped = finalText ? capSubagentOutput(finalText) : ''

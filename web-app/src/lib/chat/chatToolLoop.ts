@@ -545,9 +545,13 @@ export function runChatToolLoop(
           }
         } else if (CHAT_DELEGATION_TOOL_NAMES.has(toolName)) {
           // The Cowork `task` family on the chat's own footing.
+          const speaking = getModelSelection()
           const delegated = await runChatDelegation(
             threadId,
-            getModelSelection().selectedModel?.id ?? '',
+            {
+              provider: speaking.selectedProvider ?? '',
+              id: speaking.selectedModel?.id ?? '',
+            },
             {
               toolCallId: toolCall.toolCallId,
               toolName,

@@ -11,7 +11,7 @@
 import type { LanguageModel } from 'ai'
 import type { JSONObject } from '@ai-sdk/provider'
 import { useModelProvider } from '@/hooks/useModelProvider'
-import { ModelFactory } from '@/lib/model-factory'
+import { createPatientModel } from '@/lib/model/patientFor'
 import { clampEffort, isEffortLevel, supportedEffortLevels, type EffortLevel } from '@/lib/modelEffort'
 import {
   buildParticipantReasoningRequest,
@@ -42,7 +42,7 @@ const defaultDeps: ChildEffortDeps = {
     const model = provider?.models?.find((m) => m.id === modelId)
     return provider && model ? { provider, model } : null
   },
-  createModel: (id, provider, params) => ModelFactory.createModel(id, provider, params),
+  createModel: createPatientModel,
 }
 
 export type ChildEffort =

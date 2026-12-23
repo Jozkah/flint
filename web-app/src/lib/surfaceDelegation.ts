@@ -71,6 +71,9 @@ export type SurfaceDelegationSpec = {
   folders: string[]
   model: () => LanguageModel | null | undefined
   modelId: string
+  providerId?: string
+  /** The window the surface plans against; absent, what is known of the model. */
+  window?: () => number | null
   providerOptions: () => RunSubagentOptions['providerOptions']
   /** Stops every child this surface started. */
   signal: AbortSignal
@@ -150,9 +153,11 @@ export async function createSurfaceDelegation(
       runId: spec.runId(),
       run: { sessionId: spec.id, runId: spec.runId(), title: spec.title, model: spec.modelId },
       modelId: spec.modelId,
+      providerId: spec.providerId,
       definitions,
       signal: spec.signal,
       model: spec.model,
+      window: spec.window,
       providerOptions: spec.providerOptions,
       parentTools: () => parentTools,
       anchorMessageId: () => undefined,

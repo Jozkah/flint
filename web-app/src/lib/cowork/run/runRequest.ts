@@ -1030,6 +1030,7 @@ export async function runCoworkRequest(
       selectedModel,
       selectedProvider,
       transport,
+      window: () => effectiveWindow(runWindow, rs.learnedWindow),
       runAgents,
       controller,
       liveSessionMode,

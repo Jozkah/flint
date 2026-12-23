@@ -20,6 +20,7 @@ import {
 import { useAgentToolsConfig } from '@/hooks/useAgentToolsConfig'
 import { useChatSessions } from '@/stores/chat-session-store'
 
+const qwen = { provider: 'gateway', id: 'qwen' }
 const call = { toolCallId: 'c1', toolName: 'task', input: { subagent_name: 'explorer', description: 'd' } }
 
 beforeEach(() => {
@@ -62,7 +63,7 @@ describe('chat delegation setting', () => {
 
 describe('running a delegation call in a chat', () => {
   it('says so plainly when the conversation has no transport', async () => {
-    const out = await runChatDelegation('t1', 'qwen', call)
+    const out = await runChatDelegation('t1', qwen, call)
     expect(out.isError).toBe(true)
     expect(out.output).toContain('not available')
     expect(createSurfaceDelegation).not.toHaveBeenCalled()
@@ -74,8 +75,8 @@ describe('running a delegation call in a chat', () => {
     useChatSessions.setState({
       sessions: { t1: { transport: { model: {}, reasoningProviderOptions: () => undefined } } },
     } as never)
-    expect((await runChatDelegation('t1', 'qwen', call)).output).toBe('ok')
-    await runChatDelegation('t1', 'qwen', { ...call, toolCallId: 'c2' })
+    expect((await runChatDelegation('t1', qwen, call)).output).toBe('ok')
+    await runChatDelegation('t1', qwen, { ...call, toolCallId: 'c2' })
     expect(createSurfaceDelegation).toHaveBeenCalledTimes(1)
     expect(createSurfaceDelegation.mock.calls[0][0]).toMatchObject({ id: 't1', scope: 'thread', background: true })
     expect(run).toHaveBeenCalledTimes(2)
@@ -84,7 +85,7 @@ describe('running a delegation call in a chat', () => {
   it('turns a throw into an error the model can read', async () => {
     createSurfaceDelegation.mockRejectedValue(new Error('registry unreadable'))
     useChatSessions.setState({ sessions: { t1: { transport: { model: {} } } } } as never)
-    const out = await runChatDelegation('t1', 'qwen', call)
+    const out = await runChatDelegation('t1', qwen, call)
     expect(out).toEqual({ output: 'ERROR: registry unreadable', isError: true })
   })
 
@@ -95,12 +96,12 @@ describe('running a delegation call in a chat', () => {
       return { tools: {}, tasks: { running: () => [{ id: 'a' }] }, run: async () => ({ output: 'ok' }) }
     })
     useChatSessions.setState({ sessions: { t1: { transport: { model: {} } } } } as never)
-    await runChatDelegation('t1', 'qwen', call)
+    await runChatDelegation('t1', qwen, call)
     expect(chatHasRunningChildren('t1')).toBe(true)
     stopChatDelegation('t1')
     expect(signal.aborted).toBe(true)
     expect(chatHasRunningChildren('t1')).toBe(false)
-    await runChatDelegation('t1', 'qwen', call)
+    await runChatDelegation('t1', qwen, call)
     expect(createSurfaceDelegation).toHaveBeenCalledTimes(2)
   })
 })
