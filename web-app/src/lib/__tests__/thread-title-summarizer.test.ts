@@ -38,8 +38,14 @@ vi.mock('@/hooks/useModelProvider', () => ({
 }))
 let mockProviders: Array<{ provider: string; models: Array<{ id: string }> }> = []
 let mockFallbackModels: string[] = []
+let mockLanguage = 'en'
 vi.mock('@/hooks/useGeneralSetting', () => ({
-  useGeneralSetting: { getState: () => ({ fallbackModels: mockFallbackModels }) },
+  useGeneralSetting: {
+    getState: () => ({
+      fallbackModels: mockFallbackModels,
+      currentLanguage: mockLanguage,
+    }),
+  },
 }))
 
 let mockTitleSettings = {
@@ -385,6 +391,42 @@ describe('generateThreadTitle title model and prompt settings', () => {
       { provider: 'cheap', models: [{ id: 'tiny' }] },
     ]
     mockTitleSettings = { titleModelProvider: '', titleModelId: '', titlePrompt: '' }
+    mockLanguage = 'en'
+  })
+
+  // janhq/jan#9804: with an English prompt a German interface got English titles.
+  const promptIn = async (language: string) => {
+    mockLanguage = language
+    mockGenerateText.mockResolvedValue({ text: 'Ein Titel' })
+    await generateThreadTitle('hallo', signal(), `lang-${language}`)
+    return mockGenerateText.mock.calls[0][0].messages[0].content as string
+  }
+
+  it.each([
+    ['de-DE', 'German'],
+    ['tr', 'Turkish'],
+    ['vn', 'Vietnamese'],
+    ['pt-BR', 'Brazilian Portuguese'],
+    ['zh-CN', 'Simplified Chinese'],
+    ['zh-TW', 'Traditional Chinese'],
+  ])('asks for the title in the interface language (%s)', async (tag, name) => {
+    const prompt = await promptIn(tag)
+    expect(prompt.startsWith(DEFAULT_TITLE_PROMPT)).toBe(true)
+    expect(prompt).toContain(`Write the title in ${name}`)
+    expect(prompt).toContain('Conversation:\nhallo')
+  })
+
+  it.each(['en', 'xx-YY'])('names no language for %s', async (tag) => {
+    expect(await promptIn(tag)).toBe(
+      `${DEFAULT_TITLE_PROMPT}\n\nConversation:\nhallo`
+    )
+  })
+
+  it("leaves the user's own title prompt as they wrote it", async () => {
+    mockTitleSettings.titlePrompt = 'Name this chat in three words.'
+    expect(await promptIn('de-DE')).toBe(
+      'Name this chat in three words.\n\nConversation:\nhallo'
+    )
   })
 
   it('uses the chat model and the default prompt when nothing is set', async () => {

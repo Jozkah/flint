@@ -15,13 +15,47 @@ const MAX_PROMPT_LENGTH = 1500
 /** The instruction automatic titles use unless the user wrote their own. */
 export const DEFAULT_TITLE_PROMPT = `Summarize the following conversation into a concise title of at most ${MAX_TITLE_WORDS} words. Capture the overall topic, not just the latest turn. Output the title only, no quotes, no explanation.`
 
+/** Every interface language but English, by the name a model is told. */
+const TITLE_LANGUAGES: Record<Exclude<Language, 'en'>, string> = {
+  'ca': 'Catalan',
+  'cs': 'Czech',
+  'de-DE': 'German',
+  'es': 'Spanish',
+  'fr': 'French',
+  'hi': 'Hindi',
+  'id': 'Indonesian',
+  'it': 'Italian',
+  'ja': 'Japanese',
+  'ko': 'Korean',
+  'pl': 'Polish',
+  'pt-BR': 'Brazilian Portuguese',
+  'ru': 'Russian',
+  'tr': 'Turkish',
+  'vn': 'Vietnamese',
+  'zh-CN': 'Simplified Chinese',
+  'zh-TW': 'Traditional Chinese',
+}
+
+/**
+ * The default instruction, naming the interface's language when it is not
+ * English: a title is listed in that interface, and an English prompt alone
+ * got English titles back (janhq/jan#9804).
+ */
+function defaultTitleInstruction(): string {
+  const { currentLanguage } = useGeneralSetting.getState()
+  const name = (TITLE_LANGUAGES as Record<string, string>)[currentLanguage]
+  return name
+    ? `${DEFAULT_TITLE_PROMPT} Write the title in ${name}, the language the app is shown in.`
+    : DEFAULT_TITLE_PROMPT
+}
+
 function buildSummarizePrompt(transcript: string): string {
   const truncated =
     transcript.length > MAX_PROMPT_LENGTH
       ? transcript.slice(0, MAX_PROMPT_LENGTH) + '...'
       : transcript
   const instruction =
-    useTitleSettings.getState().titlePrompt.trim() || DEFAULT_TITLE_PROMPT
+    useTitleSettings.getState().titlePrompt.trim() || defaultTitleInstruction()
   return `${instruction}\n\nConversation:\n${truncated}`
 }
 
