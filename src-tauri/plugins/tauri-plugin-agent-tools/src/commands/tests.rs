@@ -86,6 +86,22 @@ fn note_non_posix_shell_amends_only_the_description() {
     assert_eq!(noted["function"]["name"], "bash");
 }
 
+/// With Git installed the unconfined shell is bash, and the description opened
+/// with "Runs one POSIX shell command." and closed with the opposite: models
+/// went by the first, and every command they chained failed.
+#[test]
+fn note_non_posix_shell_takes_back_what_the_description_opens_with() {
+    let posix = crate::tools::schema::POSIX_SHELL_LINE;
+    let bash = json!({
+        "type": "function",
+        "function": { "name": "bash", "description": format!("{posix} It starts in the workspace.") }
+    });
+    let noted = note_non_posix_shell(bash);
+    let desc = noted["function"]["description"].as_str().unwrap();
+    assert!(!desc.contains("POSIX shell command"), "{desc}");
+    assert!(desc.starts_with("Runs one Windows PowerShell 5.1 command, not bash. It starts in"), "{desc}");
+}
+
 /// Session 8411d403's audit: a push the user had allowed was written as
 /// an open "prompt", with empty run and call ids, under the tool name
 /// "git" -- the same text as the `git remote get-url` asked before it.

@@ -642,7 +642,14 @@ fn note_non_posix_shell(mut value: serde_json::Value) -> serde_json::Value {
         if let Some(updated) = function
             .get("description")
             .and_then(|d| d.as_str())
-            .map(|s| format!("{s}{NOTE}"))
+            .map(|s| {
+                let s = s.replacen(
+                    schema::POSIX_SHELL_LINE,
+                    "Runs one Windows PowerShell 5.1 command, not bash.",
+                    1,
+                );
+                format!("{s}{NOTE}")
+            })
         {
             function.insert("description".into(), serde_json::Value::String(updated));
         }

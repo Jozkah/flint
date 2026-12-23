@@ -11,6 +11,9 @@
 
 use serde_json::{json, Value};
 
+/// What `bash` opens with where a POSIX shell runs it.
+pub(crate) const POSIX_SHELL_LINE: &str = "Runs one POSIX shell command.";
+
 /// Which shell `bash` really runs, said first: on Windows it is PowerShell,
 /// and a model told only "bash" writes heredocs and `&&` chains that are
 /// refused. Built per platform so each one reads only its own syntax rules.
@@ -22,7 +25,7 @@ fn shell_line() -> &'static str {
     } else if flavor == ShellFlavor::PowerShell {
         "Runs Windows PowerShell 5.1, not bash: write PowerShell syntax. Use `Set-Location 'C:\\Users\\name\\project'` only for folders the shell can reach, never `cd /c/Users/name/project`. Attached read-only folders may be readable through file tools but inaccessible to this shell; build in a managed worktree. Do not launch another PowerShell inside this tool. For Node package managers use `npm.cmd`, `npx.cmd`, or `corepack.cmd` when invoking an explicit path; PowerShell may choose blocked `.ps1` shims otherwise. No heredocs (`<<'EOF'`), no `&&`/`||` chaining (use `;`, or `if ($?) { ... }`), no `export VAR=` (use `$env:VAR = '...'`). To run a multi-line script, write it to a file with the `write` tool and run that file (`python check.py`) instead of piping it in."
     } else {
-        "Runs one POSIX shell command."
+        POSIX_SHELL_LINE
     }
 }
 

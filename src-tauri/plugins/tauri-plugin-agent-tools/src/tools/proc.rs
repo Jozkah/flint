@@ -846,10 +846,20 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
             let files = POWERSHELL_WORKSPACE_FILE_CMDS;
             let node = super::node_runner::POWERSHELL_NODE_TEST_SHIM;
             let prelude = powershell_core_prelude();
+            // Constrained language mode allows neither what follows nor the
+            // script block the command is compiled in, so it runs plainly.
+            let constrained = format!(
+                "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {{ \
+                 Invoke-Expression '{body}'; \
+                 $global:__JanThrown = @($Error | Where-Object {{ \
+                 $_.FullyQualifiedErrorId -match 'ConstrainedLanguage|OnlyToCoreTypes' }}).Count\n\
+                 {POWERSHELL_EXIT} }}"
+            );
             format!(
                 "{prelude}$null = New-PSDrive -Name JanWorkspace -PSProvider FileSystem -Root '{ws}' -Scope Global; \
-                 Set-Location JanWorkspace:\\; [Environment]::CurrentDirectory = '{ws}'; \
-                 $env:JAN_WORKSPACE = '{ws}'; $global:__JanOk = $true; $global:__JanErrors = $Error.Count\n\
+                 Set-Location JanWorkspace:\\; $env:JAN_WORKSPACE = '{ws}'; $global:__JanOk = $true\n\
+                 {constrained}\n\
+                 [Environment]::CurrentDirectory = '{ws}'; $global:__JanErrors = $Error.Count\n\
                  {web}\n\
                  {cd}\n\
                  {shims}\n\
@@ -862,12 +872,16 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
                  $_.InvocationInfo.MyCommand -isnot [System.Management.Automation.CmdletInfo] -and \
                  $_.InvocationInfo.MyCommand -isnot [System.Management.Automation.ApplicationInfo] -and \
                  @('Rename-Item','Remove-Item','Move-Item') -notcontains $_.InvocationInfo.MyCommand.Name }}).Count\n\
-                 if ($global:__JanThrown -or -not $global:__JanOk) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1 }}; exit 0"
+                 {POWERSHELL_EXIT}"
             )
         }
         _ => command.to_string(),
     }
 }
+
+/// Ends a command with the status it earned; see [`located`].
+const POWERSHELL_EXIT: &str = "if ($global:__JanThrown -or -not $global:__JanOk) \
+     { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }; exit 0";
 
 /// Sends `Set-Location`/`Push-Location` (and `cd`, `sl`, `chdir`, `pushd`) to
 /// the workspace's full path through the `JanWorkspace:` drive instead.
@@ -1191,6 +1205,12 @@ mod located_tests {
     /// PowerShell, which parses it exactly as the sandboxed one does.
     #[cfg(windows)]
     fn run_wrapped(command: &str) -> (i32, String, String) {
+        run_script(|ws| located(ShellFlavor::PowerShell, command, ws))
+    }
+
+    /// Runs what `script` makes of a workspace of its own in Windows PowerShell.
+    #[cfg(windows)]
+    fn run_script(script: impl Fn(&Path) -> String) -> (i32, String, String) {
         let ws = crate::test_temp_root().join(format!(
             "jan-wrapped-{}-{:?}",
             std::process::id(),
@@ -1199,7 +1219,7 @@ mod located_tests {
         std::fs::create_dir_all(&ws).unwrap();
         let out = std::process::Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg(located(ShellFlavor::PowerShell, command, &ws))
+            .arg(script(&ws))
             .current_dir(&ws)
             .output()
             .expect("powershell runs");
@@ -1209,6 +1229,33 @@ mod located_tests {
             String::from_utf8_lossy(&out.stdout).to_string(),
             String::from_utf8_lossy(&out.stderr).to_string(),
         )
+    }
+
+    /// Where a policy locks PowerShell down (App Control, AppLocker), or its temp
+    /// folder cannot be written, it runs in constrained language mode. Nothing of
+    /// the prologue can be set up there: the command was never run, and its result
+    /// said `[exit 0]`.
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_down_powershell_still_runs_the_command() {
+        let locked = |command: &str| {
+            run_script(|ws| {
+                format!(
+                    "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n{}",
+                    located(ShellFlavor::PowerShell, command, ws)
+                )
+            })
+        };
+        let (code, out, err) = locked("Set-Content a.txt 'it''s'; Get-Content a.txt; cmd /c echo native");
+        assert!(out.contains("it's") && out.contains("native"), "{out} / {err}");
+        assert_eq!((code, err.as_str()), (0, ""), "{out}");
+
+        assert_eq!(locked("cmd /c exit 3").0, 3);
+        assert_eq!(locked("Get-Item nothere.txt").0, 1);
+        // What the policy forbids is a failure too, whatever comes after it.
+        let (code, out, err) = locked("[IO.File]::ReadAllText('x'); 'after'");
+        assert!(out.contains("after") && err.contains("language mode"), "{out} / {err}");
+        assert_eq!(code, 1, "{out} / {err}");
     }
 
     /// b6343e27/3a6cdcf3: entering the workspace by its full path goes through
