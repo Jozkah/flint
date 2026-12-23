@@ -147,6 +147,7 @@ export async function refreshTools(
   // withholds the templates they leave unresolved.
   const sessionVars = threadMcpVars(host.threadId)
   const withholdUnresolved = chatWithholdsUnresolved(host.threadId)
+  const nativeWeb = webSearchOnFor(host.threadId)
   const cacheKey = JSON.stringify({
     sessionVars: sessionVars ?? null,
     withholdUnresolved,
@@ -165,7 +166,7 @@ export async function refreshTools(
     ragFeatureAvailable,
     disabledToolKeys,
     deadTools: deadTools(host.threadId),
-    webSearchEnabled: webSearchOnFor(host.threadId),
+    webSearchEnabled: nativeWeb,
     agentToolsEnabled: useAgentToolsConfig.getState().agentToolsEnabled,
     chatShellWithheld: host.chatShellWithheld(),
     chatDelegation: chatDelegationEnabled(),
@@ -173,7 +174,7 @@ export async function refreshTools(
   })
   if (useCache && host.toolsCacheKey === cacheKey) {
     if (host.loadedTools) host.tools = host.loadedTools
-    recordRunWebTools(host.threadId, host.tools)
+    recordRunWebTools(host.threadId, nativeWeb ? host.tools : {})
     return
   }
 
@@ -296,8 +297,10 @@ export async function refreshTools(
           // looped on approve/execute pairs when it had one.
           if (isSelfApprovalTool(tool.name)) return
           // A server must not shadow a built-in: its tool would be routed to
-          // the server instead of the app's own implementation.
-          if (BUILTIN_WEB_TOOLS.has(tool.name)) {
+          // the server instead of the app's own implementation. With built-in
+          // web search off there is nothing to shadow, and the server's tool
+          // is the only one there is (janhq/jan#9709).
+          if (nativeWeb && BUILTIN_WEB_TOOLS.has(tool.name)) {
             console.warn(
               `[tools] MCP tool "${tool.name}" from "${serverName}" ignored: the name belongs to a built-in web tool.`
             )
@@ -354,7 +357,7 @@ export async function refreshTools(
 
     // Native web tools, provided by the websearch plugin (not an MCP server).
     // Advertised whenever the user has web search enabled.
-    if (webSearchOnFor(host.threadId)) {
+    if (nativeWeb) {
       toolsRecord['web_search'] = {
         description: WEB_SEARCH_DESCRIPTION,
         inputSchema: jsonSchema(WEB_SEARCH_INPUT_SCHEMA as Record<string, unknown>),
@@ -474,7 +477,9 @@ export async function refreshTools(
   )
   host.toolServers = toolServers
   host.loadedTools = host.tools
-  recordRunWebTools(host.threadId, host.tools)
+  // With built-in web search off, a `web_search` in the set is a server's own:
+  // it must be called on that server and ask first, so it is not recorded.
+  recordRunWebTools(host.threadId, nativeWeb ? host.tools : {})
   host.toolsCacheKey = mcpLoadFailed ? null : cacheKey
 }
 

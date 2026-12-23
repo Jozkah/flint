@@ -1042,7 +1042,10 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
           // deleting) is only taught when a tool that can act is offered.
           canChangeThings: Boolean(
             agentTools ||
-              Object.keys(this.tools ?? {}).some((name) => !READ_ONLY_CHAT_TOOLS.has(name))
+              Object.keys(this.tools ?? {}).some(
+                // A server's tool may share a built-in's name, not its limits.
+                (name) => !READ_ONLY_CHAT_TOOLS.has(name) || this.toolServers.has(name)
+              )
           ),
         }),
         files,
@@ -2066,16 +2069,18 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     }
     // Snapshot after the conversation gating: what small-context mode saves is
     // measured against the set the chat would otherwise send.
+    const isExternal = (name: string) => this.toolServers.has(name)
     const fullTools =
       this.smallContext && this.appliesChatToolGating()
-        ? toolsForWindow(this.tools, maxContextTokens, leanWindows, false)
+        ? toolsForWindow(this.tools, maxContextTokens, leanWindows, false, isExternal)
         : null
     if (this.appliesChatToolGating()) {
       this.tools = toolsForWindow(
         this.tools,
         maxContextTokens,
         leanWindows,
-        this.smallContext
+        this.smallContext,
+        isExternal
       )
     }
     // MCP tools beyond a share of the window are held behind

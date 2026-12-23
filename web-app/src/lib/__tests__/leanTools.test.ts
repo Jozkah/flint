@@ -23,6 +23,11 @@ describe('toolsForWindow', () => {
     expect(toolsForWindow(all, 0, true)).toBe(all)
   })
 
+  it("keeps a connected server's own tool of the same name", () => {
+    const out = toolsForWindow(all, 32_768, true, false, (n) => n === 'image_search')
+    expect(Object.keys(out)).toEqual(['image_search', 'web_fetch', 'web_search', 'read'])
+  })
+
   it('keeps every tool when the user turned the setting off', () => {
     expect(toolsForWindow(all, 8_192, false)).toBe(all)
   })

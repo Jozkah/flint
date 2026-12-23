@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const h = vi.hoisted(() => ({
   listed: [] as {
@@ -57,6 +57,9 @@ import { CustomChatTransport } from '../custom-chat-transport'
 import { CoworkChatTransport } from '../coworkTransport'
 import { useMCPServers } from '@/hooks/useMCPServers'
 import { bumpMcpGeneration, clearMcpBaselines } from '../mcpLiveTools'
+import { isAutoAllowedTool } from '@/lib/chat/threadHelpers'
+import { isNativeWebToolInRun, resetRunWebTools } from '@/lib/webSearchTool'
+import { useWebSearchConfig } from '@/hooks/useWebSearchConfig'
 
 const ida = {
   name: 'ida_decompile',
@@ -96,6 +99,54 @@ beforeEach(() => {
   clearMcpBaselines()
   vi.mocked(toast.info).mockClear()
   h.enableServerTools.mockClear()
+})
+
+// janhq/jan#9709: a search server's own `web_search` was left out of every
+// chat, so with the built-in switched off the model had no search at all.
+describe("plain chat: a server's own web_search and web_fetch", () => {
+  const web = (name: string) => ({
+    ...ida,
+    name,
+    server: 'my-search',
+    description: `my ${name}`,
+  })
+  const names = ['web_search', 'web_fetch', 'image_search']
+  const descriptionOf = (t: CustomChatTransport, name: string) =>
+    (t.getTools()[name] as { description?: string } | undefined)?.description
+
+  beforeEach(() => {
+    resetRunWebTools()
+    turnOn('my-search', names.map(web))
+  })
+  afterEach(() => useWebSearchConfig.setState({ webSearchEnabled: true }))
+
+  it('are offered as that server\'s tools while built-in web search is off', async () => {
+    useWebSearchConfig.setState({ webSearchEnabled: false })
+    const t = new CustomChatTransport('sys', 'thread-web')
+    // The second pass is served from the cache and must agree with the first.
+    for (let pass = 0; pass < 2; pass++) {
+      await t.refreshTools(undefined, true)
+      for (const name of names) {
+        expect(descriptionOf(t, name)).toBe(`my ${name}`)
+        // The call goes to the server, and asks first like any other of its tools.
+        expect(isNativeWebToolInRun(name, 'thread-web')).toBe(false)
+        expect(isAutoAllowedTool(name, 'thread-web')).toBe(false)
+      }
+    }
+    // Citing by the built-in's rules is not taught for someone else's tool.
+    expect(promptOf(t)).not.toContain('# Web Access')
+  })
+
+  it('never replace the built-in ones while web search is on', async () => {
+    useWebSearchConfig.setState({ webSearchEnabled: true })
+    const t = new CustomChatTransport('sys', 'thread-web')
+    await t.refreshTools(undefined, true)
+    for (const name of names) {
+      expect(descriptionOf(t, name)).toBeDefined()
+      expect(descriptionOf(t, name)).not.toBe(`my ${name}`)
+      expect(isNativeWebToolInRun(name, 'thread-web')).toBe(true)
+    }
+  })
 })
 
 describe('plain chat: a server turned on after the chat began', () => {

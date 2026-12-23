@@ -42,10 +42,19 @@ export function findRivalServer(
   return (rival.find(([, c]) => c.active !== false) ?? rival[0])?.[0]
 }
 
-/** Whether an enabled MCP server already gives the model web search (Rival). */
-export function mcpWebSearchAvailable(servers: MCPServers): boolean {
-  return Object.entries(servers).some(
-    ([name, config]) => config.active === true && isRivalServer(name, config)
+/**
+ * Whether an enabled MCP server already gives the model web access: Rival, or
+ * any server whose `offeredTools` include one of the usual names.
+ */
+export function mcpWebSearchAvailable(
+  servers: MCPServers,
+  offeredTools: readonly string[] = []
+): boolean {
+  return (
+    offeredTools.some((name) => name === 'web_search' || name === 'web_fetch') ||
+    Object.entries(servers).some(
+      ([name, config]) => config.active === true && isRivalServer(name, config)
+    )
   )
 }
 
