@@ -165,6 +165,7 @@ impl Scratch {
             budgets,
             on_block,
             catch_up: CatchUp::Once,
+            webhook: None,
             enabled: true,
             created_at_ms: 0,
             updated_at_ms: 0,

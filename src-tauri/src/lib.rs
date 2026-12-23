@@ -1902,6 +1902,8 @@ mod startup_guard_tests {
         );
     }
 
+    // The dialog, and so the function, is not part of the CLI build.
+    #[cfg(not(feature = "cli"))]
     #[test]
     fn busy_exit_recreates_a_missing_main_window_only() {
         assert!(super::exit_dialog_needs_window(false, false));
