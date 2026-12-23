@@ -999,6 +999,44 @@ describe('generatePreset embedding split-mode', () => {
   })
 })
 
+// The engine rounds a mean-pooling embedder's batch up to a multiple of the slot
+// count without doing the same for its outputs, and aborts on the mismatch
+// (GGML_ASSERT(ggml_can_mul_mat)). One slot is the count that always divides.
+describe('generatePreset embedding slots', () => {
+  // The engine keeps the last value a section gives.
+  const slots = (id: string) => {
+    const ini = writtenFiles['/p/router.preset.ini']
+    const body = ini.split(`[${id}]`)[1].split(/\n\[/)[0]
+    return [...body.matchAll(/^parallel = (\d+)$/gm)].at(-1)?.[1]
+  }
+
+  it('gives an embedder one slot on the shipped settings, not the five of [*]', async () => {
+    const settings = (await import('../settings.json')).default as Array<{
+      key: string
+      controllerProps: { value: unknown }
+    }>
+    const shipped = Object.fromEntries(settings.map((s) => [s.key, s.controllerProps.value]))
+    setupModel('minilm', { embedding: true })
+    setupModel('llama', {})
+    await generatePreset('/p', '/jan', shipped as any, {})
+    expect(slots('*')).toBe('5')
+    expect(slots('minilm')).toBe('1')
+    expect(slots('llama')).toBeUndefined()
+  })
+
+  it("keeps one slot over the embedder's own Parallel Sequences", async () => {
+    setupModel('minilm', { embedding: true, parallel: 2 })
+    await generatePreset('/p', '/jan', {} as any, {})
+    expect(slots('minilm')).toBe('1')
+  })
+
+  it("lets the embedder's own extra_args choose the slot count", async () => {
+    setupModel('minilm', { embedding: true, extra_args: '--parallel 4' })
+    await generatePreset('/p', '/jan', { parallel: 1 } as any, {})
+    expect(slots('minilm')).toBe('4')
+  })
+})
+
 describe('generatePreset global engine options', () => {
   const globalSection = () => {
     const ini = writtenFiles['/p/router.preset.ini']
