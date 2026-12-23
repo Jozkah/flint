@@ -763,3 +763,47 @@ fn no_cursor_when_the_composer_is_not_live() {
     assert!(!super::super::composer_live(&app));
     let _ = pos;
 }
+
+/// janhq/jan#9827: a prompt docks over the bottom of the body, so what it asks
+/// about -- the newest output -- has to end above it, not under it.
+#[test]
+fn a_docked_prompt_leaves_the_newest_output_visible() {
+    const TAIL: &str = "Confirmed: main.rs needs the edit.";
+    let mut app = test_app();
+    app.submit_user("go".into());
+    let mut text: String = (0..60).map(|n| format!("filler line {n}\n\n")).collect();
+    text.push_str(TAIL);
+    app.apply(StreamEvent::Token { text });
+    let row_of = |rows: &[String], what: &str| rows.iter().position(|r| r.contains(what));
+    let rows = render_rows(&mut app, 80, 24);
+    assert!(row_of(&rows, TAIL).is_some(), "visible with no prompt: {rows:?}");
+
+    let mut request = pending(true);
+    request.diff = Some("@@ edit 1/1 @@\n-old line\n+new line".into());
+    app.pending_queue.push_back(request);
+    let rows = render_rows(&mut app, 80, 24);
+    let prompt = row_of(&rows, "permission").expect("the permission prompt");
+    assert!(row_of(&rows, TAIL).is_some_and(|tail| tail < prompt), "{rows:?}");
+    assert!(usize::from(app.transcript_rect.bottom()) <= prompt, "clicks on the prompt are not the transcript's");
+
+    // Dragging over the prompt to copy from it leaves the transcript in place.
+    app.scrollback = 5;
+    render_rows(&mut app, 80, 24);
+    let row = prompt as u16 + 1;
+    handle_mouse(&mut app, mouse_at(MouseEventKind::Down(MouseButton::Left), 5, row));
+    handle_mouse(&mut app, mouse_at(MouseEventKind::Drag(MouseButton::Left), 20, row));
+    render_rows(&mut app, 80, 24);
+    assert_eq!(app.scrollback, 5);
+    assert_eq!(app.selection.expect("a selection").anchor, (5, row));
+    app.selection = None;
+    app.scrollback = 0;
+
+    app.pending_queue.clear();
+    app.ask_queue.push_back(super::super::PendingAsk::new("r1".into(), ask_request(false, false), None));
+    let rows = render_rows(&mut app, 80, 24);
+    let prompt = row_of(&rows, "question 1/1").expect("the ask prompt");
+    assert!(row_of(&rows, TAIL).is_some_and(|tail| tail < prompt), "{rows:?}");
+
+    // A terminal with no room to spare gives the prompt all of it.
+    render_rows(&mut app, 40, 8);
+}

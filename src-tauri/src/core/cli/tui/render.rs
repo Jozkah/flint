@@ -2412,106 +2412,89 @@ fn draw_context_overlay(f: &mut Frame, view: &ContextView, body: Rect) {
         }
 }
 
+/// Rows the modal prompt docked above the input needs at `width`, in the order
+/// `draw_prompt_overlays` picks one; `None` when no prompt is up.
+fn docked_prompt_height(app: &App, width: u16) -> Option<u16> {
+    let inner = width.saturating_sub(2);
+    let rows = |lines: usize| lines.min(usize::from(u16::MAX - 2)) as u16 + 2;
+    if let Some(prompt) = &app.login {
+        Some(LOGIN_PROMPT_ROWS + u16::from(prompt.error.is_some()))
+    } else if let Some(confirm) = &app.browser_confirm {
+        Some(rows(browser_confirm_lines(confirm, inner).len()))
+    } else if let Some(prompt) = &app.settings_prompt {
+        Some(rows(settings_prompt_lines(prompt, inner).len()))
+    } else if let Some(prompt) = &app.mcp_prompt {
+        Some(rows(mcp_prompt_lines(prompt, inner).len()))
+    } else if let Some(prompt) = &app.provider_prompt {
+        Some(4 + 3 + u16::from(prompt.error.is_some()))
+    } else if let Some(ask) = app.ask_queue.front() {
+        Some(ask.box_height(width))
+    } else {
+        let pending = app.pending()?;
+        let detail = pending.detail_lines(inner).len() + pending.diff_preview(inner).len();
+        Some(rows(pending.options().len() + detail))
+    }
+}
+
+/// Where a box of `height` rows docks: straight above the input, growing
+/// upward and never past the top of the body.
+fn docked_rect(body: Rect, input: Rect, height: u16) -> Rect {
+    let height = height.min(body.height);
+    Rect {
+        x: input.x,
+        y: input.y.saturating_sub(height).max(body.y),
+        width: input.width,
+        height,
+    }
+}
+
+/// The part of the body a docked prompt leaves uncovered. The transcript is
+/// laid out in it, so its newest rows -- what the prompt is asking about --
+/// end above the prompt instead of under it (janhq/jan#9827).
+fn transcript_area(app: &App, body: Rect, input: Rect) -> Rect {
+    match docked_prompt_height(app, input.width) {
+        Some(height) => Rect {
+            height: body.height.min(docked_rect(body, input, height).y - body.y),
+            ..body
+        },
+        None => body,
+    }
+}
+
 /// The modal prompt docked above the input, in precedence order: login, browser
 /// confirm, settings, MCP and provider docks, ask queue, permission queue, and
 /// finally the slash and path hint popups.
 fn draw_prompt_overlays(f: &mut Frame, app: &mut App, chunks: [Rect; 4]) {
-    if let Some(prompt) = &app.login {
-        let height = (LOGIN_PROMPT_ROWS + u16::from(prompt.error.is_some())).min(chunks[1].height);
-        let y = chunks[2].y.saturating_sub(height).max(chunks[1].y);
-        let rect = ratatui::layout::Rect {
-            x: chunks[2].x,
-            y,
-            width: chunks[2].width,
-            height,
-        };
-        draw_login(f, rect, prompt);
-    } else if let Some(confirm) = &app.browser_confirm {
-        draw_browser_confirm_overlay(f, confirm, chunks[2], chunks[1]);
-    } else if let Some(prompt) = &app.settings_prompt {
-        let height = (settings_prompt_lines(prompt, chunks[2].width.saturating_sub(2)).len() as u16
-            + 2)
-        .min(chunks[1].height);
-        let y = chunks[2].y.saturating_sub(height).max(chunks[1].y);
-        let rect = ratatui::layout::Rect {
-            x: chunks[2].x,
-            y,
-            width: chunks[2].width,
-            height,
-        };
-        draw_settings_prompt(f, rect, prompt);
-    } else if let Some(prompt) = &app.mcp_prompt {
-        let height = (mcp_prompt_lines(prompt, chunks[2].width.saturating_sub(2)).len() as u16 + 2)
-            .min(chunks[1].height);
-        let y = chunks[2].y.saturating_sub(height).max(chunks[1].y);
-        let rect = ratatui::layout::Rect {
-            x: chunks[2].x,
-            y,
-            width: chunks[2].width,
-            height,
-        };
-        draw_mcp_prompt(f, rect, prompt);
-    } else if let Some(prompt) = &app.provider_prompt {
-        let height = (4 + 3 + u16::from(prompt.error.is_some())).min(chunks[1].height);
-        let y = chunks[2].y.saturating_sub(height).max(chunks[1].y);
-        let rect = ratatui::layout::Rect {
-            x: chunks[2].x,
-            y,
-            width: chunks[2].width,
-            height,
-        };
-        draw_provider_prompt(f, rect, prompt);
-    } else if !app.ask_queue.is_empty() {
-        let queue_len = app.ask_queue.len();
-        let ask = app.ask_queue.front_mut().expect("checked non-empty above");
-        let height = ask.box_height(chunks[2].width).min(chunks[1].height);
-        let y = chunks[2].y.saturating_sub(height).max(chunks[1].y);
-        let rect = ratatui::layout::Rect {
-            x: chunks[2].x,
-            y,
-            width: chunks[2].width,
-            height,
-        };
-        draw_ask(f, rect, ask, queue_len);
-    } else if let Some(pending) = app.pending() {
-        let inner_w = chunks[2].width.saturating_sub(2);
-        let detail_rows = pending.detail_lines(inner_w).len() as u16;
-        let diff_rows = pending.diff_preview(inner_w).len() as u16;
-        let height =
-            (pending.options().len() as u16 + detail_rows + diff_rows + 2).min(chunks[1].height);
-        let y = chunks[2].y.saturating_sub(height).max(chunks[1].y);
-        let rect = ratatui::layout::Rect {
-            x: chunks[2].x,
-            y,
-            width: chunks[2].width,
-            height,
-        };
-        draw_permission(f, rect, pending, app.pending_queue.len());
-    } else {
-        // Dock the slash-command hints above the input box, growing upward
-        // and clamped to the body so they never overrun the transcript.
-        let matches = app.slash_matches();
-        if !matches.is_empty() {
-            let height = (matches.len() as u16 + 2).min(chunks[1].height);
-            let y = chunks[2].y.saturating_sub(height).max(chunks[1].y);
-            let rect = ratatui::layout::Rect {
-                x: chunks[2].x,
-                y,
-                width: chunks[2].width,
-                height,
-            };
-            draw_slash_hints(f, rect, &matches, app.slash_selected);
-        } else if app.has_path_hints() {
-            let height = (app.path_hints.len() as u16 + 2).min(chunks[1].height);
-            let y = chunks[2].y.saturating_sub(height).max(chunks[1].y);
-            let rect = ratatui::layout::Rect {
-                x: chunks[2].x,
-                y,
-                width: chunks[2].width,
-                height,
-            };
-            draw_path_hints(f, rect, &app.path_hints, app.path_hint_selected);
+    let (body, input) = (chunks[1], chunks[2]);
+    if let Some(height) = docked_prompt_height(app, input.width) {
+        let rect = docked_rect(body, input, height);
+        let asks = app.ask_queue.len();
+        if let Some(prompt) = &app.login {
+            draw_login(f, rect, prompt);
+        } else if let Some(confirm) = &app.browser_confirm {
+            draw_browser_confirm(f, rect, confirm);
+        } else if let Some(prompt) = &app.settings_prompt {
+            draw_settings_prompt(f, rect, prompt);
+        } else if let Some(prompt) = &app.mcp_prompt {
+            draw_mcp_prompt(f, rect, prompt);
+        } else if let Some(prompt) = &app.provider_prompt {
+            draw_provider_prompt(f, rect, prompt);
+        } else if let Some(ask) = app.ask_queue.front_mut() {
+            draw_ask(f, rect, ask, asks);
+        } else if let Some(pending) = app.pending() {
+            draw_permission(f, rect, pending, app.pending_queue.len());
         }
+        return;
+    }
+    // Hints come and go with every keystroke, so they cover the transcript
+    // rather than moving it.
+    let matches = app.slash_matches();
+    if !matches.is_empty() {
+        let rect = docked_rect(body, input, matches.len() as u16 + 2);
+        draw_slash_hints(f, rect, &matches, app.slash_selected);
+    } else if app.has_path_hints() {
+        let rect = docked_rect(body, input, app.path_hints.len() as u16 + 2);
+        draw_path_hints(f, rect, &app.path_hints, app.path_hint_selected);
     }
 }
 
@@ -2628,7 +2611,8 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
 
     // TOP border only: the rule under the transcript is now its own row below
     // the todo HUD (see the layout above), not this block's bottom border.
-    let inner_h = chunks[1].height.saturating_sub(1);
+    let body_area = transcript_area(app, chunks[1], chunks[2]);
+    let inner_h = body_area.height.saturating_sub(1);
     let pad = transcript_top_padding(content_h, inner_h);
     if pad > 0 {
         segs.insert(
@@ -2665,7 +2649,7 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
     let body = Paragraph::new(visible)
         .wrap(Wrap { trim: false })
         .block(Block::default().borders(Borders::TOP));
-    f.render_widget(body.scroll((offset, 0)), chunks[1]);
+    f.render_widget(body.scroll((offset, 0)), body_area);
     // The anchor is a screen cell, so content moving under it has to move it
     // too, or an auto-scrolled drag would keep re-selecting the same rows.
     if let Some(sel) = app.selection.as_mut().filter(|s| s.dragging) {
@@ -2684,7 +2668,7 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
         }
     }
     app.continued_rows = continued;
-    app.transcript_rect = chunks[1];
+    app.transcript_rect = body_area;
     app.last_scroll = scroll;
     app.row_index = row_index;
 
