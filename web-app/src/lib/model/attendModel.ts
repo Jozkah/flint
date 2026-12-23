@@ -13,9 +13,10 @@ const HEARTBEAT: UIMessageChunk = {
 
 /**
  * A patient model for one reply, and that reply's stream with what became of
- * the connection worked into it: each wait is felt as activity, so nothing
- * takes the silence for a stall, and a tool call that was dropped half-written
- * is settled with whatever `abandoned` says of it, after its start was shown.
+ * the connection worked into it: each wait, and work the server does unseen, is
+ * felt as activity, so nothing takes the silence for a stall, and a tool call
+ * that was dropped half-written is settled with whatever `abandoned` says of
+ * it, after its start was shown.
  */
 export function attend(
   model: LanguageModel,
@@ -50,6 +51,7 @@ export function attend(
         beat()
         onWait?.(wait)
       },
+      onAlive: () => beat(),
       onAbandoned: (id) => dropped.add(id),
     }),
     through: (stream) =>

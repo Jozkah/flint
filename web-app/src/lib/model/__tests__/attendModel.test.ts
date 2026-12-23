@@ -6,6 +6,8 @@ import {
   delta,
   drops,
   httpError,
+  readsPromptFor,
+  says,
   sends,
   serverOf,
   settled,
@@ -60,6 +62,13 @@ describe('attending to a reply', () => {
     expect(chunks.filter((c) => c.type === 'message-metadata').length).toBeGreaterThanOrEqual(2)
     expect(waits.at(0)?.reason).toBe('down')
     expect(waits.at(-1)).toBeNull()
+  })
+
+  it('shows activity while the server is still reading the prompt', async () => {
+    const { model } = serverOf([readsPromptFor(30, says('ok'), delta({}, 'stop'))])
+    const chunks = await settled(chunksOf(model))
+    expect(chunks.filter((c) => c.type === 'message-metadata').length).toBeGreaterThanOrEqual(25)
+    expect(chunks.map((c) => c.type)).not.toContain('raw')
   })
 
   it('settles a call that was lost half-written, after it was shown and before the next', async () => {

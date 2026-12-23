@@ -90,6 +90,11 @@ export type PatienceHooks = {
   /** A wait began, or, with null, everything waited for is over. */
   onWait?: (wait: Waiting | null) => void
   /**
+   * The server is at work on something the reply does not show: llama.cpp says
+   * how far it is with a long prompt, which can take a slow machine an hour.
+   */
+  onAlive?: () => void
+  /**
    * A tool call whose arguments were still arriving will never be finished: the
    * reply goes on without it. Whoever showed it has to settle it.
    */
@@ -105,6 +110,8 @@ const FIRST_DELAY_MS = 1000
 const QUICK_TRIES = 3
 /** Replies picked up again per request. Each one costs the tokens it had used. */
 const MAX_DROPS = 3
+/** How often a server that shows nothing of its work is said to be at it. */
+const ALIVE_EVERY_MS = 5000
 
 /** Servers that have answered, and models seen to say when they are done. */
 const answered = new Set<string>()
@@ -303,7 +310,7 @@ async function patientStream(
   }
   const send = (ask: CallOptions) =>
     persevere(request, (model) =>
-      model.doStream({ ...ask, abortSignal: halt.signal })
+      model.doStream({ ...ask, includeRawChunks: true, abortSignal: halt.signal })
     )
 
   let first: LanguageModelV3StreamResult
@@ -331,6 +338,8 @@ async function patientStream(
   const calling = new Set<string>()
   let started = false
 
+  /** When the reader last heard anything. */
+  let heard = Date.now()
   /** Parts to hand over before anything else is read. */
   const queue: Part[] = []
   /** The reply was closed here, whatever the server still says. */
@@ -497,7 +506,10 @@ async function patientStream(
     async pull(controller) {
       for (;;) {
         const waiting = queue.shift()
-        if (waiting) return controller.enqueue(waiting)
+        if (waiting) {
+          heard = Date.now()
+          return controller.enqueue(waiting)
+        }
         if (over) {
           release()
           return controller.close()
@@ -522,6 +534,15 @@ async function patientStream(
           if (!failed) report(lost.failure)
           over = true
           continue
+        }
+
+        // Every event of the stream as it came, shown or not.
+        if (part.type === 'raw') {
+          if (Date.now() - heard >= ALIVE_EVERY_MS) {
+            heard = Date.now()
+            hooks.onAlive?.()
+          }
+          if (!options.includeRawChunks) continue
         }
 
         if (part.type === 'error' && !failed) {

@@ -18,6 +18,7 @@ import {
   delta,
   drops,
   httpError,
+  readsPromptFor,
   repeat,
   says,
   sends,
@@ -151,6 +152,13 @@ describe('Chat over a server that falters', () => {
     const out = await settled(reply(new Transport('sys', 'thread-1')))
     expect(out.error).toBeUndefined()
     expect(out.text).toEqual(['The answer is forty-two.'])
+  })
+
+  it('lets a slow machine read its prompt for as long as it takes', async () => {
+    const s = serve('main', [readsPromptFor(45, says('hi'), delta({}, 'stop'))])
+    const out = await settled(reply(new Transport('sys', 'thread-1')))
+    expect(out).toMatchObject({ text: ['hi'], error: undefined })
+    expect(s.sent).toHaveLength(1)
   })
 
   it('waits for a server that is restarting, and says that it does', async () => {

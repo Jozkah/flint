@@ -121,6 +121,32 @@ export const slowly =
     return reply(sent)
   }
 
+/** llama.cpp working through a long prompt: how far it is, once a minute, then `events`. */
+export const readsPromptFor =
+  (minutes: number, ...events: unknown[]): Reply =>
+  () => {
+    const encoder = new TextEncoder()
+    let processed = 0
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        async pull(c) {
+          if (processed === minutes) {
+            c.enqueue(encoder.encode(sse(events)))
+            return c.close()
+          }
+          await new Promise((read) => setTimeout(read, 60_000))
+          processed++
+          const progress = {
+            ...delta({ role: 'assistant', content: null }),
+            prompt_progress: { total: minutes, processed, cache: 0, time_ms: 0 },
+          }
+          c.enqueue(encoder.encode(sse([progress])))
+        },
+      }),
+      { headers }
+    )
+  }
+
 /** The same reply from a server that has room for `tokens`, and by default says so as llama-server does. */
 export const within =
   (tokens: number, reply: Reply, refusal?: Reply): Reply =>

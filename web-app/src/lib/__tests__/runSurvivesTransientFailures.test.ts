@@ -13,6 +13,7 @@ import {
   delta,
   drops,
   httpError,
+  readsPromptFor,
   repeat,
   says,
   sends,
@@ -222,6 +223,14 @@ describe('a Cowork run over a server that falters', () => {
     expect(out.tookMs).toBeGreaterThan(60_000)
     // Nine waits and one answer, not every layer waiting in turn.
     expect(s.sent).toHaveLength(10)
+  })
+
+  it('lets a slow machine read its prompt for as long as it takes', async () => {
+    const s = server(readsPromptFor(45, says('done'), delta({}, 'stop')))
+    const out = await run(s.model)
+    expect(out.outcome).toMatchObject({ stoppedBy: 'done', steps: 1 })
+    expect(out.answer).toBe('done')
+    expect(s.sent).toHaveLength(1)
   })
 
   it('finishes an answer whose connection dropped, as one message', async () => {
