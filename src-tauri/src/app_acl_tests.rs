@@ -181,3 +181,62 @@ fn only_the_main_and_chat_windows_get_every_command() {
         assert!(!grants(&cap, ALL_COMMANDS_SET), "{aux} gets the main-window-only commands");
     }
 }
+
+/// The URL patterns of every http permission in `cap`, allowed and denied.
+fn http_scope_urls(cap: &serde_json::Value) -> Vec<String> {
+    let mut urls = Vec::new();
+    for permission in cap["permissions"].as_array().unwrap() {
+        if !permission["identifier"].as_str().is_some_and(|id| id.starts_with("http:")) {
+            continue;
+        }
+        for list in ["allow", "deny"] {
+            for entry in permission[list].as_array().into_iter().flatten() {
+                urls.push(entry.as_str().or_else(|| entry["url"].as_str()).unwrap().to_string());
+            }
+        }
+    }
+    urls
+}
+
+/// Parsed as tauri-plugin-http does it.
+fn http_scope_pattern(url: &str) -> Result<urlpattern::UrlPattern, String> {
+    let init = urlpattern::UrlPatternInit::parse_constructor_string::<regex::Regex>(url, None)
+        .map_err(|e| e.to_string())?;
+    urlpattern::UrlPattern::parse(init, Default::default()).map_err(|e| e.to_string())
+}
+
+/// One pattern the plugin cannot parse fails every request it is asked to
+/// make, to any address, so the engine extension's embeddings stop working.
+#[test]
+fn every_http_scope_url_is_a_pattern_the_plugin_can_parse() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".json") {
+            continue;
+        }
+        for url in http_scope_urls(&capability(&name)) {
+            seen += 1;
+            if let Err(e) = http_scope_pattern(&url) {
+                panic!("{name}: `{url}` is not a valid URL pattern: {e}");
+            }
+        }
+    }
+    assert!(seen > 0, "no http scope was read");
+}
+
+#[test]
+fn the_http_scope_reaches_a_server_on_every_loopback_address() {
+    for name in ["default.json", "mobile.json"] {
+        let patterns: Vec<_> =
+            http_scope_urls(&capability(name)).iter().filter_map(|url| http_scope_pattern(url).ok()).collect();
+        for address in ["http://127.0.0.1:8080", "http://localhost:8080", "http://[::1]:8080"] {
+            let url: url::Url = address.parse().unwrap();
+            assert!(
+                patterns.iter().any(|p| p.test(urlpattern::UrlPatternMatchInput::Url(url.clone())).unwrap()),
+                "{name} does not allow {address}"
+            );
+        }
+    }
+}

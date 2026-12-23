@@ -102,6 +102,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width 0.2.2",
  "url",
+ "urlpattern",
  "uuid",
  "webkit2gtk",
  "webview2-com",
