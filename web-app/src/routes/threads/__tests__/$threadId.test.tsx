@@ -243,9 +243,14 @@ vi.mock('@/containers/MessageItem', () => ({
   MessageItem: ({
     message,
     versionInfo,
+    view,
     actions: { onRegenerate, onEdit, onDelete, onSwitchVersion } = {},
   }: any) => (
-    <div data-testid={`message-${message.id}`} data-role={message.role}>
+    <div
+      data-testid={`message-${message.id}`}
+      data-role={message.role}
+      data-goes-on={view?.runGoesOn || undefined}
+    >
       <span>{message.id}</span>
       {versionInfo && (
         <span data-testid={`version-${message.id}`}>
@@ -579,6 +584,18 @@ describe('ThreadDetail route', () => {
     renderComponent()
     expect(screen.getByTestId('message-m-a')).toBeInTheDocument()
     expect(screen.getByTestId('message-m-b')).toBeInTheDocument()
+  })
+
+  it('does not take a reply the user steered for one that ended there', () => {
+    h.chatState.messages = [
+      { id: 'm-a', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+      { id: 'm-b', role: 'assistant', parts: [{ type: 'tool-read', state: 'output-available' }] },
+      { id: 'm-c', role: 'user', metadata: { steered: true }, parts: [{ type: 'text', text: 'no, the other file' }] },
+      { id: 'm-d', role: 'assistant', parts: [{ type: 'text', text: 'yo' }] },
+    ]
+    renderComponent()
+    expect(screen.getByTestId('message-m-b').dataset.goesOn).toBe('true')
+    expect(screen.getByTestId('message-m-d').dataset.goesOn).toBeUndefined()
   })
 
   it('submits user text via ChatInput -> sendMessage', async () => {

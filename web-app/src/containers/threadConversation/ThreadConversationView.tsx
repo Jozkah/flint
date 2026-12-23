@@ -3,6 +3,7 @@
 // out of ThreadConversation.tsx; the markup is unchanged.
 
 import { switchedFromOf } from '@/lib/assistantSwitch'
+import { runGoesOnBelow } from '@/lib/transcriptRows'
 import { replyWaitingToGoOn } from '@/lib/chat/turnRecovery'
 import { Fragment, type CSSProperties, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
@@ -553,6 +554,12 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                         switchedFrom: switchedFromOf(shownMessages, index),
                         isAnimating: !waiting,
                         hideActions: growingContext,
+                        runGoesOn: runGoesOnBelow(
+                          shownMessages,
+                          index,
+                          effectiveStatus === CHAT_STATUS.SUBMITTED ||
+                            effectiveStatus === CHAT_STATUS.STREAMING
+                        ),
                       }}
                       reasoning={{
                         containerRef: reasoningContainerRef,

@@ -333,6 +333,27 @@ describe('MessageItem', () => {
     expect(screen.queryByTestId('empty-run-fallback')).toBeNull()
   })
 
+  it('shows no fallback on a row its run went on below', () => {
+    render(
+      <MessageItem
+        message={
+          makeMsg({
+            parts: [
+              { type: 'tool-bash', toolCallId: 'c1', state: 'output-available', input: {}, output: 'ok' },
+            ],
+          }) as any
+        }
+        isFirstMessage
+        isLastMessage={false}
+        status={'ready' as any}
+        view={{
+          runGoesOn: true,
+        }}
+      />
+    )
+    expect(screen.queryByTestId('empty-run-fallback')).toBeNull()
+  })
+
   it('judges the no-reply fallback on the whole split reply, not the last round', () => {
     const { rerender } = render(
       <MessageItem

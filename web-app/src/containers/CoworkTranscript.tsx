@@ -41,15 +41,11 @@ import { artifactsFromParts } from '@/lib/coworkArtifacts'
 import { type CoworkAttachmentInput, type SubmittedFile } from '@/lib/coworkAttachments'
 import { MAX_AGENT_STEPS } from '@/lib/coworkBudget'
 import { continueRequest, shouldShowRunOutcome } from '@/lib/coworkRunOutcome'
-import {
-  goesOnPastMarker,
-  isMarkerRow,
-  segmentAssistantMessage,
-  workflowSegmentIndex,
-} from '@/lib/coworkTurns'
+import { segmentAssistantMessage, workflowSegmentIndex } from '@/lib/coworkTurns'
 import { samePlan } from '@/lib/todoLabels'
 import { fromCoworkUsage } from '@/lib/tokenUsage'
 import { stopToolCall } from '@/lib/toolCallStop'
+import { isMarkerRow, runGoesOnBelow } from '@/lib/transcriptRows'
 import { transcriptWindowStart } from '@/lib/transcriptWindow'
 import { type WidgetHost, WidgetHostContext } from '@/lib/visualize/hostContext'
 import { type QueuedMessageSender } from '@/stores/message-queue-store'
@@ -266,7 +262,7 @@ export function CoworkTranscript({
                         workflow.tasks.map((task) => task.callId)
                       )
                     : -1
-                  const goesOn = goesOnPastMarker(uiMessages, i, running)
+                  const runGoesOn = runGoesOnBelow(uiMessages, i, running)
                   return segments.map((message, k) => (
                   <Fragment key={message.id}>
                     {isMarkerRow(message) ? null : (
@@ -283,8 +279,8 @@ export function CoworkTranscript({
                           k === 0 ? switchedFromOf(uiMessages, i) : undefined,
                         hideActions: k < segments.length - 1 || undefined,
                         continuation: k > 0 || undefined,
-                        midReply:
-                          k < segments.length - 1 || goesOn || undefined,
+                        midReply: k < segments.length - 1 || undefined,
+                        runGoesOn,
                         runParts:
                           segments.length > 1 ? whole.parts : undefined,
                         // The tool calls are the work here, not scaffolding

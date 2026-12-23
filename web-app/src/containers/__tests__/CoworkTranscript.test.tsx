@@ -15,8 +15,8 @@ vi.mock('@/hooks/usePrompt', () => ({
   usePrompt: Object.assign(() => '', { getState: () => ({ setPrompt: m.setPrompt }) }),
 }))
 vi.mock('@/containers/MessageItem', () => ({
-  MessageItem: ({ message, view }: { message: { id: string }; view?: { midReply?: boolean } }) => (
-    <div data-testid={`msg-${message.id}`} data-mid-reply={view?.midReply === true} />
+  MessageItem: ({ message, view }: { message: { id: string }; view?: { runGoesOn?: boolean } }) => (
+    <div data-testid={`msg-${message.id}`} data-goes-on={view?.runGoesOn === true} />
   ),
 }))
 vi.mock('@/components/ai-elements/conversation', () => ({
@@ -123,17 +123,17 @@ describe('CoworkTranscript', () => {
 
     it('does not take the part above the divider for the end of the run', () => {
       transcript(rows)
-      expect(screen.getByTestId('msg-first').dataset.midReply).toBe('true')
-      expect(screen.getByTestId('msg-rest').dataset.midReply).toBe('false')
+      expect(screen.getByTestId('msg-first').dataset.goesOn).toBe('true')
+      expect(screen.getByTestId('msg-rest').dataset.goesOn).toBe('false')
     })
 
     it('nor while the run has yet to write below it', () => {
       const { unmount } = transcript(rows.slice(0, 3), true)
-      expect(screen.getByTestId('msg-first').dataset.midReply).toBe('true')
+      expect(screen.getByTestId('msg-first').dataset.goesOn).toBe('true')
       unmount()
       // It did end there: then the part above it is the end.
       transcript(rows.slice(0, 3))
-      expect(screen.getByTestId('msg-first').dataset.midReply).toBe('false')
+      expect(screen.getByTestId('msg-first').dataset.goesOn).toBe('false')
     })
   })
 })

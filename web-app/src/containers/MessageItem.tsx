@@ -98,6 +98,11 @@ export type MessageItemView = {
    */
   midReply?: boolean
   /**
+   * The run went on below this row (it compacted its history, or the user
+   * steered it), so a row without a reply is not a run without one.
+   */
+  runGoesOn?: boolean
+  /**
    * Cowork only: every part of the whole reply when this row is one round of
    * it, so the no-reply fallback judges the run and not the round.
    */
@@ -164,6 +169,7 @@ export const MessageItem = memo(
       switchedFrom,
       runParts,
       midReply,
+      runGoesOn,
       keepToolActivity,
     } = view
     const {
@@ -329,6 +335,7 @@ export const MessageItem = memo(
       (message.role === 'assistant' &&
         !isStreaming &&
         !midReply &&
+        !runGoesOn &&
         emptyRunFallback((runParts ?? message.parts) as MessagePartLike[]) !==
           null)
 
@@ -453,7 +460,8 @@ export const MessageItem = memo(
         !isStreaming &&
         !isStopped &&
         !awaitingApproval &&
-        !midReply
+        !midReply &&
+        !runGoesOn
       ) {
         const fallback = emptyRunFallback(
           (runParts ?? parts) as MessagePartLike[],
@@ -515,6 +523,7 @@ export const MessageItem = memo(
       awaitingApproval,
       citationOffsets,
       midReply,
+      runGoesOn,
       runParts,
       isStopped,
       persistedThoughtSeconds,
@@ -796,6 +805,7 @@ export const MessageItem = memo(
       prevView.continuation === nextView.continuation &&
       prevView.switchedFrom === nextView.switchedFrom &&
       prevView.midReply === nextView.midReply &&
+      prevView.runGoesOn === nextView.runGoesOn &&
       prevView.runParts === nextView.runParts &&
       prevView.keepToolActivity === nextView.keepToolActivity &&
       prevProps.versionInfo?.index === nextProps.versionInfo?.index &&
