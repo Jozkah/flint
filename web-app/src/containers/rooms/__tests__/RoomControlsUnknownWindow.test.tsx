@@ -3,6 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom'
 import { createFakeApi, makeRoom, renderWithApi } from './roomsTestUtils'
+import { RoomComposer } from '../RoomComposer'
 import { RoomControls } from '../RoomControls'
 import { UnknownWindowDialog } from '../UnknownWindowDialog'
 import { useModelProvider } from '@/hooks/useModelProvider'
@@ -12,6 +13,11 @@ vi.mock('@/i18n/react-i18next-compat', async () => {
   const u = await import('./roomsT')
   return { useTranslation: () => ({ t: u.t }), i18n: { t: u.t } }
 })
+
+vi.mock('@/lib/slashCatalog', () => ({
+  loadSlashCatalog: vi.fn(async () => []),
+  invokeSlashSkill: vi.fn(),
+}))
 
 beforeEach(() => {
   resetAcceptedWindows()
@@ -66,6 +72,32 @@ describe('starting a room whose model window is unknown', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByText('Context window unknown')).not.toBeInTheDocument())
     expect(controller.start).not.toHaveBeenCalled()
+  })
+
+  it('asks before the first message, which starts the room too', async () => {
+    const { api, controller } = createFakeApi()
+    renderWithApi(
+      <>
+        <RoomComposer room={makeRoom()} />
+        <UnknownWindowDialog />
+      </>,
+      api
+    )
+    const box = screen.getByLabelText('Message to the room')
+    await userEvent.type(box, 'Should we?')
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByText('Context window unknown')).not.toBeInTheDocument())
+    expect(controller.sendUserMessage).not.toHaveBeenCalled()
+    expect(box).toHaveValue('Should we?')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Use 8,192 (safe default)' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await waitFor(() =>
+      expect(controller.sendUserMessage).toHaveBeenCalledWith('r1', 'Should we?', { kind: 'room' })
+    )
+    expect(box).toHaveValue('')
   })
 
   it('accepting the safe default starts without saving a setting', async () => {

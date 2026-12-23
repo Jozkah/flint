@@ -1,8 +1,6 @@
 import { useState } from 'react'
 import { checkLimits } from '@/lib/rooms/limits'
-import { replaceMissingRoomModels, roomModelRefs } from '@/lib/rooms/ensureModels'
-import { unavailableModels } from '@/lib/modelReplace'
-import { ensureKnownWindows } from '@/lib/rooms/unknownWindows'
+import { settleBeforeStart } from '@/lib/rooms/settleBeforeStart'
 import { MessagesSquare } from 'lucide-react'
 import type { Room } from '@/lib/rooms/types'
 import { useTranslation } from '@/i18n/react-i18next-compat'
@@ -61,29 +59,8 @@ export function RoomControls({ room }: { room: Room }) {
     }
   }
 
-  // A model that has gone away is replaced before the room runs, with the
-  // user's say, rather than the room starting and suspending that participant.
   const startAfterModelCheck = async (go: () => Promise<void>) => {
-    const lookup = (name: string) => providers.find((p) => p.provider === name)
-    let current = room
-    if (unavailableModels(roomModelRefs(room), lookup as never).length > 0) {
-      const patch = await replaceMissingRoomModels(room, lookup as never)
-      if (patch === null) return
-      if (patch.participants || patch.moderator) {
-        await api.updateRoomSettings(room, {
-          ...(patch.participants ? { participants: patch.participants } : {}),
-          ...(patch.moderator ? { moderator: patch.moderator } : {}),
-        })
-        current = {
-          ...room,
-          ...(patch.participants ? { participants: patch.participants } : {}),
-          ...(patch.moderator ? { moderator: patch.moderator } : {}),
-        }
-      }
-    }
-    // A model with no known window is settled with the user, not guessed at.
-    if (!(await ensureKnownWindows(current))) return
-    await go()
+    if (await settleBeforeStart(room, api.updateRoomSettings)) await go()
   }
 
   // A room already at a limit would stop again at once, so starting it looks

@@ -5,6 +5,8 @@ import { ArrowUp, AtSign } from 'lucide-react'
 import type { Address, Room } from '@/lib/rooms/types'
 import { ROOM_LIMIT_CEILINGS } from '@/lib/rooms/types'
 import { canExtendPastLimit, checkLimits } from '@/lib/rooms/limits'
+import { canResumeOnMessage } from '@/lib/rooms/controllerCommands'
+import { settleBeforeStart } from '@/lib/rooms/settleBeforeStart'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { isCompareRoom } from '@/lib/rooms/types'
 import { cn } from '@/lib/utils'
@@ -145,6 +147,12 @@ export function RoomComposer({ room }: { room: Room }) {
     try {
       const body = await expand(typed)
       if (body === null) return
+      // The message starts the room or wakes it, so ask what Start asks.
+      if (
+        canResumeOnMessage(room, Date.now()) &&
+        !(await settleBeforeStart(room, api.updateRoomSettings))
+      )
+        return
       // The address shown, not a removed participant still held in `to` (F8-004).
       await api.controller.sendUserMessage(room.id, body, fromValue(current.value))
       setText('')
