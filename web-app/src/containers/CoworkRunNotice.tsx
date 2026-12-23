@@ -4,7 +4,16 @@ import { useTranslation } from '@/i18n/react-i18next-compat'
 
 type Props =
   | { kind: 'stopped' }
-  | { kind: 'error'; message?: string; onRetry: () => void }
+  | {
+      kind: 'error'
+      message?: string
+      onRetry: () => void
+      /**
+       * Set when the request did not fit a window Flint itself sets: gives the
+       * model a larger one and continues. Trying again would fail the same way.
+       */
+      onGrowContext?: () => void
+    }
   /**
    * A run stopped by one of its own limits. AH-019/AH-021/AH-029.
    *
@@ -99,6 +108,16 @@ export function CoworkRunNotice(props: Props) {
           <span className="text-foreground"> {props.message.trim()}</span>
         ) : null}
       </span>
+      {props.onGrowContext ? (
+        <Button
+          variant="default"
+          size="sm"
+          className="h-7 pointer-coarse:h-11"
+          onClick={props.onGrowContext}
+        >
+          {t('common:outOfContextError.increaseContextSize')}
+        </Button>
+      ) : null}
       <Button
         variant="outline"
         size="sm"

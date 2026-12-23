@@ -4,7 +4,9 @@ import type { UIMessage } from 'ai'
 vi.mock('@/hooks/useModelProvider', () => ({
   useModelProvider: {
     getState: () => ({
-      getProviderByName: () => ({ base_url: 'http://127.0.0.1:8000/v1' }),
+      getProviderByName: (name: string) => ({
+        base_url: name === 'openai' ? 'https://api.openai.com/v1' : 'http://127.0.0.1:8000/v1',
+      }),
     }),
   },
 }))
@@ -33,7 +35,13 @@ const msgs: UIMessage[] = Array.from({ length: 30 }, (_, i) => ({
   parts: [{ type: 'text', text: `turn ${i} `.repeat(50) }],
 })) as UIMessage[]
 
-function setup(tools: number, conversation: number, afterCompaction = conversation) {
+function setup(
+  tools: number,
+  conversation: number,
+  afterCompaction = conversation,
+  window = 200000,
+  selectedProvider = 'vllm'
+) {
   let learned: number | null = null
   let calls = 0
   const summarize = vi.fn(async () => 'summary')
@@ -44,7 +52,7 @@ function setup(tools: number, conversation: number, afterCompaction = conversati
     // The provider listed 262,144; the server runs at 200,000.
     runWindow: 262144,
     compactionPolicy: DEFAULT_COMPACTION_POLICY,
-    selectedProvider: 'vllm',
+    selectedProvider,
     selectedModelId: 'qwen3',
     transport: {
       measureContext: () =>
@@ -56,7 +64,7 @@ function setup(tools: number, conversation: number, afterCompaction = conversati
             conversation: known(calls++ === 0 ? conversation : afterCompaction),
             tools: known(tools),
           },
-          budget: known(200000),
+          budget: known(window),
         }) as never,
       toolsFor: () =>
         Object.fromEntries(Array.from({ length: 502 }, (_, i) => [`t${i}`, {}])) as never,
@@ -74,6 +82,63 @@ function setup(tools: number, conversation: number, afterCompaction = conversati
 
 describe('a context-length refusal in a Cowork run', () => {
   beforeEach(() => forgetAllServerLimits())
+
+  it('sends the conversation again as it is when a small window drops enough tools', async () => {
+    const refused = {
+      error: {
+        code: 400,
+        message: 'request (16537 tokens) exceeds the available context size (16384 tokens), try increasing it',
+        type: 'exceed_context_size_error',
+        n_prompt_tokens: 16537,
+        n_ctx: 16384,
+      },
+    }
+    let learned: number | null = null
+    const summarize = vi.fn(async () => 'summary')
+    const learn = vi.fn((tokens: number) => {
+      learned = tokens
+    })
+    const run = createCompactRun({
+      sid: 's',
+      runId: 'r',
+      autoCompact: true,
+      // A custom server that never said what its window is.
+      runWindow: null,
+      compactionPolicy: DEFAULT_COMPACTION_POLICY,
+      selectedProvider: 'llama.cpp',
+      selectedModelId: 'qwen3-4b',
+      transport: {
+        measureContext: () =>
+          ({
+            categories: {
+              instructions: known(learned ? 1800 : 2400),
+              skills: known(0),
+              repositoryMap: known(0),
+              conversation: known(2500),
+              tools: known(learned ? 5500 : 11300),
+            },
+            budget: learned ? known(learned) : { known: false },
+          }) as never,
+        toolsFor: () => Object.fromEntries((learned ? ['read'] : ['read', 'task']).map((n) => [n, {}])) as never,
+      },
+      summarize,
+      getLearnedWindow: () => learned,
+      setLearnedWindow: learn,
+      setCompacting: () => {},
+      pushLive: () => {},
+    })
+    const history = msgs.slice(0, 8)
+    const out = await run(
+      history,
+      'context-error',
+      new AbortController().signal,
+      Object.assign(new Error(refused.error.message), { data: refused })
+    )
+    expect(out).toBe(history)
+    expect(summarize).not.toHaveBeenCalled()
+    // The run decides which tools stay by what it has done so far.
+    expect(learn).toHaveBeenCalledWith(16384, history)
+  })
 
   it('learns the smaller window the server named, per endpoint', async () => {
     const { run, learnedWindow } = setup(10000, 3000)
@@ -114,6 +179,40 @@ describe('a context-length refusal in a Cowork run', () => {
     expect(error.message).toMatch(/Most of it is the tool definitions \(502 tools\)/)
     expect(error.message).toMatch(/turn off MCP servers or tools/)
     expect(summarize).not.toHaveBeenCalled()
+  })
+
+  // "Raise Max Context Tokens in Assistant settings": nothing the server reads.
+  it.each([
+    ['llamacpp', "or raise this model's Context Size in its settings"],
+    ['vllm', 'or start its server with a larger context window'],
+    ['openai', 'or pick a model with a larger context window'],
+  ])('says what gives a model of %s more room', async (provider, way) => {
+    const { run } = setup(7000, 200, 200, 8192, provider)
+    const error = await run(
+      msgs,
+      'context-error',
+      new AbortController().signal,
+      new Error('request (11200 tokens) exceeds the available context size (8192 tokens)')
+    ).then(
+      () => null,
+      (e) => e
+    )
+    expect(error.message).toContain(way)
+    expect(error.message).not.toContain('Max Context Tokens')
+  })
+
+  // 12,536 of 17,284 tokens were tools and instructions, in a window of 16,384:
+  // the run ended there, though the rest folds to a tenth of what it was.
+  it('folds the conversation while there is room beside the tools', async () => {
+    const { run, summarize } = setup(8536, 4748, 600, 16384)
+    const out = await run(
+      msgs,
+      'context-error',
+      new AbortController().signal,
+      new Error('request (17284 tokens) exceeds the available context size (16384 tokens)')
+    )
+    expect(summarize).toHaveBeenCalled()
+    expect(Array.isArray(out)).toBe(true)
   })
 
   it('lets the single resend go when a compacted request is only slightly over by estimate', async () => {

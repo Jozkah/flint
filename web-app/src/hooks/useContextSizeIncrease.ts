@@ -4,8 +4,7 @@ import type { ServiceHub } from '@/services'
 import type { useConversationModel } from '@/hooks/useConversationPane'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useThreads } from '@/hooks/useThreads'
-import { effectiveContextLength } from '@/lib/engineModels'
-import { unloadForContextResize } from '@/lib/contextResizeUnload'
+import { growContext } from '@/lib/growContext'
 import { stampContextErrorOnThread } from '@/lib/chat/threadHelpers'
 import { OUT_OF_CONTEXT_SIZE } from '@/utils/error'
 
@@ -35,89 +34,17 @@ export function useContextSizeIncrease({
   setGrowingContext: (growing: boolean) => void
 }) {
   return useCallback(async () => {
-    if (!selectedModel) return
+    if (!selectedModel || !getProviderByName(selectedProvider)) return
 
-    const updateProvider = useModelProvider.getState().updateProvider
-    const provider = getProviderByName(selectedProvider)
-    if (!provider) return
-
-    const modelIndex = provider.models.findIndex(
-      (m) => m.id === selectedModel.id
-    )
-    if (modelIndex === -1) return
-
-    const model = provider.models[modelIndex]
-
-    // Increase context length in steps: <8192 -> 8192 -> 32768 -> x1.5
-    // A blank Context Size runs at the provider's Default context size, so
-    // step up from that, not from 8192.
-    const currentCtxLen = effectiveContextLength(model, provider) ?? 8192
-    const maxCtxLen =
-      (model.settings?.ctx_len?.controller_props?.max as number) || 131072
-
-    let newCtxLen: number
-    if (currentCtxLen < 8192) {
-      newCtxLen = 8192
-    } else if (currentCtxLen < 32768) {
-      newCtxLen = 32768
-    } else {
-      newCtxLen = Math.round(currentCtxLen * 1.5)
-    }
-
-    newCtxLen = Math.min(newCtxLen, maxCtxLen)
-    if (newCtxLen <= currentCtxLen) {
+    const grown = await growContext({
+      modelId: selectedModel.id,
+      providerId: selectedProvider,
+      serviceHub,
+    })
+    if (!grown) {
       stampContextErrorOnThread(threadId)
       setContextLimitError(new Error(OUT_OF_CONTEXT_SIZE))
       return
-    }
-
-    const updatedModel = {
-      ...model,
-      settings: {
-        ...model.settings,
-        ctx_len: {
-          ...(model.settings?.ctx_len ?? {}),
-          controller_props: {
-            ...(model.settings?.ctx_len?.controller_props ?? {}),
-            value: newCtxLen,
-          },
-        },
-      },
-    }
-
-    const updatedModels = [...provider.models]
-    updatedModels[modelIndex] = updatedModel as Model
-
-    updateProvider(provider.provider, {
-      models: updatedModels,
-    })
-
-    // For llamacpp the router reads ctx-size from the preset, not from any
-    // request param — so we must write model.yml and bounce the router before
-    // the regenerate, otherwise the next load picks up the OLD context size.
-    // Other providers consume the new Zustand value directly on next load.
-    if (provider.provider === 'llamacpp') {
-      try {
-        await serviceHub
-          .models()
-          .updateModelSettings(selectedModel.id, { ctx_len: newCtxLen })
-      } catch (e) {
-        updateProvider(provider.provider, {
-          models: provider.models,
-        })
-        console.error('Failed to persist increased ctx_len', e)
-        stampContextErrorOnThread(threadId)
-        setContextLimitError(new Error(OUT_OF_CONTEXT_SIZE))
-        return
-      }
-    } else {
-      // MLX's unload throws when no session is tracked for the model (it was
-      // never loaded, or already unloaded). The new ctx_len still applies on
-      // the next load, so a failed unload must not abort the resize.
-      await unloadForContextResize(
-        (id) => serviceHub.models().stopModel(id),
-        selectedModel.id
-      )
     }
 
     // Says "Growing the Mind…" under the reply that stopped while it waits.

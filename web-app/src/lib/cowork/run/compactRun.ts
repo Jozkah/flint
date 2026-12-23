@@ -17,10 +17,12 @@ import {
 } from '@/lib/compactionPolicy'
 import { contextSafetyMargin } from '@/lib/context-manager'
 import { isLocalChatServer } from '@/lib/chat/transport/localServer'
-import { parseServerContextLimit, rememberServerLimit } from '@/lib/contextLimitRecovery'
+import { parseServerContextLimit } from '@/lib/contextLimitRecovery'
+import { learnServerLimit } from '@/lib/runningWindow'
 import { accountedTotal, type ContextAccounting } from '@/lib/coworkReadiness'
 import { replyReserveFor } from '@/lib/coworkBudget'
 import { assertEstimatedContextFits } from '@/lib/contextEstimate'
+import { contextIsResizable, guessIsPlannedFor } from '@/lib/knownContextWindow'
 import { UnfittableRequestError } from './unfittable'
 import type { CoworkChatTransport } from '@/lib/coworkTransport'
 import { recordLifecycle } from '@/lib/toolActivity'
@@ -45,7 +47,7 @@ export type CompactRunContext = {
   summarize: Parameters<typeof compactHistory>[1]['summarize']
   /** A window learned from a server refusal, shared with the summarizer. */
   getLearnedWindow: () => number | null
-  setLearnedWindow: (tokens: number) => void
+  setLearnedWindow: (tokens: number, msgs: UIMessage[]) => void
   setCompacting: (on: boolean) => void
   pushLive: (turns: CoworkTurn[]) => void
 }
@@ -60,10 +62,11 @@ export function createCompactRun(ctx: CompactRunContext) {
     headroom?: number
   ): Promise<UIMessage[] | null> => {
     const { runWindow, compactionPolicy } = ctx
-    if (!ctx.autoCompact) return null
     // Fewer tools are sent to a smaller window. When that is all it takes, the
     // conversation goes out again as it is.
     let fewerTools = false
+    // How much more the server counted than this app does.
+    let short = 1
     if (why === 'context-error') {
       const limit = parseServerContextLimit(
         (failure as { data?: unknown } | null)?.data ?? null,
@@ -73,10 +76,13 @@ export function createCompactRun(ctx: CompactRunContext) {
       // smaller one than the run planned against: a provider can list 262,144
       // for a model its server runs at 200,000, and only the refusal says so.
       if (limit && (runWindow == null || limit.contextTokens < runWindow)) {
-        const sent = toolCount(ctx, msgs, effectiveWindow(runWindow, ctx.getLearnedWindow()))
+        const planned = effectiveWindow(runWindow, ctx.getLearnedWindow())
+        const sent = toolCount(ctx, msgs, planned)
+        const before = sizeOf(ctx.transport.measureContext(msgs, planned), msgs).size
+        short = Math.max(1, (limit.requestTokens ?? limit.contextTokens) / before)
+        ctx.setLearnedWindow(limit.contextTokens, msgs)
         fewerTools = toolCount(ctx, msgs, limit.contextTokens) < sent
-        ctx.setLearnedWindow(limit.contextTokens)
-        rememberServerLimit(
+        learnServerLimit(
           {
             provider: ctx.selectedProvider ?? '',
             baseUrl: baseUrlOf(ctx.selectedProvider),
@@ -86,6 +92,7 @@ export function createCompactRun(ctx: CompactRunContext) {
         )
       }
     }
+    if (!ctx.autoCompact) return fewerTools ? msgs : null
     const refused = why === 'context-error'
     const known = effectiveWindow(runWindow, ctx.getLearnedWindow())
     const now = ctx.transport.measureContext(msgs, known)
@@ -101,6 +108,7 @@ export function createCompactRun(ctx: CompactRunContext) {
       Math.floor(window * 0.25)
     )
     if (!refused && size + expected < trigger) return null
+    if (fewerTools && size * short < trigger) return msgs
     // When the fixed part (system prompt and tools) is most of the window,
     // summarizing the conversation cannot make the request fit: stop with
     // what is large instead of sending a summary request and the same prompt.
@@ -221,8 +229,6 @@ export function effectiveWindow(
   return valid.length ? Math.min(...valid) : null
 }
 
-/** Share of the window the fixed part may take before summarizing is pointless. */
-const FIXED_SHARE_LIMIT = 0.9
 /** How far over the window an estimate must be before it is trusted to refuse. */
 const CLEARLY_OVER = 1.1
 
@@ -241,7 +247,16 @@ function partsOf(ctx: CompactRunContext, msgs: UIMessage[], window: number) {
   }
 }
 
+/** What gives the run's model more room: whoever runs it sets its window. */
+function roomFor(provider: string): string {
+  if (contextIsResizable(provider)) return "raise this model's Context Size in its settings"
+  return guessIsPlannedFor(useModelProvider.getState().getProviderByName(provider))
+    ? 'start its server with a larger context window (the context length in Ollama and LM Studio)'
+    : 'pick a model with a larger context window'
+}
+
 function refuse(
+  ctx: CompactRunContext,
   breakdown: ReturnType<typeof partsOf>,
   window: number,
   reserve: number
@@ -252,6 +267,7 @@ function refuse(
       source: 'the server that refused the request',
       breakdown,
       strict: true,
+      room: roomFor(ctx.selectedProvider),
     })
   } catch (e) {
     throw new UnfittableRequestError(e instanceof Error ? e.message : String(e))
@@ -270,8 +286,8 @@ function assertConversationCanHelp(
 ): void {
   const b = partsOf(ctx, msgs, window)
   const reserve = replyReserveFor(window)
-  if (b.systemPrompt + b.tools + reserve > window * FIXED_SHARE_LIMIT) {
-    refuse(b, window, reserve)
+  if (b.systemPrompt + b.tools + reserve > window) {
+    refuse(ctx, b, window, reserve)
   }
 }
 
@@ -281,6 +297,6 @@ function assertFits(ctx: CompactRunContext, msgs: UIMessage[], window: number): 
   // The measure is an estimate: refuse only when it is clearly over, and
   // otherwise let the runner's single resend find out.
   if (b.systemPrompt + b.tools + b.history + reserve > window * CLEARLY_OVER) {
-    refuse(b, window, reserve)
+    refuse(ctx, b, window, reserve)
   }
 }

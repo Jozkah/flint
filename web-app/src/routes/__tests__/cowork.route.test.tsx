@@ -71,6 +71,9 @@ const h = vi.hoisted(() => ({
   toast: { error: vi.fn(), success: vi.fn(), message: vi.fn() },
   /** What the composer sends. Tests change it to drive the classifier. */
   text: 'do the thing',
+  /** What the server of a custom provider says it runs a model in. */
+  serverWindow: vi.fn(async (): Promise<number | null> => null),
+  updateModelSettings: vi.fn(async () => {}),
   /** Replaces compactHistory when set (characterization of runRequest). */
   compactHistory: null as null | ((...args: any[]) => any),
 }))
@@ -145,11 +148,17 @@ vi.mock('@/lib/coworkSubagentRegistry', () => ({
   listSubagents: h.listSubagents,
 }))
 
+vi.mock('@/lib/serverWindow', async (orig) => ({
+  ...(await orig<typeof import('@/lib/serverWindow')>()),
+  fetchServerWindow: h.serverWindow,
+}))
+
 vi.mock('@/hooks/useServiceHub', () => {
   const hub = {
     app: () => ({ getJanDataFolder: h.dataFolder }),
     dialog: () => ({ open: h.pickFolder }),
     events: () => ({ listen: vi.fn(async () => () => {}) }),
+    models: () => ({ updateModelSettings: h.updateModelSettings }),
   }
   return { useServiceHub: () => hub, getServiceHub: () => hub }
 })
@@ -165,8 +174,18 @@ vi.mock('@/hooks/useModelProvider', () => {
     selectedProvider: 'llamacpp',
     // A run resolves its model from the providers (janhq/jan#8905), not
     // from the bare selection.
-    providers: [{ provider: 'llamacpp', active: true, models: [selectedModel] }],
+    providers: [
+      { provider: 'llamacpp', active: true, models: [selectedModel] },
+      // A llama-server of the user's own: nothing says its window but itself.
+      {
+        provider: 'mine',
+        active: true,
+        base_url: 'http://127.0.0.1:8080/v1',
+        models: [{ id: 'qwen3-4b', capabilities: ['tools'] }],
+      },
+    ],
     selectModelProvider: () => {},
+    updateProvider: () => {},
     getProviderByName: (name: string) =>
       state.providers.find((p: { provider: string }) => p.provider === name),
   }
@@ -221,6 +240,8 @@ vi.mock('@/lib/coworkTransport', () => ({
     setMemoryBinding(binding: { projectRoot?: string; temporary?: boolean }) {
       this.memoryBinding = binding
     }
+    neededGroups: string[] = []
+    narrowToSmallWindow() {}
     async refreshTools() {}
     measureContext() {
       return {
@@ -381,6 +402,8 @@ import { useSplitConversation } from '@/hooks/useSplitConversation'
 import { useMessageQueue } from '@/stores/message-queue-store'
 import { useInterfaceSettings } from '@/hooks/useInterfaceSettings'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
+import { forgetAllServerLimits, rememberServerLimit } from '@/lib/contextLimitRecovery'
+import { UnfittableRequestError } from '@/lib/cowork/run/unfittable'
 import { Route, CoworkPage as PanePage } from '@/routes/cowork'
 
 const CoworkPage = (Route as any).component as () => React.ReactElement
@@ -484,6 +507,7 @@ beforeEach(() => {
   })
   h.executeAgentTool.mockResolvedValue({ content: 'ok' })
   h.text = 'do the thing'
+  h.serverWindow.mockResolvedValue(null)
   h.compactHistory = null
   useDirectEditGrants.setState({
     capability: { known: false, reason: 'loading' },
@@ -1713,6 +1737,57 @@ describe('the scroll position, when the page goes away', () => {
   })
 })
 
+describe('the window a run is planned for', () => {
+  const mine = { model: { id: 'qwen3-4b', provider: 'mine' } }
+  const binding = {
+    provider: 'mine',
+    baseUrl: 'http://127.0.0.1:8080/v1',
+    model: 'qwen3-4b',
+  }
+  const run = async () => {
+    const before = h.transports.length
+    await userEvent.click(screen.getByTestId('submit'))
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalled())
+    return h.transports[before]
+  }
+  beforeEach(() => {
+    forgetAllServerLimits()
+    h.runTurn.mockImplementation(async () => {})
+  })
+  afterEach(() => {
+    h.runTurn.mockReset()
+    forgetAllServerLimits()
+  })
+
+  // 14K tokens of tools and instructions left a 16K model no room to work.
+  it('is the one its server states: a small one is sent fewer tools', async () => {
+    h.serverWindow.mockResolvedValue(16384)
+    seedSession(mine)
+    await renderRoute()
+    expect((await run()).config.smallWindow).toBe(true)
+    expect(h.serverWindow).toHaveBeenCalledWith(binding.baseUrl, 'qwen3-4b', undefined)
+  })
+
+  it('is not the one its name suggests: a large one gets them all', async () => {
+    h.serverWindow.mockResolvedValue(131072)
+    seedSession(mine)
+    await renderRoute()
+    expect((await run()).config.smallWindow).toBe(false)
+  })
+
+  it('is the one an earlier run was refused at, when the server states none', async () => {
+    rememberServerLimit(binding, {
+      contextTokens: 100_000,
+      requestTokens: 101_000,
+      via: 'structured-field',
+    })
+    seedSession(mine)
+    await renderRoute()
+    // Not the 32,768 every Qwen3 is taken for.
+    expect((await run()).config.smallWindow).toBe(false)
+  })
+})
+
 describe("a session whose saved model no longer resolves", () => {
   it("runs with the picker's model and saves it on the session", async () => {
     seedSession({ model: { provider: 'removed-provider', id: 'qwen3.8-27b' } })
@@ -1733,6 +1808,48 @@ describe("a session whose saved model no longer resolves", () => {
  * orchestrator can be moved out of the route (lib/cowork/run) without any
  * change in call order or side effects. A diff here is a behaviour change.
  */
+describe('a run its model has no room for', () => {
+  const grow = 'common:outOfContextError.increaseContextSize'
+  const refusal =
+    'The estimated request exceeds the available context size. Most of it is the tool definitions.'
+  afterEach(() => {
+    h.runTurn.mockReset()
+  })
+
+  // "Try again" failed the same way, and so did a new session.
+  it('offers a larger context, and goes on with it', async () => {
+    h.runTurn.mockImplementationOnce(async () => {
+      throw new UnfittableRequestError(refusal)
+    })
+    seedSession()
+    await renderRoute()
+    await userEvent.click(screen.getByTestId('submit'))
+    await userEvent.click(await screen.findByText(grow))
+    expect(h.updateModelSettings).toHaveBeenCalledWith('local/qwen', { ctx_len: 16384 })
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(2), { timeout: 3000 })
+    expect(screen.queryByText(grow)).toBeNull()
+  })
+
+  it('does not where the server owns the window, or for another failure', async () => {
+    h.runTurn.mockImplementationOnce(async () => {
+      throw new UnfittableRequestError(refusal)
+    })
+    seedSession({ model: { id: 'qwen3-4b', provider: 'mine' } })
+    await renderRoute()
+    await userEvent.click(screen.getByTestId('submit'))
+    await screen.findAllByText(/tool definitions/)
+    expect(screen.queryByText(grow)).toBeNull()
+
+    seedSession()
+    h.runTurn.mockImplementationOnce(async () => {
+      throw new Error('boom')
+    })
+    await userEvent.click(screen.getByTestId('submit'))
+    await screen.findAllByText('boom')
+    expect(screen.queryByText(grow)).toBeNull()
+  })
+})
+
 describe('runRequest, characterized', () => {
   let trace: string[] = []
   const restore: Array<() => void> = []

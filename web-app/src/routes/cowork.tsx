@@ -42,6 +42,7 @@ import { PageHeaderRow } from '@/containers/PageHeaderRow'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { selectionForThreadModel } from '@/hooks/useConversationPane'
 import { useModelCapabilities } from '@/hooks/useModelCapabilities'
+import { planningCapabilities } from '@/lib/runningWindow'
 import { useAutoScroll } from '@/hooks/useAutoScroll'
 import { useCoworkActiveWork, type WorkKind } from '@/hooks/useCoworkActiveWork'
 import { DirectEditConfirmDialog } from '@/containers/dialogs/DirectEditConfirmDialog'
@@ -94,6 +95,7 @@ import { useDirectEditGrants } from '@/hooks/useDirectEditGrants'
 import { type ContextAccounting, type InstructionFile } from '@/lib/coworkReadiness'
 import { CoworkChatTransport } from '@/lib/coworkTransport'
 import { runCoworkRequest, type RunRequestArgs } from '@/lib/cowork/run/runRequest'
+import { contextIsResizable } from '@/lib/knownContextWindow'
 import {
   useCoworkWorktrees,
   type WorktreeRecord,
@@ -192,9 +194,11 @@ export function CoworkPage() {
   // By session: the sink reports which session a dispatch was for, and a
   // snapshot from one session's run must not be stamped on another's reply.
   const lastSnapshotRef = useRef<Record<string, PromptSnapshotRef>>({})
-  const modelCapabilities = useModelCapabilities(
-    selectedModel as never,
-    selectedProvider as never
+  const providerInUse = modelProviders.find((p) => p.provider === selectedProvider)
+  const modelCapabilities = planningCapabilities(
+    useModelCapabilities(selectedModel as never, providerInUse as never),
+    null,
+    providerInUse
   )
 
   // Same selector as `viewedModel` above: one subscription, one name.
@@ -945,6 +949,7 @@ export function CoworkPage() {
     handleRegenerate,
     respondAsk,
     compactNow,
+    growContextNow,
     compacting,
     slashBuiltins,
     currentRunId,
@@ -956,6 +961,7 @@ export function CoworkPage() {
     selectedModel,
     selectedProvider,
     modelCapabilities,
+    serviceHub,
     t,
     runRequestRef,
     handleSubmit: stableSubmit,
@@ -1255,6 +1261,9 @@ export function CoworkPage() {
   runRequestRef={runRequestRef}
   runError={runError}
   compactNow={compactNow}
+  growContextNow={
+    contextIsResizable(selectedProvider) ? growContextNow : undefined
+  }
   compacting={compacting}
   sidePaneIdRef={sidePaneIdRef}
   paneSessionIdRef={paneSessionIdRef}

@@ -39,6 +39,8 @@ export type EstimateCheck = {
    * for the resend after such a refusal, which must not be sent blind again.
    */
   strict?: boolean
+  /** What gives this model more room, where the caller knows who sets its window. */
+  room?: string
 }
 
 /** Last-message preservation must not bypass the context budget. */
@@ -62,7 +64,7 @@ export function assertEstimatedContextFits(
   check: string | EstimateCheck = {}
 ): void {
   if (window <= 0) return
-  const { source, breakdown, strict = true } =
+  const { source, breakdown, strict = true, room } =
     typeof check === 'string' ? { source: check } : check
   const plain = Math.ceil(estimated)
   const need = Math.ceil(estimated * ratio)
@@ -90,7 +92,7 @@ export function assertEstimatedContextFits(
   // The largest part comes first: a Cowork run card shows only the first 300
   // characters of a run's error.
   const lead = largest
-    ? `Most of it is the ${largest[0]}: ${scale(largest[1])} of ${tokens(need)} prompt tokens; ${action}. `
+    ? `Most of it is the ${largest[0]}: ${scale(largest[1])} of ${tokens(need)} prompt tokens; ${action}${room ? `, or ${room}` : ''}. `
     : 'Shorten the latest message or reduce the enabled tools. '
   throw new Error(`${PREFLIGHT_CONTEXT_ERROR_PREFIX} ${lead}` +
     `Flint estimated ${tokens(need)} prompt tokens plus ${tokens(reserve)} reserved for the reply, ` +
@@ -102,7 +104,9 @@ export function assertEstimatedContextFits(
       ? ` This includes a x${ratio.toFixed(2)} correction learned from this model's reported usage ` +
         `(${tokens(plain)} before it).`
       : '') +
-    ' Or pick a larger-context model or raise Max Context Tokens in Assistant settings.')
+    (room
+      ? ''
+      : ' Or pick a larger-context model or raise Max Context Tokens in Assistant settings.'))
 }
 
 /**

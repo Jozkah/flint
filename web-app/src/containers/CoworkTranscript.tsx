@@ -35,7 +35,7 @@ import { askedFromParts } from '@/lib/askedSessions'
 import { switchedFromOf } from '@/lib/assistantSwitch'
 import { type VerifyReport } from '@/lib/browserVerify'
 import { type CodeOpenOptions, type CodePathCheck } from '@/lib/codeOpen'
-import { type CompactionRecord } from '@/lib/compaction'
+import { isContextLengthError, type CompactionRecord } from '@/lib/compaction'
 import { type ActivityTask, workflowAnchoredAt } from '@/lib/coworkActivity'
 import { artifactsFromParts } from '@/lib/coworkArtifacts'
 import { type CoworkAttachmentInput, type SubmittedFile } from '@/lib/coworkAttachments'
@@ -124,6 +124,8 @@ type CoworkTranscriptProps = {
   runRequestRef: RefObject<(text: string | null, from?: QueuedMessageSender, hidden?: boolean, attachmentInput?: CoworkAttachmentInput, onRefused?: () => void) => Promise<void>>
   runError: string | undefined
   compactNow: (opts?: { thenContinue?: boolean; }) => Promise<void>
+  /** Absent where the model's server owns its window. */
+  growContextNow: (() => Promise<void>) | undefined
   compacting: boolean
   sidePaneIdRef: RefObject<string | undefined>
   paneSessionIdRef: RefObject<string | undefined>
@@ -188,6 +190,7 @@ export function CoworkTranscript({
   runRequestRef,
   runError,
   compactNow,
+  growContextNow,
   compacting,
   sidePaneIdRef,
   paneSessionIdRef,
@@ -557,6 +560,11 @@ export function CoworkTranscript({
                   kind="error"
                   message={runError}
                   onRetry={() => void runRequest(null)}
+                  onGrowContext={
+                    growContextNow && isContextLengthError(new Error(runError))
+                      ? () => void growContextNow()
+                      : undefined
+                  }
                 />
               )}
               {(stoppedBy === 'deadline' ||
@@ -586,6 +594,11 @@ export function CoworkTranscript({
                     void compactNow({ thenContinue: true })
                   }
                   compacting={compacting}
+                  onGrowContext={
+                    growContextNow && runError
+                      ? () => void growContextNow()
+                      : undefined
+                  }
                   onNewSession={() => {
                     // Same rule as the sidebar's entry point: one press,
                     // at most one session. An unsent draft is parked on
