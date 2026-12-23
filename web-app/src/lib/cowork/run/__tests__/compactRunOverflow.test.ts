@@ -91,6 +91,19 @@ describe('a context-length refusal in a Cowork run', () => {
     ).toBeNull()
   })
 
+  it('compacts early when the next step is expected to cross the trigger', async () => {
+    // 140,000 of 200,000: under the trigger, and 30,000 more would cross it.
+    const early = (headroom?: number) => {
+      const { run, summarize } = setup(10_000, 126_000, 20_000)
+      return run(msgs, 'threshold', new AbortController().signal, undefined, headroom).then(
+        () => summarize.mock.calls.length > 0
+      )
+    }
+    expect(await early()).toBe(false)
+    expect(await early(5_000)).toBe(false)
+    expect(await early(30_000)).toBe(true)
+  })
+
   it('stops with the tool breakdown instead of summarizing when tools fill the window', async () => {
     const { run, summarize } = setup(189000, 12000)
     const error = await run(msgs, 'context-error', new AbortController().signal, refusal).then(

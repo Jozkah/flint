@@ -4,7 +4,7 @@ import {
   clampCompactAtPercent,
   compactThresholdFor,
 } from '@/lib/compactionPolicy'
-import { DEFAULT_COMPACT_THRESHOLD, shouldCompact } from '@/lib/compaction'
+import { DEFAULT_COMPACT_THRESHOLD, compactionTriggerTokens } from '@/lib/compaction'
 
 const WINDOW = 100_000
 
@@ -15,18 +15,14 @@ describe('compact at N% of the context window', () => {
       DEFAULT_COMPACT_THRESHOLD
     )
     expect(compactThresholdFor(undefined, 0.8)).toBe(0.8)
-    // 79% stays under the built-in 80% trigger with the default policy.
-    expect(shouldCompact(79_000, WINDOW)).toBe(false)
-    expect(shouldCompact(80_000, WINDOW)).toBe(true)
+    expect(compactionTriggerTokens(WINDOW)).toBe(80_000)
   })
 
   it('compacts at the chosen percentage', () => {
     const policy = { ...DEFAULT_COMPACTION_POLICY, compactAtPercent: 60 }
-    expect(compactThresholdFor(policy, DEFAULT_COMPACT_THRESHOLD)).toBe(0.6)
-    expect(shouldCompact(59_000, WINDOW, undefined, 0, policy)).toBe(false)
-    expect(shouldCompact(60_000, WINDOW, undefined, 0, policy)).toBe(true)
-    // An explicit threshold argument still wins.
-    expect(shouldCompact(60_000, WINDOW, 0.8, 0, policy)).toBe(false)
+    const share = compactThresholdFor(policy, DEFAULT_COMPACT_THRESHOLD)
+    expect(share).toBe(0.6)
+    expect(compactionTriggerTokens(WINDOW, 0, share)).toBe(60_000)
   })
 
   it('clamps out-of-range values to 50-95 and keeps 0 as automatic', () => {

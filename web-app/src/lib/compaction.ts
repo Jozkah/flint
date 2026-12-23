@@ -7,8 +7,8 @@
  *
  * - is it on? (`resolveAutoCompact`: the model's Auto Compact parameter, when
  *   the user set it, wins over the shared policy file)
- * - is it time? (`shouldCompact`: the next request would cross a fixed share of
- *   the effective window, which is the user's Max Context Tokens when set)
+ * - is it time? (`compactionTriggerTokens`: the next request would cross a fixed
+ *   share of the effective window, which is the user's Max Context Tokens when set)
  * - what goes? (`planCompaction`: the system prompt, the most recent turns and
  *   every unresolved tool call stay; a tool call is never parted from its
  *   result)
@@ -26,13 +26,7 @@ import {
 } from '@/lib/context-manager'
 import { outputTextWithoutImages } from '@/lib/toolOutputImages'
 import { parseServerContextLimit } from '@/lib/contextLimitRecovery'
-import { isContextOverflow, replyReserveFor } from '@/lib/coworkBudget'
-import {
-  DEFAULT_COMPACTION_POLICY,
-  compactThresholdFor,
-  effectiveReserve,
-  type CompactionPolicy,
-} from '@/lib/compactionPolicy'
+import { isContextOverflow } from '@/lib/coworkBudget'
 
 /** Share of the effective window at which a request is compacted first. */
 export const DEFAULT_COMPACT_THRESHOLD = 0.8
@@ -126,34 +120,6 @@ export function compactionTriggerTokens(
   if (!(window > 0) || !(trimReserveTokens > 0)) return base
   const trimLimit = Math.floor((window - trimReserveTokens) * TRIM_HEADROOM_SHARE)
   return Math.max(Math.floor(window * 0.1), Math.min(base, trimLimit))
-}
-
-/**
- * Whether a request of `projected` tokens should be compacted first.
- *
- * `headroom` is how much the next step is expected to add (a large tool
- * result, a long completion): the request is compacted when it would cross the
- * trigger *after* that growth, not only when it is already past it. The trigger
- * is the fixed share of the window, capped at the window minus the reply
- * reserve so a request never starts with no room to answer.
- */
-export function shouldCompact(
-  projected: number,
-  window: number | null | undefined,
-  /** Omitted: the policy's chosen percentage, else the built-in share. */
-  threshold: number | undefined = undefined,
-  headroom = 0,
-  /** The user's policy: the trigger keeps the reserve they set, not the default. */
-  policy: Pick<CompactionPolicy, 'reserveTokens' | 'origins'> &
-    Partial<Pick<CompactionPolicy, 'compactAtPercent'>> = DEFAULT_COMPACTION_POLICY
-): boolean {
-  if (window == null || !(window > 0)) return false
-  const share = threshold ?? compactThresholdFor(policy, DEFAULT_COMPACT_THRESHOLD)
-  const trigger = Math.min(
-    thresholdTokens(window, share),
-    window - Math.max(replyReserveFor(window), effectiveReserve(window, policy))
-  )
-  return projected + Math.max(0, headroom || 0) >= trigger
 }
 
 /**
@@ -300,28 +266,6 @@ export function planCompaction(
   // Folding only an earlier summary into itself gains nothing.
   if (summarize.filter((m) => !isSummaryMessage(m)).length === 0) return null
   return { pinned, summarize, keep: rest.slice(cut) }
-}
-
-/**
- * Whether a threshold compaction must cut inside the current user turn.
- *
- * Backing up to the start of the turn keeps the whole turn verbatim. In an
- * agent run the turn is the tool loop itself, so after a follow-up message the
- * loop that fills the window sits entirely in the kept part: the fold frees
- * almost nothing, the next one has nothing left to fold, and the run goes on to
- * 100%. When what the turn-preserving plan would keep already crosses the
- * trigger, cut inside the turn instead (the request travels with the summary).
- */
-export function compactionNeedsTurnSplit(
-  messages: UIMessage[],
-  keepRecent: number | undefined,
-  window: number | null | undefined,
-  policy?: Pick<CompactionPolicy, 'reserveTokens' | 'origins'> &
-    Partial<Pick<CompactionPolicy, 'compactAtPercent'>>
-): boolean {
-  const plan = planCompaction(messages, { keepRecent })
-  if (!plan) return false
-  return shouldCompact(estimateHistoryTokens(plan.keep), window, undefined, 0, policy)
 }
 
 const PER_MESSAGE_CHARS = 4000

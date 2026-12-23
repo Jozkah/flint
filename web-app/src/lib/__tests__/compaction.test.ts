@@ -3,7 +3,6 @@ import type { UIMessage } from 'ai'
 import {
   clipToolResultsToFit,
   compactHistory,
-  compactionNeedsTurnSplit,
   compactionOf,
   compactionTriggerTokens,
   DEFAULT_COMPACT_THRESHOLD,
@@ -14,7 +13,6 @@ import {
   planCompaction,
   resolveAutoCompact,
   compactionHeadroom,
-  shouldCompact,
   summaryMessage,
   thresholdTokens,
   transcriptForSummary,
@@ -65,8 +63,6 @@ describe('threshold math', () => {
   it('compacts at the default share of the window', () => {
     expect(DEFAULT_COMPACT_THRESHOLD).toBe(0.8)
     expect(thresholdTokens(100_000)).toBe(80_000)
-    expect(shouldCompact(79_999, 100_000)).toBe(false)
-    expect(shouldCompact(80_000, 100_000)).toBe(true)
   })
 
   it('honours a custom threshold, clamped to a sane range', () => {
@@ -75,18 +71,10 @@ describe('threshold math', () => {
     expect(thresholdTokens(10_000, 0)).toBe(1_000)
   })
 
-  it('compacts early when the next step is expected to cross the trigger', () => {
-    expect(shouldCompact(70_000, 100_000, undefined, 5_000)).toBe(false)
-    expect(shouldCompact(70_000, 100_000, undefined, 10_000)).toBe(true)
-    // No headroom by default, so the plain behaviour is unchanged.
-    expect(shouldCompact(79_999, 100_000)).toBe(false)
-  })
-
   it('never lets the trigger sit inside the reply reserve', () => {
-    // A 95% share of a 100,000 window is 95,000, but the autocompact buffer
-    // (a tenth of the window) is kept free, so the trigger is 90,000.
-    expect(shouldCompact(89_999, 100_000, 0.95)).toBe(false)
-    expect(shouldCompact(90_000, 100_000, 0.95)).toBe(true)
+    // A 95% share of a 100,000 window is 95,000, but the reply's 10,000 are
+    // kept free.
+    expect(compactionTriggerTokens(100_000, 10_000, 0.95)).toBeLessThan(90_000)
   })
 
   it('derives headroom from recent growth, capped at a quarter of the window', () => {
@@ -97,9 +85,8 @@ describe('threshold math', () => {
   })
 
   it('never compacts against an unknown window', () => {
-    expect(shouldCompact(1e9, null)).toBe(false)
-    expect(shouldCompact(1e9, 0)).toBe(false)
     expect(thresholdTokens(0)).toBe(Number.POSITIVE_INFINITY)
+    expect(compactionTriggerTokens(0, 1_000)).toBe(Number.POSITIVE_INFINITY)
   })
 })
 
@@ -418,47 +405,5 @@ describe('clipToolResultsToFit', () => {
     const out = clipToolResultsToFit(messages, 100)
     expect(out.clippedCount).toBe(0)
     expect(out.messages).toBe(messages)
-  })
-})
-
-describe('compactionNeedsTurnSplit', () => {
-  const bulky = (id: string): UIMessage =>
-    ({
-      id,
-      role: 'assistant',
-      parts: [
-        {
-          type: 'tool-read',
-          toolCallId: id,
-          input: { path: `${id}.txt` },
-          state: 'output-available',
-          output: 'x'.repeat(2_000),
-        },
-      ],
-    }) as unknown as UIMessage
-
-  // A follow-up message whose own tool loop is what fills the window.
-  const followUpLoop = () => [
-    ...chat(1),
-    text('u1', 'user', 'now read every file'),
-    ...Array.from({ length: 30 }, (_, i) => bulky(`t${i}`)),
-  ]
-
-  it('cuts inside the turn when the loop of the current turn fills the window', () => {
-    const messages = followUpLoop()
-    expect(compactionNeedsTurnSplit(messages, 8, 10_000)).toBe(true)
-    // The turn-preserving cut folds only the first exchange; this one folds the loop.
-    const kept = planCompaction(messages, { keepRecent: 8 })!.keep
-    expect(kept.length).toBeGreaterThan(30)
-    const split = planCompaction(messages, { keepRecent: 8, splitTurn: true })!
-    expect(split.keep).toHaveLength(8)
-  })
-
-  it('keeps the turn boundary when what it would keep already fits', () => {
-    expect(compactionNeedsTurnSplit(chat(12), 8, 128_000)).toBe(false)
-  })
-
-  it('has no opinion without anything to fold', () => {
-    expect(compactionNeedsTurnSplit(chat(2), 8, 100)).toBe(false)
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shouldCompact } from '../compaction'
+import { compactionTriggerTokens } from '../compaction'
 import {
   DEFAULT_COMPACTION_POLICY,
   effectiveReserve,
@@ -37,9 +37,10 @@ describe('compactionPolicy (AH-076)', () => {
   it('compacts before the buffer line at every window size', () => {
     const p = { reserveTokens: 16384 }
     for (const w of [8_192, 16_384, 32_768, 50_000, 128_000, 262_144]) {
-      const line = w - effectiveReserve(w, p)
-      expect(shouldCompact(line, w)).toBe(true)
-      expect(shouldCompact(Math.floor(w * 0.5), w)).toBe(false)
+      const reserve = effectiveReserve(w, p)
+      const trigger = compactionTriggerTokens(w, reserve)
+      expect(trigger).toBeLessThan(w - reserve)
+      expect(trigger).toBeGreaterThan(w * 0.5)
     }
   })
 
@@ -75,11 +76,13 @@ describe('a reserve the user set', () => {
     expect(effectiveReserve(50_000, dflt)).toBe(5_000)
   })
 
-  it('moves the compaction trigger in shouldCompact', () => {
+  it('moves the compaction trigger', () => {
     const user = { ...DEFAULT_COMPACTION_POLICY, reserveTokens: 30_000, origins: origins('user') }
-    // 128K window at a 95% share: their 30K reserve puts the trigger at 98K, the
-    // scaled default's 12.8K at 115K, so 110K is over one and under the other.
-    expect(shouldCompact(110_000, 128_000, 0.95, 0, user)).toBe(true)
-    expect(shouldCompact(110_000, 128_000, 0.95)).toBe(false)
+    // 128K window at a 95% share: their 30K reserve puts the trigger under 98K,
+    // the scaled default's 12.8K leaves it above 100K.
+    const trigger = (policy: typeof DEFAULT_COMPACTION_POLICY) =>
+      compactionTriggerTokens(128_000, effectiveReserve(128_000, policy), 0.95)
+    expect(trigger(user)).toBeLessThan(98_000)
+    expect(trigger(DEFAULT_COMPACTION_POLICY)).toBeGreaterThan(100_000)
   })
 })
