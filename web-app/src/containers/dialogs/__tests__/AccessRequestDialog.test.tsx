@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { AccessRequestDialog } from '../AccessRequestDialog'
 import { useAccessRequests } from '@/lib/accessRequests'
 
@@ -80,6 +81,27 @@ describe('AccessRequestDialog', () => {
     await screen.findByTestId('access-request-dialog')
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     await expect(answer).resolves.toBe('deny')
+  })
+
+  it('does not take what someone is typing for a refusal', async () => {
+    render(
+      <>
+        <textarea aria-label="message" />
+        <AccessRequestDialog />
+      </>
+    )
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('message'), 'and then')
+    act(() => {
+      void ask()
+    })
+    await screen.findByTestId('access-request-dialog')
+    // The keys that were on their way when the prompt opened.
+    await user.keyboard(' run the tests{Enter}')
+    expect(useAccessRequests.getState().queue).toHaveLength(1)
+    // Deny is still the first answer the keyboard reaches.
+    await user.tab()
+    expect(screen.getByTestId('access-deny')).toHaveFocus()
   })
 
   it('answers Always allow explicitly', async () => {

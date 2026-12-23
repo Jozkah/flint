@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { useAccessRequests } from '@/lib/accessRequests'
+import { isTypingTarget } from '@/lib/fileDrop'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 
 /** A stand-in for a styled node inside a translated sentence. */
@@ -33,7 +34,8 @@ function withSlot(text: string, node: ReactNode): ReactNode {
  * Shows what a grant would actually enforce -- the canonical path the backend
  * resolved, not the model's spelling of it -- with the model's reason, the
  * mode, and which conversation is asking. Esc denies, a click outside does nothing,
- * and focus starts on Deny, so a reflexive Enter never grants anything.
+ * and focus starts on Deny, so a reflexive Enter never grants anything (on the
+ * dialog itself when it opens while the user types).
  *
  * Mounted once at the root. While it is mounted the store knows someone can
  * answer; with it gone, a request is answered "unavailable" at once rather
@@ -80,9 +82,14 @@ export function AccessRequestDialog() {
         onInteractOutside={(e) => e.preventDefault()}
         onOpenAutoFocus={(e) => {
           e.preventDefault()
-          document
-            .querySelector<HTMLButtonElement>('[data-testid="access-deny"]')
-            ?.focus()
+          // Opened over a message being typed: the keys still on their way
+          // must not land on a button, where a space or Enter would refuse.
+          const typing = isTypingTarget(document.activeElement)
+          const dialog = e.currentTarget as HTMLElement
+          const deny = dialog.querySelector<HTMLButtonElement>(
+            '[data-testid="access-deny"]'
+          )
+          ;(typing ? dialog : deny)?.focus()
         }}
       >
         <DialogHeader>
