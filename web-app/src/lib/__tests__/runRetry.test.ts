@@ -4,7 +4,11 @@ import {
   backoffDelay,
   classifyFailure,
   decideRetry,
+  failureFacts,
+  isOutage,
   isRetryable,
+  isTimeout,
+  markRetried,
   parseRetryAfter,
   waitFor,
 } from '../runRetry'
@@ -48,6 +52,182 @@ describe('classification', () => {
     expect(
       classifyFailure({ fromTool: true, message: 'no such file' })
     ).toBe('deterministic')
+  })
+})
+
+describe('reading a failure', () => {
+  // The desktop transport names the address it dialled, port included.
+  const unreachable = new Error(
+    "Couldn't reach the provider — the connection failed. (https://llm-host/v1/chat/completions)\n" +
+      'Details: llm-host:443 could not connect (resolved 203.0.113.7 [public]; selected 203.0.113.7): ' +
+      'error sending request for url (https://llm-host/v1/chat/completions): client error (Connect)'
+  )
+
+  it('never reads a port as a status', () => {
+    // `:443` as "HTTP 443" made every dropped HTTPS connection a bad request.
+    expect(failureFacts(unreachable).status).toBe(null)
+    expect(classifyFailure(failureFacts(unreachable))).toBe('transient')
+    expect(
+      failureFacts(new Error('http://box:503/v1 could not connect')).status
+    ).toBe(null)
+  })
+
+  it('takes the status the error carries, through a retry wrapper or a cause', () => {
+    const answered = Object.assign(new Error('Overloaded'), {
+      statusCode: 529,
+      responseHeaders: { 'Retry-After': '7' },
+    })
+    expect(failureFacts(answered)).toMatchObject({ status: 529, retryAfter: '7' })
+    const wrapped = Object.assign(
+      new Error('Failed after 3 attempts. Last error: Overloaded'),
+      { errors: [new Error('first'), answered] }
+    )
+    expect(failureFacts(wrapped)).toMatchObject({
+      status: 529,
+      message: 'Overloaded',
+    })
+    expect(
+      failureFacts(new Error('request failed', { cause: { status: 401 } })).status
+    ).toBe(401)
+  })
+
+  it('reads a status the text itself spells out', () => {
+    for (const [text, status] of [
+      ['Provider transport failed (502)', 502],
+      ['HTTP 503: upstream is down', 503],
+      ['HTTP/1.1 504 Gateway Timeout', 504],
+      ['429 Too Many Requests', 429],
+      ['Error code: 500 - internal', 500],
+      ['status code 401', 401],
+    ] as const) {
+      expect(failureFacts(new Error(text)).status, text).toBe(status)
+    }
+    expect(failureFacts('read 512 of 450 tokens').status).toBe(null)
+  })
+
+  it('finds the wait the server asked for wherever it says so', () => {
+    const wait = (error: unknown) =>
+      parseRetryAfter(failureFacts(error).retryAfter, Date.now())
+    expect(
+      wait(
+        Object.assign(new Error('slow down'), {
+          responseHeaders: { 'retry-after-ms': '1500' },
+        })
+      )
+    ).toBe(1500)
+    expect(
+      wait(new Error('Rate limit reached. Please try again in 1m2.5s.'))
+    ).toBe(62_500)
+    expect(wait(new Error('Please try again in 820ms.'))).toBe(820)
+    expect(wait(new Error('retry after 20 seconds'))).toBe(20_000)
+    expect(
+      wait(
+        Object.assign(new Error('Resource exhausted'), {
+          responseBody: '{"error":{"details":[{"retryDelay": "43s"}]}}',
+        })
+      )
+    ).toBe(43_000)
+    expect(wait(new Error('Please try again later.'))).toBe(null)
+  })
+})
+
+describe('a server that refuses a connection is not a person refusing a call', () => {
+  it('retries a refused socket, in any wording', () => {
+    for (const message of [
+      '127.0.0.1:8000 could not connect: tcp connect error: Connection refused (os error 111)',
+      'No connection could be made because the target machine actively refused it. (os error 10061)',
+      'connect ECONNREFUSED 127.0.0.1:11434',
+    ]) {
+      expect(classifyFailure({ message }), message).toBe('transient')
+      expect(isOutage({ message }), message).toBe(true)
+    }
+    expect(
+      classifyFailure({ status: 502, message: 'upstream connection refused' })
+    ).toBe('transient')
+  })
+
+  it('still leaves a refusal alone', () => {
+    expect(classifyFailure({ message: 'The user refused the call' })).toBe('refused')
+  })
+})
+
+describe('a failure waiting cannot fix', () => {
+  it('is an account out of credit, although it answers 429', () => {
+    const quota =
+      'You exceeded your current quota, please check your plan and billing details.'
+    expect(classifyFailure({ status: 429, message: quota })).toBe('auth')
+    // The same words with a delay attached are a per-minute limit.
+    expect(
+      classifyFailure({ status: 429, message: quota, retryAfter: '43' })
+    ).toBe('rate-limited')
+  })
+
+  it('is a bad key or an untrusted certificate, with no status to say so', () => {
+    expect(classifyFailure({ message: 'Incorrect API key provided' })).toBe('auth')
+    expect(
+      classifyFailure({ message: 'host:443 could not connect: … [certificate: expired]' })
+    ).toBe('invalid')
+  })
+
+  it('is a feature the server was started without', () => {
+    expect(classifyFailure({ status: 501 })).toBe('invalid')
+  })
+
+  it('is a wait longer than anyone should sit through', () => {
+    const decide = (retryAfter: string) =>
+      decideRetry({ facts: { status: 429, retryAfter }, attempt: 1, now: 0 })
+    expect(decide('45')).toMatchObject({ retry: true, delayMs: 45_000 })
+    // Said at once, with the provider's own words, not after a pointless try.
+    expect(decide('3600')).toEqual({ retry: false, reason: 'rate-limited' })
+  })
+
+  it('is one the request layer already waited out', () => {
+    const failure = markRetried(new Error('llm-host:443 timed out'))
+    expect(
+      decideRetry({ facts: failureFacts(failure), attempt: 1, now: 0 })
+    ).toEqual({ retry: false, reason: 'attempts-exhausted' })
+  })
+})
+
+describe('telling an outage from a fault', () => {
+  it('knows a server that took too long from one it never reached', () => {
+    expect(isTimeout({ status: 504 })).toBe(true)
+    expect(isTimeout({ message: 'llm-host:443 timed out: operation timed out' })).toBe(true)
+    expect(
+      isTimeout({ message: 'llm-host:443 could not connect: operation timed out' })
+    ).toBe(false)
+  })
+
+  it('takes a plain 500 for a fault, unless it says the server is down', () => {
+    expect(isOutage({ status: 500, message: 'Internal Server Error' })).toBe(false)
+    expect(isOutage({ status: 500, message: 'Connection error.' })).toBe(true)
+  })
+
+  it('knows a server that is down, busy or gone quiet', () => {
+    for (const facts of [
+      { status: 503 },
+      { status: 429 },
+      { message: 'llm-host:443 failed: error decoding response body' },
+      { message: 'connection closed before message completed' },
+      { message: 'TypeError: Failed to fetch' },
+      { message: 'dns error: failed to lookup address information' },
+      { message: 'all 1 model slots are busy; retry shortly' },
+      { message: 'Overloaded' },
+    ]) {
+      expect(isOutage(facts), JSON.stringify(facts)).toBe(true)
+    }
+  })
+
+  it('does not call a fault in the app or the request one', () => {
+    for (const facts of [
+      { status: 400 },
+      { status: 401 },
+      { message: "Cannot read properties of undefined (reading 'id')" },
+      { message: 'the model could not be loaded: out of memory' },
+      {},
+    ]) {
+      expect(isOutage(facts), JSON.stringify(facts)).toBe(false)
+    }
   })
 })
 
