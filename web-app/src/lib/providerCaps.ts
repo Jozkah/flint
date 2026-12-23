@@ -179,11 +179,30 @@ const BUILTIN_CAPS: Record<string, ProviderCaps> = {
   mlx: MLX,
 }
 
+/**
+ * Whether the provider talks to Groq itself. A provider the user added under
+ * another name reaches the same strict API, which refuses the samplers and the
+ * replayed reasoning other custom endpoints take (janhq/jan#9797).
+ */
+export function isGroqEndpoint(
+  provider: Pick<ProviderObject, 'base_url'>
+): boolean {
+  try {
+    return new URL(provider.base_url ?? '').hostname === 'api.groq.com'
+  } catch {
+    return false
+  }
+}
+
 export function resolveProviderCaps(
-  provider: Pick<ProviderObject, 'provider' | 'api_type'> | string
+  provider:
+    | (Pick<ProviderObject, 'provider' | 'api_type'> &
+        Partial<Pick<ProviderObject, 'base_url'>>)
+    | string
 ): ProviderCaps {
-  if (typeof provider !== 'string' && provider.api_type === 'anthropic') {
-    return ANTHROPIC
+  if (typeof provider !== 'string') {
+    if (provider.api_type === 'anthropic') return ANTHROPIC
+    if (isGroqEndpoint(provider)) return GROQ
   }
   const id = typeof provider === 'string' ? provider : provider.provider
   return BUILTIN_CAPS[id] ?? CUSTOM_PERMISSIVE

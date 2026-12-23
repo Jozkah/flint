@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { getMutualExclusionDrops, isModelLevelRejected } from '../providerCaps'
+import {
+  getMutualExclusionDrops,
+  isModelLevelRejected,
+  resolveProviderCaps,
+} from '../providerCaps'
 
 const SAMPLERS = [
   'temperature',
@@ -46,6 +50,25 @@ describe('getMutualExclusionDrops', () => {
       )
     ).toEqual(new Set())
   })
+})
+
+describe('resolveProviderCaps', () => {
+  const caps = (base_url?: string, provider = 'My endpoint') =>
+    resolveProviderCaps({ provider, base_url })
+
+  it("gives a custom provider on Groq's host Groq's strict set", () => {
+    expect(caps('https://api.groq.com/openai/v1')).toBe(
+      resolveProviderCaps('groq')
+    )
+    expect(caps('https://api.groq.com/openai/v1').maybe.has('top_k')).toBe(false)
+  })
+
+  it.each(['https://api.groq.com.example/v1', 'http://localhost:1', '', undefined])(
+    'stays permissive for %s',
+    (url) => {
+      expect(caps(url).maybe.has('top_k')).toBe(true)
+    }
+  )
 })
 
 describe('isModelLevelRejected', () => {
