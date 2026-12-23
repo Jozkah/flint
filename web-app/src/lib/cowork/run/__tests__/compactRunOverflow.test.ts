@@ -58,9 +58,8 @@ function setup(tools: number, conversation: number, afterCompaction = conversati
           },
           budget: known(200000),
         }) as never,
-      advertisedTools: Object.fromEntries(
-        Array.from({ length: 502 }, (_, i) => [`t${i}`, {}])
-      ) as never,
+      toolsFor: () =>
+        Object.fromEntries(Array.from({ length: 502 }, (_, i) => [`t${i}`, {}])) as never,
     },
     summarize,
     getLearnedWindow: () => learned,

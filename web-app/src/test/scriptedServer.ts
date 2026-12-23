@@ -151,7 +151,7 @@ export const readsPromptFor =
 export const within =
   (tokens: number, reply: Reply, refusal?: Reply): Reply =>
   (sent) => {
-    const size = Math.ceil(JSON.stringify(sent.messages).length / 3.5)
+    const size = Math.ceil(JSON.stringify([sent.messages, sent.tools]).length / 3.5)
     if (size <= tokens) return reply(sent)
     const refuses =
       refusal ??
@@ -168,6 +168,7 @@ export const repeat = (n: number, reply: Reply): Reply[] =>
 type Sent = {
   at: number
   messages: { role: string; content: unknown }[]
+  tools: { function: { name: string } }[]
   signal: AbortSignal | null | undefined
 }
 
@@ -176,8 +177,13 @@ export function serverOf(replies: Reply[]): { model: LanguageModel; sent: Sent[]
   const sent: Sent[] = []
   const base = vi.fn(async (_input: unknown, init?: RequestInit) => {
     const reply = replies[Math.min(sent.length, replies.length - 1)]
-    const body = JSON.parse(String(init?.body ?? '{}')) as { messages?: Sent['messages'] }
-    const request = { at: Date.now(), messages: body.messages ?? [], signal: init?.signal }
+    const body = JSON.parse(String(init?.body ?? '{}')) as Partial<Sent>
+    const request = {
+      at: Date.now(),
+      messages: body.messages ?? [],
+      tools: body.tools ?? [],
+      signal: init?.signal,
+    }
     sent.push(request)
     return reply(request)
   })

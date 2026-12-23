@@ -494,8 +494,8 @@ export class CoworkChatTransport extends CustomChatTransport {
    * does for itself. The card and the run would otherwise each assemble their
    * own idea of the payload and drift apart, which is the failure the readiness
    * manifest exists to prevent — so the number comes from the same
-   * `buildSystemPrompt` and the same `advertisedTools` that the request is
-   * built from, and cannot describe a run that is not happening.
+   * `buildSystemPrompt` and the same tools that the request is built from, and
+   * cannot describe a run that is not happening.
    */
   measureContext(
     messages: UIMessage[],
@@ -503,10 +503,15 @@ export class CoworkChatTransport extends CustomChatTransport {
   ): ContextAccounting {
     return measureContextPack({
       systemPrompt: this.buildSystemPrompt(messages),
-      toolSchemas: this.advertisedTools,
+      toolSchemas: this.toolsFor(messages, configuredContextTokens),
       messages,
       configuredContextTokens,
     })
+  }
+
+  /** The tools a request with `messages` sends to a model with this window. */
+  toolsFor(messages: UIMessage[], window?: number | null): Record<string, Tool> {
+    return this.toolsThatFit(this.advertisedTools, window ?? 0, messages)
   }
 
   /**

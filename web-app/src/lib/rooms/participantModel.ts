@@ -227,9 +227,16 @@ export async function streamParticipantReply(
   // offered from the next step without rebuilding the set.
   let mcpDeckKey: string | undefined
   let activeToolNames: (() => string[]) | undefined
-  if (tools && useMCPServers.getState().settings.enableSmartToolRouting) {
+  if (tools) {
     const key = `room:${input.model.id}:${Date.now()}:${Math.random().toString(36).slice(2)}`
-    const sent = budgetMcpTools(tools, roomMcpServerOf, key, contextWindow, input.messages)
+    const sent = budgetMcpTools(
+      tools,
+      roomMcpServerOf,
+      key,
+      contextWindow,
+      input.messages,
+      useMCPServers.getState().settings.enableSmartToolRouting
+    )
     const finder = sent[MCP_FIND_TOOLS_NAME]
     if (finder) {
       mcpDeckKey = key

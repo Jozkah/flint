@@ -41,7 +41,7 @@ export type CompactRunContext = {
   selectedProvider: string
   selectedModelId: string
   transport: Pick<CoworkChatTransport, 'measureContext'> &
-    Partial<Pick<CoworkChatTransport, 'advertisedTools'>>
+    Partial<Pick<CoworkChatTransport, 'toolsFor'>>
   summarize: Parameters<typeof compactHistory>[1]['summarize']
   /** A window learned from a server refusal, shared with the summarizer. */
   getLearnedWindow: () => number | null
@@ -61,6 +61,9 @@ export function createCompactRun(ctx: CompactRunContext) {
   ): Promise<UIMessage[] | null> => {
     const { runWindow, compactionPolicy } = ctx
     if (!ctx.autoCompact) return null
+    // Fewer tools are sent to a smaller window. When that is all it takes, the
+    // conversation goes out again as it is.
+    let fewerTools = false
     if (why === 'context-error') {
       const limit = parseServerContextLimit(
         (failure as { data?: unknown } | null)?.data ?? null,
@@ -70,6 +73,8 @@ export function createCompactRun(ctx: CompactRunContext) {
       // smaller one than the run planned against: a provider can list 262,144
       // for a model its server runs at 200,000, and only the refusal says so.
       if (limit && (runWindow == null || limit.contextTokens < runWindow)) {
+        const sent = toolCount(ctx, msgs, effectiveWindow(runWindow, ctx.getLearnedWindow()))
+        fewerTools = toolCount(ctx, msgs, limit.contextTokens) < sent
         ctx.setLearnedWindow(limit.contextTokens)
         rememberServerLimit(
           {
@@ -138,7 +143,7 @@ export function createCompactRun(ctx: CompactRunContext) {
       result?.messages ?? msgs,
       Math.max(1000, (refused ? Math.min(ceiling, target) : ceiling) - fixedTokens)
     )
-    if (!result && clipped.clippedCount === 0) return null
+    if (!result && clipped.clippedCount === 0) return fewerTools ? msgs : null
     // A compacted request still over the window would only be refused again:
     // end the run with the breakdown rather than resend it.
     if (refused && known != null) assertFits(ctx, clipped.messages, known)
@@ -221,13 +226,16 @@ const FIXED_SHARE_LIMIT = 0.9
 /** How far over the window an estimate must be before it is trusted to refuse. */
 const CLEARLY_OVER = 1.1
 
+const toolCount = (ctx: CompactRunContext, msgs: UIMessage[], window: number | null) =>
+  Object.keys(ctx.transport.toolsFor?.(msgs, window) ?? {}).length
+
 function partsOf(ctx: CompactRunContext, msgs: UIMessage[], window: number) {
   const { categories: c } = ctx.transport.measureContext(msgs, window)
   const n = (v: (typeof c)['tools']) => (v.known === false ? 0 : v.tokens)
   return {
     systemPrompt: n(c.instructions) + n(c.skills) + n(c.repositoryMap),
     tools: n(c.tools),
-    toolCount: Object.keys(ctx.transport.advertisedTools ?? {}).length,
+    toolCount: toolCount(ctx, msgs, window),
     history: n(c.conversation),
     latest: 0,
   }

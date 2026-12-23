@@ -1937,7 +1937,11 @@ describe('runRequest, characterized', () => {
     h.runTurn.mockImplementation(async (opts: any) => {
       trace.push('runTurn')
       compacted = await opts.deps.compact(
-        opts.messages,
+        [
+          { id: 'p1', role: 'user', parts: [{ type: 'text', text: 'earlier question' }] },
+          { id: 'p2', role: 'assistant', parts: [{ type: 'text', text: 'earlier answer' }] },
+          ...opts.messages,
+        ],
         'context-error',
         new AbortController().signal,
         new Error('context length exceeded')

@@ -57,7 +57,7 @@ export function childCompaction(child: {
               messages,
               configuredContextTokens: window,
             }),
-          advertisedTools: tools,
+          toolsFor: () => tools,
         },
         summarize: modelSummarizer({
           provider: child.providerId,

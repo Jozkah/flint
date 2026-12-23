@@ -444,6 +444,25 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     return this.toolServers.get(toolName)
   }
   /**
+   * What a request with `messages` sends of `tools`. MCP tools beyond a share of
+   * the window are held behind `mcp_find_tools` instead of making the request
+   * impossible.
+   */
+  protected toolsThatFit(
+    tools: Record<string, Tool>,
+    windowTokens: number,
+    messages: UIMessage[]
+  ): Record<string, Tool> {
+    return budgetMcpTools(
+      tools,
+      (name) => this.mcpServerOf(name),
+      this.threadId ?? '',
+      windowTokens,
+      messages,
+      useMCPServers.getState().settings.enableSmartToolRouting
+    )
+  }
+  /**
    * Whether this transport compacts a conversation at the threshold itself.
    * Cowork compacts in its run loop, where the summary is persisted, and turns
    * this off so a request is never compacted twice.
@@ -2102,18 +2121,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         this.smallContext
       )
     }
-    // MCP tools beyond a share of the window are held behind
-    // `mcp_find_tools` instead of making the request impossible. Every
-    // surface: Cowork and Rooms used to send every connected tool.
-    if (useMCPServers.getState().settings.enableSmartToolRouting) {
-      this.tools = budgetMcpTools(
-        this.tools,
-        (name) => this.mcpServerOf(name),
-        this.threadId ?? '',
-        maxContextTokens,
-        messagesToConvert
-      ) as typeof this.tools
-    }
+    this.tools = this.toolsThatFit(this.tools, maxContextTokens, messagesToConvert)
     const effectiveSystem = appendSessionContext(
       this.buildSystemPrompt(messagesToConvert),
       ccContext.sessionStart

@@ -17,6 +17,11 @@ export const MCP_FIND_TOOLS_NAME = 'mcp_find_tools'
 
 /** Share of the context window MCP tool definitions may take. */
 export const MCP_TOOL_BUDGET_SHARE = 0.25
+/**
+ * The same with Smart Tool Routing off. The user asked for every tool, and gets
+ * them up to where they would leave no room for a conversation.
+ */
+export const MCP_TOOL_CEILING_SHARE = 0.5
 /** Budget when the window is unknown. */
 export const MCP_TOOL_BUDGET_UNKNOWN_WINDOW = 24_000
 /** Never squeeze the budget below this, so a small window still gets a few tools. */
@@ -42,9 +47,10 @@ export type McpRankContext = {
   previous?: ReadonlySet<string>
 }
 
-export function mcpToolBudget(windowTokens: number): number {
-  if (!(windowTokens > 0)) return MCP_TOOL_BUDGET_UNKNOWN_WINDOW
-  return Math.max(MCP_TOOL_BUDGET_FLOOR, Math.floor(windowTokens * MCP_TOOL_BUDGET_SHARE))
+export function mcpToolBudget(windowTokens: number, routed = true): number {
+  if (!(windowTokens > 0)) return routed ? MCP_TOOL_BUDGET_UNKNOWN_WINDOW : Infinity
+  const share = routed ? MCP_TOOL_BUDGET_SHARE : MCP_TOOL_CEILING_SHARE
+  return Math.max(MCP_TOOL_BUDGET_FLOOR, Math.floor(windowTokens * share))
 }
 
 /** `ida_decompile_function`, `getFileInfo` -> ["ida", "decompile", "function"], ["get", "file", "info"]. */
@@ -289,13 +295,15 @@ export function mcpRankContextFrom(
  * Applies the budget to an advertised tool record in place of the caller's
  * own bookkeeping: returns the record to send and records what was held for
  * conversation `key`. Tools `serverOf` does not know are never touched.
+ * `routed` is the Smart Tool Routing setting.
  */
 export function budgetMcpTools<T>(
   tools: Record<string, T>,
   serverOf: (toolName: string) => string | undefined,
   key: string,
   windowTokens: number,
-  messages: ReadonlyArray<RankMessage>
+  messages: ReadonlyArray<RankMessage>,
+  routed = true
 ): Record<string, T | Tool> {
   const infos: McpToolInfo[] = []
   for (const [name, tool] of Object.entries(tools)) {
@@ -314,7 +322,7 @@ export function budgetMcpTools<T>(
     ...mcpRankContextFrom(messages, serverOf, mcpUnlocked(key)),
     previous: deck(key).offered,
   }
-  const { offered, held } = fitMcpTools(infos, mcpToolBudget(windowTokens), ctx)
+  const { offered, held } = fitMcpTools(infos, mcpToolBudget(windowTokens, routed), ctx)
   deck(key).offered = new Set(offered)
   const heldSet = new Set(held)
   setMcpHeld(key, infos.filter((t) => heldSet.has(t.name)))

@@ -58,6 +58,11 @@ describe('mcpToolBudget', () => {
     expect(mcpToolBudget(0)).toBe(24_000)
     expect(mcpToolBudget(4_000)).toBe(2_000)
   })
+
+  it('without routing holds nothing back but what would fill half the window', () => {
+    expect(mcpToolBudget(200_000, false)).toBe(100_000)
+    expect(mcpToolBudget(0, false)).toBe(Infinity)
+  })
 })
 
 describe('fitMcpTools', () => {
