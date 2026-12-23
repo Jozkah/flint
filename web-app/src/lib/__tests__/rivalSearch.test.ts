@@ -51,6 +51,12 @@ describe('finding the Rival server', () => {
     expect(mcpWebSearchAvailable({ r: { ...hosted, active: false } })).toBe(false)
     expect(mcpWebSearchAvailable({ r: { ...hosted, active: true } })).toBe(true)
   })
+
+  it("counts any server's own web tools as web access", () => {
+    expect(mcpWebSearchAvailable({}, ['read', 'web_search'])).toBe(true)
+    expect(mcpWebSearchAvailable({}, ['web_fetch'])).toBe(true)
+    expect(mcpWebSearchAvailable({}, ['read'])).toBe(false)
+  })
 })
 
 describe('calling Rival', () => {

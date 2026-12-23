@@ -104,13 +104,13 @@ export const ToolCallCard = memo(
   }: ToolCallCardProps) => {
     const { t } = useTranslation()
     const toolName = part.type.split('-').slice(1).join('-')
-    const origin = useToolOrigin(toolName)
+    const paneThreadId = useConversationPane()?.threadId
+    const origin = useToolOrigin(toolName, paneThreadId)
     const diff = useToolCallRuntime((s) =>
       part.toolCallId ? s.diffs[part.toolCallId] : undefined
     )
     // Nothing has run yet while the call waits for an answer: the prompt is
     // the card's content, not an empty result.
-    const paneThreadId = useConversationPane()?.threadId
     const awaitingApproval = useToolApprovalRequests((s) =>
       Boolean(approvalForCall(s, part.toolCallId, paneThreadId))
     )

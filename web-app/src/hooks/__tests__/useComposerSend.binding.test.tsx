@@ -21,7 +21,9 @@ vi.mock('@/utils/getModelToStart', () => ({ getLastUsedModel: () => h.lastUsed }
 vi.mock('@/lib/mcpMention', () => ({ offerToEnableMentionedServers: async () => {} }))
 
 import { useComposerSend } from '../useComposerSend'
+import { useAppState } from '@/hooks/useAppState'
 import { useModelProvider } from '@/hooks/useModelProvider'
+import { useToolAvailable } from '@/hooks/useToolAvailable'
 import { useModelReplacePrompt } from '@/hooks/useModelReplacePrompt'
 
 const v100b = { provider: 'v100b', active: false, models: [{ id: 'swift15' }], settings: [] }
@@ -78,6 +80,33 @@ function setup(over: Record<string, unknown> = {}) {
   const hook = renderHook(() => useComposerSend(deps as never))
   return { hook, selectModelProvider, setMessage, onSubmit }
 }
+
+describe('a message that needs the web while built-in web search is off', () => {
+  const ask = async (disabled: string[]) => {
+    useModelProvider.setState({ providers: [qa401] as never })
+    useAppState.setState({ tools: [{ name: 'web_search', server: 'my-search' }] as never })
+    useToolAvailable.setState({ disabledTools: disabled } as never)
+    const setWebOffPrompt = vi.fn()
+    const { hook } = setup({
+      webSearchEnabled: false,
+      setWebOffPrompt,
+      currentThread: undefined,
+      currentThreadId: undefined,
+    })
+    await act(async () => {
+      await hook.result.current.handleSendMessage('search the web for llama.cpp news')
+    })
+    return setWebOffPrompt.mock.calls.some(([typed]) => typed !== null)
+  }
+
+  it("goes out when a server's own search can answer it", async () => {
+    expect(await ask([])).toBe(false)
+  })
+
+  it('is held when that tool is switched off', async () => {
+    expect(await ask(['my-search::web_search'])).toBe(true)
+  })
+})
 
 describe('sending in a chat whose provider is off', () => {
   beforeEach(() => {

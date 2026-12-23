@@ -13,7 +13,9 @@ import { modelKey, unavailableModels } from '@/lib/modelReplace'
 import { currentDescriber } from '@/lib/imageDescription'
 import { needsWeb } from '@/lib/needsWeb'
 import { mcpWebSearchAvailable } from '@/lib/rivalSearch'
+import { useAppState } from '@/hooks/useAppState'
 import { useMCPServers } from '@/hooks/useMCPServers'
+import { useToolAvailable } from '@/hooks/useToolAvailable'
 import { withdrawApprovalsForSteering } from '@/lib/chatSteering'
 import { resolveReplyModel } from '@/lib/resolveReplyModel'
 import { boundProvider, boundProviderOff } from '@/lib/threadModelBinding'
@@ -245,10 +247,17 @@ export function useComposerSend(deps: ComposerSendDeps) {
     setWebOffPrompt(null)
     // An enabled web search MCP server (RivalSearchMCP) is web access too:
     // with built-in search off on purpose, it is what the model searches with.
+    const { isToolDisabled } = useToolAvailable.getState()
     if (
       !allowNoWeb &&
       !webSearchEnabled &&
-      !mcpWebSearchAvailable(useMCPServers.getState().mcpServers) &&
+      !mcpWebSearchAvailable(
+        useMCPServers.getState().mcpServers,
+        useAppState
+          .getState()
+          .tools.filter((tool) => !isToolDisabled(tool.server, tool.name))
+          .map((tool) => tool.name)
+      ) &&
       needsWeb(typed)
     ) {
       setWebOffPrompt(typed)
