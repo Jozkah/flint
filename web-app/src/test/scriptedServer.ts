@@ -1,0 +1,159 @@
+import { vi } from 'vitest'
+import type { LanguageModel } from 'ai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import { createCustomFetch } from '@/lib/model/customFetch'
+
+/**
+ * An OpenAI-compatible server that answers from a script.
+ *
+ * Nothing is mocked between the socket and the caller: the model is the AI
+ * SDK's own and the fetch is the wrapper every provider request goes through.
+ * The failures these tests pin live in the seams between those two.
+ */
+
+export type Reply = () => Response | Promise<Response>
+
+/** One `chat.completion.chunk`. */
+export const delta = (d: Record<string, unknown>, finish: string | null = null) => ({
+  id: 'r',
+  object: 'chat.completion.chunk',
+  created: 1,
+  model: 'm',
+  choices: [{ index: 0, delta: d, finish_reason: finish }],
+})
+
+export const says = (content: string) => delta({ role: 'assistant', content })
+export const thinks = (reasoning_content: string) =>
+  delta({ role: 'assistant', reasoning_content })
+/** A piece of a tool call; the first piece names it. */
+export const calls = (id: string | null, name: string | null, args: string, index = 0) =>
+  delta({
+    tool_calls: [
+      {
+        index,
+        ...(id ? { id, type: 'function' } : {}),
+        function: { ...(name ? { name } : {}), arguments: args },
+      },
+    ],
+  })
+
+const headers = { 'content-type': 'text/event-stream' }
+
+const sse = (events: unknown[]): string =>
+  events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('')
+
+/** The connection stays up to the end of `events`, then closes. */
+export const sends =
+  (...events: unknown[]): Reply =>
+  () =>
+    new Response(sse(events), { headers })
+
+/** A reply that arrives whole. */
+export const answers =
+  (text: string): Reply =>
+  () =>
+    new Response(sse([says(text), delta({}, 'stop')]) + 'data: [DONE]\n\n', {
+      headers,
+    })
+
+/** A connection cut after `events`, worded as the desktop transport words it. */
+export const drops =
+  (
+    events: unknown[],
+    message = 'llm-host:443 failed (resolved 203.0.113.7 [public]; selected 203.0.113.7): error decoding response body'
+  ): Reply =>
+  () => {
+    const encoder = new TextEncoder()
+    const left = [...events]
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        // One at a time: an error throws away whatever nobody has read yet, so
+        // events sent in a burst with it would never have arrived.
+        async pull(c) {
+          await new Promise((read) => setTimeout(read, 20))
+          if (left.length === 0) return c.error(new Error(message))
+          c.enqueue(encoder.encode(sse(left.splice(0, 1))))
+        },
+      }),
+      { headers }
+    )
+  }
+
+/** The transport could not reach the server at all. */
+export const unreachable =
+  (
+    message = 'llm-host:443 could not connect (resolved 203.0.113.7 [public]; selected 203.0.113.7): error sending request for url (https://llm-host/v1/chat/completions)'
+  ): Reply =>
+  () => {
+    throw new Error(message)
+  }
+
+export const httpError =
+  (status: number, message: string, extra: Record<string, string> = {}): Reply =>
+  () =>
+    new Response(JSON.stringify({ error: { message } }), {
+      status,
+      headers: { 'content-type': 'application/json', ...extra },
+    })
+
+/** A whole, non-streamed reply. */
+export const completes =
+  (text: string): Reply =>
+  () =>
+    new Response(
+      JSON.stringify({
+        id: 'r',
+        object: 'chat.completion',
+        created: 1,
+        model: 'm',
+        choices: [
+          { index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' },
+        ],
+      }),
+      { headers: { 'content-type': 'application/json' } }
+    )
+
+/** The same reply from a server that takes `ms` to come up with it. */
+export const slowly =
+  (ms: number, reply: Reply): Reply =>
+  async () => {
+    await new Promise((done) => setTimeout(done, ms))
+    return reply()
+  }
+
+export const repeat = (n: number, reply: Reply): Reply[] =>
+  Array.from({ length: n }, () => reply)
+
+type Sent = {
+  at: number
+  messages: { role: string; content: unknown }[]
+  signal: AbortSignal | null | undefined
+}
+
+/** A server that gives `replies` in order and then the last one for ever. */
+export function serverOf(replies: Reply[]): { model: LanguageModel; sent: Sent[] } {
+  const sent: Sent[] = []
+  const base = vi.fn(async (_input: unknown, init?: RequestInit) => {
+    const reply = replies[Math.min(sent.length, replies.length - 1)]
+    const body = JSON.parse(String(init?.body ?? '{}')) as { messages?: Sent['messages'] }
+    sent.push({ at: Date.now(), messages: body.messages ?? [], signal: init?.signal })
+    return reply()
+  })
+  const provider = createOpenAICompatible({
+    name: 'test',
+    baseURL: 'https://llm-host/v1',
+    fetch: createCustomFetch(base as unknown as typeof fetch, {}, false, undefined, true),
+  })
+  return { model: provider('m'), sent }
+}
+
+/** Runs `work` on fake timers until it settles, so waits cost no real time. */
+export async function settled<T>(work: Promise<T>): Promise<T> {
+  let done = false
+  const tracked = work.finally(() => {
+    done = true
+  })
+  tracked.catch(() => {})
+  while (!done) await vi.advanceTimersByTimeAsync(250)
+  return tracked
+}

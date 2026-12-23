@@ -1,0 +1,456 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { generateText, jsonSchema, streamText, tool, type LanguageModel } from 'ai'
+import type { LanguageModelV3 } from '@ai-sdk/provider'
+import {
+  answers,
+  calls,
+  completes,
+  delta,
+  drops,
+  httpError,
+  repeat,
+  says,
+  sends,
+  serverOf,
+  settled,
+  slowly,
+  thinks,
+  unreachable,
+} from '@/test/scriptedServer'
+import { CONTINUE_PROMPT } from '@/lib/chat/transport/continuation'
+import { failureFacts } from '@/lib/runRetry'
+import { forgetServers, listening, withPatience, type Patience } from '../patientModel'
+
+const write = tool({
+  description: 'write a file',
+  inputSchema: jsonSchema<{ path: string }>({
+    type: 'object',
+    properties: { path: { type: 'string' } },
+  }),
+})
+
+type Read = {
+  text: string
+  /** Every part, by kind, consecutive repeats folded. */
+  kinds: string[]
+  toolCalls: { id: string; input: unknown }[]
+  finishReason: string | undefined
+  error: unknown
+  tookMs: number
+}
+
+/** Reads a reply the way every surface does: to the end, errors included. */
+async function read(
+  model: LanguageModel,
+  opts: { signal?: AbortSignal; maxRetries?: number } = {}
+): Promise<Read> {
+  const started = Date.now()
+  const out: Read = {
+    text: '',
+    kinds: [],
+    toolCalls: [],
+    finishReason: undefined,
+    error: undefined,
+    tookMs: 0,
+  }
+  try {
+    const result = streamText({
+      model,
+      prompt: 'go',
+      tools: { write },
+      abortSignal: opts.signal,
+      maxRetries: opts.maxRetries ?? 0,
+      onError: () => {},
+    })
+    for await (const part of result.fullStream) {
+      if (out.kinds.at(-1) !== part.type) out.kinds.push(part.type)
+      if (part.type === 'text-delta') out.text += part.text
+      if (part.type === 'tool-call') {
+        out.toolCalls.push({ id: part.toolCallId, input: part.input })
+      }
+      if (part.type === 'finish') out.finishReason = part.finishReason
+      if (part.type === 'error') out.error = part.error
+    }
+  } catch (error) {
+    out.error = error
+  }
+  out.tookMs = Date.now() - started
+  return out
+}
+
+/** A server this session has heard from, unless a test says otherwise. */
+const patient = (model: LanguageModel, over: Patience = {}) =>
+  withPatience(model, { forMs: 5 * 60_000, resume: 'user-turn', ...over })
+
+const said = (sent: { messages: { role: string; content: unknown }[] }) =>
+  sent.messages.map((m) => {
+    const content = m.content as string | { text?: string }[]
+    return `${m.role}: ${typeof content === 'string' ? content : content.map((c) => c.text).join('')}`
+  })
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  forgetServers()
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('a server that is down', () => {
+  it('is sent the request again when it could not be reached', async () => {
+    const s = serverOf([unreachable(), unreachable(), answers('hello')])
+    expect(await settled(read(patient(s.model)))).toMatchObject({
+      text: 'hello',
+      finishReason: 'stop',
+      error: undefined,
+    })
+    expect(s.sent).toHaveLength(3)
+  })
+
+  it('is waited for through a restart that takes a minute', async () => {
+    const s = serverOf([...repeat(7, httpError(503, 'Service Unavailable')), answers('back')])
+    const out = await settled(read(patient(s.model)))
+    expect(out.text).toBe('back')
+    expect(out.tookMs).toBeGreaterThan(30_000)
+    // Backing off, not hammering a server that is trying to start.
+    expect(s.sent).toHaveLength(8)
+  })
+
+  it('is given up on when it stays down, with its own words', async () => {
+    const s = serverOf([httpError(503, 'Service Unavailable')])
+    const out = await settled(read(patient(s.model, { forMs: 60_000 })))
+    expect(failureFacts(out.error)).toMatchObject({
+      status: 503,
+      message: 'Service Unavailable',
+      retried: true,
+    })
+    expect(out.tookMs).toBeLessThanOrEqual(61_000)
+  })
+
+  it('is waited for from when it failed, however long the request had taken', async () => {
+    const s = serverOf([slowly(100_000, httpError(502, 'Bad Gateway')), answers('ok')])
+    expect((await settled(read(patient(s.model, { forMs: 60_000 })))).text).toBe('ok')
+  })
+
+  it('is not waited for a second time by the layer above', async () => {
+    const alone = serverOf([httpError(503, 'down')])
+    await settled(read(patient(alone.model, { forMs: 20_000 })))
+    vi.setSystemTime(0)
+    const retried = serverOf([httpError(503, 'down')])
+    // The SDK's own two retries would each start the whole wait again.
+    const out = await settled(read(patient(retried.model, { forMs: 20_000 }), { maxRetries: 2 }))
+    expect(out.tookMs).toBeLessThanOrEqual(21_000)
+  })
+
+  it('is given up on quickly when it has never answered: the address may be wrong', async () => {
+    const s = serverOf([unreachable()])
+    const out = await settled(read(patient(s.model, { server: 'typo' })))
+    expect(s.sent).toHaveLength(3)
+    expect(out.tookMs).toBeLessThan(10_000)
+    // Once it has answered, even with an error, it is known to be there.
+    const known = serverOf([answers('hi'), ...repeat(6, unreachable()), answers('again')])
+    const model = patient(known.model, { server: 'real' })
+    await settled(read(model))
+    expect((await settled(read(model))).text).toBe('again')
+  })
+
+  it('is asked again when it says to, not sooner', async () => {
+    const s = serverOf([httpError(429, 'slow down', { 'retry-after': '40' }), answers('ok')])
+    const out = await settled(read(patient(s.model)))
+    expect(out.text).toBe('ok')
+    expect(s.sent[1].at - s.sent[0].at).toBeGreaterThanOrEqual(40_000)
+  })
+
+  it('stops being waited for the moment the user presses Stop', async () => {
+    const s = serverOf([httpError(503, 'down')])
+    const stop = new AbortController()
+    setTimeout(() => stop.abort(), 10_000)
+    const out = await settled(read(patient(s.model), { signal: stop.signal }))
+    expect(out.tookMs).toBeLessThanOrEqual(10_500)
+    const asked = s.sent.length
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(s.sent).toHaveLength(asked)
+  })
+
+  it('is waited for by calls that do not stream too', async () => {
+    const s = serverOf([unreachable(), httpError(502, 'Bad Gateway'), completes('title')])
+    const out = await settled(
+      generateText({ model: patient(s.model), prompt: 'name it', maxRetries: 0 })
+    )
+    expect(out.text).toBe('title')
+  })
+
+  it('tells whoever listens that it is waiting, and when that is over', async () => {
+    const s = serverOf([httpError(503, 'down'), answers('ok')])
+    const heard: (string | null)[] = []
+    await settled(
+      read(listening(patient(s.model), { onWait: (w) => heard.push(w && w.reason) }))
+    )
+    expect(heard).toEqual(['down', null])
+  })
+})
+
+describe('a failure that another try cannot fix', () => {
+  it('is reported after exactly one request', async () => {
+    for (const reply of [
+      httpError(400, 'bad request'),
+      httpError(401, 'Incorrect API key provided'),
+      httpError(404, 'no such model'),
+      httpError(429, 'You exceeded your current quota, please check your plan and billing details.'),
+      httpError(429, 'too many requests', { 'retry-after': '3600' }),
+      httpError(501, 'This server does not support tools'),
+      unreachable('llm-host:443 could not connect: invalid peer certificate [certificate: expired]'),
+      // A length refusal is for the layer that can shorten the conversation.
+      httpError(400, "This model's maximum context length is 4096 tokens"),
+      sends({ error: { message: 'the request exceeds the available context size (4096 tokens)' } }),
+    ]) {
+      const s = serverOf([reply])
+      const out = await settled(read(patient(s.model)))
+      expect(out.error, String(out.error)).toBeDefined()
+      expect(s.sent, String(out.error)).toHaveLength(1)
+    }
+  })
+
+  it('gets a few quick tries when it only might not repeat', async () => {
+    const s = serverOf([httpError(500, 'Internal Server Error')])
+    const out = await settled(read(patient(s.model)))
+    expect(s.sent).toHaveLength(3)
+    expect(out.tookMs).toBeLessThan(10_000)
+  })
+
+  it('includes what a server on this machine says of the request, not that it is busy', async () => {
+    const broken = serverOf([httpError(500, 'failed to parse grammar')])
+    await settled(read(patient(broken.model, { local: true })))
+    // Each try would run the whole prompt again.
+    expect(broken.sent).toHaveLength(1)
+    const loading = serverOf([...repeat(4, httpError(503, 'Loading model')), answers('up')])
+    expect((await settled(read(patient(loading.model, { local: true })))).text).toBe('up')
+  })
+})
+
+describe('a connection that drops', () => {
+  it('while the model thinks costs nothing but the thinking', async () => {
+    const s = serverOf([drops([thinks('let me see')]), answers('done')])
+    const out = await settled(read(patient(s.model)))
+    expect(out).toMatchObject({ text: 'done', finishReason: 'stop', error: undefined })
+    // The first block of thinking is closed, not left open under the reply.
+    expect(out.kinds.filter((k) => k === 'reasoning-end')).toHaveLength(1)
+  })
+
+  it('in the middle of the reply is picked up where it stopped, as one reply', async () => {
+    const s = serverOf([
+      drops([says('The answer'), says(' is')]),
+      sends(thinks('hm'), says('forty-two.'), delta({}, 'stop')),
+    ])
+    const out = await settled(read(patient(s.model)))
+    expect(out).toMatchObject({
+      text: 'The answer is forty-two.',
+      finishReason: 'stop',
+      error: undefined,
+    })
+    expect(said(s.sent[1])).toEqual([
+      'user: go',
+      'assistant: The answer is',
+      `user: ${CONTINUE_PROMPT}`,
+    ])
+    // One text part: a code block cut in half must not become two.
+    expect(out.kinds.filter((k) => k === 'text-start')).toHaveLength(1)
+    expect(out.kinds).not.toContain('reasoning-start')
+  })
+
+  it('again and again still loses nothing already written', async () => {
+    const s = serverOf([
+      drops([says('one')]),
+      drops([says('two')]),
+      sends(says('three'), delta({}, 'stop')),
+    ])
+    expect((await settled(read(patient(s.model)))).text).toBe('one two three')
+    expect(said(s.sent[2])[1]).toBe('assistant: one two')
+  })
+
+  it('is not chased for ever, and what was written stays', async () => {
+    const s = serverOf([drops([says('half')])])
+    const out = await settled(read(patient(s.model)))
+    expect(s.sent.length).toBeLessThanOrEqual(4)
+    expect(failureFacts(out.error).message).toContain('error decoding response body')
+    // Reported in the stream, which then ends as every reply does: one that
+    // throws instead takes the text down with it.
+    expect(out.text).toBe('half half half half')
+    expect(out.kinds.slice(-2)).toEqual(['finish-step', 'finish'])
+  })
+
+  it('is not picked up for a reader who has walked away', async () => {
+    const s = serverOf([drops([thinks('hm')]), slowly(60_000, answers('late'))])
+    const { stream } = await (patient(s.model) as LanguageModelV3).doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'go' }] }],
+    })
+    const reader = stream.getReader()
+    const reading = (async () => {
+      while (!(await reader.read()).done);
+    })()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(s.sent).toHaveLength(2)
+    expect(s.sent[1].signal?.aborted).toBe(false)
+    await reader.cancel()
+    await reading
+    expect(s.sent[1].signal?.aborted).toBe(true)
+  })
+
+  it('in a reply that was itself being continued adds to the same message', async () => {
+    const s = serverOf([drops([says(' two')]), sends(says(' three'), delta({}, 'stop'))])
+    const model = patient(s.model, { resume: 'prefill' })
+    const result = streamText({
+      model,
+      messages: [
+        { role: 'user', content: 'count' },
+        { role: 'assistant', content: 'one' },
+      ],
+      maxRetries: 0,
+    })
+    expect(await settled(Promise.resolve(result.text))).toBe(' two three')
+    expect(said(s.sent[1])).toEqual(['user: count', 'assistant: one two'])
+  })
+
+  it('goes back to asking in words when the server will not take a prefill', async () => {
+    const s = serverOf([
+      drops([says('Half')]),
+      httpError(400, 'Assistant response prefill is incompatible with enable_thinking.'),
+      sends(says('done'), delta({}, 'stop')),
+    ])
+    const out = await settled(read(patient(s.model, { resume: 'prefill' })))
+    expect(out.text).toBe('Half done')
+    expect(said(s.sent[1]).at(-1)).toBe('assistant: Half')
+    expect(said(s.sent[2]).at(-1)).toBe(`user: ${CONTINUE_PROMPT}`)
+  })
+
+  it('halfway through a tool call names the call that will never finish', async () => {
+    const s = serverOf([
+      drops([calls('call_1', 'write', '{"path":"a')]),
+      sends(calls('call_2', 'write', '{"path":"a.txt"}'), delta({}, 'tool_calls')),
+    ])
+    const abandoned: string[] = []
+    const out = await settled(
+      read(listening(patient(s.model), { onAbandoned: (id) => abandoned.push(id) }))
+    )
+    expect(out.toolCalls).toEqual([{ id: 'call_2', input: { path: 'a.txt' } }])
+    expect(abandoned).toEqual(['call_1'])
+  })
+
+  it('after a whole tool call lets it run: the model will go on from its result', async () => {
+    const s = serverOf([
+      drops([
+        says('Writing.'),
+        calls('call_1', 'write', '{"path":"a.txt"}'),
+        calls('call_2', 'write', '{"path":"b', 1),
+      ]),
+    ])
+    const abandoned: string[] = []
+    const out = await settled(
+      read(listening(patient(s.model), { onAbandoned: (id) => abandoned.push(id) }))
+    )
+    expect(out).toMatchObject({
+      text: 'Writing.',
+      toolCalls: [{ id: 'call_1', input: { path: 'a.txt' } }],
+      finishReason: 'tool-calls',
+      error: undefined,
+    })
+    expect(abandoned).toEqual(['call_2'])
+    expect(s.sent).toHaveLength(1)
+  })
+})
+
+describe('a stream that ends or goes wrong without the connection dropping', () => {
+  it('is sent again when the server reports an outage inside it', async () => {
+    const s = serverOf([sends({ error: { message: 'Overloaded' } }), answers('ok')])
+    expect((await settled(read(patient(s.model)))).text).toBe('ok')
+  })
+
+  it('is sent again when it closes before saying anything', async () => {
+    const s = serverOf([sends(thinks('hm')), answers('ok')])
+    expect((await settled(read(patient(s.model)))).text).toBe('ok')
+  })
+
+  it('is picked up part-way only from a server known to say when it is done', async () => {
+    const silent = serverOf([sends(says('All of it.'))])
+    // Perhaps it never says so: asking a finished reply to go on spoils it.
+    expect((await settled(read(patient(silent.model, { server: 'a' })))).text).toBe('All of it.')
+    expect(silent.sent).toHaveLength(1)
+
+    const usual = serverOf([answers('First.'), sends(says('Half')), answers('done')])
+    const model = patient(usual.model, { server: 'b' })
+    await settled(read(model))
+    expect((await settled(read(model))).text).toBe('Half done')
+  })
+
+  it('is not failed by one event nobody can read', async () => {
+    const s = serverOf([
+      sends(says('Hello'), { ping: true }, says(' there'), delta({}, 'stop')),
+    ])
+    expect(await settled(read(patient(s.model)))).toMatchObject({
+      text: 'Hello there',
+      finishReason: 'stop',
+      error: undefined,
+    })
+    expect(s.sent).toHaveLength(1)
+  })
+
+  it('does fail when that event is all there is', async () => {
+    const s = serverOf([sends({ detail: 'model not deployed' })])
+    const out = await settled(read(patient(s.model)))
+    expect(String(out.error)).toContain('model not deployed')
+  })
+})
+
+describe("Flint's own engine", () => {
+  const gone = unreachable(
+    '127.0.0.1:8080 could not connect: tcp connect error: No connection could be made because the target machine actively refused it. (os error 10061)'
+  )
+
+  it('is loaded again once, and the request goes to the new one', async () => {
+    const dead = serverOf([gone])
+    const reloaded = serverOf([answers('back')])
+    const revive = vi.fn(async () => reloaded.model)
+    const out = await settled(
+      read(patient(dead.model, { local: true, engine: true, revive }))
+    )
+    expect(out.text).toBe('back')
+    expect(dead.sent).toHaveLength(1)
+    expect(revive).toHaveBeenCalledTimes(1)
+  })
+
+  it('says why when it cannot be loaded again', async () => {
+    const dead = serverOf([gone])
+    const revive = vi.fn(async (): Promise<LanguageModel> => {
+      throw new Error('not enough memory to load the model')
+    })
+    const out = await settled(
+      read(patient(dead.model, { local: true, engine: true, revive }))
+    )
+    expect(failureFacts(out.error)).toMatchObject({
+      message: 'not enough memory to load the model',
+      retried: true,
+    })
+    expect(revive).toHaveBeenCalledTimes(1)
+  })
+
+  it('is not loaded over and over for a request that kills it', async () => {
+    const dead = serverOf([gone])
+    const revive = vi.fn(async () => dead.model)
+    const out = await settled(
+      read(patient(dead.model, { local: true, engine: true, revive }))
+    )
+    expect(out.error).toBeDefined()
+    expect(revive).toHaveBeenCalledTimes(1)
+  })
+
+  it('is reported at once where something else brings it back', async () => {
+    // Chat loads the engine again itself and says so.
+    const dead = serverOf([gone])
+    const out = await settled(read(patient(dead.model, { local: true, engine: true })))
+    expect(out.error).toBeDefined()
+    expect(dead.sent).toHaveLength(1)
+    expect(out.tookMs).toBeLessThan(500)
+  })
+})

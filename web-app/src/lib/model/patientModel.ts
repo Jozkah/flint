@@ -1,0 +1,600 @@
+import { JSONParseError, TypeValidationError, type LanguageModel } from 'ai'
+import type {
+  LanguageModelV3,
+  LanguageModelV3CallOptions,
+  LanguageModelV3Message,
+  LanguageModelV3StreamPart,
+  LanguageModelV3StreamResult,
+} from '@ai-sdk/provider'
+import {
+  buildContinuationMessages,
+  continuationJoin,
+  type ContinuationStrategy,
+} from '@/lib/chat/transport/continuation'
+import { isEngineGoneError } from '@/lib/chat/turnRecovery'
+import { isContextLengthError } from '@/lib/compaction'
+import {
+  classifyFailure,
+  failureFacts,
+  isOutage,
+  isRetryable,
+  isTimeout,
+  markRetried,
+  MAX_DELAY_MS,
+  MAX_NAMED_DELAY_MS,
+  parseRetryAfter,
+  waitFor,
+  type FailureFacts,
+} from '@/lib/runRetry'
+
+/**
+ * A model that does not give up on a server that falters.
+ *
+ * Chat, Cowork, subagents and Rooms all send through one of these. Each used to
+ * meet a failing request on its own, and the AI SDK retries only an HTTP answer
+ * that asks for it: a connection that could not be made, or that dropped while
+ * the model was still writing, ended the turn wherever it happened.
+ *
+ * What is done about a failure depends on how far the reply had got:
+ *
+ * - nothing yet, or only thinking, or half a tool call: the request is sent again;
+ * - part of its text: the model is asked to go on from there, and what it adds
+ *   joins the same reply, so nothing already shown is taken back or repeated;
+ * - a whole tool call: the reply ends there, as if the model had stopped to wait
+ *   for the result, and goes on from that result as it would have anyway.
+ *
+ * This is the one place that waits. A failure it lets through is marked
+ * (`markRetried`), so no layer above starts the same wait again.
+ */
+
+type CallOptions = LanguageModelV3CallOptions
+type Part = LanguageModelV3StreamPart
+
+export type Patience = {
+  /** How long a server that is down is waited for, from the first failure. */
+  forMs?: number
+  /**
+   * Names the server, so one that has never answered since the app started is
+   * given up on after a few tries: the address may simply be wrong. Absent, the
+   * server is taken to be there.
+   */
+  server?: string
+  /**
+   * A server on this machine. A plain 500 from it is about the request, and
+   * each try would run the whole prompt again.
+   */
+  local?: boolean
+  /** Flint's own engine: gone means gone until something loads it again. */
+  engine?: boolean
+  /**
+   * Loads the engine again and returns the model to send to. Used once per
+   * request, so a prompt that kills the engine cannot do it over and over.
+   * Absent, a dead engine is reported at once for someone else to bring back.
+   */
+  revive?: (signal: AbortSignal | undefined) => Promise<LanguageModel>
+  /** How a reply cut off part-way is picked up. Absent, it is not. */
+  resume?: ContinuationStrategy
+}
+
+export type Waiting = {
+  /** What went wrong, in one line. */
+  reason: string
+  /** When the next try goes out; null while an engine is being loaded. */
+  until: number | null
+  attempt: number
+}
+
+export type PatienceHooks = {
+  /** A wait began, or, with null, everything waited for is over. */
+  onWait?: (wait: Waiting | null) => void
+  /**
+   * A tool call whose arguments were still arriving will never be finished: the
+   * reply goes on without it. Whoever showed it has to settle it.
+   */
+  onAbandoned?: (toolCallId: string) => void
+}
+
+/** How long a person watching a reply is kept waiting. */
+export const DEFAULT_PATIENCE_MS = 2 * 60_000
+const FIRST_DELAY_MS = 1000
+/** Tries given to a failure that merely might not repeat. */
+const QUICK_TRIES = 3
+/** Replies picked up again per request. Each one costs the tokens it had used. */
+const MAX_DROPS = 3
+
+/** Servers that have answered, and models seen to say when they are done. */
+const answered = new Set<string>()
+const finishers = new Set<string>()
+
+/** Test seam. */
+export function forgetServers(): void {
+  answered.clear()
+  finishers.clear()
+}
+
+const CUT_OFF = "the model's reply ended before it finished: the stream was cut off"
+
+const NO_USAGE = {
+  inputTokens: {
+    total: undefined,
+    noCache: undefined,
+    cacheRead: undefined,
+    cacheWrite: undefined,
+  },
+  outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+}
+
+const unreadable = (error: unknown): boolean =>
+  TypeValidationError.isInstance(error) || JSONParseError.isInstance(error)
+
+const stopped = (signal: AbortSignal | undefined): unknown =>
+  signal?.reason instanceof Error
+    ? signal.reason
+    : new DOMException('Aborted', 'AbortError')
+
+/** Half the step for certain and half at random, so clients do not return together. */
+function patientDelay(attempt: number): number {
+  const step = Math.min(MAX_DELAY_MS, FIRST_DELAY_MS * 2 ** (attempt - 1))
+  return Math.round(step / 2 + (Math.random() * step) / 2)
+}
+
+/** How long to wait before trying again after failure number `attempt`, or null not to. */
+function nextDelay(
+  facts: FailureFacts,
+  patience: Patience,
+  attempt: number,
+  elapsedMs: number
+): number | null {
+  if (!isRetryable(classifyFailure(facts))) return null
+  const outage = isOutage(facts)
+  if (patience.local && !outage && facts.status != null) return null
+  const stranger =
+    facts.status == null &&
+    patience.server !== undefined &&
+    !answered.has(patience.server)
+  if ((!outage || stranger || isTimeout(facts)) && attempt >= QUICK_TRIES) {
+    return null
+  }
+  const named = parseRetryAfter(facts.retryAfter, Date.now()) ?? 0
+  if (named > MAX_NAMED_DELAY_MS) return null
+  const delay = Math.max(named, patientDelay(attempt))
+  return elapsedMs + delay > (patience.forMs ?? DEFAULT_PATIENCE_MS) ? null : delay
+}
+
+/** What every view of one patient model shares: the engine may come back as another. */
+type Line = { model: LanguageModelV3 }
+
+/** One request: its line, its rules, who listens, and what stops it. */
+type Request = {
+  line: Line
+  patience: Patience
+  hooks: PatienceHooks
+  signal: AbortSignal | undefined
+  revived: boolean
+}
+
+/**
+ * Waits after a failure until it is worth trying again, or throws the failure
+ * when it is not. `sentTo` is the model that failed.
+ */
+async function untilWorthTrying(
+  request: Request,
+  failure: unknown,
+  sentTo: LanguageModelV3,
+  attempt: number,
+  elapsedMs: number
+): Promise<void> {
+  const { line, patience, hooks, signal } = request
+  if (signal?.aborted || (failure as Error | null)?.name === 'AbortError') {
+    throw failure
+  }
+  // Too long is for whoever can shorten the conversation, not for waiting.
+  if (isContextLengthError(failure)) throw failure
+  const facts = failureFacts(failure)
+  if (facts.status != null && patience.server) answered.add(patience.server)
+  const reason = (facts.message ?? '').split('\n')[0]
+
+  if (patience.engine && isEngineGoneError(failure)) {
+    // Another request on this line already brought it back.
+    if (line.model !== sentTo) return
+    if (!patience.revive || request.revived) throw markRetried(failure)
+    request.revived = true
+    hooks.onWait?.({ reason, until: null, attempt })
+    try {
+      line.model = (await patience.revive(signal)) as LanguageModelV3
+    } catch (why) {
+      throw signal?.aborted ? stopped(signal) : markRetried(why)
+    }
+    return
+  }
+
+  const delay = nextDelay(facts, patience, attempt, elapsedMs)
+  if (delay == null) throw markRetried(failure)
+  console.warn(`[model] ${reason}; trying again in ${Math.round(delay / 1000)}s`)
+  hooks.onWait?.({ reason, until: Date.now() + delay, attempt })
+  if (!(await waitFor(delay, signal))) throw stopped(signal)
+}
+
+/** Sends until the server takes the request or the patience for it runs out. */
+async function persevere<T>(
+  request: Request,
+  send: (model: LanguageModelV3) => PromiseLike<T>
+): Promise<T> {
+  let failedAt: number | undefined
+  try {
+    for (let attempt = 1; ; attempt++) {
+      const sentTo = request.line.model
+      try {
+        const result = await send(sentTo)
+        if (request.patience.server) answered.add(request.patience.server)
+        return result
+      } catch (failure) {
+        failedAt ??= Date.now()
+        await untilWorthTrying(request, failure, sentTo, attempt, Date.now() - failedAt)
+      }
+    }
+  } finally {
+    if (failedAt !== undefined) request.hooks.onWait?.(null)
+  }
+}
+
+/** The request that asks for the rest of a reply that got as far as `text`. */
+function resuming(
+  options: CallOptions,
+  text: string,
+  thought: string,
+  how: ContinuationStrategy
+): CallOptions {
+  const last = options.prompt[options.prompt.length - 1]
+  // A prefill is one message. When the reply was already being continued from
+  // one, what came since belongs to it.
+  const begun = how !== 'user-turn' && last?.role === 'assistant' ? last : null
+  const partial: LanguageModelV3Message = {
+    role: 'assistant',
+    content: [
+      ...(begun?.content ?? []),
+      ...(how !== 'user-turn' && thought && !begun
+        ? [{ type: 'reasoning' as const, text: thought }]
+        : []),
+      { type: 'text', text },
+    ],
+  }
+  return {
+    ...options,
+    prompt: buildContinuationMessages<LanguageModelV3Message>(
+      begun ? options.prompt.slice(0, -1) : options.prompt,
+      partial,
+      how
+    ),
+  }
+}
+
+async function patientStream(
+  line: Line,
+  patience: Patience,
+  hooks: PatienceHooks,
+  options: CallOptions
+): Promise<LanguageModelV3StreamResult> {
+  // Stopped by the caller's signal, or by a reader that walked away.
+  const halt = new AbortController()
+  const onStop = () => halt.abort(options.abortSignal?.reason)
+  if (options.abortSignal?.aborted) onStop()
+  else options.abortSignal?.addEventListener('abort', onStop, { once: true })
+  const release = () => options.abortSignal?.removeEventListener('abort', onStop)
+
+  const request: Request = {
+    line,
+    patience,
+    hooks,
+    signal: halt.signal,
+    revived: false,
+  }
+  const send = (ask: CallOptions) =>
+    persevere(request, (model) =>
+      model.doStream({ ...ask, abortSignal: halt.signal })
+    )
+
+  let first: LanguageModelV3StreamResult
+  try {
+    first = await send(options)
+  } catch (failure) {
+    release()
+    throw failure
+  }
+
+  const finisher = `${patience.server ?? ''}|${line.model.modelId}`
+  let sentTo = line.model
+  let source = first.stream.getReader()
+  let how = patience.resume
+  let drops = 0
+
+  // What the reader has been given so far.
+  let text = ''
+  let thought = ''
+  let wholeCalls = 0
+  const thinking = new Set<string>()
+  const writing = new Set<string>()
+  const calling = new Set<string>()
+  let started = false
+
+  /** Parts to hand over before anything else is read. */
+  const queue: Part[] = []
+  /** The reply was closed here, whatever the server still says. */
+  let over = false
+  /** A failure was passed on; what follows it is its aftermath. */
+  let failed = false
+  /** An event the SDK could not read, in case it turns out to be the failure. */
+  let garbled: unknown
+  /** The text part a picked-up reply goes on writing in, and its id there. */
+  let goingOn: { part: string; as?: string; joined: boolean } | null = null
+  /**
+   * The end of a text part, until what comes next shows it was one. A stream
+   * that was cut off closes its text on the way out, just as a whole one does.
+   */
+  let ending: Part | null = null
+
+  const close = (open: Set<string>, type: 'reasoning-end' | 'text-end') => {
+    for (const id of open) queue.push({ type, id })
+    open.clear()
+  }
+
+  /** Carries on after `failure`, or returns the failure to report instead. */
+  const recover = async (failure: unknown): Promise<{ failure: unknown } | null> => {
+    if (
+      halt.signal.aborted ||
+      isContextLengthError(failure) ||
+      !isRetryable(classifyFailure(failureFacts(failure)))
+    ) {
+      return { failure }
+    }
+    const abandon = () => {
+      for (const id of calling) hooks.onAbandoned?.(id)
+      calling.clear()
+    }
+    if (wholeCalls > 0) {
+      void source.cancel().catch(() => {})
+      ending = null
+      abandon()
+      close(thinking, 'reasoning-end')
+      close(writing, 'text-end')
+      queue.push({
+        type: 'finish',
+        finishReason: { unified: 'tool-calls', raw: undefined },
+        usage: NO_USAGE,
+      })
+      over = true
+      return null
+    }
+    const partial = text.trim() !== ''
+    if (drops >= MAX_DROPS || (partial && !how)) {
+      return { failure: markRetried(failure) }
+    }
+    try {
+      drops++
+      await untilWorthTrying(request, failure, sentTo, drops, 0)
+      let next: LanguageModelV3StreamResult
+      try {
+        next = await send(partial && how ? resuming(options, text, thought, how) : options)
+      } catch (refusal) {
+        // Not every server goes on from a prefill, and one that does not says
+        // the request is invalid. Any of them can be asked in words.
+        if (
+          !partial ||
+          how === 'user-turn' ||
+          classifyFailure(failureFacts(refusal)) !== 'invalid'
+        ) {
+          throw refusal
+        }
+        how = 'user-turn'
+        next = await send(resuming(options, text, thought, how))
+      }
+      void source.cancel().catch(() => {})
+      source = next.stream.getReader()
+      sentTo = line.model
+    } catch (last) {
+      return { failure: last }
+    } finally {
+      hooks.onWait?.(null)
+    }
+    garbled = undefined
+    ending = null
+    abandon()
+    close(thinking, 'reasoning-end')
+    const [part] = writing
+    if (partial && part !== undefined) goingOn = { part, joined: false }
+    else close(writing, 'text-end')
+    return null
+  }
+
+  /** The part as the reader should see it, or null to leave it out. */
+  const pass = (part: Part): Part | null => {
+    switch (part.type) {
+      case 'stream-start':
+        if (started) return null
+        started = true
+        return part
+      case 'reasoning-start':
+        // The rest of a reply belongs in the text it interrupted: thinking
+        // about it again would split that text, and a code block, in two.
+        if (goingOn && !goingOn.joined) return null
+        thinking.add(part.id)
+        return part
+      case 'reasoning-delta':
+        if (!thinking.has(part.id)) return null
+        thought += part.delta
+        return part
+      case 'reasoning-end':
+        return thinking.delete(part.id) ? part : null
+      case 'text-start':
+        if (goingOn && goingOn.as === undefined) {
+          goingOn.as = part.id
+          return null
+        }
+        writing.add(part.id)
+        return part
+      case 'text-delta': {
+        const same = goingOn && part.id === goingOn.as ? goingOn : null
+        let piece = part.delta
+        if (same && !same.joined && piece) {
+          same.joined = true
+          if (how === 'user-turn') piece = continuationJoin(text, piece) + piece
+        }
+        text += piece
+        return { ...part, id: same ? same.part : part.id, delta: piece }
+      }
+      case 'text-end': {
+        const id = goingOn && part.id === goingOn.as ? goingOn.part : part.id
+        writing.delete(id)
+        return { ...part, id }
+      }
+      case 'tool-input-start':
+        calling.add(part.id)
+        return part
+      case 'tool-call':
+        calling.delete(part.toolCallId)
+        // One the provider runs itself brings its own result in this stream.
+        if (!part.providerExecuted) wholeCalls++
+        return part
+      default:
+        return part
+    }
+  }
+
+  /** Queues a part for the reader, after the end of the text before it. */
+  const hand = (part: Part | null) => {
+    const last = ending && pass(ending)
+    ending = null
+    if (last) queue.push(last)
+    if (part?.type === 'text-end') {
+      ending = part
+      return
+    }
+    const shown = part && pass(part)
+    if (shown) queue.push(shown)
+  }
+
+  /** Reports a failure in the stream: one that throws takes the text with it. */
+  const report = (failure: unknown) => {
+    failed = true
+    hand({ type: 'error', error: failure })
+  }
+
+  const stream = new ReadableStream<Part>({
+    async pull(controller) {
+      for (;;) {
+        const waiting = queue.shift()
+        if (waiting) return controller.enqueue(waiting)
+        if (over) {
+          release()
+          return controller.close()
+        }
+
+        let part: Part
+        try {
+          const next = await source.read()
+          if (next.done) {
+            hand(null)
+            over = true
+            continue
+          }
+          part = next.value
+        } catch (failure) {
+          const lost = failed ? { failure } : await recover(failure)
+          if (!lost) continue
+          if (halt.signal.aborted) {
+            release()
+            return controller.error(lost.failure)
+          }
+          if (!failed) report(lost.failure)
+          over = true
+          continue
+        }
+
+        if (part.type === 'error' && !failed) {
+          // One event in a shape nobody expects says nothing about the rest.
+          if (unreadable(part.error)) {
+            garbled ??= part.error
+            continue
+          }
+          const lost = await recover(part.error)
+          if (lost) report(lost.failure)
+          continue
+        }
+
+        if (part.type === 'finish' && !failed) {
+          const { unified, raw } = part.finishReason
+          if (raw !== undefined || (unified !== 'other' && unified !== 'error')) {
+            finishers.add(finisher)
+            if (garbled) console.warn('[model] skipped an unreadable event', garbled)
+          } else if (
+            // It just stopped. A model that never says it is done may well have
+            // been: only one known to say so was cut off part-way.
+            garbled ||
+            wholeCalls > 0 ||
+            text.trim() === '' ||
+            finishers.has(finisher)
+          ) {
+            const lost = await recover(garbled ?? new Error(CUT_OFF))
+            if (!lost) continue
+            if (garbled) report(lost.failure)
+          }
+        }
+
+        hand(part)
+      }
+    },
+    async cancel(reason) {
+      release()
+      halt.abort(reason)
+      // A source that had already dropped answers with that failure again.
+      await source.cancel(reason).catch(() => {})
+    },
+  })
+  return { ...first, stream }
+}
+
+const VIEW = Symbol('patient')
+type View = (hooks: PatienceHooks) => LanguageModel
+
+const viewOf = (model: LanguageModel): View | undefined =>
+  typeof model === 'string' ? undefined : (model as { [VIEW]?: View })[VIEW]
+
+/**
+ * `model`, sending with patience. Everything but the two calls passes through,
+ * so it still looks like the model it wraps.
+ */
+export function withPatience(
+  model: LanguageModel,
+  patience: Patience = {}
+): LanguageModel {
+  if (typeof model === 'string' || viewOf(model)) return model
+  const line: Line = { model: model as LanguageModelV3 }
+  const view: View = (hooks) =>
+    new Proxy(model as object, {
+      get(target, prop, receiver) {
+        if (prop === VIEW) return view
+        if (prop === 'doStream') {
+          return (options: CallOptions) =>
+            patientStream(line, patience, hooks, options)
+        }
+        if (prop === 'doGenerate') {
+          return (options: CallOptions) =>
+            persevere(
+              { line, patience, hooks, signal: options.abortSignal, revived: false },
+              (current) => current.doGenerate(options)
+            )
+        }
+        return Reflect.get(target, prop, receiver)
+      },
+    }) as LanguageModel
+  return view({})
+}
+
+/**
+ * The same patient model, telling `hooks` about the requests sent through what
+ * is returned. A model is shared -- a subagent uses its parent's -- and each
+ * hears only about its own.
+ */
+export function listening(model: LanguageModel, hooks: PatienceHooks): LanguageModel {
+  return viewOf(model)?.(hooks) ?? model
+}
