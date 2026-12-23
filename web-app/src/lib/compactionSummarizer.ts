@@ -5,7 +5,16 @@ import { useModelProvider } from '@/hooks/useModelProvider'
 import { useAppState } from '@/hooks/useAppState'
 import { BACKGROUND_SLOT_ID } from '@/constants/models'
 import { SUMMARY_SYSTEM_PROMPT, type Summarize } from '@/lib/compaction'
+import { extractSummary } from '@/lib/context-manager'
 import { canModelSummarize } from '@/lib/continueFromSummary'
+
+/**
+ * Ends a summary that stopped at its output limit. Without it the model reads
+ * the cut-off text as the whole record, and nothing says that what came last
+ * -- usually the open work -- is missing (janhq/jan#9824).
+ */
+export const CUT_OFF_SUMMARY_NOTE =
+  '(This summary was cut off at its length limit. Details after this point are missing; ask the user or check again rather than assume.)'
 
 /** The summarizer prompt with the user's focus appended as guidance only. */
 export function withFocus(system: string, focus?: string): string {
@@ -57,7 +66,8 @@ export function modelSummarizer(input: {
       }
       model = await ModelFactory.createModel(input.modelId, provider, params)
     }
-    return runUtilityAgent({
+    let cutOff = false
+    const text = await runUtilityAgent({
       kind: 'summary',
       session: input.session,
       model,
@@ -71,7 +81,14 @@ export function modelSummarizer(input: {
       ],
       maxOutputTokens: maxOut,
       abortSignal: signal,
+      onTruncated: () => {
+        cutOff = true
+      },
     })
+    if (!cutOff) return text
+    // Cut off before any summary text: empty, so the caller falls back.
+    const summary = extractSummary(text)
+    return summary && `${summary}\n\n${CUT_OFF_SUMMARY_NOTE}`
   }
 }
 
