@@ -14,8 +14,10 @@ import { errorText } from '@/lib/errorText'
 import { ExtensionManager } from '@/lib/extension'
 
 // The indexed documents of a chat are read with the retrieval tools, so a
-// model that cannot call tools never saw them (janhq/jan#9850). For such a
-// model the app makes the same calls itself and puts the text on the message.
+// model that cannot call tools never saw them (janhq/jan#9850), and a small one
+// that can often answers without looking. The app makes the same calls itself
+// and puts the text on the message: for a model with tools only when all of it
+// fits, since such a model can search for the rest.
 
 export const RETRIEVE_TOOL = 'retrieve'
 const GET_CHUNKS_TOOL = 'get_chunks'
@@ -72,12 +74,15 @@ export async function listChatDocuments(
  * fits, else the passages that match the message, else the beginning. Null when
  * the user switched the search tool off. A failure is said in the block, so the
  * model can tell the user instead of denying there are documents.
+ *
+ * `wholeOnly`, for a model that can search: the full text or null, no search.
  */
 export async function chatDocumentText(
   docs: ChatDocuments,
   message: string,
   maxChars: number,
-  callTool: CallTool | undefined
+  callTool: CallTool | undefined,
+  wholeOnly = false
 ): Promise<string | null> {
   const disabled = useToolAvailable.getState().getDisabledTools()
   if (!callTool || disabled.includes(`${RAG_INTERNAL_SERVER}::${RETRIEVE_TOOL}`)) {
@@ -127,6 +132,7 @@ export async function chatDocumentText(
 
   try {
     const start = await readFromStart()
+    if (wholeOnly && !(start.complete && start.passages.length > 0)) return null
     if (start.passages.length === 0) return block(docs, [], 'No text was found in them.')
     if (start.complete) return block(docs, start.passages, 'This is their full text.')
     const found = await search()
@@ -135,6 +141,7 @@ export async function chatDocumentText(
       : block(docs, start.passages, 'Only their beginning is here; the documents hold more.')
   } catch (error) {
     console.warn('Failed to read the documents of the chat:', errorText(error))
+    if (wholeOnly) return null
     return block(docs, [], `They could not be read: ${errorText(error)}`)
   }
 }
@@ -176,15 +183,18 @@ function block(docs: ChatDocuments, passages: Passage[], note: string): string {
   ].join('\n\n')
 }
 
-/** `messages` with the documents' text at the end of the last one, if the user wrote it. */
+/**
+ * `messages` with the documents' text at the end of the user's last one. While
+ * the model works with tools that is not the last message: the text stays where
+ * it was, so the model keeps it and the server the prompt it has read.
+ */
 export function withChatDocumentText(
   messages: UIMessage[],
   text: string | null
 ): UIMessage[] {
-  const last = messages.at(-1)
-  if (!text || last?.role !== 'user') return messages
-  return [
-    ...messages.slice(0, -1),
-    { ...last, parts: [...last.parts, { type: 'text' as const, text }] },
-  ]
+  const at = messages.map((m) => m.role).lastIndexOf('user')
+  if (!text || at < 0) return messages
+  return messages.map((m, i) =>
+    i === at ? { ...m, parts: [...m.parts, { type: 'text' as const, text }] } : m
+  )
 }

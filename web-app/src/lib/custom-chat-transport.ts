@@ -552,7 +552,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   private hasDocuments = false
   /** Names of the project documents this request's tools can search. */
   private searchableDocuments = ''
-  /** The documents' text, for a model that cannot search them itself. */
+  /** The documents' text, when this request carries it. */
   private documentText: string | null = null
   private modelSupportsTools = false
   private ragFeatureAvailable = false
@@ -2126,16 +2126,16 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     )
     this.documentText =
       documents &&
-      !modelSupportsTools &&
       !selectedModel?.capabilities?.includes('raw_completion') &&
-      messagesToConvert.at(-1)?.role === 'user'
+      messagesToConvert.some((m) => m.role === 'user')
         ? await chatDocumentText(
             documents,
             this.lastUserMessage,
             // The message it rides on is never trimmed, so a resend after a
             // length refusal has to carry less of it.
             this.overflowRetry ? Math.floor(documentRoom / 2) : documentRoom,
-            (args) => this.serviceHub!.rag().callTool!(args)
+            (args) => this.serviceHub!.rag().callTool!(args),
+            modelSupportsTools
           )
         : null
     const effectiveSystem = appendSessionContext(
@@ -2930,8 +2930,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       this.searchableDocuments,
       this.documentText !== null
     )
-    // With the text on the message there are no retrieval tools to point at.
-    if (this.documentText !== null) return documents
+    // A model without the retrieval tools is not pointed at them.
+    if (this.documentText !== null && !(RETRIEVE_TOOL in this.tools)) return documents
     return [buildFilesSystemInstruction(messages), documents]
       .filter(Boolean)
       .join('\n\n')
