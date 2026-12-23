@@ -34,6 +34,7 @@
   "embeddingModelDefault": "По умолчанию",
   "embeddingModelSetDefault": "Сделать моделью эмбеддингов по умолчанию",
   "embeddingModelIsDefault": "Модель эмбеддингов по умолчанию",
+  "embeddingModelClearDefault": "Сбросить модель эмбеддингов по умолчанию",
   "refreshing": "Обновление…",
   "refresh": "Обновить",
   "import": "Импортировать",

@@ -34,6 +34,7 @@
   "embeddingModelDefault": "Varsayılan",
   "embeddingModelSetDefault": "Varsayılan gömme modeli olarak ayarla",
   "embeddingModelIsDefault": "Varsayılan gömme modeli",
+  "embeddingModelClearDefault": "Varsayılan gömme modelini kaldır",
   "refreshing": "Yenileniyor…",
   "refresh": "Yenile",
   "import": "İçe Aktar",

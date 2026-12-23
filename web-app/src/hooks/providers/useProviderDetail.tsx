@@ -244,7 +244,7 @@ export function useProviderDetail() {
       (m) => m.id === 'sentence-transformer-mini'
     )
     if (
-      !defaultEmbeddingModelId &&
+      defaultEmbeddingModelId === undefined &&
       embeddingModels.length === 1 &&
       !hasMini
     ) {

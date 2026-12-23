@@ -4,6 +4,11 @@ import { localStorageKey } from '@/constants/localStorage'
 import { backendStorage } from '@/lib/backendStorage'
 
 interface DefaultEmbeddingModelState {
+  /**
+   * The chosen model by provider. No entry: nothing was ever chosen, so the
+   * only installed model may be taken. `''`: the user cleared the choice, so
+   * it is left alone (the llama.cpp extension reads this too).
+   */
   defaultByProvider: Record<string, string>
   setDefault: (provider: string, modelId: string) => void
   clearDefault: (provider: string) => void

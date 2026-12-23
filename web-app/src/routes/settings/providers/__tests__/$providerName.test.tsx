@@ -340,6 +340,7 @@ vi.mock('zustand/shallow', () => ({
 
 // Import AFTER mocks
 import { Route } from '../$providerName'
+import { useDefaultEmbeddingModel } from '@/hooks/useDefaultEmbeddingModel'
 import { useModelLibrary } from '@/hooks/useModelLibrary'
 import { markFirstModelFetch } from '@/lib/pendingFirstModelFetch'
 import { useSettingsSearch } from '@/hooks/useSettingsSearch'
@@ -621,6 +622,44 @@ describe('ProviderDetail route', () => {
         expect(
           screen.getByRole('textbox', { name: /filterModels/ })
         ).toHaveValue('qwen-1')
+      })
+    })
+
+    // janhq/jan#9821: once set, the default could only be moved to another
+    // model, and with one embedding model installed it could not go at all.
+    describe('default embedding model', () => {
+      const chosen = () =>
+        useDefaultEmbeddingModel.getState().getDefault('llamacpp')
+      const mark = () =>
+        screen.getByRole('button', { name: /providers:embeddingModel/ })
+
+      beforeEach(() => {
+        useDefaultEmbeddingModel.setState({ defaultByProvider: {} })
+        h.params.providerName = 'llamacpp'
+        h.llamacppProvider.models = [
+          { id: 'embed-1', model: 'embed-1', name: 'embed-1', capabilities: [], embedding: true },
+        ]
+      })
+
+      it('takes the only installed one until the user says otherwise', () => {
+        renderComponent()
+        expect(chosen()).toBe('embed-1')
+        expect(mark()).toHaveAttribute('aria-pressed', 'true')
+      })
+
+      it('is cleared by a second click, stays cleared, and can be set again', () => {
+        const first = renderComponent()
+        fireEvent.click(mark())
+        expect(chosen()).toBeFalsy()
+        expect(mark()).toHaveAttribute('aria-pressed', 'false')
+
+        first.unmount()
+        renderComponent()
+        expect(chosen()).toBeFalsy()
+        expect(mark()).toHaveAttribute('aria-pressed', 'false')
+
+        fireEvent.click(mark())
+        expect(chosen()).toBe('embed-1')
       })
     })
 
