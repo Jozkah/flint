@@ -849,6 +849,41 @@ fn live_prefix_request(
     Some(request)
 }
 
+/// The text a helper request brought back, without thinking the server left in
+/// it. `None` when there is none.
+pub(crate) fn text_written(completion: &Value) -> Option<String> {
+    let content = extract_choice_message(completion)?.get("content")?.as_str()?;
+    let text = super::verification::strip_reasoning(content);
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// The same request without its length limit, when thinking used all of that
+/// up: most servers count thinking toward the limit, and one sized for the
+/// answer leaves a reasoning model no room to write it.
+pub(crate) fn with_room_to_answer(request: &Value, completion: &Value) -> Option<Value> {
+    let finish = completion.pointer("/choices/0/finish_reason").and_then(Value::as_str);
+    if finish != Some("length") || text_written(completion).is_some() {
+        return None;
+    }
+    let mut request = request.clone();
+    request.as_object_mut()?.remove("max_tokens")?;
+    Some(request)
+}
+
+/// Ask for a summary, discarding its streamed tokens.
+async fn ask_for_summary(
+    model: &dyn ModelInvoker,
+    request: &Value,
+) -> Result<Option<String>, HarnessError> {
+    let (sink, _rx) = mpsc::unbounded_channel();
+    let mut completion = model.invoke(request, &sink).await?;
+    if let Some(request) = with_room_to_answer(request, &completion) {
+        completion = model.invoke(&request, &sink).await?;
+    }
+    Ok(text_written(&completion))
+}
+
 /// Ask for the summary over the live conversation's own prefix. One attempt:
 /// an error, an empty or very short answer all return `None`.
 async fn summarize_on_live_prefix(
@@ -961,16 +996,8 @@ Focus guidance for this summary (it narrows what to keep detail on; it does not 
             ],
             "max_tokens": max_tokens,
         });
-        // Discard the summarizer's streamed tokens.
-        let (sink, _rx) = mpsc::unbounded_channel();
-        match model.invoke(&request, &sink).await {
-            Ok(completion) => {
-                let summary = extract_choice_message(&completion)
-                    .and_then(|m| m.get("content"))
-                    .and_then(|c| c.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
+        match ask_for_summary(model, &request).await {
+            Ok(summary) => {
                 if let Some(summary) = summary {
                     if best_summary
                         .as_ref()
@@ -1091,14 +1118,8 @@ async fn summarize_in_chunks(
             ],
             "max_tokens": max_tokens,
         });
-        let (sink, _rx) = mpsc::unbounded_channel();
-        let answer = match model.invoke(&request, &sink).await {
-            Ok(completion) => extract_choice_message(&completion)
-                .and_then(|m| m.get("content"))
-                .and_then(|c| c.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string),
+        let answer = match ask_for_summary(model, &request).await {
+            Ok(summary) => summary,
             Err(e) => {
                 log::warn!(
                     "compaction: part {} of {} got no summary ({})",
@@ -1152,6 +1173,74 @@ mod tests {
             *self.calls.lock().unwrap() += 1;
             Ok(json!({ "choices": [{ "message": { "content": self.summary.clone() } }] }))
         }
+    }
+
+    /// Thinks for longer than any limit it is given, and answers without one.
+    struct ThinkingModel(StdMutex<Vec<Value>>);
+    #[async_trait]
+    impl ModelInvoker for ThinkingModel {
+        async fn invoke(
+            &self,
+            request: &Value,
+            _events: &mpsc::UnboundedSender<crate::core::agent::events::StreamEvent>,
+        ) -> Result<Value, HarnessError> {
+            self.0.lock().unwrap().push(request.clone());
+            Ok(if request.get("max_tokens").is_some() {
+                json!({ "choices": [{ "finish_reason": "length", "message": { "content": null, "reasoning_content": "Well," } }] })
+            } else {
+                json!({ "choices": [{ "finish_reason": "stop", "message": { "content": "WHAT WAS DONE" } }] })
+            })
+        }
+    }
+
+    /// Most servers count thinking toward the limit. A summary that came back
+    /// empty for it is a conversation forgotten.
+    #[tokio::test]
+    async fn a_summary_is_asked_for_again_when_its_limit_went_on_thinking() {
+        // In one request, and in parts.
+        for messages in [convo(20), long_convo(40)] {
+            let model = ThinkingModel(StdMutex::new(Vec::new()));
+            let out = compact_conversation_with(&messages, "m", &model, &CompactOptions::default())
+                .await
+                .unwrap();
+            let note = content_text(&out[1]);
+            assert!(note.contains("WHAT WAS DONE") && !note.contains(FALLBACK_NOTE), "{note}");
+            let sent = model.0.lock().unwrap();
+            assert_eq!(sent[0]["messages"], sent[1]["messages"], "the same question, with room to answer");
+        }
+    }
+
+    #[test]
+    fn the_text_of_a_completion_is_what_it_answered() {
+        for (content, want) in [
+            (json!("  hi "), Some("hi")),
+            (json!("<think>Greeting them.</think>\nhi"), Some("hi")),
+            (json!("<think>Greeting th"), None),
+            (json!("  "), None),
+            (json!(null), None),
+        ] {
+            let completion = json!({ "choices": [{ "message": { "role": "assistant", "content": content } }] });
+            assert_eq!(text_written(&completion).as_deref(), want, "{content}");
+        }
+        assert_eq!(text_written(&json!({ "choices": [] })), None);
+    }
+
+    #[test]
+    fn room_is_made_only_for_an_answer_the_limit_left_no_room_for() {
+        let request = json!({ "model": "m", "max_tokens": 9 });
+        let ended = |finish: &str, content: Value| {
+            json!({ "choices": [{ "finish_reason": finish, "message": { "content": content } }] })
+        };
+        for spent in [json!(null), json!("<think>Well, first")] {
+            let again = with_room_to_answer(&request, &ended("length", spent));
+            assert_eq!(again, Some(json!({ "model": "m" })));
+        }
+        // An answer that ran long is still an answer, and an empty one that was
+        // not cut has nothing to add.
+        assert_eq!(with_room_to_answer(&request, &ended("length", json!("half an ans"))), None);
+        assert_eq!(with_room_to_answer(&request, &ended("stop", json!(null))), None);
+        // Without a limit there is none to lift.
+        assert_eq!(with_room_to_answer(&json!({ "model": "m" }), &ended("length", json!(null))), None);
     }
 
     struct FailingModel;

@@ -37,15 +37,6 @@ pub(crate) fn build_request(model_id: &str, history: &[Value], question: &str) -
     })
 }
 
-/// The text of a completion, or `None` when it carries none.
-pub(crate) fn answer_text(completion: &Value) -> Option<String> {
-    super::upstream::extract_choice_message(completion)
-        .and_then(|m| m.get("content"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
 
 /// Ask the side question through the session's own provider path.
 #[cfg(feature = "cli")]
@@ -55,11 +46,18 @@ pub(crate) async fn ask(
     history: &[Value],
     question: &str,
 ) -> Result<String, String> {
+    use super::compaction::{text_written, with_room_to_answer};
+    use super::r#loop::utility_completion;
     let request = build_request(model_id, history, question);
-    let completion = super::r#loop::utility_completion(args, model_id, "btw", &request)
+    let mut completion = utility_completion(args, model_id, "btw", &request)
         .await
         .map_err(|e| e.to_string())?;
-    answer_text(&completion).ok_or_else(|| "the model returned no answer".to_string())
+    if let Some(request) = with_room_to_answer(&request, &completion) {
+        completion = utility_completion(args, model_id, "btw", &request)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    text_written(&completion).ok_or_else(|| "the model returned no answer".to_string())
 }
 
 #[cfg(test)]
@@ -93,10 +91,4 @@ mod tests {
         assert!(!user.contains(key), "{user}");
     }
 
-    #[test]
-    fn answer_text_reads_the_first_choice() {
-        let c = json!({"choices": [{"message": {"role": "assistant", "content": "  hi "}}]});
-        assert_eq!(answer_text(&c).as_deref(), Some("hi"));
-        assert_eq!(answer_text(&json!({"choices": []})), None);
-    }
 }
