@@ -492,10 +492,10 @@ async fn execute(
 
     match outcome {
         Stopped::Done(Ok(completion)) => match runner::cost_stop(&completion, task.budgets.max_cost_usd) {
-            Some(why) => Ending::BudgetStopped(why),
+            Some(why) => Ending::BudgetStopped(why, completion_text(&completion)),
             None => Ending::Answered(completion_text(&completion).unwrap_or_default()),
         },
-        Stopped::Done(Err(e)) if e.kind() == ErrorKind::BudgetExhausted => Ending::BudgetStopped(e.message().to_string()),
+        Stopped::Done(Err(e)) if e.kind() == ErrorKind::BudgetExhausted => Ending::BudgetStopped(e.message().to_string(), None),
         Stopped::Done(Err(e)) => Ending::Failed(e.message().to_string()),
         Stopped::TimedOut => Ending::WallClock,
         Stopped::Blocked => Ending::Blocked,

@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useAppState } from '@/hooks/useAppState'
 import { getProviderMeta, useWebSearchConfig } from '@/hooks/useWebSearchConfig'
+import { useWebSearchOn } from '@/hooks/useWebSearchChoice'
 import { resolveToolOrigin, type ToolOrigin } from '@/lib/toolOrigin'
 import { AGENT_TOOL_NAMES } from '@/lib/agentTools'
 
@@ -9,7 +10,11 @@ import { AGENT_TOOL_NAMES } from '@/lib/agentTools'
  * primitive so a refreshed-but-equivalent tool list does not re-render every
  * card on screen.
  */
-export const useToolOrigin = (toolName: string): ToolOrigin | undefined => {
+export const useToolOrigin = (
+  toolName: string,
+  /** The chat the card is in: web search can be switched per chat. */
+  threadId?: string
+): ToolOrigin | undefined => {
   const mcpServer = useAppState(
     (s) => s.tools.find((tool) => tool.name === toolName)?.server
   )
@@ -19,7 +24,7 @@ export const useToolOrigin = (toolName: string): ToolOrigin | undefined => {
     (s) => getProviderMeta(s.searchProvider).label
   )
 
-  const nativeWebEnabled = useWebSearchConfig((s) => s.webSearchEnabled)
+  const nativeWebEnabled = useWebSearchOn(threadId)
 
   return useMemo(
     () =>

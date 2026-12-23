@@ -34,6 +34,7 @@
   "embeddingModelDefault": "Mặc định",
   "embeddingModelSetDefault": "Đặt làm mô hình embedding mặc định",
   "embeddingModelIsDefault": "Mô hình embedding mặc định",
+  "embeddingModelClearDefault": "Bỏ mô hình embedding mặc định",
   "refreshing": "Đang làm mới…",
   "refresh": "Làm mới",
   "import": "Nhập",

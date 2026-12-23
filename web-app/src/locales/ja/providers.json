@@ -34,6 +34,7 @@
   "embeddingModelDefault": "デフォルト",
   "embeddingModelSetDefault": "デフォルトの埋め込みモデルに設定",
   "embeddingModelIsDefault": "デフォルトの埋め込みモデル",
+  "embeddingModelClearDefault": "デフォルトの埋め込みモデルを解除",
   "refreshing": "更新中…",
   "refresh": "更新",
   "import": "インポート",

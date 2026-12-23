@@ -34,6 +34,7 @@
   "embeddingModelDefault": "預設",
   "embeddingModelSetDefault": "設為預設嵌入模型",
   "embeddingModelIsDefault": "預設嵌入模型",
+  "embeddingModelClearDefault": "取消預設嵌入模型",
   "refreshing": "重新整理中…",
   "refresh": "重新整理",
   "import": "匯入",

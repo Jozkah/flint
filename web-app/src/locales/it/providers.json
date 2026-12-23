@@ -34,6 +34,7 @@
   "embeddingModelDefault": "Predefinito",
   "embeddingModelSetDefault": "Imposta come modello di embedding predefinito",
   "embeddingModelIsDefault": "Modello di embedding predefinito",
+  "embeddingModelClearDefault": "Rimuovi il modello di embedding predefinito",
   "refreshing": "Aggiornamento in corso…",
   "refresh": "Aggiorna",
   "import": "Importa",

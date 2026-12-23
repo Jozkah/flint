@@ -50,6 +50,18 @@ export async function getDefaultEmbeddingModelId(
   }
 }
 
+/** Whether the user cleared the default, which the web app stores as `''`. */
+export async function isDefaultEmbeddingModelCleared(
+  provider: string = 'llamacpp'
+): Promise<boolean> {
+  try {
+    const raw = await readDefaultEmbeddingModelRaw()
+    return !!raw && JSON.parse(raw)?.state?.defaultByProvider?.[provider] === ''
+  } catch {
+    return false
+  }
+}
+
 export async function setDefaultEmbeddingModelId(
   provider: string,
   modelId: string

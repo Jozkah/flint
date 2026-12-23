@@ -34,6 +34,7 @@
   "embeddingModelDefault": "Domyślny",
   "embeddingModelSetDefault": "Ustaw jako domyślny model osadzeń",
   "embeddingModelIsDefault": "Domyślny model osadzeń",
+  "embeddingModelClearDefault": "Usuń domyślny model osadzeń",
   "refreshing": "Odświeżanie…",
   "refresh": "Odśwież",
   "import": "Importuj",

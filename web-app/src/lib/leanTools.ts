@@ -21,11 +21,12 @@ export function toolsForWindow<T>(
   windowTokens: number,
   lean: boolean,
   /** Small-context mode is on (`lib/smallContext.ts`): the low-value tools go whatever the window. */
-  small = false
+  small = false,
+  /** A connected server's own tool of one of these names is not ours to drop. */
+  isExternal: (name: string) => boolean = () => false
 ): Record<string, T> {
   if (!small && (!lean || !(windowTokens > 0) || windowTokens > SMALL_WINDOW_TOKENS)) return tools
-  if (!Object.keys(tools).some((name) => LOW_VALUE_TOOLS.has(name))) return tools
-  return Object.fromEntries(
-    Object.entries(tools).filter(([name]) => !LOW_VALUE_TOOLS.has(name))
-  )
+  const drops = (name: string) => LOW_VALUE_TOOLS.has(name) && !isExternal(name)
+  if (!Object.keys(tools).some(drops)) return tools
+  return Object.fromEntries(Object.entries(tools).filter(([name]) => !drops(name)))
 }

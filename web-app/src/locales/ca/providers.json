@@ -34,6 +34,7 @@
   "embeddingModelDefault": "Per defecte",
   "embeddingModelSetDefault": "Defineix com a model d'incrustació per defecte",
   "embeddingModelIsDefault": "Model d'incrustació per defecte",
+  "embeddingModelClearDefault": "Treu el model d'incrustació per defecte",
   "refreshing": "S’està actualitzant…",
   "refresh": "Actualitza",
   "import": "Importa",

@@ -47,6 +47,7 @@
   "embeddingModelDefault": "Default",
   "embeddingModelSetDefault": "Set as default embedding model",
   "embeddingModelIsDefault": "Default embedding model",
+  "embeddingModelClearDefault": "Clear default embedding model",
   "refreshing": "Refreshing…",
   "refresh": "Refresh",
   "import": "Import",

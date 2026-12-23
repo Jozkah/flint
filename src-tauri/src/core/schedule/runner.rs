@@ -389,8 +389,9 @@ impl Observer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ending {
     Answered(String),
-    /// A turn, token or money budget ran out.
-    BudgetStopped(String),
+    /// A turn, token or money budget ran out: why, and the text the run ended
+    /// with if it had any.
+    BudgetStopped(String, Option<String>),
     WallClock,
     /// A prompt was denied and the task is set to end on that.
     Blocked,
@@ -407,8 +408,9 @@ pub fn finish(record: &mut RunRecord, obs: &Observer, ending: Ending, ended_ms: 
             record.status = RunStatus::Succeeded;
             record.summary = Some(trim_summary(&text));
         }
-        Ending::BudgetStopped(why) => {
+        Ending::BudgetStopped(why, text) => {
             record.status = RunStatus::BudgetStopped;
+            record.summary = text.map(|t| trim_summary(&t)).filter(|t| !t.is_empty());
             record.error = Some(why);
         }
         Ending::WallClock => {
@@ -426,11 +428,15 @@ pub fn finish(record: &mut RunRecord, obs: &Observer, ending: Ending, ended_ms: 
     }
 }
 
-/// Whether a finished completion was cut short by the cost ceiling, and the
-/// reason to record if so. The loop ends such a run with an answer and
-/// `finish_reason: "budget_exceeded"`, not an error, so it is read here.
+/// Whether a finished completion was cut short by the cost ceiling, the token
+/// budget or the turn limit, and the reason to record if so. The loop ends such
+/// a run with an answer and a `finish_reason` of its own (`"budget_exceeded"`,
+/// or `turn_limit::FINISH_REASON`), not an error, so it is read here.
 pub fn cost_stop(completion: &serde_json::Value, limit: Option<f64>) -> Option<String> {
     let reason = completion.pointer("/choices/0/finish_reason").and_then(|v| v.as_str())?;
+    if reason == crate::core::agent::turn_limit::FINISH_REASON {
+        return Some("stopped: the turn limit was reached".to_string());
+    }
     if reason != "budget_exceeded" {
         return None;
     }
@@ -713,7 +719,7 @@ mod tests {
         o.blocked("write", "write", Some("a.txt"), None);
         let cases = [
             (Ending::Answered("all good".into()), RunStatus::Succeeded),
-            (Ending::BudgetStopped("reached the 3-turn limit".into()), RunStatus::BudgetStopped),
+            (Ending::BudgetStopped("reached the 3-turn limit".into(), None), RunStatus::BudgetStopped),
             (Ending::WallClock, RunStatus::BudgetStopped),
             (Ending::Blocked, RunStatus::Blocked),
             (Ending::Failed("boom".into()), RunStatus::Failed),
@@ -736,6 +742,29 @@ mod tests {
         assert!(cost_stop(&serde_json::json!({}), None).is_none());
         let tokens = serde_json::json!({"choices":[{"finish_reason":"budget_exceeded","budget_kind":"tokens","message":{"content":"partial"}}]});
         assert_eq!(cost_stop(&tokens, Some(0.5)).unwrap(), "stopped: the session token budget was reached");
+    }
+
+    #[test]
+    fn a_turn_limit_stop_is_told_from_a_finished_answer() {
+        let stopped = serde_json::json!({"choices":[{"finish_reason":"turn_limit_exceeded","message":{"content":"did a, b is left"}}]});
+        assert_eq!(cost_stop(&stopped, None).unwrap(), "stopped: the turn limit was reached");
+        // Never blamed on a cost limit the task happens to have.
+        assert_eq!(cost_stop(&stopped, Some(0.5)).unwrap(), "stopped: the turn limit was reached");
+    }
+
+    #[test]
+    fn a_budget_stop_keeps_the_closing_answer_as_the_summary() {
+        let (_d, s) = setup();
+        let t = s.save_task(task("a")).unwrap();
+        let o = Observer::new(OnBlock::Continue);
+        let end = |text: Option<&str>| {
+            let mut r = s.begin_run(&t, Trigger::Manual, Utc::now()).unwrap();
+            finish(&mut r, &o, Ending::BudgetStopped("stopped".into(), text.map(str::to_string)), now_ms());
+            (r.summary, r.error)
+        };
+        assert_eq!(end(Some(" did a, b is left\n")), (Some("did a, b is left".into()), Some("stopped".into())));
+        assert_eq!(end(Some(" \n")), (None, Some("stopped".into())));
+        assert_eq!(end(None), (None, Some("stopped".into())));
     }
 
     #[test]
