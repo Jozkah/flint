@@ -18,7 +18,7 @@ import { useCampaignSettings } from '@/hooks/useCampaignSettings'
 import { useMessageQueue } from '@/stores/message-queue-store'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { useModelProvider } from '@/hooks/useModelProvider'
-import { ModelFactory } from '@/lib/model-factory'
+import { createPatientModel } from '@/lib/model/patientFor'
 import { runUtilityAgent } from '@/lib/utilityAgents'
 import { getServiceHub } from '@/hooks/useServiceHub'
 import { sessionMailbox } from '@/lib/sessionMailbox'
@@ -46,6 +46,12 @@ const dataFolder = async (): Promise<string> =>
 /** When this process opened each task's pane: a start in flight is not idle. */
 const openedAt = new Map<string, number>()
 const PANE_START_GRACE_MS = 30_000
+
+/**
+ * Nobody can stop the check on a finished task, so it ends by itself: after
+ * longer than a slow machine needs to read the change and answer.
+ */
+const CHECK_LIMIT_MS = 60 * 60_000
 
 function paneAccounting(busy?: ReadonlySet<string>) {
   const { panes, maxPanes } = useSplitConversation.getState()
@@ -210,11 +216,10 @@ export function createRunnerHost(): RunnerHost {
       if (!provider || !modelId) {
         throw new Error('no model is selected to verify with')
       }
-      const model = await ModelFactory.createModel(modelId, provider, {})
       const text = await runUtilityAgent({
         kind: 'classify',
         session: campaign.coordinatorSession,
-        model,
+        model: await createPatientModel(modelId, provider),
         modelId,
         system: system?.content,
         messages: rest.map((m) => ({
@@ -222,8 +227,9 @@ export function createRunnerHost(): RunnerHost {
           content: m.content,
         })),
         maxOutputTokens: 3000,
-        abortSignal: AbortSignal.timeout(180_000),
-        maxRetries: 1,
+        abortSignal: AbortSignal.timeout(CHECK_LIMIT_MS),
+        // The patient model is the one that tries again.
+        maxRetries: 0,
       })
       // The utility call returns text only (its exact counts go to the audit
       // log), so the cost recorded on the task is an estimate from sizes, at
