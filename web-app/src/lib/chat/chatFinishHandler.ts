@@ -91,7 +91,6 @@ export type ChatFinishDeps = {
   toolApprovalPromises: MutableRefObject<Map<string, Promise<boolean>>>
   titleAbortRef: MutableRefObject<AbortController | null>
   setContextLimitError: (error: Error | null) => void
-  setPendingContinueMessage: (message: UIMessage | null) => void
   resolveAssistantParent: (messageId: string | undefined) => string | null
   getAddToolOutput: () => ChatToolOutput
   addMessage: (message: ThreadMessage) => void | Promise<void>
@@ -111,7 +110,6 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
     setChatMessagesRef,
     titleAbortRef,
     setContextLimitError,
-    setPendingContinueMessage,
     resolveAssistantParent,
     addMessage,
     updateMessage,
@@ -187,8 +185,6 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
       // recovered): fall through and persist the partial marked as stopped so
       // the "Continue" button can resume it.
     }
-
-    if (!isAbort && message.parts.length) setPendingContinueMessage(null)
 
     // Nothing would be persisted for an empty reply, so without this the
     // turn silently vanishes and the user cannot tell it failed. The error

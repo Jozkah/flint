@@ -268,10 +268,12 @@ export function ThreadConversation({
     threadRef.current = thread
   }, [thread])
 
-  // Holds the partial assistant message while the model reloads after a
-  // context-limit hit, so the user sees it instead of a blank gap.
+  // The reply that is asked for again: it is shown as it was, instead of a
+  // blank gap, until the model goes on with it.
   const [pendingContinueMessage, setPendingContinueMessage] =
     useState<UIMessage | null>(null)
+  // It goes on once the model has a larger window, or a shorter conversation.
+  const [growingContext, setGrowingContext] = useState(false)
   const [contextLimitError, setContextLimitError] = useState<Error | null>(null)
   // Per-thread so the shimmer survives navigating away and back while the
   // embedding run is still in flight.
@@ -392,7 +394,6 @@ export function ThreadConversation({
       toolApprovalPromises,
       titleAbortRef,
       setContextLimitError,
-      setPendingContinueMessage,
       // Both are declared further down; read when a reply finishes, as the
       // inline callback read them.
       resolveAssistantParent: (messageId) => resolveAssistantParent(messageId),
@@ -809,6 +810,7 @@ export function ThreadConversation({
     regenerate,
     sendMessage,
     setContinueFromContent,
+    setPendingContinueMessage,
     navigate,
     t,
   })
@@ -821,10 +823,9 @@ export function ThreadConversation({
     getProviderByName,
     serviceHub,
     handleGoOn,
-    chatMessagesRef,
     regenerateTimerRef,
     setContextLimitError,
-    setPendingContinueMessage,
+    setGrowingContext,
   })
 
   // Keep refs in sync so onFinish always calls the latest versions
@@ -845,7 +846,7 @@ export function ThreadConversation({
       t,
       thread,
       recoverContextLimitRef,
-      setPendingContinueMessage,
+      setGrowingContext,
     })
 
   useEffect(() => {
@@ -861,11 +862,12 @@ export function ThreadConversation({
     }
   }, [oomError, backendError, contextLimitError, status, stop])
 
+  // The model writes, or the wait for it is over.
   useEffect(() => {
-    if (status === 'error' && pendingContinueMessage) {
-      setPendingContinueMessage(null)
-    }
-  }, [status]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (status === 'submitted') return
+    setPendingContinueMessage(null)
+    setGrowingContext(false)
+  }, [status])
 
   // Message queue: held on error, the next one sent once the chat is ready.
   useThreadQueue({ threadId, status, threadBusy, sessionData, sendQueuedMessage })
@@ -996,6 +998,7 @@ export function ThreadConversation({
         effectiveStatus,
         versionInfoById,
         pendingContinueMessage,
+        growingContext,
         lastIsAssistant,
         quietSince,
         processingEmbeddings,

@@ -56,6 +56,7 @@ export function useThreadVersioning({
   regenerate,
   sendMessage,
   setContinueFromContent,
+  setPendingContinueMessage,
   navigate,
   t,
 }: {
@@ -76,6 +77,7 @@ export function useThreadVersioning({
   regenerate: ReturnType<typeof useChat>['regenerate']
   sendMessage: ReturnType<typeof useChat>['sendMessage']
   setContinueFromContent: ReturnType<typeof useChat>['setContinueFromContent']
+  setPendingContinueMessage: (message: UIMessage | null) => void
   navigate: ReturnType<typeof useNavigate>
   t: ReturnType<typeof useTranslation>['t']
 }) {
@@ -224,6 +226,9 @@ export function useThreadVersioning({
     const plan = planReplyResume(chatMessagesRef.current, messageId)
     if (!plan) return
     setContinueFromContent(partialOf(plan.rest))
+    setPendingContinueMessage(
+      chatMessagesRef.current.find((m) => m.id === messageId) ?? null
+    )
     continueReplaceIdRef.current = messageId
     if (!plan.messages) {
       // It ran no tool: the same question again.

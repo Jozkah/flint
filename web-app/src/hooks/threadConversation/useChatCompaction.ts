@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { hasRunTools } from '@/lib/chat/turnRecovery'
 import type { useChat } from '@/hooks/use-chat'
 import { toast } from 'sonner'
 import {
@@ -31,7 +30,7 @@ export function useChatCompaction({
   t,
   thread,
   recoverContextLimitRef,
-  setPendingContinueMessage,
+  setGrowingContext,
 }: {
   threadId: string
   status: ReturnType<typeof useChat>['status']
@@ -46,7 +45,7 @@ export function useChatCompaction({
   recoverContextLimitRef: MutableRefObject<
     ((message: UIMessage) => Promise<boolean>) | null
   >
-  setPendingContinueMessage: Dispatch<SetStateAction<UIMessage | null>>
+  setGrowingContext: Dispatch<SetStateAction<boolean>>
 }) {
   /**
    * Compact this conversation now (`/compact`, the context banner's Compact
@@ -122,9 +121,7 @@ export function useChatCompaction({
         chatMessagesRef.current.filter((m) => m.id !== message.id)
       )
       if (!record) return false
-      // Asked for again, it is shown in its place meanwhile. One that ran
-      // tools stays where it is.
-      if (!hasRunTools(message)) setPendingContinueMessage(message)
+      setGrowingContext(true)
       handleContinue(message.id)
       return true
     } catch (e) {

@@ -13,7 +13,7 @@ import '@testing-library/jest-dom'
 import React from 'react'
 import type { UIMessage, UIMessageChunk } from 'ai'
 
-type Script = Array<UIMessageChunk[] | 'hangs' | 'waits'>
+type Script = Array<UIMessageChunk[] | 'hangs' | 'waits' | 'silent'>
 
 const h = vi.hoisted(() => ({
   params: { threadId: 'a' },
@@ -23,6 +23,8 @@ const h = vi.hoisted(() => ({
   release: {} as Record<string, (chunks: any[]) => void>,
   /** Writes these chunks into the reply that is open, and leaves it open. */
   write: {} as Record<string, (chunks: any[]) => void>,
+  /** Begins the reply of a 'silent' step, which has not said a thing. */
+  begin: {} as Record<string, () => void>,
 }))
 
 vi.mock('@tanstack/react-router', () => ({
@@ -72,8 +74,12 @@ vi.mock('@/lib/routed-chat-transport', () => ({
           }
           if (Array.isArray(step)) return put(step)
           // The time it began with, which puts the empty reply on the page.
-          controller.enqueue({ type: 'start', messageMetadata: { createdAt: 1 } })
-          controller.enqueue({ type: 'start-step' })
+          const begin = () => {
+            controller.enqueue({ type: 'start', messageMetadata: { createdAt: 1 } })
+            controller.enqueue({ type: 'start-step' })
+          }
+          if (step === 'silent') h.begin[thread] = begin
+          else begin()
           // As streamText ends a stopped reply: an abort part, a clean close.
           let over = false
           abortSignal?.addEventListener('abort', () => {
@@ -415,6 +421,38 @@ describe('a chat that was left while it worked', () => {
     await waitFor(() => expect(requests('a')).toBe(2), { timeout: 3_000 })
   })
 
+  it('says that the window grows while the reply waits for it', async () => {
+    hub.models = () => ({ ...real.models(), updateModelSettings: async () => {} })
+    const local = model('local-1', 8_192, 32_768)
+    useModelProvider.setState({
+      providers: [{ provider: 'llamacpp', active: true, models: [local], settings: [] }] as any,
+      selectedProvider: 'llamacpp',
+      selectedModel: local as any,
+    })
+    useThreads.getState().updateThread('a', { model: { id: 'local-1', provider: 'llamacpp' } } as any)
+    h.scripts.a = [
+      [
+        { type: 'start' },
+        { type: 'start-step' },
+        ...text('The first half'),
+        ...finish('length', { inputTokens: 8_000, outputTokens: 192 }),
+      ],
+      'silent',
+    ]
+    await open('a')
+    await press('send')
+    const larger = await screen.findByText(/increaseContextSize|Increase Context Size/i)
+    await act(async () => larger.click())
+    await waitFor(() => expect(requests('a')).toBe(2), { timeout: 3_000 })
+    const growing = /growing the mind|growingTheMind/i
+    expect(screen.getByText(growing)).toBeInTheDocument()
+    expect(screen.getByTestId('message-assistant')).toHaveTextContent('The first half')
+    // Stopped, it is over.
+    await press('stop')
+    await waitFor(() => expect(statusOf('a')).toBe('ready'))
+    expect(screen.queryByText(growing)).toBeNull()
+  })
+
   it('is over once it is deleted', async () => {
     h.scripts.a = [calls('c1'), says('Not sent.')]
     await open('a')
@@ -672,5 +710,42 @@ describe('a reply that is continued', () => {
     await press('continue')
     await waitFor(() => expect(requests('a')).toBe(2))
     expect(h.sent[1].from).toEqual({ text: 'The lamp was', reasoning: '' })
+  })
+
+  it('stays on the page until the model goes on with it', async () => {
+    for (const tools of [false, true]) {
+      h.sent.length = 0
+      h.scripts.a = [...(tools ? [calls('c2')] : []), 'hangs', 'silent']
+      await open('a')
+      await press('send')
+      if (tools) {
+        await toolRuns('c2')
+        await toolAnswers('c2')
+      }
+      const asked = h.scripts.a.length - 1
+      await waitFor(() => expect(requests('a')).toBe(asked))
+      await written('The lamp was')
+      await press('stop')
+      const last = () => screen.getAllByTestId('message-assistant').at(-1)!
+      await waitFor(() => expect(last()).toHaveAttribute('data-stopped', 'true'))
+      const replies = screen.getAllByTestId('message-assistant').length
+
+      await act(async () => screen.getAllByTestId('continue').at(-1)!.click())
+      await waitFor(() => expect(requests('a')).toBe(asked + 1))
+      expect(statusOf('a')).toBe('submitted')
+      expect(last()).toHaveTextContent('The lamp was')
+      expect(screen.getAllByTestId('message-assistant')).toHaveLength(replies)
+      // Only a window being made larger is said to be.
+      expect(screen.queryByText(/growing the mind|growingTheMind/i)).toBeNull()
+
+      // The model's own words take its place, with the first of them.
+      await act(async () => h.begin.a())
+      await written(' lit')
+      await waitFor(() => expect(last()).toHaveTextContent(/^lit$/))
+      expect(screen.getAllByTestId('message-assistant')).toHaveLength(replies)
+      await press('stop')
+      await waitFor(() => expect(statusOf('a')).toBe('ready'))
+      await leave()
+    }
   })
 })

@@ -114,6 +114,7 @@ export type ThreadConversationViewProps = {
     effectiveStatus: MessageItemProps['status']
     versionInfoById: Record<string, { index: number; count: number }>
     pendingContinueMessage: UIMessage | null
+    growingContext: boolean
     lastIsAssistant: boolean
     quietSince: number | null
     processingEmbeddings: boolean
@@ -183,6 +184,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
     effectiveStatus,
     versionInfoById,
     pendingContinueMessage,
+    growingContext,
     lastIsAssistant,
     quietSince,
     processingEmbeddings,
@@ -279,6 +281,12 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
       )}
     </>
   )
+
+  // The reply that is asked for again, as it was, in the place it goes on in.
+  const held = status === CHAT_STATUS.SUBMITTED ? pendingContinueMessage : null
+  const shownMessages = held
+    ? [...chatMessages.filter((m) => m.id !== held.id), held]
+    : chatMessages
 
   // When the conversation began: its first message's time.
   const firstCreatedAt = (
@@ -510,9 +518,9 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                   onLoad={messageWindow.loadEarlier}
                 />
               )}
-              {chatMessages.slice(messageWindow.start).map((message, i) => {
+              {shownMessages.slice(messageWindow.start).map((message, i) => {
                 const index = messageWindow.start + i
-                const isLastMessage = index === chatMessages.length - 1
+                const isLastMessage = index === shownMessages.length - 1
                 const isFirstMessage = index === 0
                 // A banner error stands in for the failed assistant turn:
                 // regenerate/reload restarts it from scratch, so hide the
@@ -539,9 +547,9 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                       status={effectiveStatus}
                       versionInfo={versionInfoById[message.id]}
                       view={{
-                        switchedFrom: switchedFromOf(chatMessages, index),
+                        switchedFrom: switchedFromOf(shownMessages, index),
                         isAnimating: !pendingContinueMessage,
-                        hideActions: !!pendingContinueMessage,
+                        hideActions: growingContext,
                       }}
                       reasoning={{
                         containerRef: reasoningContainerRef,
@@ -562,30 +570,6 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                 )
               })}
               {compacting && <CompactingIndicator />}
-              {pendingContinueMessage && status === 'submitted' && (
-                <MessageItem
-                  key={`continue-placeholder-${pendingContinueMessage.id}`}
-                  message={pendingContinueMessage}
-                  isFirstMessage={false}
-                  isLastMessage={true}
-                  status={effectiveStatus}
-                  view={{
-                    hideActions: true,
-                    isAnimating: false,
-                  }}
-                  reasoning={{
-                    containerRef: reasoningContainerRef,
-                    isAtBottom: isReasoningAtBottom,
-                    onScroll: handleReasoningScroll,
-                    onScrollToBottom: forceScrollReasoningToBottom,
-                  }}
-                  actions={{
-                    onRegenerate: handleRegenerate,
-                    onEdit: handleEditMessage,
-                    onDelete: handleDeleteMessage,
-                  }}
-                />
-              )}
               {memoryLocation && (
                 <MemoryProposalList
                   className="my-2"
@@ -619,7 +603,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                 !contextLimitError &&
                 status === CHAT_STATUS.SUBMITTED && (
                 <div className="flex flex-row items-center gap-2">
-                  {pendingContinueMessage && (
+                  {pendingContinueMessage && growingContext && (
                     <Shimmer duration={1}>{t('chat:growingTheMind')}</Shimmer>
                   )}
                   {!pendingContinueMessage && !lastIsAssistant && (

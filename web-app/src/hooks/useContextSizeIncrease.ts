@@ -1,6 +1,5 @@
 import { useCallback } from 'react'
 import type { MutableRefObject } from 'react'
-import type { UIMessage } from '@ai-sdk/react'
 import type { ServiceHub } from '@/services'
 import type { useConversationModel } from '@/hooks/useConversationPane'
 import { useModelProvider } from '@/hooks/useModelProvider'
@@ -8,7 +7,6 @@ import { useThreads } from '@/hooks/useThreads'
 import { effectiveContextLength } from '@/lib/engineModels'
 import { unloadForContextResize } from '@/lib/contextResizeUnload'
 import { stampContextErrorOnThread } from '@/lib/chat/threadHelpers'
-import { hasRunTools } from '@/lib/chat/turnRecovery'
 import { OUT_OF_CONTEXT_SIZE } from '@/utils/error'
 
 /**
@@ -22,10 +20,9 @@ export function useContextSizeIncrease({
   getProviderByName,
   serviceHub,
   handleGoOn,
-  chatMessagesRef,
   regenerateTimerRef,
   setContextLimitError,
-  setPendingContinueMessage,
+  setGrowingContext,
 }: {
   threadId: string
   selectedModel: ReturnType<typeof useConversationModel>['selectedModel']
@@ -33,10 +30,9 @@ export function useContextSizeIncrease({
   getProviderByName: ReturnType<typeof useModelProvider.getState>['getProviderByName']
   serviceHub: ServiceHub
   handleGoOn: () => void
-  chatMessagesRef: MutableRefObject<UIMessage[]>
   regenerateTimerRef: MutableRefObject<ReturnType<typeof setTimeout> | null>
   setContextLimitError: (error: Error | null) => void
-  setPendingContinueMessage: (message: UIMessage | null) => void
+  setGrowingContext: (growing: boolean) => void
 }) {
   return useCallback(async () => {
     if (!selectedModel) return
@@ -124,17 +120,8 @@ export function useContextSizeIncrease({
       )
     }
 
-    // The reply that stopped is asked for again and the "Growing the Mind…"
-    // shimmer keeps its place while the model reloads. One that ran tools goes
-    // on where it is.
-    const last = chatMessagesRef.current.at(-1)
-    if (
-      last?.role === 'assistant' &&
-      (last.metadata as { stopped?: boolean } | undefined)?.stopped &&
-      !hasRunTools(last)
-    ) {
-      setPendingContinueMessage(last)
-    }
+    // Says "Growing the Mind…" under the reply that stopped while it waits.
+    setGrowingContext(true)
 
     if (regenerateTimerRef.current) clearTimeout(regenerateTimerRef.current)
     regenerateTimerRef.current = setTimeout(() => {

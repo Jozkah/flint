@@ -146,10 +146,6 @@ function lastCallRun(message: UIMessage): number {
   return last
 }
 
-/** Whether a reply ran tools: then it goes on where it is, results kept. */
-export const hasRunTools = (message: UIMessage): boolean =>
-  lastCallRun(message) >= 0
-
 /** The user message that started the turn the conversation ends with. */
 export function turnUserMessageId(
   messages: readonly UIMessage[]

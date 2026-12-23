@@ -133,7 +133,6 @@ describe('Stop mid-stream', () => {
         toolApprovalPromises,
         titleAbortRef: { current: null },
         setContextLimitError: () => {},
-        setPendingContinueMessage: () => {},
         resolveAssistantParent: () => null,
         getAddToolOutput: () => ran,
         addMessage,
