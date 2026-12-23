@@ -18,6 +18,7 @@ import {
   unreachable,
 } from '@/test/scriptedServer'
 import { continuePrompt } from '@/lib/chat/transport/continuation'
+import { isContextLengthError } from '@/lib/compaction'
 import { failureFacts } from '@/lib/runRetry'
 import { forgetServers, listening, withPatience, type Patience } from '../patientModel'
 
@@ -276,6 +277,63 @@ describe('a failure that another try cannot fix', () => {
     expect(broken.sent).toHaveLength(1)
     const loading = serverOf([...repeat(4, httpError(503, 'Loading model')), answers('up')])
     expect((await settled(read(patient(loading.model, { local: true })))).text).toBe('up')
+  })
+})
+
+// The SDK reads one shape of error body. Of every other it kept the status line:
+// the user saw "Bad Request", and nothing knew that the prompt was too long.
+describe('what a server says of a failed request', () => {
+  const refused = (body: unknown, status = 400, statusText = 'Bad Request') =>
+    serverOf([
+      () =>
+        new Response(typeof body === 'string' ? body : JSON.stringify(body), {
+          status,
+          statusText,
+        }),
+    ])
+  const tooLong =
+    'Trying to keep the first 5291 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens, which is not enough.'
+  const overWindow =
+    "This model's maximum context length is 4096 tokens. However, you requested 5000 tokens"
+
+  it.each([
+    ['LM Studio', { error: tooLong }, tooLong],
+    ['vLLM', { object: 'error', message: overWindow, type: 'BadRequestError', code: 400 }, overWindow],
+    ['FastAPI', { detail: overWindow }, overWindow],
+    [
+      'OpenRouter, of the provider behind it',
+      {
+        error: {
+          message: 'Provider returned error',
+          code: 400,
+          metadata: { provider_name: 'X', raw: JSON.stringify({ error: { message: overWindow } }) },
+        },
+      },
+      overWindow,
+    ],
+    ['a proxy, in plain text', overWindow, overWindow],
+  ])('is its message: %s', async (_who, body, words) => {
+    const s = refused(body)
+    const { error } = await settled(read(patient(s.model)))
+    expect((error as Error).message).toBe(words)
+    expect(isContextLengthError(error)).toBe(true)
+    expect(s.sent).toHaveLength(1)
+  })
+
+  it('is its message inside a stream too', async () => {
+    const s = serverOf([sends({ error: tooLong })])
+    const { error } = await settled(read(patient(s.model)))
+    expect((error as Error).message).toBe(tooLong)
+    expect(isContextLengthError(error)).toBe(true)
+  })
+
+  it('stays the status line when the body is a page or empty', async () => {
+    for (const body of ['<html><head><title>501</title></head></html>', '']) {
+      const { error } = await settled(
+        read(patient(refused(body, 501, 'Not Implemented').model))
+      )
+      expect((error as Error).message).toBe('Not Implemented')
+    }
   })
 })
 

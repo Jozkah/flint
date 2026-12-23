@@ -102,6 +102,77 @@ describe('reading a limit out of a refusal', () => {
       200000,
       200001,
     ],
+    ['Anthropic form', 'prompt is too long: 213462 tokens > 200000 maximum', 200000, 213462],
+    [
+      'form of newer OpenAI models',
+      'Input tokens exceed the configured limit of 272000 tokens. Your messages resulted in 281273 tokens. Please reduce the length of the messages.',
+      272000,
+      281273,
+    ],
+    [
+      'Gemini form',
+      'The input token count (1196265) exceeds the maximum number of tokens allowed (1048575).',
+      1048575,
+      1196265,
+    ],
+    [
+      'xAI form',
+      "This model's maximum prompt length is 131072 but the request contains 537812 tokens.",
+      131072,
+      537812,
+    ],
+    [
+      'Cerebras form',
+      'Please reduce the length of the messages or completion. Current length is 10889 while limit is 8192',
+      8192,
+      10889,
+    ],
+    [
+      'OpenRouter form',
+      "This endpoint's maximum context length is 32768 tokens. However, you requested about 40000 tokens (36000 of text input, 4000 in the output).",
+      32768,
+      40000,
+    ],
+    [
+      'Together form',
+      "The input (300000 tokens) is longer than the model's context length (131072 tokens).",
+      131072,
+      300000,
+    ],
+    [
+      'form with the numbers alone in brackets',
+      "Input length (265330) exceeds model's maximum context length (262144).",
+      262144,
+      265330,
+    ],
+    [
+      'LM Studio form',
+      'Trying to keep the first 5291 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens, which is not enough.',
+      4096,
+      5291,
+    ],
+    ['LM Studio form on MLX', 'Cannot truncate prompt with n_keep (5291) >= n_ctx (4096)', 4096, 5291],
+    ['Copilot form', 'prompt token count of 140000 exceeds the limit of 128000', 128000, 140000],
+    ['Kimi form', 'Your request exceeded model token limit: 262144 (requested: 300000)', 262144, 300000],
+    [
+      'form with thousands separators',
+      'Prompt has 140,000 tokens, but the configured context size is 131,072 tokens',
+      131072,
+      140000,
+    ],
+    [
+      'Mistral form',
+      'Prompt contains 40000 tokens and 0 draft tokens, too large for model with 32768 maximum context length',
+      32768,
+      40000,
+    ],
+    // No request of this size ever passes, however long it waits.
+    [
+      'form of a plan that takes less per minute',
+      'Request too large for model `llama-3.1-8b-instant` in organization `org_x` service tier `on_demand` on tokens per minute (TPM): Limit 6000, Requested 6294, please reduce your message size and try again.',
+      6000,
+      6294,
+    ],
   ])('reads the %s', (_label, message, tokens, request) => {
     const limit = parseServerContextLimit(null, message)
     expect(limit).toEqual({
@@ -111,11 +182,30 @@ describe('reading a limit out of a refusal', () => {
     })
   })
 
+  it('reads a window named without the size of the request', () => {
+    for (const [message, contextTokens] of [
+      ['Range of input length should be [1, 129024]', 129024],
+      ["Requested token count exceeds the model's maximum context length of 131072 tokens", 131072],
+      // The prompt alone is under the limit; with the reply asked for it is not.
+      [
+        'input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000, decrease input length or `max_tokens` and try again',
+        200000,
+      ],
+    ] as const) {
+      expect(parseServerContextLimit(null, message)).toEqual({
+        contextTokens,
+        requestTokens: null,
+        via: 'known-message',
+      })
+    }
+  })
+
   /// The rule that keeps this from inventing windows.
   it('refuses to scrape numbers out of an unrelated message', () => {
     for (const message of [
       'Rate limit reached: 3500 requests per minute, 90000 tokens per minute',
       'Billing: you have used 120000 of 500000 tokens this month',
+      'Rate limit reached for model `llama-3.1-8b-instant` on tokens per minute (TPM): Limit 6000, Used 5900, Requested 1200. Please try again in 11s.',
       'HTTP 429 after 3 attempts over 60 seconds',
       'Internal error 5001 while loading model 7000',
       '',

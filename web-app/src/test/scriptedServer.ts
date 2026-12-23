@@ -96,6 +96,12 @@ export const httpError =
       headers: { 'content-type': 'application/json', ...extra },
     })
 
+/** A refusal in a shape of the server's own, which the SDK reads as "Bad Request". */
+export const refuses =
+  (body: unknown): Reply =>
+  () =>
+    new Response(JSON.stringify(body), { status: 400, statusText: 'Bad Request' })
+
 /** A whole, non-streamed reply; `length` for one that ran out of room. */
 export const completes =
   (text: string, finish: 'stop' | 'length' = 'stop'): Reply =>

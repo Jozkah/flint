@@ -147,6 +147,8 @@ type FailureRecord = {
   responseHeaders?: unknown
   headers?: unknown
   responseBody?: unknown
+  /** The event of a stream that the SDK could not read. */
+  value?: unknown
   retryAfter?: unknown
   cause?: unknown
   errors?: unknown
@@ -192,6 +194,49 @@ function messageOf(failure: unknown): string {
   } catch {
     return String(failure)
   }
+}
+
+/** What an error body says, in whichever shape it says it; '' for one that says nothing. */
+function wordsOf(body: unknown, depth = 0): string {
+  if (typeof body === 'string') {
+    const text = body.trim()
+    if (/^[[{]/.test(text)) {
+      try {
+        return wordsOf(JSON.parse(text), depth + 1)
+      } catch {
+        // Not JSON after all.
+      }
+    }
+    // A page made for a browser.
+    if (text.startsWith('<')) return ''
+    return depth === 0 ? text.slice(0, 500) : text
+  }
+  if (Array.isArray(body)) return wordsOf(body[0], depth + 1)
+  const record = recordOf(body) as Record<string, unknown> | null
+  if (!record || depth > 6) return ''
+  // OpenRouter's own message is "Provider returned error"; `raw` is the error.
+  const raw = recordOf(record.metadata) as { raw?: unknown } | null
+  for (const said of [raw?.raw, record.error, record.message, record.detail, record.msg]) {
+    const words = wordsOf(said, depth + 1)
+    if (words) return words
+  }
+  return ''
+}
+
+/**
+ * A failed request with what the server said of it for a message.
+ *
+ * The AI SDK reads an error body in one shape, `{"error":{"message":…}}`. Of
+ * LM Studio's `{"error":"…"}`, vLLM's `{"message":"…"}` or FastAPI's
+ * `{"detail":"…"}` it keeps the status line alone: "Bad Request" told neither
+ * the user what was wrong nor the app that the prompt was too long.
+ */
+export function inItsOwnWords(failure: unknown): unknown {
+  const inner = unwrapped(failure)
+  const { responseBody, value } = recordOf(inner) ?? {}
+  const words = wordsOf(responseBody ?? value)
+  if (words && inner instanceof Error) inner.message = words
+  return failure
 }
 
 /**

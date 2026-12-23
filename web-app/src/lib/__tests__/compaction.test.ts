@@ -268,6 +268,80 @@ describe('isContextLengthError', () => {
     ).toBe(true)
   })
 
+  // The wording each service uses. One that is not recognised ends the chat or
+  // the run, where compacting would have carried it on.
+  it.each([
+    ['Anthropic', 'prompt is too long: 213462 tokens > 200000 maximum'],
+    [
+      'Anthropic, with the reply',
+      'input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000, decrease input length or `max_tokens` and try again',
+    ],
+    ['OpenAI', 'Your input exceeds the context window of this model. Please adjust your input and try again.'],
+    [
+      'OpenAI, newer models',
+      'Input tokens exceed the configured limit of 272000 tokens. Your messages resulted in 281273 tokens. Please reduce the length of the messages.',
+    ],
+    ['LiteLLM', "Requested token count exceeds the model's maximum context length of 131072 tokens"],
+    ['LiteLLM, before the call', 'litellm.ContextWindowExceededError: Context Window exceeded for given call.'],
+    ['a compatible server', "Input length (265330) exceeds model's maximum context length (262144)."],
+    ['Gemini', 'The input token count (1196265) exceeds the maximum number of tokens allowed (1048575).'],
+    ['xAI', "This model's maximum prompt length is 131072 but the request contains 537812 tokens."],
+    ['Groq', 'Please reduce the length of the messages or completion.'],
+    ['Cerebras', 'Please reduce the length of the messages or completion. Current length is 10889 while limit is 8192'],
+    [
+      'OpenRouter',
+      "This endpoint's maximum context length is 32768 tokens. However, you requested about 40000 tokens (36000 of text input, 4000 in the output).",
+    ],
+    ['Poolside', 'Input length 300000 exceeds the maximum allowed input length of 262144 tokens.'],
+    ['Together', "The input (300000 tokens) is longer than the model's context length (131072 tokens)."],
+    [
+      'LM Studio',
+      'Trying to keep the first 5291 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens, which is not enough.',
+    ],
+    ['LM Studio, newer', 'The number of tokens to keep from the initial prompt is greater than the context length.'],
+    ['LM Studio, on MLX', 'Cannot truncate prompt with n_keep (5291) >= n_ctx (4096)'],
+    ['Copilot', 'prompt token count of 140000 exceeds the limit of 128000'],
+    ['MiniMax', 'invalid params, context window exceeds limit'],
+    ['Kimi', 'Your request exceeded model token limit: 262144 (requested: 300000)'],
+    ['DS4', 'Prompt has 140,000 tokens, but the configured context size is 131,072 tokens'],
+    ['Mistral', 'Prompt contains 40000 tokens and 0 draft tokens, too large for model with 32768 maximum context length'],
+    ['z.ai', 'Prompt too long'],
+    ['z.ai, in China', 'Prompt exceeds max length'],
+    ['Qwen', 'Range of input length should be [1, 129024]'],
+    ['Ollama', 'prompt too long; exceeded max context length by 120 tokens'],
+    ['Bedrock', 'Input is too long for requested model.'],
+    ['TGI', '`inputs` tokens + `max_new_tokens` must be <= 4096. Given: 5000 `inputs` tokens and 512 `max_new_tokens`'],
+    // Larger than the account may send in a whole minute: waiting never helps.
+    [
+      'Groq, on a small plan',
+      'Request too large for model `llama-3.1-8b-instant` in organization `org_x` service tier `on_demand` on tokens per minute (TPM): Limit 6000, Requested 6294, please reduce your message size and try again.',
+    ],
+    [
+      'OpenAI, on a small plan',
+      'Request too large for gpt-4o in organization org-x on tokens per min (TPM): Limit 30000, Requested 41234. The input or output tokens must be reduced in order to run successfully.',
+    ],
+  ])('recognises what %s says', (_who, message) => {
+    expect(isContextLengthError(new Error(message))).toBe(true)
+  })
+
+  it('goes by the code or the status when the message does not say it', () => {
+    const data = { error: { message: 'Bad request', code: 'context_length_exceeded' } }
+    expect(isContextLengthError(Object.assign(new Error('Bad request'), { data }))).toBe(true)
+    expect(
+      isContextLengthError(Object.assign(new Error('Request Entity Too Large'), { statusCode: 413 }))
+    ).toBe(true)
+    expect(isContextLengthError(Object.assign(new Error('Bad request'), { statusCode: 400 }))).toBe(false)
+  })
+
+  it.each([
+    'Too many tokens, please wait before trying again.',
+    'Rate limit reached for model `llama-3.1-8b-instant` in organization `org_x` on tokens per minute (TPM): Limit 6000, Used 5900, Requested 1200. Please try again in 11s.',
+    'You exceeded your current quota, please check your plan and billing details.',
+    'max_tokens is too large: 200000. This model supports at most 16384 completion tokens.',
+  ])('does not take it for one: %s', (message) => {
+    expect(isContextLengthError(new Error(message))).toBe(false)
+  })
+
   it('does not mistake other failures for it', () => {
     expect(isContextLengthError(new Error('429 rate limited'))).toBe(false)
     expect(isContextLengthError(null)).toBe(false)

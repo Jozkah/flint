@@ -136,9 +136,33 @@ export function compactionHeadroom(
   return Math.min(Math.floor(peak * 1.25), Math.floor(window * 0.25))
 }
 
-/** Whether a failure is the provider refusing a request for its length. */
-const LENGTH_TEXT =
-  /(context (length|window)|max(imum)? context|prompt is too long|exceeds? the (model'?s |available )?(context|maximum)|context_length_exceeded)/i
+/**
+ * How services say that a request is too long, one alternative per wording.
+ *
+ * "Request too large for" is Groq's and OpenAI's word for a request that is
+ * larger than the plan takes in a whole minute: waiting never helps, less text does.
+ */
+const LENGTH_TEXT = new RegExp(
+  [
+    'context (length|window|limit)',
+    'context_length_exceeded',
+    'max(imum)? context',
+    "exceeds? the (model'?s |available )?(context|maximum)",
+    '(prompt|input) (is )?too long',
+    'prompt exceeds max length',
+    'maximum prompt length',
+    'range of input length',
+    'configured context size',
+    'input tokens exceed',
+    'token count of \\d+ exceeds',
+    'exceeded model token limit',
+    'reduce the length of the messages',
+    'max_new_tokens\\W{0,2} must be',
+    'n_keep\\b.{0,24}n_ctx',
+    'request too large for',
+  ].join('|'),
+  'i'
+)
 
 /**
  * "Too many tokens" alone is also how providers word throttling ("too many
@@ -154,6 +178,7 @@ function isTooManyTokensLength(message: string): boolean {
   return TOO_MANY_TOKENS_LENGTH.test(message) && !THROTTLING.test(message)
 }
 
+/** Whether a failure is the provider refusing a request for its length. */
 export function isContextLengthError(error: unknown): boolean {
   if (!error) return false
   if (isContextOverflow(error)) return true
@@ -164,13 +189,13 @@ export function isContextLengthError(error: unknown): boolean {
         ? error
         : String((error as { message?: unknown })?.message ?? '')
   if (LENGTH_TEXT.test(message) || isTooManyTokensLength(message)) return true
+  const { data, statusCode } = error as { data?: unknown; statusCode?: unknown }
+  const body = data as { code?: unknown; error?: { code?: unknown } | null } | null | undefined
+  const code = body?.error?.code ?? body?.code
+  // Some say it in the code alone, and 413 is "too large" whatever the text.
+  if (statusCode === 413 || LENGTH_TEXT.test(String(code))) return true
   try {
-    return (
-      parseServerContextLimit(
-        (error as { data?: unknown } | null)?.data ?? null,
-        message
-      ) != null
-    )
+    return parseServerContextLimit(data ?? null, message) != null
   } catch {
     return false
   }

@@ -14,6 +14,7 @@ import {
   drops,
   httpError,
   readsPromptFor,
+  refuses,
   repeat,
   says,
   sends,
@@ -290,14 +291,34 @@ describe('a Cowork run over a server that falters', () => {
       role: at % 2 ? ('assistant' as const) : ('user' as const),
       parts: [{ type: 'text' as const, text: `turn ${at} `.repeat(1_000) }],
     }))
-    const refuses = httpError(400, 'The prompt is too long for this model.')
-    const small = (tokens: number) => within(tokens, answers('done'), refuses)
+    const tooLong = httpError(400, 'The prompt is too long for this model.')
+    const small = (tokens: number, refusal = tooLong) =>
+      within(tokens, answers('done'), refusal)
 
     it('is shortened until it fits', async () => {
       const s = server(small(8_000))
       const out = await run(s.model, { messages: long, compacts: compaction(null) })
       expect(out.outcome.stoppedBy).toBe('done')
       expect(s.sent.length).toBeGreaterThan(2)
+    })
+
+    it.each([
+      [
+        'LM Studio',
+        {
+          error:
+            'Trying to keep the first 90000 tokens when context the overflows. However, the model is loaded with context length of only 8000 tokens, which is not enough.',
+        },
+      ],
+      ['an older vLLM', { object: 'error', message: "This model's maximum context length is 8000 tokens. However, you requested 90000 tokens" }],
+      ['Qwen', { code: 'invalid_parameter_error', message: 'Range of input length should be [1, 8000]' }],
+    ])('is shortened to the window %s names in words of its own', async (_who, body) => {
+      const s = server(small(8_000, refuses(body)))
+      const out = await run(s.model, { messages: long, compacts: compaction(null) })
+      expect(out.outcome).toMatchObject({ stoppedBy: 'done' })
+      // The number was read: nothing was guessed and tried first.
+      expect(s.sent).toHaveLength(2)
+      expect(JSON.stringify(s.sent[1].messages)).toContain('what happened so far')
     })
 
     it('is given up on when it never will', async () => {

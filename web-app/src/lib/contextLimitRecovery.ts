@@ -120,14 +120,14 @@ function readField(
 }
 
 /**
- * Message shapes that are known to carry a window, with the capture groups in
- * (request, limit) order.
+ * Message shapes that are known to carry a window, with the capture groups of
+ * the request's size (when the message gives one) and of the limit.
  *
  * Deliberately anchored on the words around the numbers. A bare "two numbers in
  * a sentence" match is how an error about rate limits or token pricing becomes
  * a context window.
  */
-const KNOWN_MESSAGES: { pattern: RegExp; request: number; limit: number }[] = [
+const KNOWN_MESSAGES: { pattern: RegExp; request?: number; limit: number }[] = [
   // llama.cpp: "the request exceeds the available context size. try increasing
   // the context size or enable context shift" preceded by the two counts.
   {
@@ -137,9 +137,10 @@ const KNOWN_MESSAGES: { pattern: RegExp; request: number; limit: number }[] = [
     limit: 2,
   },
   // llama.cpp alternate: "input (N tokens) is larger than the max context size (M tokens)"
+  // Together: "The input (N tokens) is longer than the model's context length (M tokens)."
   {
     pattern:
-      /input\s*\((\d+)\s*tokens?\)[^(]{0,80}?context size\s*\((\d+)\s*tokens?\)/i,
+      /input\s*\((\d+)\s*tokens?\)[^(]{0,80}?context (?:size|length)\s*\((\d+)\s*tokens?\)/i,
     request: 1,
     limit: 2,
   },
@@ -165,13 +166,77 @@ const KNOWN_MESSAGES: { pattern: RegExp; request: number; limit: number }[] = [
     limit: 1,
   },
   // vLLM: "This model's maximum context length is 4096 tokens. However, you
-  // requested 5000 tokens"
+  // requested 5000 tokens"; OpenRouter says "requested about".
   {
     pattern:
-      /maximum context length is\s*(\d+)\s*tokens?.{0,120}?requested\s*(\d+)\s*tokens?/i,
+      /maximum context length is\s*(\d+)\s*tokens?.{0,120}?requested\s*(?:about\s*)?(\d+)\s*tokens?/i,
     request: 2,
     limit: 1,
   },
+  // Anthropic: "prompt is too long: 213462 tokens > 200000 maximum"
+  { pattern: /(\d+) tokens > (\d+) maximum/i, request: 1, limit: 2 },
+  // Newer OpenAI models: "Input tokens exceed the configured limit of 272000
+  // tokens. Your messages resulted in 281273 tokens."
+  {
+    pattern: /configured limit of (\d+) tokens\D{0,60}resulted in (\d+) tokens/i,
+    request: 2,
+    limit: 1,
+  },
+  // Gemini: "token count (1196265) exceeds the maximum number of tokens allowed
+  // (1048575)"; Copilot: "token count of 140000 exceeds the limit of 128000";
+  // others: "Input length (265330) exceeds model's maximum context length (262144)"
+  {
+    pattern: /(?:token count|input length)\D{0,6}(\d+)\)? exceeds\D{0,60}(\d+)/i,
+    request: 1,
+    limit: 2,
+  },
+  // xAI: "maximum prompt length is 131072 but the request contains 537812 tokens"
+  {
+    pattern: /maximum prompt length is (\d+) but the request contains (\d+)/i,
+    request: 2,
+    limit: 1,
+  },
+  // Cerebras: "Current length is 10889 while limit is 8192"
+  { pattern: /current length is (\d+) while limit is (\d+)/i, request: 1, limit: 2 },
+  // LM Studio: "Trying to keep the first 5291 tokens when context the overflows.
+  // However, the model is loaded with context length of only 4096 tokens"; on
+  // MLX: "n_keep (5291) >= n_ctx (4096)"
+  {
+    pattern: /keep the first (\d+) tokens.{0,120}?context length of only (\d+)/i,
+    request: 1,
+    limit: 2,
+  },
+  { pattern: /n_keep\D{0,4}(\d+)\D{0,6}n_ctx\D{0,4}(\d+)/i, request: 1, limit: 2 },
+  // Kimi: "exceeded model token limit: 262144 (requested: 300000)"
+  { pattern: /model token limit: (\d+) \(requested: (\d+)\)/i, request: 2, limit: 1 },
+  // Mistral: "Prompt contains 40000 tokens and 0 draft tokens, too large for
+  // model with 32768 maximum context length"
+  {
+    pattern: /contains (\d+) tokens.{0,40}?too large for model with (\d+) maximum/i,
+    request: 1,
+    limit: 2,
+  },
+  // "Prompt has 140,000 tokens, but the configured context size is 131,072 tokens"
+  {
+    pattern: /prompt has (\d+) tokens, but the configured context size is (\d+)/i,
+    request: 1,
+    limit: 2,
+  },
+  // Groq and OpenAI, on a plan that takes less in a minute than this one request:
+  // "Request too large for model … on tokens per minute (TPM): Limit 6000,
+  // Requested 6294". It never passes, so for this account it is the window.
+  {
+    pattern: /request too large for\b.{0,200}?limit (\d+), requested (\d+)/i,
+    request: 2,
+    limit: 1,
+  },
+  // Without the request's size. Anthropic counts the reply that was asked for:
+  // "exceed context limit: 188240 + 21333 > 200000"; Qwen: "Range of input length
+  // should be [1, 129024]"; LiteLLM: "exceeds the model's maximum context length
+  // of 131072 tokens"
+  { pattern: /context limit: \d+ \+ \d+ > (\d+)/i, limit: 1 },
+  { pattern: /range of input length should be \[\d+, (\d+)\]/i, limit: 1 },
+  { pattern: /maximum context length of (\d+) tokens/i, limit: 1 },
 ]
 
 /**
@@ -193,18 +258,20 @@ export function parseServerContextLimit(
     }
   }
 
-  const text =
+  const said =
     message ??
     (typeof payload === 'string'
       ? payload
       : ((payload as { message?: unknown } | null)?.message as string) ?? '')
-  if (typeof text !== 'string' || text === '') return null
+  if (typeof said !== 'string' || said === '') return null
+  // "140,000" is one number.
+  const text = said.replace(/(\d),(?=\d{3}(?!\d))/g, '$1')
 
   for (const shape of KNOWN_MESSAGES) {
     const match = text.match(shape.pattern)
     if (!match) continue
     const limit = plausible(match[shape.limit])
-    const request = requestSize(match[shape.request])
+    const request = shape.request ? requestSize(match[shape.request]) : null
     if (limit == null) continue
     // A limit that is not smaller than the request that overflowed it did not
     // cause this refusal, so the two numbers are not what they look like.

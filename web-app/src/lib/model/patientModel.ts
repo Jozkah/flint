@@ -17,6 +17,7 @@ import { isContextLengthError } from '@/lib/compaction'
 import {
   classifyFailure,
   failureFacts,
+  inItsOwnWords,
   isOutage,
   isRetryable,
   isTimeout,
@@ -250,7 +251,13 @@ async function persevere<T>(
         return result
       } catch (failure) {
         failedAt ??= Date.now()
-        await untilWorthTrying(request, failure, sentTo, attempt, Date.now() - failedAt)
+        await untilWorthTrying(
+          request,
+          inItsOwnWords(failure),
+          sentTo,
+          attempt,
+          Date.now() - failedAt
+        )
       }
     }
   } finally {
@@ -599,12 +606,13 @@ async function patientStream(
         }
 
         if (part.type === 'error' && !failed) {
+          const failure = inItsOwnWords(part.error)
           // One event in a shape nobody expects says nothing about the rest.
-          if (unreadable(part.error)) {
-            garbled ??= part.error
+          if (unreadable(failure)) {
+            garbled ??= failure
             continue
           }
-          const lost = await recover(part.error)
+          const lost = await recover(failure)
           if (lost) report(lost.failure)
           continue
         }
