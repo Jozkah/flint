@@ -53,12 +53,12 @@ vi.mock('../coworkTools', async (orig) => ({
 }))
 
 import { CoworkChatTransport } from '../coworkTransport'
-import { runTurn } from '../coworkRunner'
+import { runTurn, type PendingToolCall } from '../coworkRunner'
 import { createCompactRun } from '../cowork/run/compactRun'
 import { DEFAULT_COMPACTION_POLICY } from '../compactionPolicy'
 import { forgetAllServerLimits } from '../contextLimitRecovery'
 import { accountedTotal } from '../coworkReadiness'
-import { MCP_FIND_TOOLS_NAME } from '../mcp-orchestrator/tool-budget'
+import { MCP_FIND_TOOLS_NAME, resetMcpDeck } from '../mcp-orchestrator/tool-budget'
 import { useMCPServers } from '@/hooks/useMCPServers'
 import { useModelProvider } from '@/hooks/useModelProvider'
 
@@ -101,6 +101,7 @@ const useModel = (context_length?: number) => {
 beforeEach(() => {
   vi.useFakeTimers()
   forgetAllServerLimits()
+  resetMcpDeck('s1')
   h.mcpTools = Array.from({ length: 120 }, (_, at) => ({
     name: `helper_${at}`,
     server: 'rea',
@@ -113,19 +114,23 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** One request that reads a file and answers, over a server with `WINDOW` tokens. */
-async function run(knownWindow: number | null) {
+/** One request that calls a tool and answers, over a server with `WINDOW` tokens. */
+async function run(
+  knownWindow: number | null,
+  call: [name: string, args: string] = ['read', '{"path":"a.txt"}']
+) {
   useModel(knownWindow ?? undefined)
   const server = serverOf([
     within(WINDOW, (sent) =>
       sent.messages.at(-1)?.role === 'tool'
         ? answers('It says TAIL.')(sent)
-        : sends(calls('c1', 'read', '{"path":"a.txt"}'), delta({}, 'tool_calls'))(sent)
+        : sends(calls('c1', ...call), delta({}, 'tool_calls'))(sent)
     ),
   ])
   h.model = server.model
   const transport = transportOf()
   const summarize = vi.fn(async () => 'a summary')
+  const dispatched: PendingToolCall[] = []
   let learned: number | null = null
   const outcome = await settled(
     runTurn({
@@ -144,7 +149,10 @@ async function run(knownWindow: number | null) {
         },
         stepFailure: () => transport.lastFailure,
         preflightRefusal: () => transport.lastPreflightRefusal,
-        dispatch: async () => ({ output: FILE }),
+        dispatch: async (one) => {
+          dispatched.push(one)
+          return { output: FILE }
+        },
         sink: {
           onText: () => {},
           onToolStart: () => {},
@@ -173,8 +181,10 @@ async function run(knownWindow: number | null) {
       },
     })
   )
-  return { outcome, sent: server.sent, summarize }
+  return { outcome, sent: server.sent, summarize, dispatched }
 }
+const names = (sent: { tools: { function: { name: string } }[] } | undefined) =>
+  sent?.tools.map((one) => one.function.name) ?? []
 
 describe.each([
   ['with smart tool routing', true],
@@ -187,7 +197,7 @@ describe.each([
     expect(outcome.errorText).toBeUndefined()
     expect(outcome.stoppedBy).toBe('done')
     expect(sent).toHaveLength(2)
-    expect(sent[1].tools.map((one) => one.function.name)).toContain(MCP_FIND_TOOLS_NAME)
+    expect(names(sent[1])).toContain(MCP_FIND_TOOLS_NAME)
     expect(summarize).not.toHaveBeenCalled()
     expect(sent[1].messages.at(-1)?.content).toBe(FILE)
   })
@@ -199,6 +209,15 @@ describe.each([
     expect(sent.at(-1)?.tools.length).toBeLessThan(h.mcpTools.length)
     expect(summarize).not.toHaveBeenCalled()
     expect(sent.at(-1)?.messages.at(-1)?.content).toBe(FILE)
+  })
+
+  it('runs a tool the model remembers though it was held back, and offers it again', async () => {
+    const { outcome, sent, dispatched } = await run(WINDOW, ['helper_99', '{"address":"0x10"}'])
+    expect(names(sent[0])).not.toContain('helper_99')
+    expect(dispatched).toMatchObject([{ toolName: 'helper_99', input: { address: '0x10' } }])
+    expect(dispatched[0].invalid).toBeUndefined()
+    expect(names(sent[1])).toContain('helper_99')
+    expect(outcome.stoppedBy).toBe('done')
   })
 
   it('is measured as what it will send, before the first request too', async () => {

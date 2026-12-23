@@ -2,7 +2,7 @@ import {
   buildContinuationMessages,
   continuationStrategy,
 } from '@/lib/chat/transport/continuation'
-import { budgetMcpTools } from '@/lib/mcp-orchestrator/tool-budget'
+import { budgetMcpTools, takeHeldTool } from '@/lib/mcp-orchestrator/tool-budget'
 import { useMCPServers } from '@/hooks/useMCPServers'
 import { hasAgentToolImages } from '@/lib/toolOutputImages'
 import { pluginInventoryLine } from '@/lib/pluginInventory'
@@ -63,6 +63,7 @@ import {
   type Tool,
   type LanguageModelUsage,
   InvalidToolInputError,
+  NoSuchToolError,
 } from 'ai'
 import { repairToolArgs } from './toolCallRepair'
 import { streamCutOff } from './streamFinish'
@@ -2469,7 +2470,15 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         )
         return providerOptions ? { providerOptions } : {}
       })(),
-      experimental_repairToolCall: async ({ toolCall, error }) => {
+      experimental_repairToolCall: async ({ toolCall, tools, error }) => {
+        if (NoSuchToolError.isInstance(error)) {
+          const held = takeHeldTool(this.threadId ?? '', toolCall.toolName)
+          if (!held) return null
+          // Where the SDK looks the returned call up.
+          tools[toolCall.toolName] = held
+          const args = repairToolArgs(toolCall.input)
+          return args ? { ...toolCall, input: JSON.stringify(args) } : toolCall
+        }
         // Windows paths (`C:\Users\...`) contain invalid JSON escapes that make
         // the SDK's argument parse fail. Re-escape lone backslashes and retry
         // so the tool receives the intended path instead of looping on failure.

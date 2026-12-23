@@ -28,6 +28,8 @@ export const MCP_TOOL_BUDGET_UNKNOWN_WINDOW = 24_000
 export const MCP_TOOL_BUDGET_FLOOR = 2_000
 /** How many held tools one `mcp_find_tools` call offers at most. */
 export const MCP_FIND_LIMIT = 8
+/** Above any score a conversation can give a tool. */
+const UNLOCKED_SCORE = 1e9
 
 export type McpToolInfo = {
   name: string
@@ -41,7 +43,7 @@ export type McpRankContext = {
   queries: string[]
   /** Servers whose tools the conversation already called, newest first. */
   recentServers?: string[]
-  /** Tool names `mcp_find_tools` already offered in this conversation. */
+  /** Tool names already asked for in this conversation, the latest last. */
   unlocked?: ReadonlySet<string>
   /** Tools the previous request offered: kept unless something fits better, so the set does not flip between steps. */
   previous?: ReadonlySet<string>
@@ -79,7 +81,8 @@ function tokenScore(queryTokens: string[], name: string[], desc: Set<string>): n
 /**
  * Score of each tool against the conversation. Positive means relevant; the
  * newest message weighs most, a server the user names or used recently lifts
- * all of its tools, and an unlocked tool always ranks first.
+ * all of its tools, and an unlocked tool always ranks first, the latest before
+ * the others: it was promised for the next step.
  */
 export function rankMcpTools(tools: McpToolInfo[], ctx: McpRankContext): Map<string, number> {
   const scores = new Map<string, number>()
@@ -92,9 +95,11 @@ export function rankMcpTools(tools: McpToolInfo[], ctx: McpRankContext): Map<str
   const summaries = servers.map((name) => ({ name, description: '', capabilities: [] }))
   const named = new Set(queries.flatMap((q) => mentionedServers(q, summaries)))
   const recent = ctx.recentServers ?? []
+  const unlocked = [...(ctx.unlocked ?? [])]
   for (const tool of tools) {
-    if (ctx.unlocked?.has(tool.name)) {
-      scores.set(tool.name, Number.MAX_SAFE_INTEGER)
+    const asked = unlocked.indexOf(tool.name)
+    if (asked >= 0) {
+      scores.set(tool.name, UNLOCKED_SCORE + asked)
       continue
     }
     const name = nameTokens(tool.name)
@@ -193,13 +198,19 @@ export function mcpToolInfo(name: string, server: string, tool: unknown): McpToo
 // ---------------------------------------------------------------------------
 // Per-conversation state: what is held and what `mcp_find_tools` unlocked.
 
-type Deck = { held: McpToolInfo[]; unlocked: Set<string>; offered: Set<string> }
+type Deck = {
+  held: McpToolInfo[]
+  /** The definitions of the held tools. */
+  definitions: Record<string, unknown>
+  unlocked: Set<string>
+  offered: Set<string>
+}
 const decks = new Map<string, Deck>()
 
 function deck(key: string): Deck {
   let d = decks.get(key)
   if (!d) {
-    d = { held: [], unlocked: new Set(), offered: new Set() }
+    d = { held: [], definitions: {}, unlocked: new Set(), offered: new Set() }
     decks.set(key, d)
   }
   return d
@@ -209,8 +220,37 @@ export function mcpUnlocked(key: string): ReadonlySet<string> {
   return decks.get(key)?.unlocked ?? new Set()
 }
 
-export function setMcpHeld(key: string, held: McpToolInfo[]): void {
-  deck(key).held = held
+function setMcpHeld(
+  key: string,
+  held: McpToolInfo[],
+  tools: Record<string, unknown> = {}
+): void {
+  const d = deck(key)
+  d.held = held
+  d.definitions = Object.fromEntries(held.map((t) => [t.name, tools[t.name]]))
+}
+
+/** Offers these held tools from the next step on. */
+function unlock(d: Deck, names: string[]): void {
+  for (const name of names) {
+    // Added again, so the latest is last.
+    d.unlocked.delete(name)
+    d.unlocked.add(name)
+  }
+  d.held = d.held.filter((t) => !d.unlocked.has(t.name))
+}
+
+/**
+ * A held tool the model called without asking for it first, which it does for
+ * one it used earlier in the conversation. Held is not refused: the tool is
+ * connected and its call goes through the same checks as any other.
+ */
+export function takeHeldTool(key: string, name: string): Tool | undefined {
+  const d = decks.get(key)
+  const tool = d?.held.some((t) => t.name === name) ? d.definitions[name] : undefined
+  if (!d || !tool) return undefined
+  unlock(d, [name])
+  return tool as Tool
 }
 
 export function resetMcpDeck(key: string): void {
@@ -236,8 +276,7 @@ export function runMcpFindTools(key: string, input: unknown): { output: string; 
       isError: true,
     }
   }
-  for (const t of found) d.unlocked.add(t.name)
-  d.held = d.held.filter((t) => !d.unlocked.has(t.name))
+  unlock(d, found.map((t) => t.name))
   const lines = found.map((t) => `- ${t.name} (${t.server}): ${t.description.split('\n')[0].slice(0, 160)}`)
   return {
     output: `These tools are now available from your next step; call them directly:\n${lines.join('\n')}`,
@@ -325,7 +364,7 @@ export function budgetMcpTools<T>(
   const { offered, held } = fitMcpTools(infos, mcpToolBudget(windowTokens, routed), ctx)
   deck(key).offered = new Set(offered)
   const heldSet = new Set(held)
-  setMcpHeld(key, infos.filter((t) => heldSet.has(t.name)))
+  setMcpHeld(key, infos.filter((t) => heldSet.has(t.name)), tools)
   if (held.length === 0) return withoutMeta
   const out: Record<string, T | Tool> = {}
   for (const [name, tool] of Object.entries(withoutMeta)) {

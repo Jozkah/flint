@@ -140,6 +140,26 @@ describe('budgetMcpTools + mcp_find_tools', () => {
     resetMcpDeck(key)
   })
 
+  it('offers what was just found even when earlier finds already fill the budget', () => {
+    const key = 'many-finds'
+    resetMcpDeck(key)
+    // Two kinds of tools, each kind alone about the size of the budget.
+    const tools: Record<string, { description: string; inputSchema: unknown }> = {}
+    for (const kind of ['alpha', 'zulu'])
+      for (let i = 0; i < 8; i++)
+        tools[`${kind}_${i}`] = {
+          description: `${kind} helper. `.repeat(75),
+          inputSchema: { type: 'object' },
+        }
+    const send = () => budgetMcpTools(tools, () => 'rea', key, 8_000, [userMsg('go')])
+    send()
+    runMcpFindTools(key, { query: 'alpha' })
+    send()
+    runMcpFindTools(key, { query: 'zulu' })
+    expect(Object.keys(send()).some((name) => name.startsWith('zulu'))).toBe(true)
+    resetMcpDeck(key)
+  })
+
   it('sends no meta-tool when everything fits', () => {
     const key = 'fits'
     const sent = budgetMcpTools(
