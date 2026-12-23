@@ -1149,6 +1149,31 @@ describe('the embedding model Jan will use', () => {
     expect(info.model_id).toBe('custom-embedder')
   })
 
+  // The web app stores '' when the user clears the default (janhq/jan#9821).
+  it.each([
+    ['remembers the only installed one when nothing was ever chosen', {}, true],
+    ['leaves a default the user cleared cleared', { llamacpp: '' }, false],
+  ])('%s', async (_name, defaultByProvider, remembers) => {
+    vi.mocked(getBackendSetting).mockResolvedValue(
+      JSON.stringify({ state: { defaultByProvider }, version: 0 })
+    )
+    vi.mocked(setBackendSetting).mockResolvedValue(undefined)
+    vi.spyOn(extension, 'list').mockResolvedValue([
+      { id: 'custom-embedder', embedding: true },
+    ] as never)
+    vi.spyOn(extension as never, 'findSessionByModel').mockResolvedValue({
+      model_id: 'custom-embedder',
+      port: 1,
+    } as never)
+
+    const info = await extension['ensureEmbeddingModelLoaded']()
+
+    // Used either way: a document still needs some model to index it.
+    expect(info.model_id).toBe('custom-embedder')
+    expect(vi.mocked(setBackendSetting)).toHaveBeenCalledTimes(remembers ? 1 : 0)
+    vi.mocked(getBackendSetting).mockReset()
+  })
+
   it('reuses a live session instead of loading again', async () => {
     vi.spyOn(extension, 'list').mockResolvedValue([
       { id: 'sentence-transformer-mini', embedding: true },

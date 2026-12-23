@@ -354,7 +354,10 @@ export function ProviderModelsFrame({
                         <button
                           type="button"
                           onClick={() =>
-                            setDefaultEmbeddingModel('llamacpp', model.id)
+                            setDefaultEmbeddingModel(
+                              'llamacpp',
+                              isDefault ? '' : model.id
+                            )
                           }
                           aria-label={
                             isDefault
@@ -364,7 +367,7 @@ export function ProviderModelsFrame({
                           aria-pressed={isDefault}
                           title={
                             isDefault
-                              ? t('providers:embeddingModelIsDefault')
+                              ? t('providers:embeddingModelClearDefault')
                               : t('providers:embeddingModelSetDefault')
                           }
                           className="grid size-[30px] shrink-0 place-items-center rounded-md transition-colors hover:bg-hover-btn focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring pointer-coarse:size-11"

@@ -34,6 +34,7 @@
   "embeddingModelDefault": "默认",
   "embeddingModelSetDefault": "设为默认 embedding 模型",
   "embeddingModelIsDefault": "默认 embedding 模型",
+  "embeddingModelClearDefault": "取消默认 embedding 模型",
   "refreshing": "刷新中…",
   "refresh": "刷新",
   "import": "导入",

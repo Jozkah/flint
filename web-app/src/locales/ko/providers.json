@@ -34,6 +34,7 @@
   "embeddingModelDefault": "기본값",
   "embeddingModelSetDefault": "기본 임베딩 모델로 설정",
   "embeddingModelIsDefault": "기본 임베딩 모델",
+  "embeddingModelClearDefault": "기본 임베딩 모델 해제",
   "refreshing": "새로고침 중…",
   "refresh": "새로고침",
   "import": "가져오기",

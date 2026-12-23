@@ -34,6 +34,7 @@
   "embeddingModelDefault": "डिफ़ॉल्ट",
   "embeddingModelSetDefault": "डिफ़ॉल्ट एम्बेडिंग मॉडल के रूप में सेट करें",
   "embeddingModelIsDefault": "डिफ़ॉल्ट एम्बेडिंग मॉडल",
+  "embeddingModelClearDefault": "डिफ़ॉल्ट एम्बेडिंग मॉडल हटाएँ",
   "refreshing": "रीफ़्रेश किया जा रहा है…",
   "refresh": "रीफ़्रेश करें",
   "import": "आयात करें",

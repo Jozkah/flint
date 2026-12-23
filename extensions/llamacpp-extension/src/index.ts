@@ -46,6 +46,7 @@ import {
   detectTemplateKwargsFromChatTemplate,
   chatTemplateSupportsTools,
   getDefaultEmbeddingModelId,
+  isDefaultEmbeddingModelCleared,
   modelFileProblem,
   ggufShardPaths,
   ggufFirstShardPath,
@@ -3416,10 +3417,13 @@ export default class llamacpp_extension extends AIEngine implements EmbeddingEng
 
     if (!preferred && installedEmbedding.length === 1 && !hasMini) {
       preferred = installedEmbedding[0].id
-      await setDefaultEmbeddingModelId('llamacpp', preferred)
-      logger.info(
-        `Auto-promoted "${preferred}" as default embedding model (single installed model, sentence-transformer-mini not present)`
-      )
+      // Used, but not made the default again once the user has cleared it.
+      if (!(await isDefaultEmbeddingModelCleared('llamacpp'))) {
+        await setDefaultEmbeddingModelId('llamacpp', preferred)
+        logger.info(
+          `Auto-promoted "${preferred}" as default embedding model (single installed model, sentence-transformer-mini not present)`
+        )
+      }
     }
 
     const preferredMatch =

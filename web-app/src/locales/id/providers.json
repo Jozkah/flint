@@ -34,6 +34,7 @@
   "embeddingModelDefault": "Default",
   "embeddingModelSetDefault": "Jadikan model embedding default",
   "embeddingModelIsDefault": "Model embedding default",
+  "embeddingModelClearDefault": "Hapus model embedding default",
   "refreshing": "Menyegarkan…",
   "refresh": "Segarkan",
   "import": "Impor",
