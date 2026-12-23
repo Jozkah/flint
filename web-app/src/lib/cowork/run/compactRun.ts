@@ -108,6 +108,10 @@ export function createCompactRun(ctx: CompactRunContext) {
       Math.floor(window * 0.25)
     )
     if (!refused && size + expected < trigger) return null
+    // Where the fixed part alone passes the trigger of a small window, every
+    // step would be folded: a conversation no longer than its own summary
+    // gains nothing by it and costs a request each time.
+    if (!refused && size - fixedTokens <= compactionPolicy.summaryMaxTokens) return null
     if (fewerTools && size * short < trigger) return msgs
     // When the fixed part (system prompt and tools) is most of the window,
     // summarizing the conversation cannot make the request fit: stop with

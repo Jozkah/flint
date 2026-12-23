@@ -231,3 +231,22 @@ describe('a context-length refusal in a Cowork run', () => {
     expect(isUnfittableRequest(error)).toBe(true)
   })
 })
+
+describe('a window that the fixed part nearly fills', () => {
+  const step = (messages: UIMessage[], conversation: number) => {
+    const { run, summarize } = setup(3300, conversation, conversation, 8192)
+    return { summarize, out: run(messages, 'threshold', new AbortController().signal) }
+  }
+
+  it('does not summarize a conversation that is shorter than a summary', async () => {
+    const { out, summarize } = step(msgs.slice(0, 3), 300)
+    expect(await out).toBeNull()
+    expect(summarize).not.toHaveBeenCalled()
+  })
+
+  it('still folds one that has grown', async () => {
+    const { out, summarize } = step(msgs.slice(0, 12), 1300)
+    expect(await out).not.toBeNull()
+    expect(summarize).toHaveBeenCalled()
+  })
+})
