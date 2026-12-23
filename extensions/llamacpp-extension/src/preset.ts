@@ -1516,6 +1516,13 @@ export async function generatePreset(
       // An embedder is small enough for one device; the model's own extra_args
       // below can still override this.
       lines.push('split-mode = none')
+      // The engine rounds the batch it reserves up to a multiple of the slot
+      // count but leaves the number of outputs alone, so mean pooling multiplies
+      // two sizes that differ and ggml aborts ("ggml_can_mul_mat"). The five
+      // slots of the default [*] do that to every context that is a power of
+      // two. One always divides, and an embedder needs no slot to keep a cache
+      // in, so this also replaces the model's own Parallel Sequences above.
+      lines.push('parallel = 1')
       const pooling =
         typeof mc.pooling === 'string' && mc.pooling.length > 0
           ? mc.pooling

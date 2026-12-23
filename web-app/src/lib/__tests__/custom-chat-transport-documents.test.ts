@@ -125,6 +125,29 @@ const answer = (payload: unknown) => ({
   content: [{ type: 'text', text: JSON.stringify(payload) }],
 })
 
+/** More text than one request carries. */
+const tooLong = async ({ toolName }: { toolName: string }) =>
+  toolName === 'get_chunks'
+    ? answer({ chunks: [{ text: 'x'.repeat(20_000) }] })
+    : answer({ citations: [{ file_id: 'f1', text: 'Rule nine.' }] })
+const toolsCalled = () => h.callTool.mock.calls.map(([args]) => args.toolName)
+
+/** An assistant message whose tool call has its result: the turn goes on from it. */
+const toolStep = (id: string) =>
+  ({
+    id,
+    role: 'assistant',
+    parts: [
+      {
+        type: 'tool-web_search',
+        toolCallId: `${id}-call`,
+        state: 'output-available',
+        input: { query: 'rules' },
+        output: 'nothing found',
+      },
+    ],
+  }) as unknown as UIMessage
+
 describe("the documents of a chat's project", () => {
   beforeEach(() => {
     streamTextCalls.length = 0
@@ -225,18 +248,67 @@ describe("the documents of a chat's project", () => {
     expect(withDocs.system).toContain(UNTRUSTED_CONTENT_RULE)
   })
 
-  it('are named to a model that can search them, which gets no copy', async () => {
+  it('reach a model that can search them too, when all of them fits', async () => {
     h.capabilities = ['tools']
+    const request = await requestFor([user('u1', 'what are the rules?')])
+    const last = request.messages.at(-1)!
+    expect(last).toContain('Rule one.')
+    expect(last).toContain('Rule two.')
+    expect(last).toContain('This is their full text.')
+    expect(request.system).toContain('<attached_documents>')
+    expect(request.system).not.toContain('call retrieve with scope')
+    // The text rides on every turn, unrelated ones too.
+    expect(request.system).toContain('For any other request, do not mention the documents.')
+    expect(toolsCalled()).toEqual(['get_chunks'])
+  })
+
+  it('are only named to a model that can search them, when they do not fit', async () => {
+    h.capabilities = ['tools']
+    h.callTool.mockImplementation(tooLong)
     const request = await requestFor([user('u1', 'port hello_world.py to C++')])
     expect(request.system).toContain('"rules.pdf"')
     expect(request.system).toContain('call retrieve with scope "project" first')
-    expect(request.messages.join()).not.toContain('Rule one.')
-    expect(h.callTool).not.toHaveBeenCalled()
+    expect(request.messages.join()).not.toContain('attached_documents')
+    // The model searches when it needs to: the app does not do it for it.
+    expect(toolsCalled()).toEqual(['get_chunks'])
+  })
+
+  it('stay on the message that asked while the model works with tools', async () => {
+    h.capabilities = ['tools']
+    const asked = [user('u1', 'hi'), assistant('a1', 'hello'), user('u2', 'what are the rules?')]
+    const first = await requestFor(asked)
+    const next = await requestFor([...asked, toolStep('a2')])
+    expect(first.messages[2]).toContain('Rule one.')
+    // Word for word, so the server keeps the prompt it has already read.
+    expect(next.messages.slice(0, 3)).toEqual(first.messages)
+    expect(next.system).toBe(first.system)
+    expect(next.messages.length).toBeGreaterThan(3)
+  })
+
+  it.each([
+    ['cannot be read', { error: 'index is locked', content: [] }],
+    ['hold no text', answer({ chunks: [] })],
+  ])('are named to a model that can search them, when they %s', async (_name, result) => {
+    h.capabilities = ['tools']
+    h.callTool.mockResolvedValue(result)
+    const request = await requestFor([user('u1', 'what are the rules?')])
+    expect(request.system).toContain('call retrieve with scope "project" first')
+    expect(request.messages.join()).not.toContain('attached_documents')
+  })
+
+  it('leave files the chat itself holds to the search tools', async () => {
+    h.capabilities = ['tools']
+    const request = await requestFor([
+      user('u1', 'see this [ATTACHED_FILES]\n- file_id: f9, mode: embeddings\n[/ATTACHED_FILES]'),
+    ])
+    expect(request.messages.at(-1)).toContain('Rule one.')
+    expect(request.system).toContain('Use the available retrieval tools with those file_ids')
   })
 
   it("are not named to a model whose retrieve is a connected server's", async () => {
     h.capabilities = ['tools']
     h.mcpTools = [{ name: 'retrieve', description: '', inputSchema: {}, server: 'elsewhere' }]
+    h.callTool.mockImplementation(tooLong)
     const request = await requestFor([user('u1', 'port hello_world.py to C++')])
     expect(request.system).not.toContain('rules.pdf')
   })
@@ -249,6 +321,18 @@ describe("the documents of a chat's project", () => {
     expect(request.messages.at(-1)!.match(/x{100,}/)![0]).toHaveLength(6_000)
   })
 
+  it('are left to the search tools when half the room is too little for all', async () => {
+    h.capabilities = ['tools']
+    h.callTool.mockResolvedValue(answer({ chunks: [{ text: 'x'.repeat(8_000) }] }))
+    const asked = [user('u1', 'hi')]
+    expect((await requestFor(asked)).messages.at(-1)).toContain('attached_documents')
+    const retried = await requestFor(asked, 'you are jan', (t) => {
+      ;(t as unknown as { overflowRetry: unknown }).overflowRetry = { learnedWindow: 100_000 }
+    })
+    expect(retried.messages.at(-1)).not.toContain('attached_documents')
+    expect(retried.system).toContain('call retrieve with scope "project" first')
+  })
+
   it.each([
     ['documents are switched off', () => (h.enabled = false)],
     ['the user switched the search tool off', () => (h.disabledTools = ['rag-internal::retrieve'])],
@@ -256,9 +340,12 @@ describe("the documents of a chat's project", () => {
     ['the chat is in no project', () => (h.metadata = {})],
   ])('stay out when %s', async (_name, arrange) => {
     arrange()
-    const request = await requestFor([user('u1', 'what are the rules?')])
-    expect(request.messages.join()).not.toContain('Rule one.')
-    expect(request.system).not.toContain('rules.pdf')
+    for (const capabilities of [[], ['tools']]) {
+      h.capabilities = capabilities
+      const request = await requestFor([user('u1', 'what are the rules?')])
+      expect(request.messages.join()).not.toContain('Rule one.')
+      expect(request.system).not.toContain('rules.pdf')
+    }
     expect(h.callTool).not.toHaveBeenCalled()
   })
 })
