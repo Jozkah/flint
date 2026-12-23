@@ -32,6 +32,7 @@ use tokio_stream::StreamExt;
 use crate::core::agent::events::StreamEvent;
 use crate::core::agent::patience::{see_through, MAX_DROPS};
 use crate::core::agent::upstream::NativeCall;
+use crate::core::openai_schema::normalize_openai_tool_parameters_schema;
 
 /// How long a pooled connection may sit idle. Deliberately shorter than any
 /// plausible upstream idle timeout: a turn spends minutes running tools with no
@@ -579,7 +580,10 @@ fn tool_call_from_json(tc: &serde_json::Value) -> ToolCall {
     }
 }
 
-/// Convert the agent's OpenAI `tools` array into `genai` tools.
+/// Convert the agent's OpenAI `tools` array into `genai` tools. This is where
+/// every tool passes, a built-in, a host's or an MCP server's, so here their
+/// schemas lose what llama.cpp cannot turn into a grammar; the app does the same
+/// at its own send point (`normalizeToolSet` in `web-app`).
 fn tools_from_body(body: &serde_json::Value) -> Option<Vec<Tool>> {
     let raw = body.get("tools").and_then(|v| v.as_array())?;
     let tools: Vec<Tool> = raw
@@ -592,7 +596,9 @@ fn tools_from_body(body: &serde_json::Value) -> Option<Vec<Tool>> {
                 tool = tool.with_description(desc.to_string());
             }
             if let Some(params) = func.get("parameters") {
-                tool = tool.with_schema(params.clone());
+                let mut params = params.clone();
+                normalize_openai_tool_parameters_schema(&mut params);
+                tool = tool.with_schema(params);
             }
             Some(tool)
         })
@@ -2392,6 +2398,25 @@ mod tests {
         );
     }
 
+    /// llama.cpp turns the schemas into a grammar and refuses the whole request
+    /// over one long limit ("number of repetitions exceeds sane defaults"), so
+    /// no run got as far as its first reply on such a server.
+    #[test]
+    fn no_tool_is_sent_with_a_limit_llama_cpp_refuses() {
+        let tools = tauri_plugin_agent_tools::tools::schema::builtin_tool_schemas();
+        assert!(json!(tools).to_string().contains("\"maxLength\":"), "a tool with such a limit");
+        let body = json!({ "model": "m", "messages": [], "tools": tools });
+        let (_, req) = chat_request_from_body(&body).unwrap();
+        let sent = req.tools.expect("tools converted");
+        assert_eq!(sent.len(), tools.len());
+        for tool in sent {
+            let schema = tool.schema.unwrap_or_default().to_string();
+            for limit in ["maxLength", "minLength", "maxItems", "minItems"] {
+                assert!(!schema.contains(&format!("\"{limit}\":")), "{}: {limit}", tool.name.as_str());
+            }
+        }
+    }
+
     #[test]
     fn a_body_without_a_model_or_messages_is_rejected() {
         assert!(chat_request_from_body(&json!({ "messages": [] })).is_err());
@@ -2560,6 +2585,7 @@ mod tests {
         let (url, server) = serve(vec![Some(sse_response(&[
             r#"{"choices":[{"delta":{"content":"He"}}]}"#,
             r#"{"choices":[{"delta":{"content":"llo"}}]}"#,
+            r#"{"choices":[{"delta":{"content":" there"}}]}"#,
             r#"{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}"#,
         ]))])
         .await;
@@ -2567,7 +2593,7 @@ mod tests {
         let (tx, mut rx) = sink();
         let completion = run(&url, &[], &tx).await.expect("stream succeeds");
 
-        assert_eq!(completion["choices"][0]["message"]["content"], "Hello");
+        assert_eq!(completion["choices"][0]["message"]["content"], "Hello there");
         assert_eq!(completion["choices"][0]["finish_reason"], "stop");
         assert_eq!(completion["usage"]["prompt_tokens"], 3);
         assert_eq!(completion["usage"]["completion_tokens"], 2);
@@ -2580,7 +2606,8 @@ mod tests {
                 tokens.push(text);
             }
         }
-        assert_eq!(tokens, vec!["He", "llo"]);
+        // A word is passed on once it is whole.
+        assert_eq!(tokens, vec!["Hello ", "there"]);
         server.await.expect("server");
     }
 
