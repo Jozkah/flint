@@ -7,6 +7,7 @@ import type { CoworkTurn, TurnMemory, Usage } from '@/types/coworkSession'
 import { readTokenUsage, toCoworkUsage } from '@/lib/tokenUsage'
 import { recoverToolArgs } from '@/lib/toolCallRepair'
 import { GOES_BACK } from '@/lib/model/earlierThinking'
+import { signatureIn, signedCall } from '@/lib/model/callSignatures'
 import { toolOutputWithImages } from '@/lib/toolOutputImages'
 import { invalidArgsMessage, refusalKindOf } from './runnerToolArgs'
 import type {
@@ -225,6 +226,7 @@ export async function consumeStep(
             toolCallId: chunk.toolCallId,
             toolName: chunk.toolName,
             input: chunk.input,
+            thoughtSignature: signatureIn(chunk.providerMetadata),
           }
           result.toolCalls.push(call)
           sink.onToolCall(call)
@@ -277,6 +279,7 @@ export async function consumeStep(
               toolCallId: chunk.toolCallId,
               toolName: chunk.toolName,
               input: salvaged,
+              thoughtSignature: signatureIn(chunk.providerMetadata),
             }
             result.toolCalls.push(call)
             sink.onToolCall(call)
@@ -292,6 +295,7 @@ export async function consumeStep(
               usable,
               chunk.toolName
             ),
+            thoughtSignature: signatureIn(chunk.providerMetadata),
           }
           result.toolCalls.push(call)
           sink.onToolCall(call)
@@ -369,6 +373,7 @@ export function assistantMessageFor(
           ? 'output-error'
           : 'output-available'
         : 'input-available',
+      ...(call.thoughtSignature ? { callProviderMetadata: signedCall(call.thoughtSignature) } : {}),
     }
     if (outcome) {
       if (outcome.isError) part.errorText = outcome.output

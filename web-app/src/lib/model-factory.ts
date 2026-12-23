@@ -57,6 +57,7 @@ import {
 import { createOpenAI } from '@ai-sdk/openai'
 import { isGenuineOpenAIHost, resolveApiFormat, type ApiFormat } from '@/lib/apiFormat'
 import { withApiFormatFallback } from '@/lib/apiFormatFallback'
+import { callSignatures, keepsCallSignatures } from '@/lib/model/callSignatures'
 import { chatThinking, marksThinkingThatGoesBack } from '@/lib/model/earlierThinking'
 import { withQuirks } from '@/lib/model/serverQuirks'
 import { requestUrlOf } from '@/lib/model/transportErrors'
@@ -1207,15 +1208,18 @@ export class ModelFactory {
     // Rotate over configured keys on 401/402/403/429 (e.g. exhausted credit or
     // free-tier quota). The native Google client authenticates via `x-goog-api-key`, so
     // the rotating fetch must override that header — not Authorization.
+    const sendFetch = withQuirks(getRuntimeFetch(), [
+      callSignatures({ baseUrl: provider.base_url || 'https://generativelanguage.googleapis.com', modelId }),
+    ])
     const fetchImpl =
       keyChain.length > 1
         ? createApiKeyRotatingFetch(
-            getRuntimeFetch(),
+            sendFetch,
             keyChain,
             parameters,
             'x-goog-api-key'
           )
-        : createCustomFetch(getRuntimeFetch(), parameters)
+        : createCustomFetch(sendFetch, parameters)
 
     const rawBase = provider.base_url?.trim()
     const baseURL = rawBase
@@ -1264,7 +1268,10 @@ export class ModelFactory {
     // Under the parameter merge, so it sees the body with the effort in it: a
     // server that refuses the effort is retried without it.
     const sendFetch = withReasoningRejectionRetry(
-      withQuirks(getRuntimeFetch(), [thinking]),
+      withQuirks(getRuntimeFetch(), [
+        thinking,
+        callSignatures({ baseUrl: provider.base_url, modelId }),
+      ]),
       () => rememberReasoningRejected(provider.provider, modelId)
     )
     let fetchImpl: typeof globalThis.fetch =
@@ -1328,6 +1335,7 @@ export class ModelFactory {
         // Outermost, so it sees text after reasoning has been split out.
         textToolCallMiddleware(),
         marksThinkingThatGoesBack(thinking),
+        keepsCallSignatures(),
         extractReasoningMiddleware({
           tagName: getReasoningTagName(modelId),
           separator: '\n',

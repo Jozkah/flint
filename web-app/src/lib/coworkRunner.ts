@@ -144,6 +144,8 @@ export type PendingToolCall = {
    * the reason goes back to the model as the call's error result.
    */
   invalid?: string
+  /** What the model signed the call with, when it wants that back with the result. */
+  thoughtSignature?: string
 }
 
 /**

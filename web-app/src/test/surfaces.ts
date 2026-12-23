@@ -176,6 +176,11 @@ export class Chat {
   /** What the model said to `text`, tool calls run on the way. */
   async say(text: string, stopAt?: (reply: UIMessage) => boolean): Promise<string> {
     this.messages = [...this.messages, says(text)]
+    return this.goOn(stopAt)
+  }
+
+  /** What the model says to the messages as they are. */
+  async goOn(stopAt?: (reply: UIMessage) => boolean): Promise<string> {
     return settled(this.finish(stopAt))
   }
 
