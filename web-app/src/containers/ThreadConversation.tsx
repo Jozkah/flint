@@ -861,11 +861,11 @@ export function ThreadConversation({
     }
   }, [oomError, backendError, contextLimitError, status, stop])
 
-  // The model writes, or the wait for it is over.
+  // The model answers, or the wait for it is over.
   useEffect(() => {
     if (status === 'submitted') return
-    setPendingContinueMessage(null)
     setGrowingContext(false)
+    if (status !== 'streaming') setPendingContinueMessage(null)
   }, [status])
 
   // Message queue: held on error, the next one sent once the chat is ready.

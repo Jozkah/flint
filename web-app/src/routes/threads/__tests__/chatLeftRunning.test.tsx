@@ -738,10 +738,19 @@ describe('a reply that is continued', () => {
       // Only a window being made larger is said to be.
       expect(screen.queryByText(/growing the mind|growingTheMind/i)).toBeNull()
 
-      // The model's own words take its place, with the first of them.
+      // A request that is on its way opens an empty reply, long before a word.
       await act(async () => h.begin.a())
-      await written(' lit')
-      await waitFor(() => expect(last()).toHaveTextContent(/^lit$/))
+      await waitFor(() => expect(statusOf('a')).toBe('streaming'))
+      expect(last()).toHaveTextContent('The lamp was')
+      expect(screen.getAllByTestId('message-assistant')).toHaveLength(replies)
+      // The model may think first.
+      const think = (delta: string): UIMessageChunk => ({ type: 'reasoning-delta', id: 'r', delta })
+      await act(async () => h.write.a([{ type: 'reasoning-start', id: 'r' }, think('Dusk. ')]))
+      await waitFor(() => expect(last()).toHaveTextContent('Dusk. The lamp was'))
+
+      // Its text takes the place of the old, which it begins with.
+      await written('The lamp was lit')
+      await waitFor(() => expect(last()).toHaveTextContent(/^(\S+ )?Dusk\. The lamp was lit$/))
       expect(screen.getAllByTestId('message-assistant')).toHaveLength(replies)
       await press('stop')
       await waitFor(() => expect(statusOf('a')).toBe('ready'))

@@ -181,3 +181,31 @@ export function planReplyResume(
     messages: [...messages.slice(0, at), resumableAssistantMessage(reply)],
   }
 }
+
+/**
+ * The conversation with a reply that is asked for again as it was, or null once
+ * the stream has given its words back. The request opens an empty reply at once
+ * and hands them over with the model's first new one, which a busy server, or a
+ * model that thinks first, can keep waiting for minutes.
+ */
+export function replyWaitingToGoOn(
+  messages: readonly UIMessage[],
+  reply: UIMessage,
+  opened: boolean
+): UIMessage[] | null {
+  const going = messages.at(-1)
+  if (!opened || going?.role !== 'assistant') {
+    return [...messages.filter((m) => m.id !== reply.id), reply]
+  }
+  const lastCall = reply.parts[lastCallRun(reply)] as { toolCallId?: string } | undefined
+  const at = lastCall
+    ? going.parts.findIndex((p) => (p as { toolCallId?: string }).toolCallId === lastCall.toolCallId)
+    : -1
+  const since = going.parts.slice(at + 1)
+  if (since.some((p) => p.type === 'text' || isToolPart(p))) return null
+  const thinks = since.some((p) => p.type === 'reasoning')
+  const said = reply.parts
+    .slice(lastCallRun(reply) + 1)
+    .filter((p) => p.type === 'text' || (p.type === 'reasoning' && !thinks))
+  return [...messages.slice(0, -1), { ...going, parts: [...going.parts, ...said] }]
+}

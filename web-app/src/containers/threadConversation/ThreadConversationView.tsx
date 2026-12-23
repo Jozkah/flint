@@ -3,6 +3,7 @@
 // out of ThreadConversation.tsx; the markup is unchanged.
 
 import { switchedFromOf } from '@/lib/assistantSwitch'
+import { replyWaitingToGoOn } from '@/lib/chat/turnRecovery'
 import { Fragment, type CSSProperties, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { cn } from '@/lib/utils'
@@ -283,10 +284,12 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
   )
 
   // The reply that is asked for again, as it was, in the place it goes on in.
-  const held = status === CHAT_STATUS.SUBMITTED ? pendingContinueMessage : null
-  const shownMessages = held
-    ? [...chatMessages.filter((m) => m.id !== held.id), held]
-    : chatMessages
+  const opened = status === CHAT_STATUS.STREAMING
+  const waiting =
+    pendingContinueMessage && (opened || status === CHAT_STATUS.SUBMITTED)
+      ? replyWaitingToGoOn(chatMessages, pendingContinueMessage, opened)
+      : null
+  const shownMessages = waiting ?? chatMessages
 
   // When the conversation began: its first message's time.
   const firstCreatedAt = (
@@ -548,7 +551,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                       versionInfo={versionInfoById[message.id]}
                       view={{
                         switchedFrom: switchedFromOf(shownMessages, index),
-                        isAnimating: !pendingContinueMessage,
+                        isAnimating: !waiting,
                         hideActions: growingContext,
                       }}
                       reasoning={{

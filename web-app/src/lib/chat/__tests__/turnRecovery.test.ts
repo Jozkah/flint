@@ -4,6 +4,7 @@ import {
   isEngineGoneError,
   isRecoverableLocalProvider,
   planReplyResume,
+  replyWaitingToGoOn,
 } from '../turnRecovery'
 import { LLAMACPP_CRASH_MESSAGE } from '@/lib/model/transportErrors'
 import { OUT_OF_CONTEXT_SIZE } from '@/utils/error'
@@ -140,5 +141,46 @@ describe('planReplyResume', () => {
   it('goes on with replies only', () => {
     expect(planReplyResume([asked], 'u1')).toBeUndefined()
     expect(planReplyResume([asked], 'gone')).toBeUndefined()
+  })
+})
+
+describe('replyWaitingToGoOn', () => {
+  const asked = user('u1', 'go')
+  const reply = (id: string, parts: UIMessage['parts']): UIMessage => ({
+    id,
+    role: 'assistant',
+    parts,
+  })
+  const says = (text: string) => ({ type: 'text' as const, text })
+  const thinks = (text: string) => ({ type: 'reasoning' as const, text })
+  const ran = toolPart('call-1', 'output-available', { output: 'hi' })
+  const step = { type: 'step-start' as const }
+  const shown = (held: UIMessage, going: UIMessage['parts']) =>
+    replyWaitingToGoOn([asked, reply('a2', going)], held, true)?.at(-1)?.parts
+
+  it('is there as it was before the request has opened a new one', () => {
+    const held = reply('a1', [ran, says('The lamp')])
+    expect(replyWaitingToGoOn([asked], held, false)).toEqual([asked, held])
+    expect(replyWaitingToGoOn([asked, reply('a1', [ran])], held, false)).toEqual([asked, held])
+  })
+
+  it('keeps its words behind what the model thinks, until they are back', () => {
+    const plain = reply('a1', [thinks('Hm.'), says('The lamp')])
+    expect(shown(plain, [step])).toEqual([step, thinks('Hm.'), says('The lamp')])
+    expect(shown(plain, [step, thinks('Hm. So')])).toEqual([
+      step,
+      thinks('Hm. So'),
+      says('The lamp'),
+    ])
+    expect(shown(plain, [step, says('The lamp was')])).toBeUndefined()
+
+    const tools = reply('a1', [says('Let me look.'), ran, says('It says')])
+    expect(shown(tools, [says('Let me look.'), ran, step])).toEqual([
+      says('Let me look.'),
+      ran,
+      step,
+      says('It says'),
+    ])
+    expect(shown(tools, [says('Let me look.'), ran, step, says('It says hi')])).toBeUndefined()
   })
 })
