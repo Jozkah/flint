@@ -266,8 +266,8 @@ describe('a connection that drops', () => {
     })
     expect(said(s.sent[1])).toEqual([
       'user: go',
-      'assistant: The answer is',
-      `user: ${continuePrompt('The answer is')}`,
+      'assistant: The answer ',
+      `user: ${continuePrompt('The answer')}`,
     ])
     // One text part: a code block cut in half must not become two.
     expect(out.kinds.filter((k) => k === 'text-start')).toHaveLength(1)
@@ -281,7 +281,21 @@ describe('a connection that drops', () => {
       sends(says('three'), delta({}, 'stop')),
     ])
     expect((await settled(read(patient(s.model)))).text).toBe('one two three')
-    expect(said(s.sent[2])[1]).toBe('assistant: one two')
+    expect(said(s.sent[2])[1]).toBe('assistant: one ')
+  })
+
+  it('inside a word leaves that word whole', async () => {
+    for (const [resume, again] of [
+      ['user-turn', ['treacher', 'ous waters.']],
+      ['prefill', ['ous', ' waters.']],
+    ] as const) {
+      const s = serverOf([
+        drops([says('ships through'), says(' treacher')]),
+        sends(...again.map((words) => says(words)), delta({}, 'stop')),
+      ])
+      const out = await settled(read(patient(s.model, { resume })))
+      expect(out.text, resume).toBe('ships through treacherous waters.')
+    }
   })
 
   it('is not shown twice what a model that starts over repeats', async () => {
@@ -314,7 +328,7 @@ describe('a connection that drops', () => {
       const model = patient(s.model)
       await settled(read(model))
       expect((await settled(read(model))).text).toBe(`${half} slept all day.`)
-      expect(said(s.sent[3])[1]).toBe(`assistant: ${half}`)
+      expect(said(s.sent[3])[1]).toBe(`assistant: ${half.replace('who', '')}`)
     }
     // Nor when that was the last try.
     const s = serverOf([drops([says(half)]), drops([says('The lamp')])])

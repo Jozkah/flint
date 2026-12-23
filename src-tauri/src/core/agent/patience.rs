@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use super::continuation::{ask_for_the_rest, Rest};
+use super::continuation::{ask_for_the_rest, whole_words, Rest};
 use super::events::StreamEvent;
 use super::genai_bridge::{next_delay, request, ChatPlan};
 use super::verification::strip_reasoning;
@@ -103,8 +103,9 @@ impl Reply {
             return Cow::Borrowed(body);
         };
         let mut messages = messages.clone();
-        messages.push(json!({ "role": "assistant", "content": self.before.text }));
-        let ask = ask_for_the_rest(&strip_reasoning(&self.before.text));
+        let written = whole_words(&self.before.text);
+        messages.push(json!({ "role": "assistant", "content": written }));
+        let ask = ask_for_the_rest(&strip_reasoning(written));
         messages.push(json!({ "role": "user", "content": ask }));
         let mut body = body.clone();
         body["messages"] = Value::Array(messages);

@@ -10,6 +10,8 @@ const LEAST_REPEAT: usize = 12;
 const LEAST_RESTART: usize = 24;
 /// How far back the words a model says again are looked for.
 const NEARBY: usize = 400;
+/// Letters in a row, from here on, are a key or an address and not a word.
+const LONGEST_WORD: usize = 40;
 
 /// Asks for the rest of a reply that got as far as `partial`. In words and as a
 /// turn of its own, because not every provider can be handed the start of a
@@ -34,6 +36,42 @@ pub(super) fn ask_for_the_rest(partial: &str) -> String {
     )
 }
 
+/// `text` without its last word, which may be half of one: nothing tells. A
+/// model that is asked in words to go on starts with a whole word, and rather
+/// with a whole line than after the mark that begins it. So it is asked from
+/// before those and says them again (see [`Rest`]).
+pub(super) fn whole_words(text: &str) -> &str {
+    let in_word = |c: char| (c.is_alphanumeric() || "_'’".contains(c)) && !is_unspaced(c);
+    let digit = |c: char| c.is_ascii_digit();
+    let mut kept = text.trim_end_matches(in_word);
+    // The marks inside a number are part of it.
+    while let Some(number) = kept.strip_suffix(['.', ',']) {
+        if !number.ends_with(digit) || !text[kept.len()..].starts_with(digit) {
+            break;
+        }
+        kept = number.trim_end_matches(in_word);
+    }
+    if text[kept.len()..].chars().count() >= LONGEST_WORD {
+        return text;
+    }
+    let line = kept.rfind('\n').map_or(0, |at| at + 1);
+    let begins = |c: char| c.is_whitespace() || digit(c) || "-*+>|#_`.:[])".contains(c);
+    let whole = if kept[line..].chars().all(begins) { &kept[..line] } else { kept };
+    if whole.trim().is_empty() {
+        return text;
+    }
+    whole
+}
+
+/// Whether `c` belongs to a script written without spaces between the words, or
+/// to its punctuation.
+fn is_unspaced(c: char) -> bool {
+    matches!(u32::from(c),
+        0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF | 0x3000..=0x30FF
+        | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF
+        | 0x20000..=0x3FFFF)
+}
+
 /// The last `chars` characters of `text`.
 fn tail(text: &str, chars: usize) -> &str {
     let at = text
@@ -45,13 +83,14 @@ fn tail(text: &str, chars: usize) -> &str {
 }
 
 /// What goes between a reply that broke off and what goes on with it. The
-/// model starts afresh, so usually a space; none where there is one already,
-/// or before a mark that closes the sentence.
+/// model starts afresh, so usually a space; none where there is one already or
+/// the script has none, or before a mark that closes the sentence.
 fn join(before: &str, next: &str) -> &'static str {
     let (Some(last), Some(first)) = (before.chars().last(), next.chars().next()) else {
         return "";
     };
-    if last.is_whitespace() || first.is_whitespace() || ".,;:!?)]}%".contains(first) {
+    let apart = last.is_whitespace() || first.is_whitespace();
+    if apart || is_unspaced(last) || is_unspaced(first) || ".,;:!?)]}%".contains(first) {
         return "";
     }
     " "
@@ -70,6 +109,8 @@ fn is_letter(c: Option<char>) -> bool {
 #[derive(Default)]
 pub(super) struct Rest {
     before: String,
+    /// Where in `before` the model was told that the reply ended.
+    told: usize,
     held: String,
     settled: bool,
 }
@@ -78,6 +119,7 @@ impl Rest {
     pub(super) fn of(before: &str) -> Self {
         Self {
             before: before.into(),
+            told: whole_words(before).len(),
             ..Self::default()
         }
     }
@@ -89,7 +131,8 @@ impl Rest {
         }
         self.held.push_str(piece);
         let said = self.held.trim_start();
-        if self.before.trim().starts_with(said) || self.nearby().contains(said) {
+        let recent = tail(self.before.trim_end(), NEARBY);
+        if self.before.trim().starts_with(said) || recent.contains(said) {
             return String::new();
         }
         let new = self.new_in_held();
@@ -106,9 +149,11 @@ impl Rest {
         self.new_in_held().unwrap_or_default()
     }
 
-    /// Where the model may look for its place.
-    fn nearby(&self) -> &str {
-        tail(self.before.trim_end(), NEARBY)
+    /// What the model is to say again: a word that may turn out to be a longer
+    /// one.
+    fn again(&self) -> &str {
+        let end = self.before.trim_end();
+        end.get(self.told..).unwrap_or_default().trim_start()
     }
 
     /// What is new in the text held back, or `None` while nothing tells.
@@ -133,22 +178,38 @@ impl Rest {
                 return Some(format!("\n\n{said}"));
             }
         }
-        Some(format!("{}{}", join(&self.before, &self.held), self.held))
+        let mut between = join(&self.before, &self.held);
+        // Asked for a line, it wrote another one than the one that had begun.
+        if between == " " && !self.again().is_empty() && self.before[..self.told].ends_with('\n') {
+            between = "\n";
+        }
+        Some(format!("{between}{}", self.held))
     }
 
     /// How much of the start of `said` the reader has already, in bytes.
     fn repeated(&self, said: &str) -> usize {
-        let start = self.before.trim();
-        if said.starts_with(start) {
-            return start.len();
+        let told = &self.before[..self.told];
+        let again = self.again();
+        let ends_in_a_word = |n: usize| !again.is_empty() && is_letter(said[n..].chars().next());
+        let start = told.trim();
+        let known = if said.starts_with(start) && !ends_in_a_word(start.len()) {
+            start.len()
+        } else {
+            let nearby = tail(told.trim_end(), NEARBY);
+            said.char_indices()
+                .map(|(at, c)| at + c.len_utf8())
+                .take_while(|&n| n <= nearby.len())
+                .filter(|&n| nearby.ends_with(&said[..n]) && !ends_in_a_word(n))
+                .filter(|&n| self.is_repeat(nearby, said, n))
+                .last()
+                .unwrap_or(0)
+        };
+        let next = &said[known..];
+        let gap = next.len() - next.trim_start().len();
+        if again.is_empty() || !next[gap..].starts_with(again) {
+            return known;
         }
-        let nearby = self.nearby();
-        said.char_indices()
-            .map(|(at, c)| at + c.len_utf8())
-            .take_while(|&n| n <= nearby.len())
-            .filter(|&n| nearby.ends_with(&said[..n]) && self.is_repeat(nearby, said, n))
-            .last()
-            .unwrap_or(0)
+        known + gap + again.len()
     }
 
     /// Whether the last `n` bytes of `nearby`, which `said` begins with, are a
@@ -228,8 +289,39 @@ mod tests {
                 "lamp was bright.",
                 " lamp was bright.",
             ),
-            ("half the price per", "person", " person"),
             ("if (a) {\n  b()\n}", "}", "}"),
+            // The word it was cut off in, which it was asked to say again.
+            ("ships through treacher", "treacherous waters", "ous waters"),
+            ("In the 19", "19th century", "th century"),
+            ("lit with a", "an old lamp", "n old lamp"),
+            ("ships through rough", "rough waters", " waters"),
+            ("ships through rough", "dark waters", " dark waters"),
+            ("It costs 1,2", "1,200 euros", "00 euros"),
+            // It finds its place by the words before that one.
+            ("so that the light s", "the light shines", "hines"),
+            (
+                "so that the light s",
+                "the light reaches far",
+                " reaches far",
+            ),
+            (
+                "keep the light sh",
+                "keep the lighthouse",
+                " keep the lighthouse",
+            ),
+            // The line it was cut off at the start of.
+            ("Steps:\n1. **", "1. **Sort** it", "Sort** it"),
+            ("Steps:\n-", "- one cup", " one cup"),
+            ("Steps:\n- ", "- one cup", "one cup"),
+            ("Steps:\n    cle", "    clear()", "ar()"),
+            (
+                "| a | b |\n| **",
+                "| **Noise** | low |",
+                "Noise** | low |",
+            ),
+            ("Capitals:\n4. **R", "4. **London**", "\n4. **London**"),
+            // No spaces where a script has none.
+            ("灯塔在十九世", "纪很重要", "纪很重要"),
             ("| the | end |\n", "| the | next |", "| the | next |"),
             ("Is it done? Yes.", "Yes", " Yes"),
             // Nothing to add.
@@ -245,6 +337,27 @@ mod tests {
     fn a_second_version_that_differs_is_shown_whole() {
         let next = "In the 19th century, lighthouses were often built by hand.";
         assert_eq!(shown(LAMP, next), format!("\n\n{next}"));
+    }
+
+    /// Nothing tells half a word from a whole one, so the model says it again.
+    #[test]
+    fn it_goes_on_from_the_last_word_that_is_whole_for_certain() {
+        let key = format!("the key {}", "k3y".repeat(20));
+        for (written, from) in [
+            ("ships through treacher", "ships through "),
+            ("in the 19", "in the "),
+            ("It was lit.", "It was lit."),
+            ("Light", "Light"),
+            ("It costs 1,2", "It costs "),
+            // A line that has only just begun is begun again.
+            ("Steps:\n1. **", "Steps:\n"),
+            ("Steps:\n- St", "Steps:\n"),
+            ("Run it:\n```py", "Run it:\n"),
+            ("灯塔在十九世", "灯塔在十九世"),
+            (&key, &key),
+        ] {
+            assert_eq!(whole_words(written), from, "{written:?}");
+        }
     }
 
     #[test]

@@ -17,6 +17,35 @@ export type ContinuationStrategy = 'prefill' | 'prefill-flag' | 'user-turn'
 /** Enough of the end of a reply to find the place again. */
 const LAST_WORDS = 120
 
+/** Scripts written without spaces between the words, and their punctuation. */
+const UNSPACED =
+  '\\u0e00-\\u0eff\\u1000-\\u109f\\u1780-\\u17ff\\u3000-\\u30ff\\u3400-\\u4dbf' +
+  '\\u4e00-\\u9fff\\uf900-\\ufaff\\uff00-\\uffef\\u{20000}-\\u{3ffff}'
+const unspaced = new RegExp(`[${UNSPACED}]`, 'u')
+const IN_WORD = `(?:(?![${UNSPACED}])[\\p{L}\\p{M}\\p{N}_'’])`
+/** Letters in a row, from here on, are a key or an address and not a word. */
+const LONGEST_WORD = 40
+/** The word a text ends in. The marks inside a number are part of it. */
+const lastWord = new RegExp(`(?:${IN_WORD}*\\d[.,](?=\\d))*${IN_WORD}+$`, 'u')
+/** A line with nothing on it but what begins a list item, a heading or a row. */
+const BEGUN_LINE = /^[\s\d\-*+>|#_`.:[\])]*$/
+
+/**
+ * `partial` without its last word, which may be half of one: nothing tells. A
+ * model that is asked in words to go on starts with a whole word, and rather
+ * with a whole line than after the mark that begins it. So it is asked from
+ * before those and says them again. See `withoutRepeats`.
+ */
+export function wholeWords(partial: string): string {
+  const tail = partial.slice(-LONGEST_WORD)
+  const at = tail.search(lastWord)
+  if (at === 0) return partial
+  const kept = at < 0 ? partial : partial.slice(0, at - tail.length)
+  const line = kept.lastIndexOf('\n') + 1
+  const whole = BEGUN_LINE.test(kept.slice(line)) ? kept.slice(0, line) : kept
+  return whole.trim() ? whole : partial
+}
+
 /**
  * Asks for the rest of a reply that got as far as `partial`. The place is
  * quoted: a small model that is only told to go on tends to start over.
@@ -85,6 +114,14 @@ const textOf = (content: unknown): string => {
   return content.map((p) => (p?.type === 'text' ? (p.text ?? '') : '')).join('')
 }
 
+const withWholeWords = (content: unknown): unknown => {
+  if (typeof content === 'string') return wholeWords(content)
+  if (!Array.isArray(content)) return content
+  const last = content[content.length - 1]
+  if (last?.type !== 'text') return content
+  return [...content.slice(0, -1), { ...last, text: wholeWords(last.text ?? '') }]
+}
+
 /** The messages that resume a reply, by strategy. */
 export function buildContinuationMessages<M extends ModelMessage>(
   base: M[],
@@ -92,12 +129,13 @@ export function buildContinuationMessages<M extends ModelMessage>(
   strategy: ContinuationStrategy
 ): M[] {
   if (strategy !== 'user-turn') return [...base, partial]
+  const content = withWholeWords(partial.content)
   return [
     ...base,
-    partial,
+    { ...partial, content },
     {
       role: 'user',
-      content: [{ type: 'text', text: continuePrompt(textOf(partial.content)) }],
+      content: [{ type: 'text', text: continuePrompt(textOf(content)) }],
     } as unknown as M,
   ]
 }
@@ -105,12 +143,13 @@ export function buildContinuationMessages<M extends ModelMessage>(
 /**
  * The text to put between a partial reply and what resumes it. A prefill
  * resumes mid-word, so nothing is added. A user-turn resume starts fresh: a
- * space unless one side already has whitespace or the new text starts with
- * punctuation that closes the sentence.
+ * space unless one side already has whitespace or is in a script that has none,
+ * or the new text starts with punctuation that closes the sentence.
  */
 export function continuationJoin(partial: string, next: string): string {
   if (!partial || !next) return ''
   if (/\s$/.test(partial) || /^\s/.test(next)) return ''
+  if (unspaced.test(partial.slice(-1)) || unspaced.test(next[0])) return ''
   if (/^[.,;:!?)\]}%]/.test(next)) return ''
   return ' '
 }
@@ -132,33 +171,47 @@ const NEARBY = 400
  * it. A second version that turns out different is shown whole, on its own.
  */
 export function withoutRepeats(before: string, newTurn: boolean) {
-  const start = before.trim()
+  const all = before.trim()
   const end = before.trimEnd()
-  const nearby = end.slice(-NEARBY)
   const spaced = end !== before
+  // Where the model was told the reply ended, and what it is to say again: a
+  // word that may turn out to be a longer one.
+  const told = newTurn ? wholeWords(before) : before
+  const again = end.slice(told.length).trimStart()
+  const start = told.trim()
+  const nearby = told.trimEnd().slice(-NEARBY)
   let held = ''
   let settled = false
 
   /**
-   * Whether the last `n` characters, which `said` begins with, are a repeat.
-   * Nobody but a model finding its place says even the last word twice.
+   * Whether the last `n` characters of `nearby`, which `said` begins with, are a
+   * repeat. Nobody but a model finding its place says even the last word twice.
    */
-  const isRepeat = (said: string, n: number): boolean =>
-    n >= LEAST_REPEAT ||
-    (!spaced &&
+  const isRepeat = (said: string, n: number): boolean => {
+    const whole = !LETTER.test(said[n] ?? '')
+    if (n >= LEAST_REPEAT) return whole || !again
+    return (
+      !spaced &&
+      whole &&
       /[\p{L}\p{N}]{2}/u.test(said.slice(0, n)) &&
-      !LETTER.test(nearby[nearby.length - n - 1] ?? '') &&
-      !LETTER.test(said[n] ?? ''))
+      !LETTER.test(nearby[nearby.length - n - 1] ?? '')
+    )
+  }
 
   /** How much of the start of `said` the reader has already. */
   const repeated = (said: string): number => {
-    const whole = start.length
-    if (said.startsWith(start) && (newTurn || whole >= LEAST_REPEAT)) return whole
-    // An engine that goes on by itself never looks for its place.
-    for (let n = newTurn ? Math.min(nearby.length, said.length) : 0; n > 0; n--) {
-      if (nearby.endsWith(said.slice(0, n)) && isRepeat(said, n)) return n
+    let n = start.length
+    const over =
+      said.startsWith(start) &&
+      (newTurn ? !again || !LETTER.test(said[n] ?? '') : n >= LEAST_REPEAT)
+    if (!over) {
+      // An engine that goes on by itself never looks for its place.
+      n = newTurn ? Math.min(nearby.length, said.length) : 0
+      while (n > 0 && !(nearby.endsWith(said.slice(0, n)) && isRepeat(said, n))) n--
     }
-    return 0
+    const next = said.slice(n)
+    const gap = next.length - next.trimStart().length
+    return again && next.startsWith(again, gap) ? n + gap + again.length : n
   }
 
   /** What is new in `held`, or null while there is nothing to tell by. */
@@ -171,10 +224,12 @@ export function withoutRepeats(before: string, newTurn: boolean) {
     }
     if (!newTurn) return held
     if (said.length >= LEAST_RESTART) {
-      if (start.startsWith(said)) return null
-      if (start.startsWith(said.slice(0, LEAST_RESTART))) return `\n\n${said}`
+      if (all.startsWith(said)) return null
+      if (all.startsWith(said.slice(0, LEAST_RESTART))) return `\n\n${said}`
     }
-    return continuationJoin(before, held) + held
+    const join = continuationJoin(before, held)
+    // Asked for a line, it wrote another one than the one that had begun.
+    return (join && again && told.endsWith('\n') ? '\n' : join) + held
   }
 
   return {
@@ -183,7 +238,7 @@ export function withoutRepeats(before: string, newTurn: boolean) {
       if (settled) return piece
       held += piece
       const said = held.trimStart()
-      if (start.startsWith(said) || (newTurn && nearby.includes(said))) return ''
+      if (all.startsWith(said) || (newTurn && end.slice(-NEARBY).includes(said))) return ''
       const shown = fresh()
       settled = shown !== null
       return shown ?? ''

@@ -235,8 +235,28 @@ async fn what_a_model_says_again_is_not_shown_twice() {
         assert_eq!(told(rx), answer);
         let sent = server.await.expect("server");
         let asked = sent[1]["messages"][2]["content"].as_str().expect("asked in words");
-        assert!(asked.contains(half), "says where it stopped: {asked}");
+        assert!(asked.contains("the lamp at dusk,"), "says where it stopped: {asked}");
     }
+}
+
+/// A connection drops between any two tokens, so as often as not inside a word.
+#[tokio::test]
+async fn a_word_that_was_cut_in_half_is_whole_again() {
+    let (listener, addr) = listen("127.0.0.1:0").await;
+    let server = tokio::spawn(answer(
+        listener,
+        vec![
+            dropped(&[says("It led ships through"), says(" treacher")]),
+            whole(&[says("treacher"), says("ous waters."), stops("stop")]),
+        ],
+    ));
+    let (tx, rx) = mpsc::unbounded_channel();
+    let completion = ask(&url(addr), &tx).await.expect("the reply is gone on with");
+    let answer = "It led ships through treacherous waters.";
+    assert_eq!(text_of(&completion), answer);
+    assert_eq!(told(rx), answer);
+    let sent = server.await.expect("server");
+    assert_eq!(sent[1]["messages"][1]["content"], "It led ships through ");
 }
 
 /// Two drops in a row, the second while the model was still finding its place.
@@ -258,7 +278,7 @@ async fn a_repeat_that_is_itself_cut_off_leaves_no_trace() {
     assert_eq!(text_of(&completion), answer.as_str());
     assert_eq!(told(rx), answer);
     let sent = server.await.expect("server");
-    assert_eq!(sent[2]["messages"][1]["content"], half);
+    assert_eq!(sent[2]["messages"][1]["content"], "The keeper lit the lamp at dusk, ");
 }
 
 /// Text that could have been the start of a repeat, until a call came after it.
@@ -338,7 +358,7 @@ async fn a_reply_that_breaks_off_every_time_is_reported() {
     assert!(error.contains("Upstream request failed"), "{error}");
     assert_eq!(told(rx), "One two three four");
     let sent = server.await.expect("server");
-    assert_eq!(sent[3]["messages"][1]["content"], "One two three", "one partial reply, not three");
+    assert_eq!(sent[3]["messages"][1]["content"], "One two ", "one partial reply, not three");
     assert_eq!(sent[3]["messages"].as_array().map(Vec::len), Some(3));
 }
 

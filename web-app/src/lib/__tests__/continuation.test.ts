@@ -45,8 +45,36 @@ describe('buildContinuationMessages', () => {
   it('asks for the rest as a user turn otherwise', () => {
     const out = buildContinuationMessages(base, partial, 'user-turn')
     expect(out).toHaveLength(3)
-    expect(out[1]).toBe(partial)
+    expect(out[1]).toEqual(partial)
     expect(out[2]).toMatchObject({ role: 'user', content: [{ type: 'text' }] })
+  })
+  // Nothing tells half a word from a whole one, so the model says it again.
+  it('goes on from the last word that is whole for certain', () => {
+    const from = (content: unknown) => {
+      const [, half, ask] = buildContinuationMessages<{ role: string; content: unknown }>(
+        base,
+        { role: 'assistant', content },
+        'user-turn'
+      )
+      const { text } = (ask.content as { text: string }[])[0]
+      return [half.content, text.split('\n\n')[1]]
+    }
+    expect(from('ships through treacher')).toEqual(['ships through ', 'ships through'])
+    const thought = { type: 'reasoning', text: 'hm' }
+    expect(from([thought, { type: 'text', text: 'in the 19' }])).toEqual([
+      [thought, { type: 'text', text: 'in the ' }],
+      'in the',
+    ])
+    expect(from('It costs 1,2')).toEqual(['It costs ', 'It costs'])
+    // A line that has only just begun is begun again.
+    expect(from('Steps:\n1. **')).toEqual(['Steps:\n', 'Steps:'])
+    expect(from('Steps:\n- St')).toEqual(['Steps:\n', 'Steps:'])
+    expect(from('Run it:\n```py')).toEqual(['Run it:\n', 'Run it:'])
+    expect(from('It was lit.')).toEqual(['It was lit.', 'It was lit.'])
+    expect(from('灯塔在十九世')).toEqual(['灯塔在十九世', '灯塔在十九世'])
+    // A key or an address is no word to say again.
+    const key = `the key ${'k3y'.repeat(20)}`
+    expect(from(key)).toEqual([key, key])
   })
   // A small model asked only to go on often starts over; one that is told
   // where it stopped rarely does.
@@ -60,9 +88,9 @@ describe('buildContinuationMessages', () => {
       return (out[2].content as { text: string }[])[0].text
     }
     expect(asked('half')).toContain('\n\nhalf\n\n')
-    const long = `${'begin '.repeat(60)}and here it stopped`
+    const long = `${'begin '.repeat(60)}and here it stopped.`
     const text = asked([{ type: 'reasoning', text: 'hm' }, { type: 'text', text: long }])
-    expect(text).toContain('begin and here it stopped\n\n')
+    expect(text).toContain('begin and here it stopped.\n\n')
     expect(text.length).toBeLessThan(long.length)
   })
 })
@@ -76,6 +104,11 @@ describe('continuationJoin', () => {
     expect(continuationJoin('engineers', ' the')).toBe('')
     expect(continuationJoin('engineers', '.')).toBe('')
     expect(continuationJoin('', 'x')).toBe('')
+  })
+  it('adds nothing in a script that is written without spaces', () => {
+    expect(continuationJoin('灯塔在十九世', '纪很重要')).toBe('')
+    expect(continuationJoin('the lamp', '，很亮')).toBe('')
+    expect(continuationJoin('등대는', '밝다')).toBe(' ')
   })
 })
 
@@ -117,12 +150,37 @@ describe('withoutRepeats', () => {
     expect(shown('It all changed with the rise', 'the rise of steam')).toBe(' of steam')
     expect(shown('It all changed with the rise', 'rise of steam')).toBe(' of steam')
     expect(shown('return foo', 'foo(bar)')).toBe('(bar)')
-    // A longer word, a bracket that closes another one, a row of its own.
-    expect(shown('half the price per', 'person')).toBe(' person')
+    // A bracket that closes another one, a row of its own.
     expect(shown('if (a) {\n  b()\n}', '}')).toBe('}')
     expect(shown('| the | end |\n', '| the | next |')).toBe('| the | next |')
     // An engine that goes on by itself means what it says.
     expect(shown('oh no', ' no no', false)).toBe(' no no')
+  })
+
+  it('completes the word it was cut off in', () => {
+    expect(shown('ships through treacher', 'treacherous waters')).toBe('ous waters')
+    expect(shown('In the 19', '19th century')).toBe('th century')
+    expect(shown('She did', "didn't know")).toBe("n't know")
+    expect(shown('lit with a', 'an old lamp')).toBe('n old lamp')
+    expect(shown('ships through rough', 'rough waters')).toBe(' waters')
+    expect(shown('ships through rough', 'rough')).toBe('')
+    expect(shown('It costs 1,2', '1,200 euros')).toBe('00 euros')
+    // It finds its place by the words before that one.
+    expect(shown('so that the light s', 'the light shines')).toBe('hines')
+    expect(shown('so that the light s', 'the light reaches far')).toBe(' reaches far')
+    // It chose another word after all.
+    expect(shown('ships through rough', 'dark waters')).toBe(' dark waters')
+    expect(shown('keep the light sh', 'keep the lighthouse')).toBe(' keep the lighthouse')
+  })
+
+  it('completes the line it was cut off at the start of', () => {
+    expect(shown('Steps:\n1. **', '1. **Sort** it')).toBe('Sort** it')
+    expect(shown('Steps:\n-', '- one cup')).toBe(' one cup')
+    expect(shown('Steps:\n- ', '- one cup')).toBe('one cup')
+    expect(shown('Steps:\n    cle', '    clear()')).toBe('ar()')
+    expect(shown('| a | b |\n| **', '| **Noise** | low |')).toBe('Noise** | low |')
+    // Another line after all.
+    expect(shown('Capitals:\n4. **R', '4. **London**')).toBe('\n4. **London**')
   })
 
   it('starts a new paragraph for a reply that starts over and takes another turn', () => {
