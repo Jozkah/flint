@@ -31,6 +31,8 @@ export type UtilityRequest = {
   abortSignal?: AbortSignal
   /** Retries the SDK makes on a failure. Defaults to its own (2). */
   maxRetries?: number
+  /** Told when the answer stopped at `maxOutputTokens` instead of ending. */
+  onTruncated?: () => void
 }
 
 let seq = 0
@@ -95,6 +97,7 @@ export async function runUtilityAgent(req: UtilityRequest): Promise<string> {
       promptTokens: result.usage?.inputTokens,
       completionTokens: result.usage?.outputTokens,
     })
+    if (result.finishReason === 'length') req.onTruncated?.()
     return result.text
   } catch (error) {
     const cancelled =
