@@ -215,8 +215,12 @@ describe('CampaignBoard', () => {
           ] as never,
       }
     )
-    const err = await screen.findByTestId('campaign-error-a')
-    expect(err).toHaveTextContent('ENOENT: no such file or directory')
+    // The task's own detail shows until its activity has loaded.
+    await waitFor(() =>
+      expect(screen.getByTestId('campaign-error-a')).toHaveTextContent(
+        'ENOENT: no such file or directory'
+      )
+    )
     expect(screen.getByTestId('campaign-stuck-a')).toHaveTextContent(
       'Try again, and say what it should do differently.'
     )
