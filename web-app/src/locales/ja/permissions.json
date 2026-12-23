@@ -335,10 +335,7 @@
     "discardLabel": "削除: {{summary}}"
   },
   "toast": {
-    "trustFailed": "そのサーバーを記憶できませんでした",
-    "cancelledOne": "{{names}} の承認がキャンセルされました",
-    "cancelledMany": "{{count}} 件の承認 ({{names}}) がキャンセルされました",
-    "cancelledDescription": "回答する前にチャットから離れました。再試行するには、もう一度リクエストを送信してください。"
+    "trustFailed": "そのサーバーを記憶できませんでした"
   },
   "desktopOnly": "Flint のデスクトップアプリでのみ利用できます。",
   "folderAccess": {

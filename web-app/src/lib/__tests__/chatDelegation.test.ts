@@ -104,4 +104,21 @@ describe('running a delegation call in a chat', () => {
     await runChatDelegation('t1', qwen, call)
     expect(createSurfaceDelegation).toHaveBeenCalledTimes(2)
   })
+
+  it('stops every child of a conversation that is deleted', async () => {
+    let signal!: AbortSignal
+    createSurfaceDelegation.mockImplementation(async (spec: { signal: AbortSignal }) => {
+      signal = spec.signal
+      return { tools: {}, tasks: { running: () => [{ id: 'a' }] }, run: async () => ({ output: 'ok' }) }
+    })
+    useChatSessions.setState({ sessions: { t1: { transport: { model: {} } } } } as never)
+    await runChatDelegation('t1', qwen, call)
+    // Another conversation coming or going is not this one's end.
+    useChatSessions.setState({ sessions: { ...useChatSessions.getState().sessions, t2: {} } } as never)
+    expect(signal.aborted).toBe(false)
+
+    useChatSessions.setState({ sessions: { t2: {} } } as never)
+    expect(signal.aborted).toBe(true)
+    expect(chatHasRunningChildren('t1')).toBe(false)
+  })
 })

@@ -5,6 +5,8 @@ import { getServiceHub } from '@/hooks/useServiceHub'
 import { useThreads } from '@/hooks/useThreads'
 import { useMessages } from '@/hooks/useMessages'
 import { useAppState } from '@/hooks/useAppState'
+import { chatIsWorking } from '@/lib/chat/liveChat'
+import { composerFor } from '@/lib/remote/composer'
 import { useModelOverrides } from '@/hooks/useModelOverrides'
 import { useChatAttachments } from '@/hooks/useChatAttachments'
 import {
@@ -29,8 +31,8 @@ import {
  * when the user says so.
  *
  * On late events and the reused id: the sweep never runs until `stopGeneration`
- * has confirmed the chat is idle, and the chat is not marked idle
- * (`busyThreads`) until its send flow has finished writing its final message.
+ * has confirmed the chat is idle, and the chat is not idle (`chatIsWorking`)
+ * until its reply and its tools are over and the final message is written.
  * So a late write cannot land *after* the sweep — the sweep waits for it — and
  * the sweep is exhaustive, so nothing it leaves behind can be inherited by the
  * next chat under the same id.
@@ -90,24 +92,24 @@ type TemporaryChatState = {
 async function waitUntilIdle(threadId: string): Promise<boolean> {
   const deadline = Date.now() + CANCEL_TIMEOUT_MS
   while (Date.now() < deadline) {
-    if (!useAppState.getState().busyThreads[threadId]) return true
+    if (!chatIsWorking(threadId)) return true
     await new Promise((resolve) => setTimeout(resolve, CANCEL_POLL_MS))
   }
-  return !useAppState.getState().busyThreads[threadId]
+  return !chatIsWorking(threadId)
 }
 
 /**
- * Stop whatever the temporary chat is doing, through the same path the stop
- * button uses, and wait for it to actually be over.
+ * Stop whatever the temporary chat is doing -- its reply, the tool it runs or
+ * the question it asked -- through the same path the stop button uses, and wait
+ * for it to actually be over. The chat is on screen for as long as it exists,
+ * so its composer is there to do it.
  *
  * Returns false when it is still running: the caller must then leave the chat
  * alone rather than tear state out from under a live stream.
  */
 async function stopGeneration(threadId: string): Promise<boolean> {
-  const app = useAppState.getState()
-  if (!app.busyThreads[threadId]) return true
-  app.abortControllers[threadId]?.abort()
-  app.cancelToolCalls[threadId]?.()
+  if (!chatIsWorking(threadId)) return true
+  composerFor('chat', threadId)?.stop?.()
   return waitUntilIdle(threadId)
 }
 
@@ -158,7 +160,7 @@ export const useTemporaryChat = create<TemporaryChatState>()((set, get) => ({
     try {
       const threads = useThreads.getState()
       const temporary = threads.threads[TEMPORARY_CHAT_ID]
-      const messages = useMessages.getState().getMessages(TEMPORARY_CHAT_ID)
+      const { getMessages } = useMessages.getState()
       // No chat, or one with no model recorded: there is nothing coherent to
       // copy, and inventing a model would put the kept thread on something the
       // conversation never used.
@@ -167,7 +169,7 @@ export const useTemporaryChat = create<TemporaryChatState>()((set, get) => ({
       }
       // Nothing to keep. `persistedEverything([], …)` is vacuously true, so
       // without this an empty chat would "succeed" into an empty thread.
-      if (messages.length === 0) {
+      if (getMessages(TEMPORARY_CHAT_ID).length === 0) {
         return fail('thread-not-created', 'no messages')
       }
 
@@ -176,6 +178,8 @@ export const useTemporaryChat = create<TemporaryChatState>()((set, get) => ({
       if (!(await stopGeneration(TEMPORARY_CHAT_ID))) {
         return fail('generation-not-stopped')
       }
+      // Read now: stopping saved what the answer had so far.
+      const messages = getMessages(TEMPORARY_CHAT_ID)
 
       const overrides = overridesToCarry(
         useModelOverrides.getState().forThread(TEMPORARY_CHAT_ID)

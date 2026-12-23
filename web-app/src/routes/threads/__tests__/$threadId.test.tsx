@@ -33,6 +33,8 @@ const h = vi.hoisted(() => {
         model: { id: 'gpt-x', provider: 'openai' },
       },
     },
+    // The chat in view, as the store has it once the route is mounted.
+    currentThreadId: 'thread-1',
     setCurrentThreadId: vi.fn(),
     updateThread: vi.fn(),
   }
@@ -99,7 +101,15 @@ const h = vi.hoisted(() => {
     sessionDataById: {} as Record<string, { tools: unknown[] }>,
     getSessionData: vi.fn((sessionId: string) => {
       if (!chatSessionsState.sessionDataById[sessionId]) {
-        chatSessionsState.sessionDataById[sessionId] = { tools: [] }
+        chatSessionsState.sessionDataById[sessionId] = {
+          tools: [],
+          turn: {
+            toolAbort: { current: null },
+            approvals: { current: new Map() },
+            replyParent: { current: null },
+            continues: { current: null },
+          },
+        }
       }
       return chatSessionsState.sessionDataById[sessionId]
     }),
@@ -400,7 +410,10 @@ vi.mock('@/hooks/useMessages', () => ({ useMessages: h.useMessagesMock }))
 vi.mock('@/hooks/useTools', () => ({ useTools: vi.fn() }))
 vi.mock('@/hooks/useAppState', () => ({ useAppState: h.useAppStateMock }))
 vi.mock('@/hooks/useModelProvider', () => ({ useModelProvider: h.useModelProviderMock }))
-vi.mock('@/stores/chat-session-store', () => ({ useChatSessions: h.useChatSessionsMock }))
+vi.mock('@/stores/chat-session-store', () => ({
+  useChatSessions: h.useChatSessionsMock,
+  isSessionBusy: () => false,
+}))
 // The redaction seam. `@/lib/redactToolOutput` itself is NOT mocked: the point
 // of the test below is that the route routes tool output through it, so only
 // the IPC call underneath is replaced.
@@ -551,12 +564,11 @@ describe('ThreadDetail route', () => {
     expect(h.threadsState.setCurrentThreadId).toHaveBeenLastCalledWith(undefined)
   })
 
-  it('clears this thread pending tool approvals on unmount', () => {
+  // The question stays with the chat and is answered on return.
+  it('leaves this thread pending tool approvals alone on unmount', () => {
     const { unmount } = renderComponent()
     unmount()
-    expect(h.toolApprovalState.clearPendingForThread).toHaveBeenCalledWith('thread-1', {
-      notify: true,
-    })
+    expect(h.toolApprovalState.clearPendingForThread).not.toHaveBeenCalled()
   })
 
   it('renders messages passed through useChat', () => {

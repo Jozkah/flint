@@ -16,7 +16,6 @@ import type { useChat } from '@/hooks/use-chat'
 import { generateId } from 'ai'
 import { convertThreadMessagesToUIMessages } from '@/lib/messages'
 import { resolveAssistantParentIn } from '@/lib/assistantReply'
-import { registerReplyContext } from '@/lib/persistInterruptedReplies'
 import {
   computeActivePath,
   backfillParentIds,
@@ -153,19 +152,6 @@ export function useThreadVersioning({
     },
     [threadId]
   )
-
-  // What the quit path needs to save a reply that is still streaming the way
-  // onFinish would: the stopped turn it continues and the turn it answers.
-  useEffect(() => {
-    if (!threadId) return
-    return registerReplyContext(threadId, () => ({
-      continueReplaceId: continueReplaceIdRef.current,
-      parentId:
-        pendingAssistantParentId.current ?? resolveAssistantParent(undefined),
-    }))
-  // Same dependencies as in ThreadConversation: the refs and setters it hands in are stable.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threadId, resolveAssistantParent])
 
   // Regenerate keeps the previous reply as a prior version (no deletion); the
   // new reply arrives in onFinish as a sibling and becomes the active branch.

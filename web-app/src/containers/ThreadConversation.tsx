@@ -36,7 +36,7 @@ import { renderInstructions } from '@/lib/instructionTemplate'
 import { useChatRulesBlock } from '@/hooks/useChatRules'
 import { composeSystemMessage } from '@/lib/chatRules'
 import { generateId } from 'ai'
-import { chatFollowUp, toolLoopAborted } from '@/lib/chatSteering'
+import { chatFollowUp, stopChatTurn, toolLoopAborted } from '@/lib/chatSteering'
 import type { UIMessage } from '@ai-sdk/react'
 import { useChatSessions } from '@/stores/chat-session-store'
 import { isServedByFlint } from '@/lib/platform/utils'
@@ -57,9 +57,9 @@ import { useTranslation } from '@/i18n/react-i18next-compat'
 import { parseServerContextLimit, rememberServerLimit } from '@/lib/contextLimitRecovery'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { useThreadStatus } from '@/containers/ThreadStatusMark'
-import { useToolCallRuntime } from '@/hooks/useToolCallRuntime'
 import { notifyToolBatch } from '@/lib/agentTools'
 import { closeBrowserSession } from '@/lib/browserTool'
+import { BROWSER_IDLE_CLOSE_MS, chatShown } from '@/lib/chat/liveChat'
 import type { WidgetHost } from '@/lib/visualize/hostContext'
 import { chatFoldersOf } from '@/lib/chatFolders'
 import { useMemoryProposals } from '@/hooks/useMemoryProposals'
@@ -79,9 +79,6 @@ import { useThreadQueue } from '@/hooks/threadConversation/useThreadQueue'
 import { useErrorStamping } from '@/hooks/threadConversation/useErrorStamping'
 import { useThreadDetails } from '@/hooks/threadConversation/useThreadDetails'
 import { ThreadConversationView } from '@/containers/threadConversation/ThreadConversationView'
-
-/** How long the chat stays idle before its agent browser is closed. */
-const BROWSER_IDLE_CLOSE_MS = 3000
 
 const CHAT_STATUS = {
   STREAMING: 'streaming',
@@ -134,9 +131,6 @@ export function ThreadConversation({
   isSplitRef.current = isSplit
   const threadIdRef = useRef(threadId)
   threadIdRef.current = threadId
-  // This conversation's messages as of the last commit (see below); the tool
-  // call ids are read from them only when the conversation is left.
-  const committedMessagesRef = useRef<typeof chatMessages>([])
   const fontSize = useInterfaceSettings((state) => state.fontSize)
   const messageZoom = useInterfaceSettings((state) => state.messageZoom)
   const setCurrentThreadId = useThreads((state) => state.setCurrentThreadId)
@@ -173,15 +167,13 @@ export function ThreadConversation({
   // Session data for tool call tracking
   const getSessionData = useChatSessions((state) => state.getSessionData)
   const sessionData = getSessionData(threadId)
-
-  // AbortController for cancelling tool calls
-  const toolCallAbortController = useRef<AbortController | null>(null)
-
-  // Approval promises started in onToolCall (so the popup appears immediately)
-  // and awaited by the onFinish execution loop, keyed by toolCallId. Executing
-  // stays in onFinish so the tool result lands on a completed assistant message
-  // and the AI SDK's auto-resubmit (sendAutomaticallyWhen) fires.
-  const toolApprovalPromises = useRef<Map<string, Promise<boolean>>>(new Map())
+  // The turn under way outlives this view, so its state is the session's.
+  const {
+    toolAbort: toolCallAbortController,
+    approvals: toolApprovalPromises,
+    replyParent: pendingAssistantParentId,
+    continues: continueReplaceIdRef,
+  } = sessionData.turn
 
   const titleAbortRef = useRef<AbortController | null>(null)
   // Find in chat: the bar belongs to the conversation that is active.
@@ -211,7 +203,7 @@ export function ThreadConversation({
             : [],
         send: (text) => sendSteeringRef.current?.(text),
       }),
-    []
+    [toolCallAbortController]
   )
 
   // Subscribe directly to the thread data to ensure updates when model changes
@@ -224,10 +216,11 @@ export function ThreadConversation({
   const { selectedModel, selectedProvider } = useConversationModel()
   const toolsEnabled = useModelToolsEnabled(selectedModel, threadId)
   const getProviderByName = useModelProvider((state) => state.getProviderByName)
-  // The same selection, read at call time from callbacks.
+  // The same selection, read at call time from callbacks. The picker follows
+  // the conversation in view, so a chat gone on without its view reads its own.
   const getModelSelection = useCallback(
     () =>
-      isSplitRef.current
+      isSplitRef.current || useThreads.getState().currentThreadId !== threadId
         ? resolveThreadModelSelection(threadId)
         : useModelProvider.getState(),
     [threadId]
@@ -345,13 +338,6 @@ export function ThreadConversation({
 
   const handleContextSizeIncreaseRef = useRef<(() => void) | null>(null)
   const regenerateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // A pending post-resize regenerate must not fire into another thread.
-  useEffect(
-    () => () => {
-      if (regenerateTimerRef.current) clearTimeout(regenerateTimerRef.current)
-    },
-    [threadId]
-  )
   // Compacts and continues a reply that stopped because the window filled;
   // resolves false when it could not, and the banner is shown instead.
   const recoverContextLimitRef = useRef<
@@ -371,13 +357,6 @@ export function ThreadConversation({
     message: UIMessage
     content: PartialContent
   } | null>(null)
-  // Set before a generation when the resulting assistant message should be
-  // linked to a specific parent (versioning). Consumed once in onFinish.
-  const pendingAssistantParentId = useRef<string | null>(null)
-  // Holds the id of a stopped assistant message being resumed. Continuing must
-  // extend the turn in place, not fork a new version, so onFinish deletes this
-  // stale partial once the continued reply is persisted.
-  const continueReplaceIdRef = useRef<string | null>(null)
 
   // Use the AI SDK chat hook
   const performanceMode = useInterfaceSettings((s) => s.performanceMode)
@@ -490,12 +469,6 @@ export function ThreadConversation({
     if (chatMessages[chatMessages.length - 1]?.role !== 'user') return
     followSentRef.current = false
     followSentMessage(stickRef.current)
-  }, [chatMessages])
-
-  // Kept as of the last commit, so leaving this conversation while split
-  // forgets exactly its own runtime entries (cleanups run before new effects).
-  useEffect(() => {
-    committedMessagesRef.current = chatMessages
   }, [chatMessages])
 
   /**
@@ -630,45 +603,8 @@ export function ThreadConversation({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // The route component is reused across thread switches (no remount), so tear
-  // down the in-flight tool loop and release approvals waiting on the thread we
-  // are leaving. Cleanup captures the previous threadId; without this the
-  // unresolved approval promise keeps that thread marked busy forever.
-  useEffect(() => {
-    // Stable ref object (never reassigned) — capture for the cleanup closure.
-    const approvalPromises = toolApprovalPromises.current
-    return () => {
-      toolCallAbortController.current?.abort()
-      toolCallAbortController.current = null
-      approvalPromises.clear()
-      // Leaving the thread ends its agent browser.
-      void closeBrowserSession(threadId)
-      // Children this conversation started stop with it: nothing is left
-      // running for a chat the person has left.
-      stopChatDelegation(threadId)
-      useToolApprovalRequests
-        .getState()
-        .clearPendingForThread(threadId, { notify: true })
-      // Drop per-thread timing/progress/diff state from the shared runtime
-      // store. The cards for the thread we leave are unmounting, so a thread a
-      // later visit cannot show another thread's diff. (code.tsx re-hydrates
-      // its own diffs on mount, so it is unaffected by clearing here.) In a
-      // split the other pane's cards are still on screen, so only this
-      // conversation's entries go.
-      if (isSplitRef.current) {
-        useToolCallRuntime.getState().forget(
-          committedMessagesRef.current.flatMap((m) =>
-            m.parts.flatMap((p) => {
-              const id = (p as { toolCallId?: string }).toolCallId
-              return id ? [id] : []
-            })
-          )
-        )
-      } else {
-        useToolCallRuntime.getState().reset()
-      }
-    }
-  }, [threadId])
+  // Leaving does not stop this chat: see `chatShown`.
+  useEffect(() => chatShown(threadId), [threadId])
 
   // Resync the OOM/backend banner from message metadata on every thread switch.
   // Persisted by LlamacppOomListener at error time; unset state when this
@@ -763,8 +699,6 @@ export function ThreadConversation({
   }
 
   // Check for and send initial message from sessionStorage
-  // Keyed by thread: the primary pane is reused across thread switches, so a
-  // plain boolean would skip every later thread's first message.
   const initialMessageSentRef = useRef<string | null>(null)
 
   useEffect(() => {
@@ -826,9 +760,20 @@ export function ThreadConversation({
     [processAndSendMessage, clearBannerErrors, currentHistoryError]
   )
 
-  // A paired phone's message goes through this same submit, and the reply
-  // it streams is followed from here (lib/remote).
-  useRemoteComposer('chat', threadId, handleSubmit, stop)
+  // Stop is for the whole turn: subagents it started, and a tool call still
+  // running, whose cancelled result must not be sent back to the model for
+  // another reply.
+  const stopTurn = () =>
+    stopChatTurn({
+      toolAbort: toolCallAbortController,
+      stopDelegation: () => stopChatDelegation(threadId),
+      stopStream: stop,
+      cancelToolCall: () => useAppState.getState().cancelToolCalls?.[threadId]?.(),
+    })
+
+  // A paired phone's message goes through this same submit, and its Stop
+  // through this same stop; the reply is followed from here (lib/remote).
+  useRemoteComposer('chat', threadId, handleSubmit, stopTurn)
   useEffect(() => {
     reportLiveReply('chat', threadId, chatLiveReply(chatMessages, status))
   }, [threadId, chatMessages, status])
@@ -1091,8 +1036,7 @@ export function ThreadConversation({
       memory={{ memoryProposals, memoryLocation, onMemoryProposalResolved }}
       composer={{
         handleSubmit,
-        stop,
-        toolCallAbortController,
+        stopTurn,
         currentHistoryError,
         isReadingHistory,
         setHistoryReadAttempt,

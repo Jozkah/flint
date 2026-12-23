@@ -1,7 +1,7 @@
 // `RemoteActions` for chats: creating one, and its model, reasoning and web search.
 
 import { useThreads } from '@/hooks/useThreads'
-import { useAppState } from '@/hooks/useAppState'
+import { chatIsWorking } from '@/lib/chat/liveChat'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useWebSearchConfig } from '@/hooks/useWebSearchConfig'
 import { resolveThreadModelId } from '@/lib/models'
@@ -55,7 +55,7 @@ export function chatActions(ctx: AppActionContext): Pick<
   const { navigate, chatModelOf } = ctx
   return {
     chatExists: (id) => Boolean(useThreads.getState().threads[id]),
-    chatBusy: (id) => Boolean(useAppState.getState().busyThreads[id]),
+    chatBusy: chatIsWorking,
 
     createChat: async ({ text, model, reasoning, files, docs }) => {
       const providers = useModelProvider.getState()

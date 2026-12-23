@@ -4,6 +4,7 @@ import type { UIMessage } from '@ai-sdk/react'
 import type { ServiceHub } from '@/services'
 import type { useConversationModel } from '@/hooks/useConversationPane'
 import { useModelProvider } from '@/hooks/useModelProvider'
+import { useThreads } from '@/hooks/useThreads'
 import { effectiveContextLength } from '@/lib/engineModels'
 import { unloadForContextResize } from '@/lib/contextResizeUnload'
 import { stampContextErrorOnThread } from '@/lib/chat/threadHelpers'
@@ -170,6 +171,8 @@ export function useContextSizeIncrease({
     if (regenerateTimerRef.current) clearTimeout(regenerateTimerRef.current)
     regenerateTimerRef.current = setTimeout(() => {
       regenerateTimerRef.current = null
+      // Deleted in the meantime.
+      if (!useThreads.getState().threads[threadId]) return
       handleRegenerate(pending?.message.id)
     }, 1000)
     // The refs and state setters it also reads are stable, as they were when

@@ -338,10 +338,7 @@
     "discardLabel": "Usuń: {{summary}}"
   },
   "toast": {
-    "trustFailed": "Nie udało się zapamiętać tego serwera",
-    "cancelledOne": "Zatwierdzenie dla {{names}} zostało anulowane",
-    "cancelledMany": "Zatwierdzenia ({{count}}: {{names}}) zostały anulowane",
-    "cancelledDescription": "Czat opuszczono, zanim odpowiedziałeś(-aś). Wyślij prośbę ponownie, aby spróbować jeszcze raz."
+    "trustFailed": "Nie udało się zapamiętać tego serwera"
   },
   "desktopOnly": "Dostępne tylko w aplikacji komputerowej Flint.",
   "folderAccess": {

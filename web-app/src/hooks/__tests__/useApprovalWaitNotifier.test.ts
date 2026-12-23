@@ -40,20 +40,4 @@ describe('approval wait reminders', () => {
     void useToolApprovalRequests.getState().requestApproval('c1', 'bash', 't1')
     expect(useToolApprovalRequests.getState().pending['c1'].requestedAt).toBeTypeOf('number')
   })
-
-  it('tells the user when leaving a chat cancels its prompts', async () => {
-    const answer = useToolApprovalRequests.getState().requestApproval('c1', 'bash', 't1')
-    useToolApprovalRequests.getState().clearPendingForThread('t1', { notify: true })
-    await expect(answer).resolves.toBe(false)
-    expect(toast.warning).toHaveBeenCalledWith(
-      'Approval for bash was cancelled',
-      expect.anything()
-    )
-  })
-
-  it('stays quiet without notify', () => {
-    void useToolApprovalRequests.getState().requestApproval('c1', 'bash', 't1')
-    useToolApprovalRequests.getState().clearPendingForThread('t1')
-    expect(toast.warning).not.toHaveBeenCalled()
-  })
 })

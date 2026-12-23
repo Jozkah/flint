@@ -78,6 +78,10 @@ function PrimaryChat({
   return (
     <ConversationPaneContext.Provider value={pane}>
       <ThreadConversation
+        // One view per chat. A chat goes on when it is left, and a view that
+        // moved to the next one would answer for both: what the first did in
+        // the background landed on the chat in view.
+        key={threadId}
         threadId={threadId}
         searchThreadModel={threadModel}
         contextControls={<SplitToggleButton />}

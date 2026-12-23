@@ -15,7 +15,6 @@ import { ChatPaneDropZone } from '@/components/ChatPaneDropZone'
 import { FolderTrustBanner } from '@/containers/FolderTrustBanner'
 import { ChatTasks } from '@/containers/ChatTasks'
 import { CoworkChildApprovals } from '@/containers/CoworkChildApprovals'
-import { stopChatDelegation } from '@/lib/chatDelegation'
 import { ChatWorkProfilePicker } from '@/containers/ChatWorkProfilePicker'
 import { ConversationFindBar } from '@/containers/ConversationFindBar'
 import { useConversationFind, useThreadFind } from '@/hooks/useConversationFind'
@@ -23,7 +22,6 @@ import { MessageItem } from '@/containers/MessageItem'
 import type { StickToBottomContext } from 'use-stick-to-bottom'
 import { useMessages } from '@/hooks/useMessages'
 import { ConversationErrorNotice } from '@/containers/ConversationErrorNotice'
-import { useAppState } from '@/hooks/useAppState'
 import { TEMPORARY_CHAT_ID } from '@/constants/chat'
 import { useChat } from '@/hooks/use-chat'
 import {
@@ -32,7 +30,6 @@ import {
   ConversationScrollButton,
   ConversationLoadEarlier,
 } from '@/components/ai-elements/conversation'
-import { stopChatTurn } from '@/lib/chatSteering'
 import type { UIMessage } from '@ai-sdk/react'
 import { PromptProgress } from '@/components/PromptProgress'
 import { modelWaitStatus } from '@/lib/runStatus'
@@ -72,7 +69,6 @@ import type { useChatCompaction } from '@/hooks/threadConversation/useChatCompac
 import type {
   ComponentProps,
   Dispatch,
-  MutableRefObject,
   RefObject,
   SetStateAction,
 } from 'react'
@@ -142,8 +138,7 @@ export type ThreadConversationViewProps = {
   }
   composer: {
     handleSubmit: ComponentProps<typeof ChatInput>['onSubmit']
-    stop: () => void
-    toolCallAbortController: MutableRefObject<AbortController | null>
+    stopTurn: () => void
     currentHistoryError: string | undefined
     isReadingHistory: boolean
     setHistoryReadAttempt: Dispatch<SetStateAction<number>>
@@ -222,8 +217,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
   const { memoryProposals, memoryLocation, onMemoryProposalResolved } = props.memory
   const {
     handleSubmit,
-    stop,
-    toolCallAbortController,
+    stopTurn,
     currentHistoryError,
     isReadingHistory,
     setHistoryReadAttempt,
@@ -707,17 +701,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
             }
             groupOptions
             onSubmit={handleSubmit}
-            onStop={() => {
-              // Stop is for the whole turn: subagents it started, and a tool
-              // call still running, whose cancelled result must not be sent
-              // back to the model for another reply.
-              stopChatTurn({
-                toolAbort: toolCallAbortController,
-                stopDelegation: () => stopChatDelegation(threadId),
-                stopStream: stop,
-                cancelToolCall: () => useAppState.getState().cancelToolCalls?.[threadId]?.(),
-              })
-            }}
+            onStop={stopTurn}
             chatStatus={effectiveStatus}
             // Named, not inferred from the current thread: in a split the
             // current thread is the other pane half the time.

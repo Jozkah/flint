@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   composerFor: vi.fn(),
   waitForComposer: vi.fn(),
   stopFn: vi.fn(),
+  holdQueue: vi.fn(),
   updateProvider: vi.fn(),
   store: (state: unknown) => ({ getState: () => state }),
 }))
@@ -40,8 +41,9 @@ vi.mock('@/hooks/useToolApprovalRequests', () => ({
   canTemporarilyAllowGit: () => false,
   useToolApprovalRequests: h.store({}),
 }))
-vi.mock('@/stores/message-queue-store', () => ({ useMessageQueue: h.store({ queues: {} }) }))
-vi.mock('@/lib/chatSteering', () => ({ holdQueueThenStop: vi.fn() }))
+vi.mock('@/stores/message-queue-store', () => ({
+  useMessageQueue: h.store({ queues: {}, holdQueue: h.holdQueue }),
+}))
 vi.mock('@/lib/coworkRunner', () => ({ abortAll: vi.fn(), abortRun: vi.fn(), answerAsk: vi.fn() }))
 vi.mock('../appAsks', () => ({ appAsks: {} }))
 vi.mock('../appPrompts', () => ({ appPrompts: {}, respondAppPrompt: vi.fn() }))
@@ -69,12 +71,14 @@ vi.mock('@/i18n/react-i18next-compat', () => ({ i18n: { t: (k: string) => k } })
 vi.mock('../attachments', () => ({ planAttachments: vi.fn() }))
 
 import { appActions } from '../appActions'
+import { useChatSessions } from '@/stores/chat-session-store'
 
 describe('appActions chat stop', () => {
   const navigate = vi.fn()
   beforeEach(() => {
     vi.clearAllMocks()
     h.busy = { c1: true }
+    useChatSessions.setState({ sessions: {} })
   })
 
   it('opens an unmounted chat, waits for the composer, then stops it', async () => {
@@ -103,6 +107,26 @@ describe('appActions chat stop', () => {
     h.busy = {}
     expect(await appActions(navigate).stop('chat', 'c1')).toBe(false)
     expect(navigate).not.toHaveBeenCalled()
+  })
+
+  // `busyThreads` only marks a chat's tools. While its reply was coming in,
+  // the phone's Stop did nothing and its next message went into the reply.
+  it('stops a chat whose reply is coming in, and queues what is sent to it', async () => {
+    h.busy = {}
+    useChatSessions.setState({ sessions: { c1: { isStreaming: true } } } as never)
+    h.composerFor.mockReturnValue({ stop: h.stopFn, send: vi.fn() })
+    expect(appActions(navigate).chatBusy('c1')).toBe(true)
+    expect(await appActions(navigate).stop('chat', 'c1')).toBe(true)
+    expect(h.stopFn).toHaveBeenCalled()
+  })
+
+  it('holds what is queued before it stops, so none of it starts the chat again', async () => {
+    h.composerFor.mockReturnValue({ stop: h.stopFn, send: vi.fn() })
+    await appActions(navigate).stop('chat', 'c1')
+    expect(h.holdQueue).toHaveBeenCalledWith('c1')
+    expect(h.holdQueue.mock.invocationCallOrder[0]).toBeLessThan(
+      h.stopFn.mock.invocationCallOrder[0]
+    )
   })
 })
 

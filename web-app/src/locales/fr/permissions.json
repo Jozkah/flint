@@ -337,10 +337,7 @@
     "discardLabel": "Supprimer : {{summary}}"
   },
   "toast": {
-    "trustFailed": "Impossible de mémoriser ce serveur",
-    "cancelledOne": "L'approbation pour {{names}} a été annulée",
-    "cancelledMany": "{{count}} approbations ({{names}}) ont été annulées",
-    "cancelledDescription": "La conversation a été quittée avant votre réponse. Renvoyez la demande pour réessayer."
+    "trustFailed": "Impossible de mémoriser ce serveur"
   },
   "desktopOnly": "Disponible uniquement dans l'application de bureau Flint.",
   "folderAccess": {

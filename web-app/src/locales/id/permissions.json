@@ -335,10 +335,7 @@
     "discardLabel": "Hapus: {{summary}}"
   },
   "toast": {
-    "trustFailed": "Tidak dapat mengingat server itu",
-    "cancelledOne": "Persetujuan untuk {{names}} dibatalkan",
-    "cancelledMany": "{{count}} persetujuan ({{names}}) dibatalkan",
-    "cancelledDescription": "Obrolan ditinggalkan sebelum Anda menjawab. Kirim permintaan lagi untuk mencoba ulang."
+    "trustFailed": "Tidak dapat mengingat server itu"
   },
   "desktopOnly": "Hanya tersedia di aplikasi desktop Flint.",
   "folderAccess": {

@@ -338,10 +338,7 @@
     "discardLabel": "Odebrat: {{summary}}"
   },
   "toast": {
-    "trustFailed": "Tento server se nepodařilo zapamatovat",
-    "cancelledOne": "Schválení pro {{names}} bylo zrušeno",
-    "cancelledMany": "Schválení zrušena ({{count}}): {{names}}",
-    "cancelledDescription": "Chat byl opuštěn dřív, než jste odpověděli. Odešlete žádost znovu."
+    "trustFailed": "Tento server se nepodařilo zapamatovat"
   },
   "desktopOnly": "K dispozici jen v desktopové aplikaci Flint.",
   "folderAccess": {

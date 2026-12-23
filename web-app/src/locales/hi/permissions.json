@@ -336,10 +336,7 @@
     "discardLabel": "हटाएँ: {{summary}}"
   },
   "toast": {
-    "trustFailed": "उस सर्वर को याद नहीं रखा जा सका",
-    "cancelledOne": "{{names}} की मंज़ूरी रद्द कर दी गई",
-    "cancelledMany": "{{count}} मंज़ूरियाँ ({{names}}) रद्द कर दी गईं",
-    "cancelledDescription": "आपके जवाब देने से पहले चैट छोड़ दी गई। दोबारा कोशिश के लिए अनुरोध फिर भेजें।"
+    "trustFailed": "उस सर्वर को याद नहीं रखा जा सका"
   },
   "desktopOnly": "केवल Flint डेस्कटॉप ऐप में उपलब्ध है।",
   "folderAccess": {

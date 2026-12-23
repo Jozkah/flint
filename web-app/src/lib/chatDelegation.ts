@@ -85,6 +85,11 @@ async function delegationOf(threadId: string, model: ModelRef): Promise<Held | n
   })
   const next = { delegation, controller, model: current }
   held.set(threadId, next)
+  // A conversation that is deleted takes its children with it.
+  const unsubscribe = useChatSessions.subscribe((s) => {
+    if (!s.sessions[threadId]) stopChatDelegation(threadId)
+  })
+  controller.signal.addEventListener('abort', unsubscribe, { once: true })
   return next
 }
 

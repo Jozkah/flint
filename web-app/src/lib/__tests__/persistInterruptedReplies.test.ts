@@ -35,7 +35,6 @@ vi.mock('@/stores/chat-session-store', () => ({
 import {
   checkpointStreamingReplies,
   persistInterruptedReplies,
-  registerReplyContext,
   resetInterruptedReplies,
   wasPersistedOnQuit,
   INTERRUPTED_TOOL_ERROR,
@@ -46,6 +45,7 @@ import { cancelPendingMessageWrites } from '@/lib/messageWriteQueue'
 
 type Session = {
   isStreaming: boolean
+  data: { turn: Record<'replyParent' | 'continues', { current: string | null }> }
   chat: { messages: unknown[]; stop: ReturnType<typeof vi.fn> }
 }
 const sessions = () => h.sessions as Record<string, Session>
@@ -63,6 +63,7 @@ const user = (id: string, threadId: string): ThreadMessage =>
 const stream = (threadId: string, assistant: unknown, streaming = true) => {
   const s: Session = {
     isStreaming: streaming,
+    data: { turn: { replyParent: { current: null }, continues: { current: null } } },
     chat: { messages: [{ id: 'u-' + threadId, role: 'user', parts: [] }, assistant], stop: vi.fn() },
   }
   sessions()[threadId] = s
@@ -147,8 +148,12 @@ describe('persistInterruptedReplies', () => {
     h.threads.t = {}
     const partial = { ...user('p', 't'), role: 'assistant', metadata: { parentId: 'u-t', stopped: true } } as unknown as ThreadMessage
     useMessages.setState({ messages: { t: [user('u-t', 't'), partial] } })
-    registerReplyContext('t', () => ({ continueReplaceId: 'p', parentId: null }))
-    stream('t', { id: 'c', role: 'assistant', parts: [{ type: 'text', text: 'partial + more' }] })
+    // Known from the chat itself: no view may be showing it.
+    stream('t', {
+      id: 'c',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'partial + more' }],
+    }).data.turn.continues.current = 'p'
 
     await persistInterruptedReplies()
 
@@ -218,8 +223,12 @@ describe('checkpointStreamingReplies', () => {
     h.threads.t = {}
     h.threads.idle = {}
     h.threads['temporary-chat'] = {}
-    registerReplyContext('t', () => ({ continueReplaceId: 'p', parentId: null }))
-    stream('t', { id: 'c', role: 'assistant', parts: [{ type: 'text', text: 'partial + more' }] })
+    // Known from the chat itself: no view may be showing it.
+    stream('t', {
+      id: 'c',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'partial + more' }],
+    }).data.turn.continues.current = 'p'
     stream('idle', { id: 'y', role: 'assistant', parts: [{ type: 'text', text: 'y' }] }, false)
     stream('temporary-chat', { id: 'x', role: 'assistant', parts: [{ type: 'text', text: 'x' }] })
 

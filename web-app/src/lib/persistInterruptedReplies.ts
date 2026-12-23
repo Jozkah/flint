@@ -1,6 +1,10 @@
 import type { UIMessage } from 'ai'
 import type { ThreadMessage } from '@janhq/core'
-import { useChatSessions, isSessionBusy } from '@/stores/chat-session-store'
+import {
+  isSessionBusy,
+  useChatSessions,
+  type ChatSession,
+} from '@/stores/chat-session-store'
 import { useMessages } from '@/hooks/useMessages'
 import { useThreads } from '@/hooks/useThreads'
 import { getServiceHub } from '@/hooks/useServiceHub'
@@ -21,26 +25,7 @@ export const INTERRUPTED_TOOL_ERROR = 'interrupted by app exit'
 /** The Rust close handler waits 2.5 s for the flush; leave it room. */
 export const INTERRUPTED_PERSIST_CAP_MS = 1500
 
-export type ReplyContext = {
-  /** The stopped reply this one continues (it replaces that partial). */
-  continueReplaceId: string | null
-  /** The user turn this reply answers. */
-  parentId: string | null
-}
-
-const contexts = new Map<string, () => ReplyContext>()
 const persisted = new Set<string>()
-
-/** The open chat view tells the quit path how its reply links in. */
-export const registerReplyContext = (
-  threadId: string,
-  get: () => ReplyContext
-): (() => void) => {
-  contexts.set(threadId, get)
-  return () => {
-    if (contexts.get(threadId) === get) contexts.delete(threadId)
-  }
-}
 
 /** This reply was saved on quit: a late onFinish must not save it again. */
 export const wasPersistedOnQuit = (messageId: string): boolean =>
@@ -48,7 +33,6 @@ export const wasPersistedOnQuit = (messageId: string): boolean =>
 
 /** Test helper. */
 export const resetInterruptedReplies = () => {
-  contexts.clear()
   persisted.clear()
   stopReplyCheckpoints()
 }
@@ -82,15 +66,14 @@ async function settleToolParts(message: UIMessage): Promise<UIMessage> {
   return { ...message, parts } as UIMessage
 }
 
-async function persistOne(threadId: string, chatMessages: UIMessage[]) {
-  const last = chatMessages[chatMessages.length - 1]
+async function persistOne(threadId: string, { chat, data }: ChatSession) {
+  const last = chat.messages[chat.messages.length - 1]
   if (!last || last.role !== 'assistant') return
   if (!uiMessageHasMeaningfulContent(last)) return
   if (persisted.has(last.id)) return
 
   const message = await settleToolParts(last)
   const saved = useMessages.getState().getMessages(threadId)
-  const ctx = contexts.get(threadId)?.()
   const activeRootId = (
     useThreads.getState().threads[threadId]?.metadata as
       | Record<string, unknown>
@@ -99,8 +82,9 @@ async function persistOne(threadId: string, chatMessages: UIMessage[]) {
   const continuation = planContinuation(
     saved,
     message.id,
-    ctx?.continueReplaceId,
-    ctx?.parentId ?? resolveAssistantParentIn(saved, activeRootId, undefined)
+    data.turn.continues.current,
+    data.turn.replyParent.current ??
+      resolveAssistantParentIn(saved, activeRootId, undefined)
   )
   const existing = saved.find((m) => m.id === message.id)
   const parentId =
@@ -162,7 +146,7 @@ export async function persistInterruptedReplies(
 
   const work = Promise.all(
     sessions.map(([threadId, session]) =>
-      persistOne(threadId, session.chat.messages).catch((e) =>
+      persistOne(threadId, session).catch((e) =>
         console.error(`saving interrupted reply in ${threadId} failed:`, e)
       )
     )
@@ -191,15 +175,14 @@ export const REPLY_CHECKPOINT_MS = 4000
 /** What each checkpoint last wrote, so an unchanged reply is not written again. */
 const checkpointed = new Map<string, string>()
 
-async function checkpointOne(threadId: string, chatMessages: UIMessage[]) {
-  const last = chatMessages[chatMessages.length - 1]
+async function checkpointOne(threadId: string, { chat, data }: ChatSession) {
+  const last = chat.messages[chat.messages.length - 1]
   if (!last || last.role !== 'assistant') return
   if (!uiMessageHasMeaningfulContent(last)) return
   if (persisted.has(last.id)) return
-  const ctx = contexts.get(threadId)?.()
   // A continuation replaces the partial it continues when it finishes; a
   // second copy of that text saved now would outlive a crash as a duplicate.
-  if (ctx?.continueReplaceId) return
+  if (data.turn.continues.current) return
 
   const message = await settleToolParts(last)
   const saved = useMessages.getState().getMessages(threadId)
@@ -215,7 +198,8 @@ async function checkpointOne(threadId: string, chatMessages: UIMessage[]) {
       saved,
       message.id,
       undefined,
-      ctx?.parentId ?? resolveAssistantParentIn(saved, activeRootId, undefined)
+      data.turn.replyParent.current ??
+        resolveAssistantParentIn(saved, activeRootId, undefined)
     ).parentId
 
   const built = buildAssistantThreadMessage({
@@ -254,7 +238,7 @@ export async function checkpointStreamingReplies(): Promise<void> {
   )
   await Promise.all(
     sessions.map(([threadId, session]) =>
-      checkpointOne(threadId, session.chat.messages).catch((e) =>
+      checkpointOne(threadId, session).catch((e) =>
         console.error(`checkpointing reply in ${threadId} failed:`, e)
       )
     )

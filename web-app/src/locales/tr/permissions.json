@@ -336,10 +336,7 @@
     "discardLabel": "Kaldır: {{summary}}"
   },
   "toast": {
-    "trustFailed": "Bu sunucu hatırlanamadı",
-    "cancelledOne": "{{names}} için onay iptal edildi",
-    "cancelledMany": "{{count}} onay ({{names}}) iptal edildi",
-    "cancelledDescription": "Siz yanıtlamadan sohbetten ayrıldınız. Yeniden denemek için isteği tekrar gönderin."
+    "trustFailed": "Bu sunucu hatırlanamadı"
   },
   "desktopOnly": "Yalnızca Flint masaüstü uygulamasında kullanılabilir.",
   "folderAccess": {
