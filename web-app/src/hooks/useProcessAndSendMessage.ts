@@ -27,7 +27,7 @@ import {
 import { estimateTokens as estimateTextTokens } from '@/lib/context-manager'
 import { newUserThreadContent } from '@/lib/completion'
 import { convertThreadMessagesToUIMessages } from '@/lib/messages'
-import { computeActivePath, hasBranching } from '@/lib/message-branching'
+import { activeRootIdOf, planUserTurn } from '@/lib/message-branching'
 import { markThreadHasDocuments } from '@/lib/threadDocuments'
 import {
   createImageAttachment,
@@ -295,22 +295,12 @@ export function useProcessAndSendMessage({
       )
       // Once a thread has branches, link new turns into the active path so the
       // assistant reply attaches to this message. Legacy threads stay linear.
-      const branchedMessages = useMessages.getState().getMessages(threadId)
-      let userMessage = baseUserMessage
-      if (hasBranching(branchedMessages)) {
-        const activeRootId = (
-          useThreads.getState().threads[threadId]?.metadata as
-            | Record<string, unknown>
-            | undefined
-        )?.activeRootId as string | undefined
-        const path = computeActivePath(branchedMessages, activeRootId)
-        const parentId = path.length ? path[path.length - 1].id : null
-        userMessage = {
-          ...baseUserMessage,
-          metadata: { ...(baseUserMessage.metadata ?? {}), parentId },
-        }
-        pendingAssistantParentId.current = messageId
-      }
+      const { userMessage, assistantParentId } = planUserTurn(
+        useMessages.getState().getMessages(threadId),
+        baseUserMessage,
+        activeRootIdOf(useThreads.getState().threads[threadId]?.metadata)
+      )
+      if (assistantParentId) pendingAssistantParentId.current = assistantParentId
       addMessage(userMessage)
 
       // Build parts for AI SDK. Derive media file parts from the resolved

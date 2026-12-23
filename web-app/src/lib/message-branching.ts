@@ -135,6 +135,25 @@ export const withActiveChild = (
 })
 
 /**
+ * Link a new user turn into the branch on screen, and say which message its
+ * reply hangs off of. Every way of sending goes through this: a turn added
+ * without the link in a branched thread is on no path, so it and its reply
+ * vanish on reload (janhq/jan#9837). Legacy threads stay linear, unlinked.
+ */
+export const planUserTurn = (
+  messages: ThreadMessage[],
+  userMessage: ThreadMessage,
+  activeRootId?: string
+): { userMessage: ThreadMessage; assistantParentId: string | null } => {
+  if (!hasBranching(messages)) return { userMessage, assistantParentId: null }
+  const path = computeActivePath(messages, activeRootId)
+  return {
+    userMessage: withParentId(userMessage, path[path.length - 1]?.id ?? null),
+    assistantParentId: userMessage.id,
+  }
+}
+
+/**
  * Assign `parentId` along a linear path so the tree is well-formed before the
  * first fork. Returns only the messages that need a write (empty if already
  * branched). `path` must be in conversation order.
