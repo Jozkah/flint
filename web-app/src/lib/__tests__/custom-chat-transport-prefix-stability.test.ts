@@ -9,6 +9,7 @@ const streamTextCalls: Array<Record<string, unknown>> = []
 const h = vi.hoisted(() => ({
   disabledTools: [] as string[],
   servers: ['srv'] as string[],
+  instructions: {} as Record<string, string>,
   getRelevantTools: vi.fn(),
   getModelProps: vi.fn(),
   assistantParameters: null as Record<string, unknown> | null,
@@ -20,7 +21,7 @@ const mcpService = {
   getTools: vi.fn(async () => []),
   getToolsForServers: vi.fn(async () => []),
   getServerSummaries: vi.fn(async () =>
-    h.servers.map((name) => ({ name, capabilities: [], description: '' }))
+    h.servers.map((name) => ({ name, capabilities: [], description: '', instructions: h.instructions[name] }))
   ),
 }
 
@@ -216,6 +217,23 @@ describe('CustomChatTransport prompt-prefix stability across turns', () => {
     expect(
       JSON.stringify(secondMessages.slice(0, firstMessages.length))
     ).toBe(JSON.stringify(firstMessages))
+  })
+
+  it('sends the instructions of the servers it offers tools from, unchanged between turns', async () => {
+    h.servers = ['srv', 'idle']
+    h.instructions = { srv: 'call tool_a before anything else', idle: 'not offered' }
+    try {
+      const transport = new CustomChatTransport('you are jan', 'thread-1')
+      const turn1 = [user('u1', 'hello')]
+      await drain(await send(transport, turn1))
+      await drain(await send(transport, [...turn1, assistant('a1', 'hi'), user('u2', 'again')]))
+      const [first, second] = streamTextCalls.map((call) => JSON.stringify(call.system))
+      expect(first).toContain('call tool_a before anything else')
+      expect(first).not.toContain('not offered')
+      expect(second).toBe(first)
+    } finally {
+      h.instructions = {}
+    }
   })
 
   it('trims history to the loaded llama.cpp context window before streaming', async () => {

@@ -42,6 +42,8 @@ export interface ServerSummary {
   name: string
   capabilities: string[]
   description: string
+  /** What the server said at `initialize` about using it; its own words. */
+  instructions?: string
 }
 
 /**

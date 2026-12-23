@@ -243,6 +243,8 @@ pub struct CachedServerTools {
     /// different definition under the same name does not reuse them.
     pub identity: String,
     pub tools: Vec<ToolWithServer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
 }
 
 impl PartialEq for ToolWithServer {
@@ -270,17 +272,17 @@ pub fn write_tool_cache(path: &std::path::Path, cache: &ToolCache) -> Result<(),
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
-/// The cached tools usable for each enabled config (identity must match).
+/// What is cached for each enabled config (identity must match).
 pub fn usable_cached_tools(
     cache: &ToolCache,
     configs: &HashMap<String, Value>,
-) -> HashMap<String, Vec<ToolWithServer>> {
+) -> HashMap<String, CachedServerTools> {
     configs
         .iter()
         .filter_map(|(name, config)| {
             let entry = cache.get(name)?;
             (entry.identity == super::models::definition_identity(config))
-                .then(|| (name.clone(), entry.tools.clone()))
+                .then(|| (name.clone(), entry.clone()))
         })
         .collect()
 }
@@ -534,11 +536,12 @@ mod tests {
             CachedServerTools {
                 identity: super::super::models::definition_identity(&config),
                 tools: vec![tool],
+                instructions: Some("be brief".into()),
             },
         );
         let mut configs = HashMap::new();
         configs.insert("a".to_string(), config);
-        assert_eq!(usable_cached_tools(&cache, &configs)["a"].len(), 1);
+        assert_eq!(usable_cached_tools(&cache, &configs)["a"], cache["a"]);
         configs.insert("a".to_string(), serde_json::json!({"command": "uvx"}));
         assert!(usable_cached_tools(&cache, &configs).is_empty());
 

@@ -1132,6 +1132,7 @@ pub fn build_app() -> tauri::App {
             model_param_defaults: Arc::new(Mutex::new(HashMap::new())),
             mcp_reconnect_notify: Arc::new(tokio::sync::Notify::new()),
             mcp_last_known_tools: Arc::new(Mutex::new(HashMap::new())),
+            mcp_last_known_instructions: Default::default(),
             mcp_generation: Arc::new(Mutex::new(HashMap::new())),
             mcp_lazy: Default::default(),
         })

@@ -804,6 +804,7 @@ fn test_server_summary_round_trip() {
         name: "fs".into(),
         capabilities: vec!["filesystem".into(), "files".into()],
         description: "Read files".into(),
+        instructions: None,
     };
     let json = serde_json::to_string(&s).unwrap();
     let parsed: ServerSummary = serde_json::from_str(&json).unwrap();
@@ -1543,6 +1544,67 @@ mod mcp_resource_tests {
             .is_err());
 
         service.cancel().await.expect("shutdown");
+    }
+
+    /// janhq/jan#9760: what a server says at `initialize` about using it is
+    /// kept with its tools, survives a disconnect and a restart as they do,
+    /// and goes when the person turns the server off.
+    #[tokio::test]
+    async fn a_servers_instructions_are_kept_with_its_tools() {
+        use super::super::commands::{deactivate_mcp_server, get_server_summaries, get_tools};
+        use super::super::progress::JanClientHandler;
+        use crate::core::state::AppState;
+        use tauri::Manager;
+
+        let (Some(python), true) = (python(), fixture().exists()) else {
+            eprintln!("skipped: no python interpreter on this host");
+            return;
+        };
+        let (app, _isolated) = super::lock_test_app();
+        app.manage(AppState::default());
+        let state = || app.state::<AppState>();
+        let said = || async {
+            let summaries = get_server_summaries(state()).await.expect("summaries");
+            summaries.iter().find(|s| s.name == "fixture").and_then(|s| s.instructions.clone())
+        };
+        let config = serde_json::json!({ "command": python, "args": [fixture()] });
+        state().mcp_active_servers.lock().await.insert("fixture".into(), config);
+        assert_eq!(said().await, None, "nothing is known before it ran");
+
+        let mut command = tokio::process::Command::new(python);
+        command.arg(fixture());
+        let service = JanClientHandler::for_test(Default::default(), "fixture".into())
+            .serve(rmcp::transport::TokioChildProcess::new(command).expect("spawn"))
+            .await
+            .expect("initialize");
+        state().mcp_servers.lock().await.insert("fixture".into(), service);
+        let expected = Some("Call echo_fixture before echo_fixture_page_two.".to_string());
+        assert_eq!(get_tools(app.handle().clone(), state(), None, None).await.expect("tools").len(), 2);
+        assert_eq!(said().await, expected);
+
+        // Gone, but still enabled: its tools are still offered, and so is this.
+        let gone = state().mcp_servers.lock().await.remove("fixture");
+        assert_eq!(get_tools(app.handle().clone(), state(), None, None).await.expect("tools").len(), 2);
+        assert_eq!(said().await, expected);
+
+        // The next start of the app knows both before the server runs.
+        state().mcp_last_known_tools.lock().await.clear();
+        state().mcp_last_known_instructions.lock().await.clear();
+        super::super::helpers::load_persisted_tool_cache(app.handle()).await;
+        assert_eq!(state().mcp_last_known_tools.lock().await["fixture"].len(), 2);
+        assert_eq!(said().await, expected);
+
+        deactivate_mcp_server(app.handle().clone(), state(), "fixture".into()).await.ok();
+        assert!(state().mcp_last_known_instructions.lock().await.is_empty());
+
+        // A session's own instance of a template: its tools serve every
+        // session, but what it says may be about this one's project.
+        let instance = super::super::session_vars::instance_name("template", &serde_json::json!({}), &Default::default());
+        let peer = gone.as_ref().expect("the fixture").peer();
+        super::super::helpers::remember_server_tools(app.handle(), &instance, peer, &[]).await;
+        assert!(state().mcp_last_known_tools.lock().await.contains_key("template"));
+        assert!(state().mcp_last_known_instructions.lock().await.is_empty());
+        drop(gone);
     }
 
     /// AH-143: the fixture serves its tools over two pages, and the second

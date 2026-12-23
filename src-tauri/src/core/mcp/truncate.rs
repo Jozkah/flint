@@ -29,6 +29,13 @@ pub fn cap_description(text: &str, max_chars: usize) -> String {
 [truncated {} chars]", total - max_chars)
 }
 
+/// The `instructions` a server gave at `initialize`, trimmed and capped; `None`
+/// when it gave none.
+pub fn server_instructions(info: &rmcp::model::ServerPeerInfo) -> Option<String> {
+    let text = info.instructions.as_deref()?.trim();
+    (!text.is_empty()).then(|| cap_description(text, MCP_DESCRIPTION_MAX_CHARS))
+}
+
 /// Total text characters carried by a result, across every text block.
 fn total_text_chars(result: &CallToolResult) -> usize {
     result
