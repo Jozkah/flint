@@ -80,6 +80,86 @@ describe('processAttachmentsForSend', () => {
     })
   })
 
+  // AtomicBot-ai/Atomic-Chat#445: a picked .html file reached the model as
+  // readable text, so it could not edit the tags and classes it was asked about.
+  describe('documents — HTML source', () => {
+    const source = '<div class="split-66-33"><p>Hi</p></div>'
+    const htmlDoc = (overrides: Partial<Attachment> = {}) =>
+      docAttachment({
+        name: 'page.html',
+        path: '/tmp/page.html',
+        fileType: 'html',
+        parseMode: 'inline',
+        ...overrides,
+      })
+    const send = async (
+      doc: Attachment,
+      raw = source,
+      extra: Record<string, unknown> = {}
+    ) => {
+      // As the parser does: HTML becomes readable text, plain text stays as is.
+      const parseDocument = vi.fn(async (_path: string, type?: string) =>
+        type === 'text/plain' ? raw : 'Hi'
+      )
+      const hub = { ...createMockServiceHub(), rag: () => ({ parseDocument }) }
+      const result = await processAttachmentsForSend({
+        attachments: [doc],
+        threadId,
+        serviceHub: hub as any,
+        parsePreference: 'auto',
+        ...extra,
+      })
+      return { sent: result.processedAttachments[0], parseDocument }
+    }
+
+    it.each(['html', 'htm', 'xhtml', 'HTML', 'text/html'])(
+      'puts the source of a %s file in the prompt',
+      async (fileType) => {
+        const { sent } = await send(htmlDoc({ fileType }))
+        expect(sent.injectionMode).toBe('inline')
+        expect(sent.inlineContent).toBe(source)
+      }
+    )
+
+    it('does so for a model that cannot search files', async () => {
+      const { sent } = await send(htmlDoc({ parseMode: 'embeddings' }), source, {
+        modelSupportsTools: false,
+      })
+      expect(sent.inlineContent).toBe(source)
+    })
+
+    it('sends the readable text when the source is over the budget', async () => {
+      const { sent } = await send(htmlDoc({ parseMode: 'auto' }), source, {
+        contextThreshold: 5,
+        estimateTokens: async (text: string) => text.length,
+      })
+      expect(sent.injectionMode).toBe('inline')
+      expect(sent.inlineContent).toBe('Hi')
+    })
+
+    it('sends the readable text of a very large page when no budget is known', async () => {
+      const { sent } = await send(htmlDoc(), `<p>${'x'.repeat(60_000)}</p>`)
+      expect(sent.inlineContent).toBe('Hi')
+    })
+
+    // The window is known but nothing of it is left, or the chat is in a
+    // project, where no routing budget is passed.
+    it.each([0, 5])('sends the readable text when %i tokens are left for it', async (room) => {
+      const { sent } = await send(htmlDoc(), source, {
+        inlineRoom: room,
+        estimateTokens: async (text: string) => text.length,
+      })
+      expect(sent.inlineContent).toBe('Hi')
+    })
+
+    it('leaves the search index on the readable text', async () => {
+      const { sent, parseDocument } = await send(htmlDoc({ parseMode: 'embeddings' }))
+      expect(sent.injectionMode).toBe('embeddings')
+      expect(sent.fileType).toBe('html')
+      expect(parseDocument).not.toHaveBeenCalled()
+    })
+  })
+
   describe('documents — parseMode routing', () => {
     it('uses inline mode when parseMode is "inline"', async () => {
       const hub = createMockServiceHub()

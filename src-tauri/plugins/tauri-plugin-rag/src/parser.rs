@@ -1049,6 +1049,11 @@ mod tests {
         assert!(text.contains("Title"), "{text}");
         assert!(text.contains("bold"), "{text}");
         assert!(!text.contains("<p>"), "{text}");
+        // Asked for as plain text it keeps its markup: that is how a chat puts
+        // an attached HTML file in the prompt.
+        let source = parse_document(&path, "text/plain").unwrap();
+        assert!(source.contains("<b>bold</b>"), "{source}");
+        assert!(source.contains("<script>x()</script>"), "{source}");
     }
 
     #[test]

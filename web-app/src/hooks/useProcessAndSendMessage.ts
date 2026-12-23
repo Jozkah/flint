@@ -141,8 +141,8 @@ export function useProcessAndSendMessage({
       const hasUnprocessedDocs = combinedAttachments.some(
         (a) => a.type === 'document' && !a.processed
       )
-      let contextThreshold: number | undefined
-      if (hasUnprocessedDocs && !projectId) {
+      let inlineRoom: number | undefined
+      if (hasUnprocessedDocs) {
         const modelState = useModelProvider.getState()
         // What the conversation already occupies: a document that fits the
         // bare window can still overflow it on top of a long thread.
@@ -158,13 +158,15 @@ export function useProcessAndSendMessage({
               ),
             0
           )
-        contextThreshold = resolveAutoInlineBudget(
+        inlineRoom = resolveAutoInlineBudget(
           modelState.selectedModel,
           modelState.getProviderByName(selectedProvider),
           autoInlineContextRatio,
           usedTokens
         )
       }
+      // Routing needs a budget to go by: with none left the user is asked.
+      const contextThreshold = projectId ? undefined : inlineRoom || undefined
       // The budget can be gone since attach time (model switched, window
       // unknown), so 'auto' documents that would silently fall back to
       // embeddings are put to the user. Project files always embed.
@@ -240,6 +242,7 @@ export function useProcessAndSendMessage({
             modelSupportsVision: !!selectedModel?.capabilities?.includes('vision'),
             parsePreference,
             contextThreshold,
+            inlineRoom,
             estimateTokens: estimateAttachmentTokens,
           })
           processedAttachments = result.processedAttachments

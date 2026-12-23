@@ -41,6 +41,8 @@ type AttachmentProcessingOptions = {
   /** Test seam for the PDF page renderer. */
   renderPdfPages?: (doc: Attachment) => Promise<PdfPageRender>
   contextThreshold?: number
+  /** Tokens of the window left for a document; 0 when none, unset when unknown. */
+  inlineRoom?: number
   estimateTokens?: (text: string) => Promise<number | undefined>
   parsePreference: 'auto' | 'inline' | 'embeddings' | 'prompt'
   autoFallbackMode?: 'inline' | 'embeddings'
@@ -175,10 +177,10 @@ export const estimateAttachmentTokens = async (
 ): Promise<number | undefined> => estimateTokens(text)
 
 /**
- * Token budget an 'auto' document may use to be inlined: the model's known
- * context window times the user's auto-inline ratio, minus what the
- * conversation already occupies. Undefined when the window is unknown, so the
- * caller asks the user instead of guessing.
+ * Tokens an 'auto' document may use to be inlined: the model's known context
+ * window times the user's auto-inline ratio, minus what the conversation
+ * already occupies. 0 when nothing is left, undefined when the window is
+ * unknown.
  */
 export const resolveAutoInlineBudget = (
   model: unknown,
@@ -192,8 +194,7 @@ export const resolveAutoInlineBudget = (
     provider as Parameters<typeof knownContextWindow>[1]
   )
   if (!window) return undefined
-  const budget = Math.floor(window * ratio) - usedTokens
-  return budget > 0 ? budget : undefined
+  return Math.max(0, Math.floor(window * ratio) - usedTokens)
 }
 
 /**
@@ -283,6 +284,11 @@ export const passThroughMedia = (attachments: Attachment[]): Attachment[] => [
   ...attachments.filter((a) => a.type === 'video'),
 ].map((a) => ({ ...a, processed: true, processing: false }))
 
+/** The file types the parser turns into readable text by dropping their markup. */
+const HTML_FILE_TYPE = /^(html?|xhtml|text\/html|application\/xhtml\+xml)$/i
+/** The longest HTML source put in a prompt when the model's window is unknown. */
+const HTML_SOURCE_MAX_CHARS = 60_000
+
 export const processAttachmentsForSend = async (
   options: AttachmentProcessingOptions
 ): Promise<AttachmentProcessingResult> => {
@@ -292,6 +298,7 @@ export const processAttachmentsForSend = async (
     projectId,
     serviceHub,
     contextThreshold,
+    inlineRoom,
     estimateTokens,
     parsePreference,
     autoFallbackMode,
@@ -342,6 +349,26 @@ export const processAttachmentsForSend = async (
   const completeAttachment = (att: Attachment, patch: Partial<Attachment>) => {
     processedAttachments.push({ ...att, ...patch })
     notifyUpdate(att.name, 'done', patch)
+  }
+
+  /**
+   * A document's text for the prompt. An HTML file goes as its source, like any
+   * other code file: turned into readable text it loses the tags, classes and
+   * styles the user may be asking about. A page whose source is over the budget
+   * goes as its readable text.
+   */
+  const parseForPrompt = async (doc: Attachment) => {
+    const parse = (type?: string) =>
+      serviceHub.rag().parseDocument?.(doc.path!, type)
+    if (!HTML_FILE_TYPE.test(doc.fileType ?? '')) return parse(doc.fileType)
+    const source = await parse('text/plain')
+    if (!source) return source
+    const room = inlineRoom ?? effectiveContextThreshold
+    const fits =
+      room !== undefined && estimateTokens
+        ? ((await estimateTokens(source)) ?? Infinity) <= room
+        : source.length <= HTML_SOURCE_MAX_CHARS
+    return fits ? source : parse(doc.fileType)
   }
 
   const visionModel = options.modelSupportsVision === true
@@ -473,9 +500,7 @@ export const processAttachmentsForSend = async (
 
       if (canInline) {
         try {
-          parsedContent = await serviceHub
-            .rag()
-            .parseDocument?.(doc.path!, doc.fileType)
+          parsedContent = await parseForPrompt(doc)
         } catch (err) {
           console.warn(`Failed to parse ${doc.name} for inline use`, err)
         }
