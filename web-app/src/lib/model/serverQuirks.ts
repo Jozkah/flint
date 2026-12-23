@@ -1,0 +1,81 @@
+/**
+ * What a server turns out to want of a request.
+ *
+ * Servers that speak the same protocol accept different requests, and which
+ * ones shows only when one is refused. A quirk changes the request the way the
+ * refusal asks, so it is answered after all, and remembers the server until the
+ * app is closed, so the next request is right from the start.
+ */
+
+export type Json = Record<string, unknown>
+
+export type Quirk = {
+  /** The body as this server is known to take it. The same object when nothing changes. */
+  fit(body: Json): Json
+  /** Reads a refusal of `sent`. True when it taught something new. */
+  learn(refusal: string, sent: Json): boolean
+}
+
+const known = new Map<string, unknown>()
+
+/** Test seam: as if the app had just been started. */
+export function forgetQuirks(): void {
+  known.clear()
+}
+
+/** What is known about one matter at one server. */
+export function memoryOf<T>(matter: string, baseUrl: string | undefined, modelId: string) {
+  const key = JSON.stringify([matter, baseUrl?.trim().replace(/\/+$/, ''), modelId])
+  return {
+    get: () => known.get(key) as T | undefined,
+    set: (value: T) => void known.set(key, value),
+  }
+}
+
+/** Not about the request itself: the key, the account, the load. */
+const NOT_THE_REQUEST = new Set([401, 402, 403, 407, 408, 409, 425, 429, 503, 504, 529])
+
+/** Each round follows a refusal that taught something, so this ends long before. */
+const MAX_ROUNDS = 6
+
+/**
+ * Sends each request the way the quirks know the server wants it. One it still
+ * refuses is sent again as often as the refusal teaches one of them something.
+ *
+ * Belongs under everything else that touches the body: what a refusal is about
+ * is what was really sent.
+ */
+export function withQuirks(
+  base: typeof globalThis.fetch,
+  quirks: Quirk[]
+): typeof globalThis.fetch {
+  const fitted = (body: Json) => quirks.reduce((sent, quirk) => quirk.fit(sent), body)
+  return async (input, init) => {
+    let body: Json
+    try {
+      body = JSON.parse(init?.body as string) as Json
+    } catch {
+      return base(input, init)
+    }
+    const send = (sent: Json) =>
+      base(input, sent === body ? init : { ...init, body: JSON.stringify(sent) })
+
+    let sent = fitted(body)
+    let response = await send(sent)
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      if (response.status < 400 || NOT_THE_REQUEST.has(response.status)) break
+      const refusal = await response
+        .clone()
+        .text()
+        .catch(() => '')
+      // Every quirk reads it: one refusal can name more than one thing.
+      const learned = quirks.filter((quirk) => quirk.learn(refusal, sent)).length > 0
+      if (!learned) break
+      const next = fitted(body)
+      if (JSON.stringify(next) === JSON.stringify(sent)) break
+      sent = next
+      response = await send(sent)
+    }
+    return response
+  }
+}

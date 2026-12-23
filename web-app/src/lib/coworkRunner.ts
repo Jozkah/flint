@@ -1,5 +1,5 @@
 import { recordToolActivity, type ToolActivityContext } from '@/lib/toolActivity'
-import type { UIMessage, UIMessageChunk } from 'ai'
+import type { ProviderMetadata, UIMessage, UIMessageChunk } from 'ai'
 import type { CoworkTurn, TurnMemory, Usage } from '@/types/coworkSession'
 import {
   MAX_AGENT_STEPS,
@@ -225,6 +225,8 @@ export type StepResult = {
    */
   memory?: TurnMemory
   text: string
+  /** What the model thought, when its server asks for that with the next step. */
+  thinking?: { text: string; providerMetadata?: ProviderMetadata }[]
   toolCalls: PendingToolCall[]
   /** Calls an external agent ran itself (see `AgentToolCall`). */
   agentCalls?: AgentToolCall[]

@@ -6,6 +6,7 @@ import type { UIMessage, UIMessageChunk } from 'ai'
 import type { CoworkTurn, TurnMemory, Usage } from '@/types/coworkSession'
 import { readTokenUsage, toCoworkUsage } from '@/lib/tokenUsage'
 import { recoverToolArgs } from '@/lib/toolCallRepair'
+import { GOES_BACK } from '@/lib/model/earlierThinking'
 import { toolOutputWithImages } from '@/lib/toolOutputImages'
 import { invalidArgsMessage, refusalKindOf } from './runnerToolArgs'
 import type {
@@ -169,6 +170,7 @@ export async function consumeStep(
     usage: null,
     aborted: false,
   }
+  const thoughts = new Map<string, NonNullable<StepResult['thinking']>[number]>()
   try {
     for (;;) {
       // The read watches the signal itself. Leaving it to the transport to
@@ -187,8 +189,16 @@ export async function consumeStep(
           sink.onText(chunk.delta)
           break
         case 'reasoning-delta':
-          sink.onOutput?.(chunk.delta?.length ?? 0)
+        case 'reasoning-end': {
+          const thought = thoughts.get(chunk.id) ?? { text: '' }
+          thoughts.set(chunk.id, thought)
+          thought.text += chunk.delta ?? ''
+          const { [GOES_BACK]: goesBack, ...metadata } = chunk.providerMetadata ?? {}
+          if (Object.keys(metadata).length > 0) thought.providerMetadata = metadata
+          if (chunk.type === 'reasoning-delta') sink.onOutput?.(chunk.delta?.length ?? 0)
+          else if (goesBack) (result.thinking ??= []).push(thought)
           break
+        }
         case 'tool-input-start':
           sink.onToolStart(chunk.toolCallId, chunk.toolName)
           break
@@ -346,7 +356,7 @@ export function assistantMessageFor(
   step: StepResult,
   outcomes: Map<string, ToolOutcome>
 ): UIMessage {
-  const parts: any[] = []
+  const parts: any[] = (step.thinking ?? []).map((thought) => ({ type: 'reasoning', ...thought }))
   if (step.text) parts.push({ type: 'text', text: step.text })
   for (const call of step.toolCalls) {
     const outcome = outcomes.get(call.toolCallId)

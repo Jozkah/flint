@@ -1,0 +1,317 @@
+import { vi } from 'vitest'
+import { jsonSchema, readUIMessageStream, tool, type LanguageModel, type UIMessage } from 'ai'
+import { settled } from '@/test/scriptedServer'
+
+/**
+ * Chat, Cowork, a subagent and a room as they run in the app, down to the
+ * network: the model factory, the AI SDK and every wrapper between them are the
+ * real ones, and only `net.fetch` answers for the provider.
+ *
+ * Import this before anything from `@/lib`: the mocks below must be in place.
+ */
+
+const hoisted = vi.hoisted(() => {
+  const net = {
+    fetch: (async () => {
+      throw new Error('no network in this test')
+    }) as unknown as typeof globalThis.fetch,
+  }
+  globalThis.fetch = ((...args: Parameters<typeof fetch>) =>
+    net.fetch(...args)) as typeof fetch
+  return net
+})
+/** What the network answers with. Set it in every test. */
+export const net = hoisted
+
+vi.mock('@/hooks/useServiceHub', () => {
+  const serviceHub = {
+    mcp: () => ({ getTools: async () => [], getServerSummaries: async () => [] }),
+    rag: () => ({ getTools: async () => [] }),
+    models: () => ({ reloadModel: vi.fn() }),
+  }
+  return { useServiceStore: { getState: () => ({ serviceHub }) }, getServiceHub: () => serviceHub }
+})
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }))
+vi.mock('sonner', () => ({
+  toast: { info: vi.fn(), warning: vi.fn(), error: vi.fn(), success: vi.fn() },
+}))
+vi.mock('@/lib/rooms/roomTools', async (orig) => ({
+  ...(await orig<typeof import('@/lib/rooms/roomTools')>()),
+  buildRoomTools: vi.fn(async () => ({
+    look: tool({
+      description: 'look something up',
+      inputSchema: jsonSchema<{ q: string }>({
+        type: 'object',
+        properties: { q: { type: 'string' } },
+      }),
+      execute: async () => 'found',
+    }),
+  })),
+}))
+
+import { CustomChatTransport } from '@/lib/custom-chat-transport'
+import { CoworkChatTransport } from '@/lib/coworkTransport'
+import { runTurn, type PendingToolCall } from '@/lib/coworkRunner'
+import { runSubagent } from '@/lib/coworkSubagent'
+import { ModelFactory } from '@/lib/model-factory'
+import { runRoom } from '@/lib/rooms/engine'
+import { streamParticipantReply } from '@/lib/rooms/participantModel'
+import { DEFAULT_ROOM_LIMITS } from '@/lib/rooms/types'
+import {
+  engineDeps,
+  makeProvider,
+  makeRoom,
+  memoryPersistence,
+  messagesOf,
+  participant,
+  providerLookup,
+  seedRoom,
+} from '@/lib/rooms/__tests__/helpers'
+import { useModelProvider } from '@/hooks/useModelProvider'
+import { forgetServers } from '@/lib/model/patientModel'
+import { forgetQuirks } from '@/lib/model/serverQuirks'
+
+export type Service = {
+  provider: string
+  base_url: string
+  model: string
+  /** More of the provider's own record, such as `api_type`. */
+  over?: Record<string, unknown>
+}
+
+const recordOf = ({ provider, base_url, model, over }: Service) =>
+  ({
+    provider,
+    active: true,
+    base_url,
+    api_key: 'k',
+    settings: [],
+    models: [{ id: model, capabilities: ['tools'] }],
+    ...over,
+  }) as unknown as ModelProvider
+
+/** Makes `service` the one the app talks to, as if the app had just been started. */
+export function selects(service: Service) {
+  forgetServers()
+  forgetQuirks()
+  useModelProvider.setState({
+    selectedProvider: service.provider,
+    selectedModel: { id: service.model, capabilities: ['tools'] } as never,
+    providers: [recordOf(service)],
+  })
+}
+
+/** A tool the model is offered; what it returns is up to the test. */
+export const offers = (description = 'look something up') =>
+  tool({
+    description,
+    inputSchema: jsonSchema<{ q: string }>({
+      type: 'object',
+      properties: { q: { type: 'string' } },
+    }),
+  })
+
+export const says = (text: string, id = `u-${text}`): UIMessage => ({
+  id,
+  role: 'user',
+  parts: [{ type: 'text', text }],
+})
+
+type ToolPart = { type: string; toolCallId: string; state: string; output?: unknown }
+
+/** A chat: every message is answered, and its tool calls are run, before the next. */
+export class Chat {
+  messages: UIMessage[] = []
+  error: Error | undefined
+  tools: Record<string, ReturnType<typeof offers>> = { look: offers() }
+  system: string
+
+  constructor(system = 'Be brief.') {
+    this.system = system
+  }
+
+  private transport() {
+    const offered = () => ({ ...this.tools })
+    return new (class extends CustomChatTransport {
+      override async refreshTools() {
+        this.tools = offered()
+      }
+      protected override appliesChatToolGating() {
+        return false
+      }
+    })(this.system, 't')
+  }
+
+  /** One request; `stopAt` presses Stop once it says so of the reply so far. */
+  private async request(stopAt?: (reply: UIMessage) => boolean) {
+    const stop = new AbortController()
+    const last = this.messages.at(-1)
+    const going = last?.role === 'assistant' ? last : undefined
+    const stream = await this.transport().sendMessages({
+      chatId: 't',
+      messages: this.messages,
+      abortSignal: stop.signal,
+      trigger: 'submit-message',
+      messageId: undefined,
+    } as never)
+    let reply = going
+    this.error = undefined
+    const reading = readUIMessageStream({
+      message: going,
+      stream,
+      onError: (e) => {
+        this.error ??= e as Error
+      },
+    })
+    for await (const next of reading) {
+      reply = next
+      if (stopAt?.(next)) stop.abort()
+    }
+    if (reply && reply !== going) {
+      this.messages = [...(going ? this.messages.slice(0, -1) : this.messages), reply]
+    }
+    return reply
+  }
+
+  /** What the model said to `text`, tool calls run on the way. */
+  async say(text: string, stopAt?: (reply: UIMessage) => boolean): Promise<string> {
+    this.messages = [...this.messages, says(text)]
+    return settled(this.finish(stopAt))
+  }
+
+  private async finish(stopAt?: (reply: UIMessage) => boolean): Promise<string> {
+    for (let round = 0; round < 20; round++) {
+      const reply = await this.request(stopAt)
+      const open = ((reply?.parts ?? []) as unknown as ToolPart[]).filter(
+        (p) => p.state === 'input-available'
+      )
+      if (this.error || stopAt || open.length === 0) {
+        return (reply?.parts ?? [])
+          .map((p) => (p.type === 'text' ? p.text : ''))
+          .join('')
+      }
+      for (const call of open) {
+        call.state = 'output-available'
+        call.output = 'found'
+      }
+    }
+    throw new Error('the chat never came to an end')
+  }
+}
+
+class Cowork extends CoworkChatTransport {
+  offered: () => Record<string, ReturnType<typeof offers>> = () => ({ look: offers() })
+  override async refreshTools() {
+    this.tools = this.offered() as never
+  }
+}
+
+const quiet = {
+  onText: () => {},
+  onToolStart: () => {},
+  onToolDropped: () => {},
+  onToolArgsDelta: () => {},
+  onToolCall: () => {},
+}
+
+/** A Cowork run over `history`. */
+export async function cowork(
+  history: UIMessage[],
+  opts: { tools?: () => Record<string, ReturnType<typeof offers>> } = {}
+) {
+  const transport = new Cowork('s1', {
+    planMode: false,
+    webSearch: false,
+    subagentNames: [],
+    allowSubagents: false,
+    workspacePath: '/ws/s1',
+    readOnlyFolder: null,
+  })
+  if (opts.tools) transport.offered = opts.tools
+  const ran: PendingToolCall[] = []
+  let id = 0
+  const outcome = await settled(
+    runTurn({
+      messages: history,
+      signal: new AbortController().signal,
+      deps: {
+        sendStep: (messages, abortSignal) =>
+          transport.sendMessages({
+            chatId: 's1',
+            messages,
+            abortSignal,
+            trigger: 'submit-message',
+            messageId: undefined,
+          } as never),
+        stepFailure: () => transport.lastFailure,
+        preflightRefusal: () => transport.lastPreflightRefusal,
+        dispatch: async (call) => {
+          ran.push(call)
+          return { output: 'found' }
+        },
+        sink: quiet,
+        onStep: () => {},
+        nextMessageId: () => `a${history.length}-${id++}`,
+      },
+    })
+  )
+  return { outcome, ran }
+}
+
+/** A subagent sent off with one task, over `service`. */
+export async function subagent(service: Service) {
+  const model = (await ModelFactory.createModel(
+    service.model,
+    recordOf(service) as never
+  )) as LanguageModel
+  return settled(
+    runSubagent({
+      resolved: { name: 'scout', systemPrompt: 'You look.', allowedTools: null, model: null },
+      description: 'look for it',
+      model,
+      parentTools: { look: offers() } as never,
+      system: { workspacePath: '/ws/s1', readOnlyFolder: null, bashAvailable: false },
+      dispatch: async () => ({ output: 'found' }),
+      signal: new AbortController().signal,
+      events: { onQueued: () => {}, onStart: () => {}, onInner: () => {}, onEnd: () => {} },
+    } as never)
+  )
+}
+
+/** A room in which two participants on `service` speak `turns` times in all. */
+export async function room(service: Service, turns = 4) {
+  const { provider, model, base_url, over } = service
+  const lookup = providerLookup([
+    makeProvider(provider, [{ id: model, capabilities: ['tools'] } as never], {
+      base_url,
+      api_key: 'k',
+      ...over,
+    } as never),
+  ])
+  const p = memoryPersistence()
+  await seedRoom(
+    p,
+    makeRoom({
+      participants: ['Alice', 'Bob'].map((name, order) =>
+        participant(`p-${order}`, name, provider, model, { order, toolAccess: 'read' } as never)
+      ),
+      limits: { ...DEFAULT_ROOM_LIMITS, maxTurns: turns },
+    })
+  )
+  await settled(
+    runRoom(
+      'room-1',
+      engineDeps(p, (input) => streamParticipantReply(input, { lookup }), {
+        now: Date.now,
+        lookupProvider: lookup,
+        contextWindow: undefined,
+        sleep: undefined,
+        random: Math.random,
+      }),
+      new AbortController().signal
+    )
+  )
+  return messagesOf(p)
+    .filter((m) => m.kind === 'speech')
+    .map((m) => [m.status, m.text])
+}

@@ -171,9 +171,15 @@ export const within =
 export const repeat = (n: number, reply: Reply): Reply[] =>
   Array.from({ length: n }, () => reply)
 
-type Sent = {
+export type Sent = {
   at: number
-  messages: { role: string; content: unknown }[]
+  model: string
+  messages: {
+    role: string
+    content: unknown
+    reasoning_content?: string
+    tool_calls?: { id: string }[]
+  }[]
   tools: { function: { name: string } }[]
   /** The most the reply may run to, when the request said. */
   limit: number | undefined
@@ -193,28 +199,42 @@ function unlessAborted<T>(work: Promise<T>, signal: AbortSignal | null | undefin
   ])
 }
 
-/** A server that gives `replies` in order and then the last one for ever. */
-export function serverOf(replies: Reply[]): { model: LanguageModel; sent: Sent[] } {
+/**
+ * A fetch that gives `replies` in order and then the last one for ever. What
+ * `objection` turns away is in `refused` and uses no reply up.
+ */
+export function scripted(replies: Reply[], objection?: (sent: Sent) => Reply | undefined) {
   const sent: Sent[] = []
-  const base = vi.fn(async (_input: unknown, init?: RequestInit) => {
-    const reply = replies[Math.min(sent.length, replies.length - 1)]
+  const refused: Sent[] = []
+  const fetch = vi.fn(async (_input: unknown, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body ?? '{}')) as Partial<Sent> & {
       max_tokens?: number
     }
-    const request = {
+    const request: Sent = {
       at: Date.now(),
+      model: body.model ?? '',
       messages: body.messages ?? [],
       tools: body.tools ?? [],
       limit: body.max_tokens,
       signal: init?.signal,
     }
+    const turnedAway = objection?.(request)
+    const reply =
+      turnedAway ?? replies[Math.min(sent.length - refused.length, replies.length - 1)]
     sent.push(request)
+    if (turnedAway) refused.push(request)
     return unlessAborted(Promise.resolve(reply(request)), init?.signal)
-  })
+  }) as unknown as typeof globalThis.fetch
+  return { fetch, sent, refused }
+}
+
+/** A model over such a server. */
+export function serverOf(replies: Reply[]): { model: LanguageModel; sent: Sent[] } {
+  const { fetch, sent } = scripted(replies)
   const provider = createOpenAICompatible({
     name: 'test',
     baseURL: 'https://llm-host/v1',
-    fetch: createCustomFetch(base as unknown as typeof fetch, {}, false, undefined, true),
+    fetch: createCustomFetch(fetch, {}, false, undefined, true),
   })
   return { model: provider('m'), sent }
 }

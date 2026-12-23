@@ -57,6 +57,8 @@ import {
 import { createOpenAI } from '@ai-sdk/openai'
 import { isGenuineOpenAIHost, resolveApiFormat, type ApiFormat } from '@/lib/apiFormat'
 import { withApiFormatFallback } from '@/lib/apiFormatFallback'
+import { chatThinking, marksThinkingThatGoesBack } from '@/lib/model/earlierThinking'
+import { withQuirks } from '@/lib/model/serverQuirks'
 import { requestUrlOf } from '@/lib/model/transportErrors'
 import { rememberApiFormat } from '@/lib/apiFormatMemory'
 import {
@@ -1252,10 +1254,18 @@ export class ModelFactory {
     }
 
     const imageTap = new ImageTap()
+    // Groq's API rejects assistant `reasoning` fields, whatever name the user
+    // gave the provider.
+    const thinking = chatThinking({
+      baseUrl: provider.base_url,
+      modelId,
+      strict: provider.provider === 'groq' || isGroqEndpoint(provider),
+    })
     // Under the parameter merge, so it sees the body with the effort in it: a
     // server that refuses the effort is retried without it.
-    const sendFetch = withReasoningRejectionRetry(getRuntimeFetch(), () =>
-      rememberReasoningRejected(provider.provider, modelId)
+    const sendFetch = withReasoningRejectionRetry(
+      withQuirks(getRuntimeFetch(), [thinking]),
+      () => rememberReasoningRejected(provider.provider, modelId)
     )
     let fetchImpl: typeof globalThis.fetch =
       keyChain.length > 1
@@ -1268,14 +1278,7 @@ export class ModelFactory {
           )
         : createCustomFetch(sendFetch, parameters, false, undefined, true)
 
-    // Groq's API rejects assistant `reasoning` fields, so it always strips
-    // regardless of the toggle, whatever name the user gave the provider; other
-    // providers honor the global setting.
-    if (
-      provider.provider === 'groq' ||
-      isGroqEndpoint(provider) ||
-      shouldStripReasoningFromContext()
-    ) {
+    if (shouldStripReasoningFromContext()) {
       fetchImpl = withAssistantReasoningStripped(fetchImpl)
     }
 
@@ -1324,6 +1327,7 @@ export class ModelFactory {
       middleware: [
         // Outermost, so it sees text after reasoning has been split out.
         textToolCallMiddleware(),
+        marksThinkingThatGoesBack(thinking),
         extractReasoningMiddleware({
           tagName: getReasoningTagName(modelId),
           separator: '\n',
