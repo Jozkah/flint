@@ -2,7 +2,6 @@ use crate::core::threads::helpers::write_file_atomically;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
-use tauri_plugin_opener::OpenerExt;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
@@ -1633,10 +1632,7 @@ pub async fn authorize_mcp_server<R: Runtime>(
         .unwrap_or(false);
     if !scheme_ok {
         log::warn!("Refusing to open a non-http(s) authorization url for '{name}'");
-    } else if let Err(e) = app
-        .opener()
-        .open_url(&pending.authorization_url, None::<&str>)
-    {
+    } else if let Err(e) = crate::core::system::host_open::open_url(&app, &pending.authorization_url) {
         log::warn!("Could not open the browser for '{name}': {e}");
     }
 

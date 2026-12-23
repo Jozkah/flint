@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod host_open;
 pub mod cli_provenance;
 pub mod shutdown;
 // Process-table sweep; desktop-only, `sysinfo` is not a mobile dependency.
