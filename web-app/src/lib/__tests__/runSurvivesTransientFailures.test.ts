@@ -20,6 +20,7 @@ import {
   settled,
   thinks,
   unreachable,
+  within,
   type Reply,
 } from '@/test/scriptedServer'
 
@@ -56,6 +57,9 @@ vi.mock('sonner', () => ({ toast: { info: vi.fn(), warning: vi.fn() } }))
 
 import { CoworkChatTransport } from '../coworkTransport'
 import { runTurn, type PendingToolCall } from '../coworkRunner'
+import { createCompactRun } from '../cowork/run/compactRun'
+import { DEFAULT_COMPACTION_POLICY } from '../compactionPolicy'
+import { forgetAllServerLimits } from '../contextLimitRecovery'
 import { useAppState } from '@/hooks/useAppState'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { forgetServers } from '../model/patientModel'
@@ -96,11 +100,44 @@ const useProvider = (provider: string, base_url?: string) =>
     ],
   })
 
-/** Runs one request against `replies`, wired the way `runRequest` wires it. */
+/** The run's own compaction, for a model whose window is `runWindow`. */
+function compaction(runWindow: number | null) {
+  let learned: number | null = null
+  return (transport: CoworkChatTransport) =>
+    createCompactRun({
+      sid: 's1',
+      runId: 'r1',
+      autoCompact: true,
+      runWindow,
+      compactionPolicy: DEFAULT_COMPACTION_POLICY,
+      selectedProvider: 'gateway',
+      selectedModelId: 'main',
+      transport,
+      summarize: async () => 'what happened so far',
+      getLearnedWindow: () => learned,
+      setLearnedWindow: (tokens) => {
+        learned = tokens
+      },
+      setCompacting: () => {},
+      pushLive: () => {},
+    })
+}
+
+type Deps = Parameters<typeof runTurn>[0]['deps']
+
+/** Runs one request against `model`, wired the way `runRequest` wires it. */
 async function run(
   model: LanguageModel | LanguageModel[],
-  over: Partial<Parameters<typeof runTurn>[0]['deps']> = {},
-  signal = new AbortController().signal
+  {
+    messages: history = [ask()],
+    signal = new AbortController().signal,
+    compacts,
+    ...over
+  }: Partial<Deps> & {
+    messages?: UIMessage[]
+    signal?: AbortSignal
+    compacts?: ReturnType<typeof compaction>
+  } = {}
 ) {
   h.models = Array.isArray(model) ? model : [model]
   const transport = new Transport('s1', {
@@ -117,7 +154,7 @@ async function run(
   let id = 0
   const outcome = await settled(
     runTurn({
-      messages: [ask()],
+      messages: history,
       signal,
       deps: {
         sendStep: (messages, stepSignal, opts) => {
@@ -145,6 +182,7 @@ async function run(
         },
         onStep: () => {},
         nextMessageId: () => `a${id++}`,
+        ...(compacts ? { compact: compacts(transport) } : {}),
         ...over,
       },
     })
@@ -164,6 +202,7 @@ const server = (...replies: Reply[]) => serverOf(replies)
 beforeEach(() => {
   vi.useFakeTimers()
   forgetServers()
+  forgetAllServerLimits()
   h.reloadModel.mockClear()
   useProvider('gateway', 'https://llm-host/v1')
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -234,6 +273,83 @@ describe('a Cowork run over a server that falters', () => {
     expect(compact.mock.calls.at(-1)?.[3 as never]).toMatchObject({ statusCode: 400 })
   })
 
+  // A session carried on with a much smaller model, on a server that does not
+  // say how small: the first shortening is a guess, and may not be enough.
+  describe('a conversation several times the size of the window', () => {
+    const long = Array.from({ length: 40 }, (_, at) => ({
+      id: `m${at}`,
+      role: at % 2 ? ('assistant' as const) : ('user' as const),
+      parts: [{ type: 'text' as const, text: `turn ${at} `.repeat(1_000) }],
+    }))
+    const refuses = httpError(400, 'The prompt is too long for this model.')
+    const small = (tokens: number) => within(tokens, answers('done'), refuses)
+
+    it('is shortened until it fits', async () => {
+      const s = server(small(8_000))
+      const out = await run(s.model, { messages: long, compacts: compaction(null) })
+      expect(out.outcome.stoppedBy).toBe('done')
+      expect(s.sent.length).toBeGreaterThan(2)
+    })
+
+    it('is given up on when it never will', async () => {
+      const s = server(small(10))
+      const out = await run(s.model, { messages: long, compacts: compaction(null) })
+      expect(out.outcome).toMatchObject({
+        stoppedBy: 'error',
+        errorText: 'The prompt is too long for this model.',
+      })
+      expect(s.sent.length).toBeLessThanOrEqual(4)
+    })
+  })
+
+  // One `read` may return 64 KB, which is more than a small local window holds.
+  // Nothing older is left to summarize, so the run used to end right there.
+  describe('a tool result that fills the window by itself', () => {
+    const WINDOW = 16_384
+    const file = `HEAD ${'const a = 1\n'.repeat(5_400)} TAIL`
+    const reads = (...ids: string[]) =>
+      sends(
+        ...ids.map((id, at) => calls(id, 'write', `{"path":"${id}.txt"}`, at)),
+        delta({}, 'tool_calls')
+      )
+    const dispatch = async () => ({ output: file })
+    const lastResult = (s: ReturnType<typeof serverOf>) =>
+      String(s.sent.at(-1)?.messages.at(-1)?.content)
+
+    it.each([
+      ['known', WINDOW],
+      ['learned from the refusal', null],
+    ])('is shortened to fit a window that is %s', async (_, runWindow) => {
+      const s = server(within(WINDOW, reads('c1')), within(WINDOW, answers('done')))
+      const out = await run(s.model, { dispatch, compacts: compaction(runWindow) })
+      expect(out.outcome).toMatchObject({ stoppedBy: 'done', steps: 2 })
+      expect(lastResult(s)).toMatch(/^HEAD[^]*left out to fit the context window[^]*TAIL$/)
+    })
+
+    it('is shortened beside others as large in the same step', async () => {
+      const s = server(within(WINDOW, reads('c1', 'c2', 'c3')), within(WINDOW, answers('done')))
+      const out = await run(s.model, { dispatch, compacts: compaction(WINDOW) })
+      expect(out.outcome).toMatchObject({ stoppedBy: 'done', steps: 2 })
+      // All three calls keep their answer.
+      expect(s.sent.at(-1)?.messages.filter((m) => m.role === 'tool')).toHaveLength(3)
+    })
+
+    it('does not stop a run that reads one such file after another', async () => {
+      const s = server(
+        ...Array.from({ length: 6 }, (_, at) => within(WINDOW, reads(`c${at}`))),
+        within(WINDOW, answers('done'))
+      )
+      const out = await run(s.model, { dispatch, compacts: compaction(WINDOW) })
+      expect([out.outcome.stoppedBy, out.outcome.steps, out.outcome.errorText]).toEqual([
+        'done',
+        7,
+        undefined,
+      ])
+      // Made to fit before it is sent: none of them had to be refused first.
+      expect(s.sent).toHaveLength(7)
+    })
+  })
+
   it('ends at once, after one request, on what waiting cannot fix', async () => {
     for (const [status, message] of [
       [401, 'Incorrect API key provided'],
@@ -251,7 +367,7 @@ describe('a Cowork run over a server that falters', () => {
   it('stops waiting the moment the user presses Stop', async () => {
     const stop = new AbortController()
     setTimeout(() => stop.abort(), 20_000)
-    const out = await run(server(httpError(503, 'down')).model, {}, stop.signal)
+    const out = await run(server(httpError(503, 'down')).model, { signal: stop.signal })
     expect(out.outcome.stoppedBy).toBe('aborted')
     expect(out.tookMs).toBeLessThan(21_000)
   })

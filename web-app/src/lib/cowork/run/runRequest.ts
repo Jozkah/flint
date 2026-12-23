@@ -118,7 +118,7 @@ import {
   recordFor,
 } from '@/lib/coworkContinuity'
 import { CoworkChatTransport } from '@/lib/coworkTransport'
-import { createCompactRun } from '@/lib/cowork/run/compactRun'
+import { createCompactRun, effectiveWindow } from '@/lib/cowork/run/compactRun'
 import { sendRemoteRequest } from '@/lib/cowork/run/remoteRequest'
 import { settleRun } from '@/lib/cowork/run/settleRun'
 import { createRunState } from '@/lib/cowork/run/runState'
@@ -1110,7 +1110,7 @@ export async function runCoworkRequest(
     modelId: selectedModel.id,
     session: sid,
     maxOutputTokens: compactionPolicy.summaryMaxTokens,
-    window: () => runWindow ?? rs.learnedWindow,
+    window: () => effectiveWindow(runWindow, rs.learnedWindow),
     model: () => transport.model,
   })
   const compactRun = createCompactRun({

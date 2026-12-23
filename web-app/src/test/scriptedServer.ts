@@ -11,7 +11,7 @@ import { createCustomFetch } from '@/lib/model/customFetch'
  * The failures these tests pin live in the seams between those two.
  */
 
-export type Reply = () => Response | Promise<Response>
+export type Reply = (sent: Sent) => Response | Promise<Response>
 
 /** One `chat.completion.chunk`. */
 export const delta = (d: Record<string, unknown>, finish: string | null = null) => ({
@@ -116,9 +116,24 @@ export const completes =
 /** The same reply from a server that takes `ms` to come up with it. */
 export const slowly =
   (ms: number, reply: Reply): Reply =>
-  async () => {
+  async (sent) => {
     await new Promise((done) => setTimeout(done, ms))
-    return reply()
+    return reply(sent)
+  }
+
+/** The same reply from a server that has room for `tokens`, and by default says so as llama-server does. */
+export const within =
+  (tokens: number, reply: Reply, refusal?: Reply): Reply =>
+  (sent) => {
+    const size = Math.ceil(JSON.stringify(sent.messages).length / 3.5)
+    if (size <= tokens) return reply(sent)
+    const refuses =
+      refusal ??
+      httpError(
+        400,
+        `request (${size} tokens) exceeds the available context size (${tokens} tokens), try increasing it`
+      )
+    return refuses(sent)
   }
 
 export const repeat = (n: number, reply: Reply): Reply[] =>
@@ -136,8 +151,9 @@ export function serverOf(replies: Reply[]): { model: LanguageModel; sent: Sent[]
   const base = vi.fn(async (_input: unknown, init?: RequestInit) => {
     const reply = replies[Math.min(sent.length, replies.length - 1)]
     const body = JSON.parse(String(init?.body ?? '{}')) as { messages?: Sent['messages'] }
-    sent.push({ at: Date.now(), messages: body.messages ?? [], signal: init?.signal })
-    return reply()
+    const request = { at: Date.now(), messages: body.messages ?? [], signal: init?.signal }
+    sent.push(request)
+    return reply(request)
   })
   const provider = createOpenAICompatible({
     name: 'test',

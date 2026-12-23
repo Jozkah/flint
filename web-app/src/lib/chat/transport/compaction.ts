@@ -2,13 +2,13 @@ import type { UIMessage } from '@ai-sdk/react'
 import type { LanguageModel } from 'ai'
 import {
   compactHistory,
+  compactToFit,
   estimateHistoryTokens,
   planCompaction,
   compactionTriggerTokens,
   clipToolResultsToFit,
   TRIM_HEADROOM_SHARE,
   type CompactionRecord,
-  type CompactResult,
 } from '@/lib/compaction'
 import { clearStaleToolResults } from '@/lib/context-manager'
 import {
@@ -149,11 +149,30 @@ export async function compactAtThreshold(
   // stopping: more of the recent turns, then the middle of the current one,
   // are folded.
   const looping = !forced && isCompactionLooping(threadId, history.length)
-  const result = await compactToFit(host, threadId, history, {
-    ...opts,
+  // The configured share of recent turns, then half of it with the cut allowed
+  // inside the current user turn (a long tool loop is one turn), then only the
+  // newest message.
+  const cuts = [
+    { keepRecent: opts.keepRecent, splitTurn: false },
+    { keepRecent: Math.max(2, Math.floor(opts.keepRecent / 2)), splitTurn: true },
+    { keepRecent: 1, splitTurn: true },
+  ]
+  const result = await compactToFit(history, {
+    cuts: looping ? cuts.slice(1) : cuts,
     trigger,
-    reason: forced ? 'context-error' : 'threshold',
-    startLevel: looping ? 1 : 0,
+    fixedTokens: opts.systemPromptTokens,
+    summaryMaxTokens: opts.summaryMaxTokens,
+    compact: (current, cut) =>
+      runCompaction(host, threadId, current, {
+        window: opts.window,
+        ...cut,
+        summaryMaxTokens: opts.summaryMaxTokens,
+        provider: opts.provider,
+        modelId: opts.modelId,
+        session: opts.session,
+        reason: forced ? 'context-error' : 'threshold',
+        signal: opts.signal,
+      }),
   })
   let out = result?.messages ?? history
   // What no summary can shrink is the newest thing in the conversation: a
@@ -190,85 +209,6 @@ export async function compactAtThreshold(
     host.announce(result.record)
   }
   return out
-}
-
-/**
- * Compact until the request is under `trigger`, cutting harder each time it
- * is not: the configured share of recent turns, then half of it with the cut
- * allowed inside the current user turn (a long tool loop is one turn), then
- * only the newest message. A cut whose kept part alone is over is skipped
- * without a model call. Null when nothing could be folded.
- */
-async function compactToFit(
-  host: CompactionHost,
-  threadId: string,
-  history: UIMessage[],
-  opts: {
-    window: number
-    systemPromptTokens: number
-    keepRecent: number
-    summaryMaxTokens: number
-    provider: string
-    modelId: string
-    session: string
-    signal?: AbortSignal
-    trigger: number
-    reason: CompactionRecord['reason']
-    startLevel: number
-  }
-): Promise<CompactResult | null> {
-  const levels = [
-    { keepRecent: opts.keepRecent, splitTurn: false },
-    {
-      keepRecent: Math.max(2, Math.floor(opts.keepRecent / 2)),
-      splitTurn: true,
-    },
-    { keepRecent: 1, splitTurn: true },
-  ]
-  // What the summary itself will add to the request.
-  const summaryAllowance = opts.summaryMaxTokens + 200
-  let current = history
-  let last: CompactResult | null = null
-  for (
-    let i = Math.min(opts.startLevel, levels.length - 1);
-    i < levels.length;
-    i++
-  ) {
-    const level = levels[i]
-    const isLast = i === levels.length - 1
-    const plan = planCompaction(current, level)
-    if (!plan) continue
-    // Summarizing everything older cannot make this cut fit when what it
-    // keeps is already over: cut deeper instead of paying for a summary
-    // that would not help. The deepest cut always runs; what it keeps is
-    // then shrunk by the caller.
-    const kept =
-      opts.systemPromptTokens +
-      estimateHistoryTokens([...plan.pinned, ...plan.keep]) +
-      summaryAllowance
-    if (kept >= opts.trigger && !isLast) continue
-    const result = await runCompaction(host, threadId, current, {
-      window: opts.window,
-      keepRecent: level.keepRecent,
-      splitTurn: level.splitTurn,
-      summaryMaxTokens: opts.summaryMaxTokens,
-      provider: opts.provider,
-      modelId: opts.modelId,
-      session: opts.session,
-      reason: opts.reason,
-      signal: opts.signal,
-    })
-    if (!result) continue
-    last = result
-    current = result.messages
-    if (
-      opts.systemPromptTokens + estimateHistoryTokens(current) <
-      opts.trigger
-    ) {
-      break
-    }
-  }
-  return last
 }
 
 /** Start the summary a coming compaction will need, without waiting for it. */

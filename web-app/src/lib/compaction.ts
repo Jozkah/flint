@@ -540,6 +540,50 @@ export async function compactHistory(
   }
 }
 
+/** How much of the recent conversation a compaction leaves as it is. */
+export type CompactionCut = { keepRecent: number; splitTurn: boolean }
+
+/**
+ * Compact until the request is under `trigger`, cutting harder each time it is
+ * not. A cut whose kept part alone is over is skipped without a model call,
+ * except the hardest: what that one keeps is for the caller to shorten. Null
+ * when nothing could be folded.
+ */
+export async function compactToFit(
+  history: UIMessage[],
+  opts: {
+    /** From the lightest to the hardest. */
+    cuts: CompactionCut[]
+    trigger: number
+    /** What every request carries beside the conversation. */
+    fixedTokens: number
+    summaryMaxTokens: number
+    compact: (history: UIMessage[], cut: CompactionCut) => Promise<CompactResult | null>
+  }
+): Promise<CompactResult | null> {
+  const sizeOf = (messages: UIMessage[]) =>
+    opts.fixedTokens + estimateHistoryTokens(messages)
+  // What the summary itself will add to the request.
+  const summaryAllowance = opts.summaryMaxTokens + 200
+  let current = history
+  let last: CompactResult | null = null
+  for (const [at, cut] of opts.cuts.entries()) {
+    const plan = planCompaction(current, cut)
+    if (!plan) continue
+    // Summarizing everything older cannot make this cut fit when what it
+    // keeps is already over: cut deeper instead of paying for a summary that
+    // would not help.
+    const kept = sizeOf([...plan.pinned, ...plan.keep]) + summaryAllowance
+    if (kept >= opts.trigger && at < opts.cuts.length - 1) continue
+    const result = await opts.compact(current, cut)
+    if (!result) continue
+    last = result
+    current = result.messages
+    if (sizeOf(current) < opts.trigger) break
+  }
+  return last
+}
+
 /** Estimated tokens of a history, with the same heuristic every surface uses. */
 export function estimateHistoryTokens(messages: UIMessage[]): number {
   return messages.reduce((sum, m) => sum + estimateMessageTokens(m), 0)

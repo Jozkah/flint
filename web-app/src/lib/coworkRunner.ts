@@ -398,6 +398,8 @@ type RunTurnOptions = {
 
 /** Nudges a run gives a model that replied with nothing. */
 const MAX_EMPTY_NUDGES = 2
+/** Times one step's history is shortened for a server that refuses its length. */
+const MAX_SHORTENINGS = 3
 
 /** What one run carries from step to step. */
 type RunState = {
@@ -576,7 +578,10 @@ async function sendStepWithRetries(
   const { deps, signal } = opts
   let attempt = 1
   let timedOut = false
-  let lengthRetried = false
+  // How often the history may still be shortened for this step. A server that
+  // does not name its window is shortened for by guess, so one time may not be
+  // enough; a time that changed nothing is the last.
+  let shortenings = deps.compact ? MAX_SHORTENINGS : 0
   try {
     while (true) {
       const operation = operationSignal(
@@ -590,7 +595,7 @@ async function sendStepWithRetries(
         // Not left to the transport to notice Stop: see `untilStopped`.
         const stream = await untilStopped(
           deps.sendStep(withToolInputs([...st.messages]), operation.signal, {
-            lengthRecovery: !!deps.compact && !lengthRetried,
+            lengthRecovery: shortenings > 0,
           }),
           operation.signal,
           (late) => void late.cancel().catch(() => {})
@@ -603,22 +608,20 @@ async function sendStepWithRetries(
           operation.signal,
           operation.touch
         )
-        const refusal =
-          deps.compact && !lengthRetried ? lengthRefusalOf(result, deps) : null
+        const refusal = shortenings > 0 ? lengthRefusalOf(result, deps) : null
         if (refusal) throw refusal
         return { ok: true, result }
       } catch (failure) {
         timedOut = operation.timedOut()
-        // The provider refused the request for its length: compact once and
-        // send again, rather than ending a run the window could still hold.
+        // The provider refused the request for its length: compact and send
+        // again, rather than ending a run the window could still hold.
         if (
-          deps.compact &&
-          !lengthRetried &&
+          shortenings > 0 &&
           !timedOut &&
           !signal.aborted &&
           isContextLengthError(failure)
         ) {
-          lengthRetried = true
+          shortenings -= 1
           const compacted = await compactOrNull(
             deps,
             st.messages,
@@ -627,6 +630,7 @@ async function sendStepWithRetries(
             failure
           )
           if (compacted) {
+            if (compactionSaving(st.messages, compacted) === 0) shortenings = 0
             applyCompaction(st, compacted)
             continue
           }
