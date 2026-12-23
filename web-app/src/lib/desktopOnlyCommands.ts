@@ -364,6 +364,7 @@ export const DESKTOP_ONLY_GROUPS: ReadonlyArray<{ reason: string; commands: read
       'get_titlebar_layout',
       'install_jan_cli',
       'open_dialog',
+      'open_external_url',
       'open_session_path',
       'save_attachment_bytes',
       'save_dialog',

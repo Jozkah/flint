@@ -9,6 +9,7 @@ import { useMailboxPresence } from '@/hooks/useMailboxPresence'
 import { useMailboxDelivery } from '@/hooks/useMailboxDelivery'
 import { useSessionStopRequests } from '@/hooks/useSessionStopRequests'
 import { isPlatformTauri } from '@/lib/platform/utils'
+import { openClickedLinksOnLinux } from '@/services/opener/linuxLinks'
 
 /**
  * GlobalEventHandler handles global events that should be processed across all screens
@@ -28,6 +29,11 @@ export function GlobalEventHandler() {
   useMailboxDelivery()
   // Approved stop_session requests from another session in the project.
   useSessionStopRequests()
+
+  useEffect(() => {
+    if (!isPlatformTauri() || !IS_LINUX) return
+    return openClickedLinksOnLinux()
+  }, [])
 
   // Probe hardware on mount so Hub fit-status renders before the user
   // visits Settings → Hardware. Linux re-detects after visibility returns

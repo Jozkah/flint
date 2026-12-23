@@ -1961,6 +1961,10 @@
   "open_dialog": [
     "web-app/src/services/dialog/tauri.ts"
   ],
+  "open_external_url": [
+    "web-app/src/services/opener/linuxLinks.ts",
+    "web-app/src/services/opener/tauri.ts (via openLinkOnLinux)"
+  ],
   "open_session_path": [
     "web-app/src/containers/CoworkCodePanel.tsx",
     "web-app/src/containers/CoworkCodeRail.tsx (via CoworkCodePanel)",

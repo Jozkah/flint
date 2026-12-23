@@ -138,10 +138,7 @@ pub async fn open_session_path<R: tauri::Runtime>(
     .await
     .map_err(|e| e.to_string())??;
     match mode {
-        OpenMode::Open => app
-            .opener()
-            .open_path(target.to_string_lossy(), None::<&str>)
-            .map_err(|e| e.to_string()),
+        OpenMode::Open => crate::core::system::host_open::open_path(&app, &target.to_string_lossy()),
         OpenMode::Reveal => {
             // On Linux the opener asks the file manager over D-Bus with zbus's
             // blocking API, which starts its own runtime and panics ("Cannot

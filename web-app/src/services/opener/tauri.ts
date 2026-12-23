@@ -6,6 +6,7 @@ import { openUrl as osOpenUrl } from '@tauri-apps/plugin-opener'
 import { invokeCommand } from '@/lib/backend'
 import { DefaultOpenerService } from './default'
 import { isExternalUrl } from './externalUrl'
+import { openLinkOnLinux } from './linuxLinks'
 
 export class TauriOpenerService extends DefaultOpenerService {
   /**
@@ -44,7 +45,7 @@ export class TauriOpenerService extends DefaultOpenerService {
       throw new Error(`Refusing to open a non-http(s)/mailto url: ${url.slice(0, 80)}`)
     }
     try {
-      await osOpenUrl(url)
+      await (IS_LINUX ? openLinkOnLinux(url) : osOpenUrl(url))
     } catch (error) {
       console.error('Error opening url in Tauri:', error)
       throw error
