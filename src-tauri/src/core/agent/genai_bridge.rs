@@ -1369,7 +1369,7 @@ async fn attempt_with_key(
         // A context overflow is not a transport problem: the caller
         // compacts and retries the turn itself, so mark it and stop.
         let overflow_text = if failure.said.is_empty() { &failure.described } else { &failure.said };
-        if super::upstream::is_context_overflow_body(overflow_text) {
+        if failure.status() == Some(413) || super::upstream::is_context_overflow_body(overflow_text) {
             return KeyOutcome::gave_up(format!(
                 "[{}] {}",
                 super::upstream::CONTEXT_OVERFLOW_MARKER,

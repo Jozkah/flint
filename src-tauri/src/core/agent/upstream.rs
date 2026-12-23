@@ -2045,24 +2045,40 @@ pub(crate) async fn call_openai_chat_completions(
 /// via an HTTP error body rather than the streamed deltas.
 pub(crate) const CONTEXT_OVERFLOW_MARKER: &str = "context-overflow";
 
+/// How services say that a request is too long, one entry per wording. The app
+/// knows the same ones (`LENGTH_TEXT` in `web-app/src/lib/compaction.ts`).
+const OVERFLOW_WORDS: &[&str] = &[
+    "context_length_exceeded",
+    "context length",
+    "context window",
+    "maximum context",
+    "exceed context",
+    "exceeds the context",
+    "exceeds the available context",
+    "exceed_context_size_error",
+    "exceeds the maximum number of tokens",
+    "prompt is too long",
+    "input is too long",
+    "prompt exceeds max length",
+    "maximum prompt length",
+    "range of input length",
+    "configured context size",
+    "input tokens exceed",
+    "exceeded model token limit",
+    "reduce the length of the messages",
+    "max_new_tokens` must be",
+    // Groq's and OpenAI's words for a request larger than the plan takes in a
+    // whole minute: waiting never helps, less text does.
+    "request too large for",
+];
+
 /// True when a provider error body reads like a context/prompt-length overflow.
-/// Matches the OpenAI `context_length_exceeded` code, Anthropic's "prompt is too
-/// long", Google's token-limit phrasing, and llama-server's context messages.
 pub(crate) fn is_context_overflow_body(body: &str) -> bool {
     let b = body.to_lowercase();
-    b.contains("context_length_exceeded")
-        || b.contains("maximum context length")
-        || b.contains("prompt is too long")
-        || b.contains("exceeds the maximum number of tokens")
-        || b.contains("the request exceeds the available context")
-        || b.contains("exceeds the available context size")
-        || b.contains("exceed_context_size_error")
-        || b.contains("exceed context")
-        || b.contains("context window")
+    OVERFLOW_WORDS.iter().any(|words| b.contains(words))
         || (b.contains("context") && b.contains("too long"))
-        || b.contains("context length")
-        || b.contains("maximum context")
-        || b.contains("exceeds the context")
+        || (b.contains("n_keep") && b.contains("n_ctx"))
+        || (b.contains("token count of") && b.contains("exceeds"))
         // Bare "too many tokens" is also how Bedrock words throttling ("Too many
         // tokens, please wait before trying again"), so it counts only next to
         // a word that says the prompt/context is what is too big.
@@ -4619,6 +4635,39 @@ mod tests {
         assert!(is_context_overflow_body(
             "Too many tokens in the prompt: 210000 > 200000"
         ));
+    }
+
+    /// Each in its service's own words. One that is not recognised ends the run
+    /// where the conversation could have been shortened. The app knows the same
+    /// ones (`isContextLengthError` in `web-app/src/lib/compaction.ts`).
+    #[test]
+    fn detects_an_overflow_in_every_services_words() {
+        for (service, words) in [
+            ("Anthropic", "input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000"),
+            ("OpenAI", "Input tokens exceed the configured limit of 272000 tokens. Your messages resulted in 281273 tokens."),
+            ("xAI", "This model's maximum prompt length is 131072 but the request contains 537812 tokens."),
+            ("Groq", "Please reduce the length of the messages or completion."),
+            ("Copilot", "prompt token count of 140000 exceeds the limit of 128000"),
+            ("LM Studio", "Trying to keep the first 5291 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens"),
+            ("LM Studio, MLX", "The number of tokens to keep from the initial prompt is greater than the context: n_keep (5291) >= n_ctx (4096)"),
+            ("Kimi", "Invalid request: Your request exceeded model token limit: 262144 (requested: 300000)"),
+            ("Mistral", "Prompt contains 40000 tokens and 0 draft tokens, too large for model with 32768 maximum context length"),
+            ("a gateway", "Prompt has 140,000 tokens, but the configured context size is 131,072 tokens"),
+            ("z.ai", "Prompt exceeds max length"),
+            ("Qwen", "Range of input length should be [1, 129024]"),
+            ("Bedrock", "Input is too long for requested model."),
+            ("TGI", "Input validation error: `inputs` tokens + `max_new_tokens` must be <= 4096"),
+            ("Groq, free plan", "Request too large for model `llama-3.3-70b` on tokens per minute (TPM): Limit 6000, Requested 6294"),
+        ] {
+            assert!(is_context_overflow_body(words), "{service}: {words}");
+        }
+        for words in [
+            "Rate limit reached for gpt-4o on tokens per min (TPM): Limit 30000, Used 29000, Requested 2000.",
+            "You exceeded your current quota, please check your plan and billing details.",
+            "max_tokens is too large: 999999. This model supports at most 16384 completion tokens.",
+        ] {
+            assert!(!is_context_overflow_body(words), "{words}");
+        }
     }
 
     #[test]

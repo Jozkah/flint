@@ -4269,6 +4269,74 @@ async fn run_with_fast_path(
 /// overflowing request fails loudly instead of looping forever.
 const MAX_COMPACTION_ATTEMPTS: usize = 4;
 
+/// What a run keeps of its tools when its model has no room for all of them: the
+/// coding set, the way to held-back ones, and what it has already used. `None`
+/// when that would leave it with none, or with all it has.
+fn core_tools(
+    tools: &[serde_json::Value],
+    messages: &[serde_json::Value],
+) -> Option<Vec<serde_json::Value>> {
+    let name_of = |v: &serde_json::Value| {
+        v.pointer("/function/name").and_then(|n| n.as_str()).unwrap_or_default().to_string()
+    };
+    let used: std::collections::HashSet<String> = messages
+        .iter()
+        .filter_map(|m| m.get("tool_calls")?.as_array())
+        .flatten()
+        .map(name_of)
+        .collect();
+    let kept: Vec<_> = tools
+        .iter()
+        .filter(|tool| {
+            let name = name_of(tool);
+            crate::core::agent::tool_profile::MINIMAL_TOOLS.contains(&name.as_str())
+                || name == crate::core::agent::mcp_catalog::TOOL_NAME
+                || used.contains(&name)
+        })
+        .cloned()
+        .collect();
+    (!kept.is_empty() && kept.len() < tools.len()).then_some(kept)
+}
+
+/// Whether tools of this weight leave a window of `limit` too little for the
+/// work, however short its history gets: a third of a small one, most of any.
+fn tools_crowd_out(tools: u64, limit: u64) -> bool {
+    const SMALL_WINDOW: u64 = 65_536;
+    tools > limit / 4 * 3 || (limit <= SMALL_WINDOW && tools > limit / 3)
+}
+
+/// Tells whoever is watching that the run goes on with fewer tools.
+fn report_fewer_tools(events: &mpsc::UnboundedSender<StreamEvent>, all: usize, kept: usize) {
+    let reason = format!(
+        "the model's context window is too small for all {all} tools: going on with the {kept} core tools"
+    );
+    log::warn!("agent: {reason}");
+    let _ = events.send(StreamEvent::Retry { attempt: 2, max_attempts: 2, delay_ms: 0, reason });
+}
+
+fn tool_tokens(tools: &[serde_json::Value]) -> u64 {
+    tools
+        .iter()
+        .map(|tool| crate::core::agent::compaction_policy::estimate_tokens_str(&tool.to_string()))
+        .sum()
+}
+
+/// How much a refused request still has to lose once its history was `folded`.
+///
+/// Measured against the `limit` the refusal named, less a fifth for the reply
+/// and for what the estimate misses. A request that nothing could be folded out
+/// of loses a quarter at least: it did not fit, whatever its estimate says.
+fn tokens_over(
+    messages: &[serde_json::Value],
+    tools: &[serde_json::Value],
+    limit: Option<u64>,
+    folded: bool,
+) -> u64 {
+    let size = crate::core::agent::compaction_policy::estimate_tokens(messages) + tool_tokens(tools);
+    let over = limit.map_or(0, |limit| size.saturating_sub(limit * 4 / 5));
+    if folded { over } else { over.max(size / 4) }
+}
+
 /// Deep-copy `messages` with `reasoning_content` removed from every assistant
 /// turn. The request builder applies this when the caller opts out of resending
 /// reasoning ([agent].send_reasoning=false). Mirror of the desktop app's
@@ -5035,6 +5103,9 @@ async fn run_turn_cycle(
     // ceiling returns the work it actually did rather than an error with no
     // answer in it. `None` only before the first request.
     let mut last_completion: Option<serde_json::Value> = None;
+    // The tools a model without room for all of them is offered instead. Picked
+    // once: the array opens every request, so a prefix cache rests on it.
+    let mut kept_tools: Option<Vec<serde_json::Value>> = None;
     // Background `bash` jobs this cycle started and has not yet been told the
     // outcome of (upstream #9033's doorbell, adapted): scanned out of the tool
     // results as they land, and announced once at the next turn boundary after
@@ -5217,8 +5288,13 @@ async fn run_turn_cycle(
                             // The request the run last sent, so the summary can
                             // reuse its prompt-cache prefix.
                             let loaded = tools.loaded_tools();
-                            let live_tools: Vec<serde_json::Value> =
-                                openai_tools.iter().cloned().chain(loaded).collect();
+                            let live_tools: Vec<serde_json::Value> = kept_tools
+                                .as_deref()
+                                .unwrap_or(openai_tools)
+                                .iter()
+                                .cloned()
+                                .chain(loaded)
+                                .collect();
                             opts.live_request = Some(build_completion_request(
                                 model_id,
                                 &conversation_messages,
@@ -5336,10 +5412,11 @@ async fn run_turn_cycle(
                 // order they were loaded: the array only grows at its end, so
                 // a prefix cache over the rest still holds.
                 let loaded = tools.loaded_tools();
+                let offered = kept_tools.as_deref().unwrap_or(openai_tools);
                 let turn_tools: std::borrow::Cow<'_, [serde_json::Value]> = if loaded.is_empty() {
-                    std::borrow::Cow::Borrowed(openai_tools)
+                    std::borrow::Cow::Borrowed(offered)
                 } else {
-                    std::borrow::Cow::Owned(openai_tools.iter().cloned().chain(loaded).collect())
+                    std::borrow::Cow::Owned(offered.iter().cloned().chain(loaded).collect())
                 };
                 // A route already known to reject resent reasoning gets none,
                 // rather than one rejected request per run to find out again.
@@ -5354,7 +5431,7 @@ async fn run_turn_cycle(
                     &conversation_messages,
                     &turn_tools,
                     json_body,
-                    (turn == 0).then_some(force_first_tool).flatten(),
+                    (turn == 0 && kept_tools.is_none()).then_some(force_first_tool).flatten(),
                 );
                 match model.invoke(&request_value, events).await {
                     Ok(c) => break c,
@@ -5365,11 +5442,24 @@ async fn run_turn_cycle(
                     {
                         // The error often says what the limit is: keep it, so the
                         // next run compacts before it instead of after.
-                        if let (Some(limit), Some(requested)) = (
-                            crate::core::agent::learned_window::parse_context_limit(&e.to_string()),
-                            json_body.get("model").and_then(|m| m.as_str()),
-                        ) {
+                        let limit =
+                            crate::core::agent::learned_window::parse_context_limit(&e.to_string());
+                        if let (Some(limit), Some(requested)) =
+                            (limit, json_body.get("model").and_then(|m| m.as_str()))
+                        {
                             crate::core::agent::learned_window::record(requested, limit);
+                        }
+                        let core = match kept_tools {
+                            None => core_tools(openai_tools, &conversation_messages),
+                            Some(_) => None,
+                        };
+                        let crowded =
+                            limit.is_some_and(|limit| tools_crowd_out(tool_tokens(&turn_tools), limit));
+                        if let Some(core) = core.as_ref().filter(|_| crowded) {
+                            report_fewer_tools(events, openai_tools.len(), core.len());
+                            kept_tools = Some(core.clone());
+                            attempts += 1;
+                            continue;
                         }
                         if let Some(record) = record {
                             record.note(
@@ -5420,13 +5510,24 @@ async fn run_turn_cycle(
                                 return Err(error);
                             }
                         };
-                        if compacted.len() >= conversation_messages.len() {
+                        let folded = compacted.len() < conversation_messages.len();
+                        let clipped = crate::core::agent::compaction_policy::clip_tool_results(
+                            &compacted,
+                            tokens_over(&compacted, &turn_tools, limit, folded),
+                        );
+                        if !folded && clipped.is_none() {
                             report_compaction(
                                 events,
                                 CompactionPhase::Failed,
                                 CompactionReason::ContextOverflow,
                                 None,
                             );
+                            if let Some(core) = core {
+                                report_fewer_tools(events, openai_tools.len(), core.len());
+                                kept_tools = Some(core);
+                                attempts += 1;
+                                continue;
+                            }
                             // Nothing left to drop: the request is too large
                             // for this model and saying so is the honest end.
                             if let Some(record) = record {
@@ -5456,8 +5557,9 @@ async fn run_turn_cycle(
                             events,
                             CompactionPhase::Finished,
                             CompactionReason::ContextOverflow,
-                            Some(conversation_messages.len() - compacted.len()),
+                            folded.then(|| conversation_messages.len() - compacted.len()),
                         );
+                        let compacted = clipped.unwrap_or(compacted);
                         tools.observe_compaction(HookEvent::PostCompact);
                         log::info!(
                             "agent: context overflow, compacted {} -> {} messages (attempt {})",

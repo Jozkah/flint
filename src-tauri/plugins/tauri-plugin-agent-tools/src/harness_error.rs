@@ -891,6 +891,10 @@ pub fn classify_upstream_at(error: &str, stage: Stage, stopped: bool) -> Harness
     if stopped {
         return made(ErrorKind::Cancelled);
     }
+    // Marked by code that read the whole answer, which may name a rate limit too.
+    if text.contains("context-overflow") {
+        return made(ErrorKind::ContextOverflow);
+    }
     // A credential the provider rejected is the user's configuration, not the
     // gate refusing a call and not an outage. Told apart from a permission
     // refusal because the two are fixed in different places.
@@ -907,7 +911,7 @@ pub fn classify_upstream_at(error: &str, stage: Stage, stopped: bool) -> Harness
         }
         return limited;
     }
-    if has(&["context-overflow", "context length", "context window", "too many tokens", "prompt is too long"]) {
+    if has(&["context length", "context window", "too many tokens", "prompt is too long"]) {
         // The request does not fit. A different provider with the same window
         // would refuse it too, so this is the request, not an outage.
         return made(ErrorKind::ContextOverflow);
@@ -1004,6 +1008,21 @@ pub fn may_try_another(classified: &HarnessError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The mark is put on by code that read the whole answer. Groq refuses a
+    /// request that is too long for a free plan with a 413 whose code is
+    /// `rate_limit_exceeded`: waiting never helps, a shorter one does.
+    #[test]
+    fn a_marked_overflow_is_one_whatever_else_the_message_says() {
+        for answer in [
+            r#"HTTP 413: {"error":{"message":"Request too large for model `x`: Limit 6000, Requested 6294","code":"rate_limit_exceeded"}}"#,
+            "HTTP 429: Request too large for gpt-4o in organization org-403",
+            "HTTP 400: Prompt exceeds max length",
+        ] {
+            let error = classify_upstream(&format!("[context-overflow] Upstream returned {answer}"));
+            assert_eq!(error.kind, ErrorKind::ContextOverflow, "{answer}");
+        }
+    }
 
     /// A status code is a whole number, never digits inside a port or an id.
     #[test]

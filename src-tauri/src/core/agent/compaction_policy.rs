@@ -470,6 +470,54 @@ pub fn spill_large_result(
     )
 }
 
+/// Under this many tokens a tool result is not worth shortening.
+const CLIP_FLOOR_TOKENS: u64 = 300;
+
+/// `messages` with about `over` tokens less in its largest tool results, each
+/// cut in the middle, or `None` when none is worth cutting.
+///
+/// For what no summary can do: the newest result can fill a small window by
+/// itself, with nothing older left to fold.
+pub fn clip_tool_results(messages: &[Value], over: u64) -> Option<Vec<Value>> {
+    let mut left = over;
+    let mut keep: std::collections::BTreeMap<usize, u64> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| role(m) == "tool" && m.get("content").is_some_and(Value::is_string))
+        .map(|(at, m)| (at, estimate_message_tokens(m)))
+        .filter(|(_, size)| *size > CLIP_FLOOR_TOKENS)
+        .collect();
+    let mut cut = std::collections::BTreeSet::new();
+    // Always the largest, by half at most: several large ones share the loss.
+    while left > 0 {
+        let Some((&at, &size)) = keep.iter().max_by_key(|(_, size)| **size) else { break };
+        let kept = size.saturating_sub(left).max(size / 2).max(CLIP_FLOOR_TOKENS);
+        if kept >= size {
+            break;
+        }
+        left -= size - kept;
+        keep.insert(at, kept);
+        cut.insert(at);
+    }
+    if cut.is_empty() {
+        return None;
+    }
+    let mut out = messages.to_vec();
+    for at in cut {
+        let text = messages[at]["content"].as_str().unwrap_or_default();
+        let total = text.chars().count();
+        let share = keep[&at] as f64 / estimate_message_tokens(&messages[at]).max(1) as f64;
+        let half = (total as f64 * share / 2.0) as usize;
+        let head: String = text.chars().take(half).collect();
+        let tail: String = text.chars().skip(total - half).collect();
+        out[at]["content"] = Value::String(format!(
+            "{head}\n\n[... {} characters left out to fit the context window; read a smaller part to see them ...]\n\n{tail}",
+            total - 2 * half
+        ));
+    }
+    Some(out)
+}
+
 fn is_pointer(content: &str) -> bool {
     content.starts_with(POINTER_PREFIX) && content.ends_with(POINTER_SUFFIX)
 }

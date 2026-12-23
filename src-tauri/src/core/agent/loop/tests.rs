@@ -3543,6 +3543,184 @@ async fn turn_cycle_compacts_and_retries_on_context_overflow() {
     );
 }
 
+/// A model with room for so many tokens, by the loop's own estimate, that keeps
+/// what it was sent.
+struct SmallWindowModel {
+    room: u64,
+    replies: StdMutex<VecDeque<serde_json::Value>>,
+    sent: StdMutex<Vec<serde_json::Value>>,
+}
+#[async_trait]
+impl ModelInvoker for SmallWindowModel {
+    async fn invoke(
+        &self,
+        request: &serde_json::Value,
+        _events: &mpsc::UnboundedSender<StreamEvent>,
+    ) -> Result<serde_json::Value, HarnessError> {
+        self.sent.lock().unwrap().push(request.clone());
+        use crate::core::agent::compaction_policy::{estimate_tokens, estimate_tokens_str};
+        let of = |key: &str| request[key].as_array().cloned().unwrap_or_default();
+        let size = estimate_tokens(&of("messages"))
+            + of("tools").iter().map(|t| estimate_tokens_str(&t.to_string())).sum::<u64>();
+        if size > self.room {
+            return Err(format!(
+                "[{}] Upstream returned HTTP 400: request ({size} tokens) exceeds the available context size ({} tokens), try increasing it",
+                crate::core::agent::upstream::CONTEXT_OVERFLOW_MARKER,
+                self.room
+            )
+            .into());
+        }
+        Ok(self.replies.lock().unwrap().pop_front().expect("a reply"))
+    }
+}
+
+/// One `read` may return more than a small window holds. There is nothing older
+/// to summarize then, and the run ended right there.
+#[tokio::test]
+async fn a_tool_result_that_fills_the_window_is_shortened() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let model = SmallWindowModel {
+        room: 8_192,
+        replies: StdMutex::new(
+            vec![json!({ "choices": [{ "message": { "content": "read it" }, "finish_reason": "stop" }] })].into(),
+        ),
+        sent: StdMutex::default(),
+    };
+    let file = format!("HEAD {} TAIL", "const a = 1\n".repeat(5_000));
+    let convo = vec![
+        json!({ "role": "system", "content": "sys" }),
+        json!({ "role": "user", "content": "what is in a.ts and b.ts?" }),
+        json!({ "role": "assistant", "content": "", "tool_calls": [
+            { "id": "c1", "type": "function", "function": { "name": "read", "arguments": "{\"path\":\"a.ts\"}" } },
+            { "id": "c2", "type": "function", "function": { "name": "read", "arguments": "{\"path\":\"b.ts\"}" } },
+        ] }),
+        json!({ "role": "tool", "tool_call_id": "c1", "content": file }),
+        json!({ "role": "tool", "tool_call_id": "c2", "content": "short" }),
+    ];
+
+    let result = run_turn_cycle(
+        &tx,
+        &json!({}),
+        "m-small-window",
+        &[],
+        convo,
+        8,
+        &mut SessionBudget::new(None),
+        &model,
+        &MockTool::default(),
+        crate::core::agent::plan::RunMode::Normal,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result["choices"][0]["message"]["content"], "read it");
+    let sent = model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2, "refused once, then made to fit");
+    let read = sent[1]["messages"][3]["content"].as_str().unwrap();
+    assert!(read.starts_with("HEAD") && read.ends_with("TAIL"), "both ends stay");
+    assert!(read.contains("left out to fit the context window"), "and it says so");
+    assert!(read.len() > 8_000, "no more is cut than has to be: {}", read.len());
+    assert_eq!(sent[1]["messages"][4]["content"], "short");
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|ev| matches!(ev, StreamEvent::MessagesUpdated { .. })),
+        "the shortened history is what the next turn starts from"
+    );
+}
+
+/// A long run in a large window is folded, and keeps the tools it was given.
+#[test]
+fn tools_crowd_a_small_window_or_fill_a_large_one() {
+    assert!(tools_crowd_out(20_000, 16_384));
+    assert!(tools_crowd_out(12_000, 32_768));
+    assert!(!tools_crowd_out(4_000, 16_384));
+    assert!(!tools_crowd_out(70_000, 200_000));
+    assert!(tools_crowd_out(210_000, 200_000));
+}
+
+/// All the tools of a run are 20K tokens: a 16K window turned the very first
+/// request down, and no shorter history makes up for that.
+#[tokio::test]
+async fn a_window_too_small_for_every_tool_goes_on_with_the_core_ones() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let call = |id: &str, name: &str| {
+        json!({ "id": id, "type": "function", "function": { "name": name, "arguments": "{}" } })
+    };
+    let model = SmallWindowModel {
+        room: 16_384,
+        replies: StdMutex::new(
+            vec![
+                json!({ "choices": [{ "message": { "content": "", "tool_calls": [call("c2", "read")] }, "finish_reason": "tool_calls" }] }),
+                json!({ "choices": [{ "message": { "content": "done" }, "finish_reason": "stop" }] }),
+            ]
+            .into(),
+        ),
+        sent: StdMutex::default(),
+    };
+    let schema = |name: &str, words: usize| {
+        json!({ "type": "function", "function": {
+            "name": name,
+            "description": "word ".repeat(words),
+            "parameters": { "type": "object", "properties": {} },
+        } })
+    };
+    let mut offered: Vec<_> = (0..40).map(|i| schema(&format!("extra_{i}"), 400)).collect();
+    offered.extend(["read", "bash", "memory"].map(|name| schema(name, 100)));
+    let convo = vec![
+        json!({ "role": "system", "content": "sys" }),
+        json!({ "role": "user", "content": "remember this" }),
+        json!({ "role": "assistant", "content": "", "tool_calls": [call("c1", "memory")] }),
+        json!({ "role": "tool", "tool_call_id": "c1", "content": "noted" }),
+        json!({ "role": "user", "content": "now read a.ts" }),
+    ];
+
+    let result = run_turn_cycle(
+        &tx,
+        &json!({}),
+        "m-few-tools",
+        &offered,
+        convo.clone(),
+        8,
+        &mut SessionBudget::new(None),
+        &model,
+        &MockTool::default(),
+        crate::core::agent::plan::RunMode::Normal,
+        None,
+        Some("extra_0"),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result["choices"][0]["message"]["content"], "done");
+    let sent = model.sent.lock().unwrap();
+    let names = |request: &serde_json::Value| -> Vec<String> {
+        request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["function"]["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(sent.len(), 3, "refused once, and not again on the next step");
+    assert_eq!(names(&sent[0]).len(), 43);
+    // The coding tools, and one this conversation has used.
+    assert_eq!(names(&sent[1]), ["read", "bash", "memory"]);
+    assert_eq!(names(&sent[2]), names(&sent[1]));
+    assert_eq!(sent[1]["messages"].as_array().unwrap().len(), convo.len(), "nothing was folded");
+    assert!(sent[1]["tool_choice"].as_object().is_none(), "no forced call of a tool that is gone");
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|ev| matches!(ev, StreamEvent::Retry { reason, .. } if reason.contains("core tools"))),
+        "the person is told"
+    );
+}
+
 /// A strict endpoint rejects the DeepSeek `reasoning_content` extension
 /// instead of ignoring it. The turn must recover by dropping the field and
 /// retrying, and hand the stripped conversation to the client so its
