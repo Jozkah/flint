@@ -271,6 +271,19 @@ fn the_turn_budget_stops_a_run_that_keeps_calling_tools() {
     assert!(r.session_id.is_some());
 }
 
+/// The closing request after the last turn gets a real answer: the run is still
+/// a budget stop, and that answer is what its history row shows.
+#[test]
+fn a_run_stopped_at_the_turn_limit_keeps_its_closing_answer() {
+    let s = Scratch::new("closing");
+    let (url, _served) = stub_provider(&[READ_CALL, READ_CALL, ANSWER], Duration::ZERO);
+    s.configure(&url);
+    let (r, _out) = s.run(s.task(budgets(2, 60), OnBlock::Continue, WriteMode::ReadOnly));
+    assert_eq!(r.status, RunStatus::BudgetStopped, "{r:?}");
+    assert!(r.error.as_deref().unwrap_or("").contains("turn"), "{:?}", r.error);
+    assert_eq!(r.summary.as_deref(), Some("nothing changed overnight"), "{r:?}");
+}
+
 #[test]
 fn the_wall_clock_budget_stops_a_slow_run() {
     let s = Scratch::new("wall");
