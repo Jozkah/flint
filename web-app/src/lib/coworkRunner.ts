@@ -21,7 +21,7 @@ import {
   operationSignal,
   type Deadline,
 } from '@/lib/runDeadline'
-import { decideRetry, waitFor } from '@/lib/runRetry'
+import { decideRetry, failureFacts, waitFor } from '@/lib/runRetry'
 import { WEB_TOOL_NAMES } from '@/lib/webSearchTool'
 import { estimateHistoryTokens, isContextLengthError } from '@/lib/compaction'
 import { withToolInputs } from '@/lib/coworkTurns'
@@ -107,41 +107,6 @@ async function compactOrNull(
     console.warn('[cowork] compaction failed; continuing without it', error)
     return null
   }
-}
-
-/**
- * The HTTP status a failure carried, when it carried one.
- *
- * Providers surface it in different places -- a `status` field, a `cause`, or
- * only in the message -- and the difference between a 429 and a 401 decides
- * whether retrying is sensible or is re-sending the same rejection.
- */
-function statusOf(failure: unknown): number | null {
-  if (!failure || typeof failure !== 'object') return null
-  const record = failure as Record<string, unknown>
-  for (const key of ['status', 'statusCode']) {
-    const value = record[key]
-    if (typeof value === 'number' && Number.isFinite(value)) return value
-  }
-  if (record.cause) return statusOf(record.cause)
-  const match = /\b(4\d{2}|5\d{2})\b/.exec(
-    failure instanceof Error ? failure.message : ''
-  )
-  return match ? Number(match[1]) : null
-}
-
-/** `Retry-After`, when the endpoint named its own delay. */
-function retryAfterOf(failure: unknown): string | null {
-  if (!failure || typeof failure !== 'object') return null
-  const record = failure as Record<string, unknown>
-  const headers = record.headers as
-    | { get?: (name: string) => string | null }
-    | undefined
-  const header = headers?.get?.('retry-after')
-  if (header) return header
-  const direct = record.retryAfter
-  if (typeof direct === 'string') return direct
-  return record.cause ? retryAfterOf(record.cause) : null
 }
 
 /** The path a tool call acted on, for the no-progress check. */
@@ -300,6 +265,11 @@ export type RunDeps = {
    * otherwise. Asked when a length refusal leaves nothing to compact.
    */
   preflightRefusal?: () => Error | null
+  /**
+   * What the step's request failed with, when its stream reported an error: a
+   * chunk carries only the words, and this what they came with.
+   */
+  stepFailure?: () => unknown
   /** Run one tool call. Must resolve, never reject. */
   dispatch: (call: PendingToolCall, signal: AbortSignal) => Promise<ToolOutcome>
   /**
@@ -574,7 +544,24 @@ async function compactAtBoundary(
 }
 
 /**
+ * The provider's refusal of a step for its length, if that is all the step
+ * came back with. The SDK hands a refused request over as a stream that only
+ * says so, not as a failure to send.
+ */
+function lengthRefusalOf(result: StepResult, deps: RunDeps): unknown {
+  if (!result.errorText || result.text || result.toolCalls.length > 0) return null
+  const failure = deps.stepFailure?.()
+  if (isContextLengthError(failure)) return failure
+  return isContextLengthError(result.errorText) ? new Error(result.errorText) : null
+}
+
+/**
  * One step, retried only where retrying can help. AH-021/AH-024/AH-025.
+ *
+ * A model server that is down is waited for underneath, by the model itself
+ * (`withPatience`), and a failure that comes from there says so. What is tried
+ * again here is what goes wrong around it: a model that would not load, a
+ * stream that went quiet.
  *
  * The timeout is chained to the run's own signal, so a stream that goes
  * quiet and a user who pressed Stop end the same way. A retry is a new
@@ -616,6 +603,9 @@ async function sendStepWithRetries(
           operation.signal,
           operation.touch
         )
+        const refusal =
+          deps.compact && !lengthRetried ? lengthRefusalOf(result, deps) : null
+        if (refusal) throw refusal
         return { ok: true, result }
       } catch (failure) {
         timedOut = operation.timedOut()
@@ -649,13 +639,8 @@ async function sendStepWithRetries(
           throw deps.preflightRefusal?.() ?? failure
         }
         const decision = decideRetry({
-          facts: {
-            status: statusOf(failure),
-            retryAfter: retryAfterOf(failure),
-            message: failure instanceof Error ? failure.message : String(failure),
-            // A timeout is transient by definition; a user's stop is not.
-            aborted: signal.aborted,
-          },
+          // A timeout is transient by definition; a user's stop is not.
+          facts: failureFacts(failure, signal.aborted),
           attempt,
           now: now(),
         })

@@ -5,8 +5,10 @@ import { createCampaignHandler } from '@/lib/cowork/run/approvalHooks'
 import { campaignToolSchemas } from '@/lib/campaignToolSchemas'
 import type { AcpHostToolCall } from '@/lib/acp/acpStream'
 import type { ParentPersona } from '@/lib/subagentChoice'
-import type { Tool, UIMessage } from 'ai'
+import type { Tool, UIMessage, UIMessageChunk } from 'ai'
 import { CustomChatTransport } from '@/lib/custom-chat-transport'
+import { droppedCall } from '@/lib/cowork/run/runStepStream'
+import { RUN_PATIENCE_MS } from '@/lib/model/patientModel'
 import { useConversationGroups } from '@/lib/groups/store'
 import { linkedHomeGroupOfRun } from '@/lib/groups/links'
 import { useCampaignStore } from '@/hooks/useCampaigns'
@@ -59,6 +61,13 @@ export class CoworkChatTransport extends CustomChatTransport {
   protected override checksProviderBinding = false
   // The run loop compacts, and persists the summary; see `runTurn`'s `compact`.
   protected override compactsAtThreshold = false
+  /** Nobody is waiting on the next word of a run, and a restart takes minutes. */
+  protected override patienceMs = RUN_PATIENCE_MS
+  /** A run has no turn to answer again: it goes on, or it is over. */
+  protected override revivesEngine = true
+  protected override abandonedCall(toolCallId: string): UIMessageChunk[] {
+    return [droppedCall(toolCallId)]
+  }
   /**
    * An external agent works in the run's folder (the worktree, when the run
    * has one). It runs its own tools, so Flint cannot hold it to Review's

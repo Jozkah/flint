@@ -54,6 +54,12 @@ export function createStreamSink(ctx: StreamSinkContext) {
       ctx.pushLive([
         { role: 'tool', content: '', callId, name, status: 'running' },
       ]),
+    onToolDropped: (callId) => {
+      rs.runTurns = rs.runTurns.filter(
+        (turn) => turn.callId !== callId || turn.status !== 'running'
+      )
+      ctx.publish()
+    },
     // Only a widget's arguments are kept as they stream: it is the one call
     // whose card draws from them before the call is complete.
     onToolArgsDelta: (callId, delta) => {

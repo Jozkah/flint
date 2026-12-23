@@ -98,6 +98,8 @@ export type PatienceHooks = {
 
 /** How long a person watching a reply is kept waiting. */
 export const DEFAULT_PATIENCE_MS = 2 * 60_000
+/** How long a run working on its own waits: a server's restart, model load included. */
+export const RUN_PATIENCE_MS = 5 * 60_000
 const FIRST_DELAY_MS = 1000
 /** Tries given to a failure that merely might not repeat. */
 const QUICK_TRIES = 3

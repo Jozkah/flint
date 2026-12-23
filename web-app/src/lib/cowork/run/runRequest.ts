@@ -1326,6 +1326,7 @@ export async function runCoworkRequest(
           } as any)
         },
         preflightRefusal: () => transport.lastPreflightRefusal,
+        stepFailure: () => transport.lastFailure,
         dispatch: mainDispatch,
         sink,
         onStep: stepHandlers.onStep,

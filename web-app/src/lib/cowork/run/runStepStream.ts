@@ -75,9 +75,23 @@ export const usageOf = (meta: unknown): Usage | null => {
   return usage ? toCoworkUsage(usage) : null
 }
 
+/**
+ * The chunk that takes a half-written call back off a run's list. Not an error
+ * result: the run would answer it, and the model would be told off for a call
+ * it never finished making.
+ */
+export const DROPPED_CALL = 'data-dropped-call'
+export const droppedCall = (toolCallId: string): UIMessageChunk => ({
+  type: DROPPED_CALL,
+  data: toolCallId,
+  transient: true,
+})
+
 export type StreamSink = {
   onText: (delta: string) => void
   onToolStart: (toolCallId: string, toolName: string) => void
+  /** A call that had started will never be finished: the connection dropped. */
+  onToolDropped?: (toolCallId: string) => void
   onToolArgsDelta: (toolCallId: string, delta: string) => void
   onToolCall: (call: PendingToolCall) => void
   /**
@@ -177,6 +191,9 @@ export async function consumeStep(
           break
         case 'tool-input-start':
           sink.onToolStart(chunk.toolCallId, chunk.toolName)
+          break
+        case DROPPED_CALL:
+          sink.onToolDropped?.(chunk.data)
           break
         case 'tool-input-delta':
           sink.onOutput?.(chunk.inputTextDelta?.length ?? 0)
