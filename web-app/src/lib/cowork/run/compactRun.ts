@@ -43,7 +43,7 @@ export type CompactRunContext = {
   selectedProvider: string
   selectedModelId: string
   transport: Pick<CoworkChatTransport, 'measureContext'> &
-    Partial<Pick<CoworkChatTransport, 'toolsFor'>>
+    Partial<Pick<CoworkChatTransport, 'toolsFor' | 'replyCap'>>
   summarize: Parameters<typeof compactHistory>[1]['summarize']
   /** A window learned from a server refusal, shared with the summarizer. */
   getLearnedWindow: () => number | null
@@ -210,7 +210,7 @@ function limitsFor(window: number, ctx: CompactRunContext) {
   const reserve =
     replyReserve(
       window,
-      undefined,
+      ctx.transport.replyCap?.(),
       ctx.compactionPolicy,
       isLocalChatServer(ctx.selectedProvider, baseUrlOf(ctx.selectedProvider))
     ) + contextSafetyMargin(window)

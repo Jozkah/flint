@@ -5,6 +5,7 @@ import {
   effectiveReserve,
   getCompactionPolicy,
   outputHeadroom,
+  replyCapWithin,
   replyReserve,
 } from '../compactionPolicy'
 
@@ -51,6 +52,22 @@ describe('compactionPolicy (AH-076)', () => {
     expect(replyReserve(8_192, undefined, policy, true)).toBe(819)
     expect(replyReserve(32_768, 1024, policy, true)).toBe(1024)
     expect(replyReserve(32_768, 0, policy, true)).toBe(2048)
+  })
+
+  it('never keeps more than half of the window for a reply', () => {
+    const policy = { reserveTokens: 16384 }
+    // Listed as 131,072 for both (gpt-oss-120b): the reply cap says nothing.
+    expect(replyCapWithin(131_072, 131_072)).toBeUndefined()
+    expect(replyReserve(131_072, 131_072, policy, false)).toBe(replyReserve(131_072, undefined, policy, false))
+    // GLM-4.5: 98,304 of 131,072 left a quarter of the window to talk in.
+    expect(replyCapWithin(131_072, 98_304)).toBe(65_536)
+    expect(replyReserve(131_072, 98_304, policy, false)).toBe(65_536)
+    // The model's cap over the small window its server runs it in.
+    expect(replyReserve(8_192, 65_536, policy, true)).toBe(819)
+    // One that fits is kept as it is, and so is "no cap" and an unknown window.
+    expect(replyCapWithin(200_000, 64_000)).toBe(64_000)
+    expect(replyCapWithin(200_000, 0)).toBe(0)
+    expect(replyCapWithin(0, 64_000)).toBe(64_000)
   })
 
   it('keeps the cloud headroom unchanged', () => {

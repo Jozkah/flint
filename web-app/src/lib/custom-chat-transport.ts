@@ -162,6 +162,7 @@ import {
 } from '@/lib/chat/transport/compaction'
 import {
   getCompactionPolicy,
+  replyCapWithin,
   replyReserve,
   DEFAULT_COMPACTION_POLICY,
   compactThresholdFor,
@@ -881,6 +882,13 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       this.getAssistantInferenceParams(),
       this.getModelSelection().selectedModel
     )
+  }
+
+  /** The most a reply may run to, as the model's entry or the assistant says. */
+  replyCap(): number | undefined {
+    const params = this.getActiveInferenceParams()
+    const cap = Number(params.max_output_tokens ?? params.max_tokens ?? NaN)
+    return Number.isNaN(cap) ? undefined : cap
   }
 
   private getAssistantInferenceParams(): Record<string, unknown> {
@@ -1964,6 +1972,11 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         slotParams:
           providerId === 'llamacpp' ? this.slotParams(threadId) : undefined,
       })
+      // The cap goes out with the request, once the window it has to fit is
+      // known. Among these it would overrule that one.
+      for (const key of ['max_output_tokens', 'max_tokens']) {
+        if (Number(mergedParams[key]) > 0) delete mergedParams[key]
+      }
       const create = (signal: AbortSignal | undefined) =>
         this.createModelOrAbort(
           modelId,
@@ -2023,13 +2036,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     if (ccContext.interrupted) {
       throw new Error(i18n.t('chat:transport.promptHooksStopped'))
     }
-    const maxOutputTokens: number | undefined = (() => {
-      const raw = inferenceParams.max_output_tokens ?? inferenceParams.max_tokens
-      if (raw === undefined || raw === null) return undefined
-      const n = typeof raw === 'number' ? raw : Number(raw)
-      return isNaN(n) ? undefined : n
-    })()
-
     // Zero means "not known", never "a window with no room in it". It reaches
     // `effectiveContextWindow` and then the `> 0` guard below, which is what
     // lets an undiscoverable window still dispatch: Flint's own budgets still
@@ -2088,6 +2094,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         : (retryWindow ?? (guess || ASSUMED_WINDOW_TOKENS))
       : knownContextTokens || (guessIsPlannedFor(provider) ? guess : 0)
     const onlyGuessed = guess > 0 && retryWindow == null
+    const maxOutputTokens = replyCapWithin(maxContextTokens, this.replyCap())
     // AH-076: the shared compaction policy -- the same file the desktop agent
     // loop and the CLI read. A policy file the backend refuses fails the
     // request rather than silently compacting at a default point.

@@ -177,14 +177,14 @@ export class RoomRunBase {
 
   /**
    * The reply cap for one call: the room's per-turn limit, held to the most the
-   * model itself can write when its entry says (Edit Model).
+   * model itself can write when its entry says (Edit Model), and to half of its
+   * window: a server counts the cap with the prompt and refuses the two together.
    */
   maxOutputTokens(model?: RoomModelRef): number {
     const room = clampLimits(this.room.limits).maxOutputTokensPerTurn
-    const own = model
-      ? modelMaxOutputTokens(resolveModel(model, this.lookup).model)
-      : null
-    return own != null ? Math.min(room, own) : room
+    if (!model) return room
+    const own = modelMaxOutputTokens(resolveModel(model, this.lookup).model)
+    return Math.min(room, own ?? room, Math.floor(this.contextWindow(model) / 2))
   }
 
   contextWindow(model: RoomModelRef): number {
@@ -296,7 +296,7 @@ export class RoomRunBase {
       now: this.deps.now(),
       minimumTokens: (p) =>
         estimateTokens(buildSystemPrompt(this.room, { kind: 'participant', participant: p })) +
-        this.maxOutputTokens() +
+        this.maxOutputTokens(p.model) +
         CONTEXT_MIN_EXTRA_TOKENS,
       contextWindow: (ref) => this.contextWindow(ref),
     })

@@ -137,6 +137,24 @@ const LOCAL_REPLY_RESERVE = 2048
 const LOCAL_REPLY_FRACTION = 0.1
 
 /**
+ * A reply cap as far as the window leaves it a meaning.
+ *
+ * Many models are listed with a reply as long as their whole window (Kimi K3,
+ * Grok 4.7, gpt-oss on most hosts), and a server can run one in a smaller
+ * window than its cap. Room kept free for all of it left none for the message
+ * being answered, and a server that counts the cap with the message refuses
+ * both. One that the window reaches first caps nothing, and no reply is given
+ * more than half of the window.
+ */
+export function replyCapWithin(
+  window: number,
+  cap: number | undefined
+): number | undefined {
+  if (!cap || cap <= 0 || !(window > 0)) return cap
+  return cap < window ? Math.min(cap, Math.floor(window / 2)) : undefined
+}
+
+/**
  * Room kept free for the reply. A local or self-hosted model (llama.cpp, a
  * server on this machine) keeps only what the user capped its reply at, or
  * min(2048, 10% of the window): an 8K reserve on a 32K model threw away a
@@ -148,7 +166,7 @@ export function replyReserve(
   policy: Pick<CompactionPolicy, 'reserveTokens'>,
   local: boolean
 ): number {
-  const userCap = maxOutputTokens && maxOutputTokens > 0 ? maxOutputTokens : undefined
+  const userCap = replyCapWithin(maxContextTokens, maxOutputTokens) || undefined
   if (local) {
     return userCap ?? Math.min(LOCAL_REPLY_RESERVE, Math.floor(maxContextTokens * LOCAL_REPLY_FRACTION))
   }
