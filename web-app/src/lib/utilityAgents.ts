@@ -16,6 +16,7 @@
  */
 import { generateText, type LanguageModel, type ModelMessage } from 'ai'
 import { invokeCommand as invoke } from '@/lib/backend'
+import { stripSummaryScaffolding } from '@/lib/summaryText'
 
 export type UtilityKind = 'title' | 'summary' | 'classify' | 'describe' | 'btw'
 
@@ -66,6 +67,10 @@ function record(entry: {
   })
 }
 
+/** Undefined until one of the requests said how much it used. */
+const plus = (sum: number | undefined, used: number | undefined) =>
+  used === undefined ? sum : (sum ?? 0) + used
+
 /**
  * Run a utility call. Resolves to the text, or throws what `generateText`
  * threw after recording it -- callers keep their own fallbacks.
@@ -73,18 +78,37 @@ function record(entry: {
 export async function runUtilityAgent(req: UtilityRequest): Promise<string> {
   const id = nextId()
   const started = Date.now()
-  try {
+  let promptTokens: number | undefined
+  let completionTokens: number | undefined
+  const ask = async (maxOutputTokens?: number) => {
     const result = await generateText({
       model: req.model,
       ...(req.system ? { system: req.system } : {}),
       messages: req.messages,
-      maxOutputTokens: req.maxOutputTokens,
+      maxOutputTokens,
       abortSignal: req.abortSignal,
       ...(req.maxRetries !== undefined ? { maxRetries: req.maxRetries } : {}),
       // Explicit, so a default elsewhere can never hand this call a tool.
       tools: undefined,
       toolChoice: 'none',
     })
+    promptTokens = plus(promptTokens, result.usage?.inputTokens)
+    completionTokens = plus(completionTokens, result.usage?.outputTokens)
+    return result
+  }
+  try {
+    let result = await ask(req.maxOutputTokens)
+    // Most servers count thinking toward the limit, and a model that thinks
+    // first can use all of it before it writes a word. Asked without one, it
+    // has the room its server gives any reply. A title is not worth that: its
+    // caller makes one up from the conversation.
+    if (
+      req.kind !== 'title' &&
+      result.finishReason === 'length' &&
+      stripSummaryScaffolding(result.text) === ''
+    ) {
+      result = await ask()
+    }
     record({
       id,
       kind: req.kind,
@@ -92,8 +116,8 @@ export async function runUtilityAgent(req: UtilityRequest): Promise<string> {
       model: req.modelId,
       outcome: 'succeeded',
       durationMs: Date.now() - started,
-      promptTokens: result.usage?.inputTokens,
-      completionTokens: result.usage?.outputTokens,
+      promptTokens,
+      completionTokens,
     })
     return result.text
   } catch (error) {
@@ -106,6 +130,8 @@ export async function runUtilityAgent(req: UtilityRequest): Promise<string> {
       model: req.modelId,
       outcome: cancelled ? 'cancelled' : 'failed',
       durationMs: Date.now() - started,
+      promptTokens,
+      completionTokens,
     })
     throw error
   }

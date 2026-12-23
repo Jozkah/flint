@@ -96,9 +96,9 @@ export const httpError =
       headers: { 'content-type': 'application/json', ...extra },
     })
 
-/** A whole, non-streamed reply. */
+/** A whole, non-streamed reply; `length` for one that ran out of room. */
 export const completes =
-  (text: string): Reply =>
+  (text: string, finish: 'stop' | 'length' = 'stop'): Reply =>
   () =>
     new Response(
       JSON.stringify({
@@ -107,7 +107,7 @@ export const completes =
         created: 1,
         model: 'm',
         choices: [
-          { index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' },
+          { index: 0, message: { role: 'assistant', content: text }, finish_reason: finish },
         ],
       }),
       { headers: { 'content-type': 'application/json' } }
@@ -169,7 +169,22 @@ type Sent = {
   at: number
   messages: { role: string; content: unknown }[]
   tools: { function: { name: string } }[]
+  /** The most the reply may run to, when the request said. */
+  limit: number | undefined
   signal: AbortSignal | null | undefined
+}
+
+/** What a real fetch does when it is called off before the answer is there. */
+function unlessAborted<T>(work: Promise<T>, signal: AbortSignal | null | undefined): Promise<T> {
+  if (!signal) return work
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      const off = () => reject(signal.reason)
+      if (signal.aborted) off()
+      else signal.addEventListener('abort', off, { once: true })
+    }),
+  ])
 }
 
 /** A server that gives `replies` in order and then the last one for ever. */
@@ -177,15 +192,18 @@ export function serverOf(replies: Reply[]): { model: LanguageModel; sent: Sent[]
   const sent: Sent[] = []
   const base = vi.fn(async (_input: unknown, init?: RequestInit) => {
     const reply = replies[Math.min(sent.length, replies.length - 1)]
-    const body = JSON.parse(String(init?.body ?? '{}')) as Partial<Sent>
+    const body = JSON.parse(String(init?.body ?? '{}')) as Partial<Sent> & {
+      max_tokens?: number
+    }
     const request = {
       at: Date.now(),
       messages: body.messages ?? [],
       tools: body.tools ?? [],
+      limit: body.max_tokens,
       signal: init?.signal,
     }
     sent.push(request)
-    return reply(request)
+    return unlessAborted(Promise.resolve(reply(request)), init?.signal)
   })
   const provider = createOpenAICompatible({
     name: 'test',

@@ -94,3 +94,60 @@ describe('runUtilityAgent', () => {
     await expect(runUtilityAgent(request())).resolves.toBe('ok')
   })
 })
+
+describe('a model that thinks before it answers', () => {
+  const spent = (text: string, outputTokens = 512) => ({
+    text,
+    finishReason: 'length',
+    usage: { inputTokens: 40, outputTokens },
+  })
+  const answers = (text: string) => ({
+    text,
+    finishReason: 'stop',
+    usage: { inputTokens: 40, outputTokens: 900 },
+  })
+
+  it.each([
+    ['nothing but hidden thinking', ''],
+    ['thinking that was cut off', '<think>The user wants a summary, so first'],
+    ['notes that were cut off', '<analysis>The conversation opens with'],
+  ])('is asked again without a limit when it wrote %s', async (_, text) => {
+    generateText
+      .mockResolvedValueOnce(spent(text))
+      .mockResolvedValueOnce(answers('The answer.'))
+
+    expect(
+      await runUtilityAgent(request({ kind: 'summary', maxOutputTokens: 512 }))
+    ).toBe('The answer.')
+    expect(generateText.mock.calls.map(([sent]) => sent.maxOutputTokens)).toEqual(
+      [512, undefined]
+    )
+    // Both requests were made, so both are accounted for.
+    expect(recorded()).toHaveLength(1)
+    expect(recorded()[0]).toMatchObject({
+      outcome: 'succeeded',
+      promptTokens: 80,
+      completionTokens: 1412,
+    })
+  })
+
+  it('keeps an answer that was only cut short', async () => {
+    generateText.mockResolvedValue(spent('- the first half of a long summ'))
+    expect(await runUtilityAgent(request({ kind: 'summary' }))).toBe(
+      '- the first half of a long summ'
+    )
+    expect(generateText).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes silence for an answer when there was room for more', async () => {
+    generateText.mockResolvedValue({ text: '', finishReason: 'stop', usage: {} })
+    expect(await runUtilityAgent(request({ kind: 'summary' }))).toBe('')
+    expect(generateText).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not think twice about a title', async () => {
+    generateText.mockResolvedValue(spent(''))
+    expect(await runUtilityAgent(request({ kind: 'title' }))).toBe('')
+    expect(generateText).toHaveBeenCalledTimes(1)
+  })
+})
