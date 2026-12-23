@@ -223,6 +223,7 @@ import {
   coalesceMessagesForAlternation,
   hasGenuineUserQuery,
   extractLatestUserText,
+  failingStream,
   prependContinuationToUIStream,
 } from '@/lib/chat/transport/messageShaping'
 import {
@@ -337,6 +338,8 @@ type SendOptions = {
   chatId: string
   messages: UIMessage[]
   abortSignal: AbortSignal | undefined
+  /** The stopped reply this request goes on with, through every try of it. */
+  continuing?: ContinuationContent & { newTurn: boolean }
 } & {
   trigger: 'submit-message' | 'regenerate-message'
   messageId: string | undefined
@@ -1272,6 +1275,9 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       typeof content === 'string' ? { text: content } : content
     this.continueFromContent =
       normalized.text || normalized.reasoning ? normalized : null
+    // Asked for by the person, so by the model they have chosen now. The run
+    // that was stopped may have been stopped for its model.
+    this.runModel = undefined
   }
 
   /**
@@ -1490,9 +1496,28 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     // refresh, context measuring, compaction) can take seconds. Stop ends the
     // wait at once; a stream that still arrives afterwards is cancelled, which
     // also ends its request at the server.
-    return untilAborted(this.prepareAndSend(options), options.abortSignal, (stream) => {
+    const cancel = (stream: ReadableStream<UIMessageChunk>) => {
       void stream.cancel().catch(() => {})
-    })
+    }
+    const partial = this.continueFromContent
+    if (!partial) {
+      return untilAborted(this.prepareAndSend(options), options.abortSignal, cancel)
+    }
+    // Taken now, for this request and every try of it. Left for the first one
+    // to use up, a second try started the reply over, and a request that failed
+    // before that put the old reply into the next message.
+    this.continueFromContent = null
+    const continuing = { ...partial, newTurn: false }
+    const sent = untilAborted(
+      this.prepareAndSend({ ...options, continuing }),
+      options.abortSignal,
+      cancel
+    )
+    // An external agent answers the whole message again.
+    if (isAcpProvider(this.getModelSelection().selectedProvider)) return sent
+    return sent
+      .catch((error: unknown) => failingStream(error))
+      .then((stream) => prependContinuationToUIStream(stream, continuing))
   }
 
   private async prepareAndSend(
@@ -2175,8 +2200,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       const systemPromptTokens =
         (effectiveSystem ? estimateTokens(effectiveSystem) + 4 : 0) +
         (ccContext.promptSubmit.length ? estimateTokens(ccContext.promptSubmit.join('\n')) + 8 : 0) +
-        (this.continueFromContent ? estimateTokens(
-          (this.continueFromContent.text ?? '') + (this.continueFromContent.reasoning ?? '')
+        (options.continuing ? estimateTokens(
+          (options.continuing.text ?? '') + (options.continuing.reasoning ?? '')
         ) + 4 : 0) +
         toolSchemaTokens +
         screenshotTokens
@@ -2312,9 +2337,10 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
 
     // If continuing a truncated response, append the partial assistant content as a
     // prefill so the model resumes from where it left off rather than regenerating.
-    const continueContent = this.continueFromContent
-    this.continueFromContent = null
+    const continueContent = options.continuing
     const strategy = continuationStrategy(provider)
+    // A resume that starts a new turn needs spacing between the pieces.
+    if (continueContent) continueContent.newTurn = strategy === 'user-turn'
     const modelMessages = continueContent
       ? buildContinuationMessages(
           baseMessages,
@@ -2851,21 +2877,11 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       },
     })
 
-    // When continuing a truncated response, inject the partial content as the
-    // very first text-delta so the new message immediately shows it and the
-    // user sees a seamless continuation rather than an empty box.
-    const continuedStream = continueContent
-      ? prependContinuationToUIStream(uiStream, continueContent, {
-          // A resume that starts a new turn needs spacing between the pieces.
-          joinFirstDelta: strategy === 'user-turn',
-        })
-      : uiStream
-
     // A call to the shell while the composer has it switched off is not in
     // `this.tools`, so the SDK would reject it and end the turn. Hand it to the
     // tool loop instead, which answers it with the "turned off" refusal.
     const finalStream = routeRefusedToolCalls(
-      attended.through(continuedStream),
+      attended.through(uiStream),
       (toolName) =>
         toolName === SHELL_TOOL_NAME &&
         !(toolName in (this.tools ?? {})) &&

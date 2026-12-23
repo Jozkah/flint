@@ -18,7 +18,7 @@ type Script = Array<UIMessageChunk[] | 'hangs' | 'waits'>
 const h = vi.hoisted(() => ({
   params: { threadId: 'a' },
   scripts: {} as Record<string, unknown[]>,
-  sent: [] as Array<{ thread: string; messages: any[] }>,
+  sent: [] as Array<{ thread: string; messages: any[]; from: unknown }>,
   /** Lets a 'waits' step go on with the given chunks. */
   release: {} as Record<string, (chunks: any[]) => void>,
   /** Writes these chunks into the reply that is open, and leaves it open. */
@@ -44,7 +44,10 @@ vi.mock('@/lib/routed-chat-transport', () => ({
     updateSystemMessage() {}
     setModelSelectionResolver() {}
     setOnTokenUsage() {}
-    setContinueFromContent() {}
+    private from: unknown
+    setContinueFromContent(content: { text: string; reasoning: string }) {
+      this.from = content.text || content.reasoning ? content : undefined
+    }
     refreshTools() {}
     async updateRagToolsAvailability() {}
     async compactNow() {
@@ -56,7 +59,8 @@ vi.mock('@/lib/routed-chat-transport', () => ({
     reconnectToStream = async () => null
     async sendMessages({ messages, abortSignal }: { messages: UIMessage[]; abortSignal?: AbortSignal }) {
       const thread = this.threadId
-      h.sent.push({ thread, messages: structuredClone(messages) })
+      h.sent.push({ thread, messages: structuredClone(messages), from: this.from })
+      this.from = undefined
       const n = h.sent.filter((s) => s.thread === thread).length
       const script = h.scripts[thread] as Script
       const step = script[Math.min(n, script.length) - 1]
@@ -67,7 +71,8 @@ vi.mock('@/lib/routed-chat-transport', () => ({
             controller.close()
           }
           if (Array.isArray(step)) return put(step)
-          controller.enqueue({ type: 'start' })
+          // The time it began with, which puts the empty reply on the page.
+          controller.enqueue({ type: 'start', messageMetadata: { createdAt: 1 } })
           controller.enqueue({ type: 'start-step' })
           // As streamText ends a stopped reply: an abort part, a clean close.
           let over = false
@@ -101,10 +106,15 @@ vi.mock('@/containers/ChatInput', () => ({
   ),
 }))
 vi.mock('@/containers/MessageItem', () => ({
-  MessageItem: ({ message }: any) => (
-    <div data-testid={`message-${message.role}`}>
-      {message.parts.map((p: any) => p.text ?? '').join('')}
-    </div>
+  MessageItem: ({ message, actions }: any) => (
+    <>
+      <div data-testid={`message-${message.role}`} data-stopped={!!message.metadata?.stopped}>
+        {message.parts.map((p: any) => p.text ?? '').join('')}
+      </div>
+      {message.role === 'assistant' && (
+        <button data-testid="continue" onClick={() => actions.onContinue?.(message.id)} />
+      )}
+    </>
   ),
 }))
 vi.mock('@/components/ai-elements/conversation', () => ({
@@ -146,6 +156,7 @@ import { TEMPORARY_CHAT_ID } from '@/constants/chat'
 import { useToolApproval } from '@/hooks/useToolApproval'
 import { allApprovalRequests, useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { __testing as chatLoopGuard } from '@/lib/chatLoopGuard'
+import { useMessageErrors } from '@/stores/message-errors'
 
 const finish = (finishReason: string, usage?: Record<string, number>): UIMessageChunk[] => [
   { type: 'finish-step' },
@@ -154,7 +165,7 @@ const finish = (finishReason: string, usage?: Record<string, number>): UIMessage
 const calls = (toolCallId: string): UIMessageChunk[] => [
   { type: 'start' },
   { type: 'start-step' },
-  { type: 'tool-input-available', toolCallId, toolName: 'lookup', input: { q: toolCallId }, dynamic: true },
+  { type: 'tool-input-available', toolCallId, toolName: 'lookup', input: { q: toolCallId } },
   ...finish('tool-calls'),
 ]
 const text = (words: string): UIMessageChunk[] => [
@@ -207,7 +218,7 @@ const leave = async () => {
   await act(async () => view?.unmount())
   view = undefined
 }
-const press = async (button: 'send' | 'stop') => {
+const press = async (button: 'send' | 'stop' | 'continue') => {
   await act(async () => screen.getByTestId(button).click())
 }
 const requests = (thread: string) => h.sent.filter((s) => s.thread === thread).length
@@ -254,6 +265,7 @@ beforeEach(() => {
   })
   useToolApproval.setState({ allowAllMCPPermissions: true } as any)
   useToolApprovalRequests.setState({ pending: {}, queued: {} })
+  useMessageErrors.setState({ errors: {} })
   useMessages.setState({ messages: {} } as any)
   useModelProvider.setState({
     providers: [
@@ -539,5 +551,126 @@ describe('a temporary chat let go of while it works', () => {
     expect(result).toMatchObject({ ok: true })
     const kept = useMessages.getState().getMessages(result.threadId)
     expect(JSON.stringify(kept)).toContain('As far as this')
+  })
+})
+
+describe('a reply that is continued', () => {
+  const written = (words: string) =>
+    act(async () => h.write.a(text(words).slice(0, 2)))
+  const reply = () => screen.getByTestId('message-assistant')
+  /** The reply as it is when the chat is opened again. */
+  const kept = () => {
+    const { content, metadata } = useMessages.getState().getMessages('a').at(-1)!
+    return { words: JSON.stringify(content), metadata }
+  }
+
+  it('goes on after the tools it had run, from what it had written since', async () => {
+    h.scripts.a = [calls('c1'), 'hangs', says(' lit at dusk.')]
+    await open('a')
+    await press('send')
+    await toolRuns('c1')
+    await toolAnswers('c1')
+    await waitFor(() => expect(requests('a')).toBe(2))
+    await written('The lamp was')
+    await press('stop')
+    await waitFor(() => expect(reply()).toHaveAttribute('data-stopped', 'true'))
+
+    await press('continue')
+    await waitFor(() => expect(requests('a')).toBe(3))
+    // Without the results the model makes the rest up, or runs the tool again.
+    const { messages, from } = h.sent[2]
+    expect(JSON.stringify(messages)).toContain('answer to c1')
+    expect(JSON.stringify(messages)).not.toContain('The lamp was')
+    expect(from).toEqual({ text: 'The lamp was', reasoning: '' })
+    expect(mcp.callTool).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(statusOf('a')).toBe('ready'))
+    await waitFor(() => expect(reply()).toHaveAttribute('data-stopped', 'false'))
+  })
+
+  it('gives the answer its tools were run for, when it ended without one', async () => {
+    // The chat asks again by itself, and gets nothing again.
+    h.scripts.a = [calls('c1'), [{ type: 'start' }, { type: 'start-step' }, ...finish('stop')]]
+    await open('a')
+    await press('send')
+    await toolRuns('c1')
+    await toolAnswers('c1')
+    await settled()
+    const asked = requests('a')
+
+    h.scripts.a = [says('Here is what I found.')]
+    await press('continue')
+    await waitFor(() => expect(reply()).toHaveTextContent('Here is what I found.'))
+    expect(requests('a')).toBe(asked + 1)
+    expect(JSON.stringify(h.sent[asked].messages)).toContain('answer to c1')
+    expect(h.sent[asked].from).toBeUndefined()
+    expect(mcp.callTool).toHaveBeenCalledTimes(1)
+  })
+
+  const fails: UIMessageChunk[] = [
+    { type: 'start' },
+    { type: 'start-step' },
+    { type: 'error', errorText: 'The server is overloaded' },
+  ]
+
+  it('goes on after its tools when the request that followed them failed', async () => {
+    h.scripts.a = [calls('c1'), fails, says('Here is what I found.')]
+    await open('a')
+    await press('send')
+    await toolRuns('c1')
+    await toolAnswers('c1')
+    await waitFor(() => expect(statusOf('a')).toBe('error'))
+    await waitFor(() => expect(reply()).toHaveAttribute('data-stopped', 'true'))
+
+    await press('continue')
+    await waitFor(() => expect(reply()).toHaveTextContent('Here is what I found.'))
+    expect(JSON.stringify(h.sent[2].messages)).toContain('answer to c1')
+    expect(mcp.callTool).toHaveBeenCalledTimes(1)
+    expect(reply()).toHaveAttribute('data-stopped', 'false')
+    expect(useMessageErrors.getState().errors).toEqual({})
+    expect(kept().words).toContain('Here is what I found.')
+    expect(kept().metadata).not.toHaveProperty('stopped')
+    expect(kept().metadata).not.toHaveProperty('error')
+  })
+
+  it('is whole again when its tools carried it past the failure', async () => {
+    // The call was complete, so it runs, and its result asks for the rest.
+    h.scripts.a = [[...calls('c1').slice(0, 3), fails[2]], says('Here is what I found.')]
+    await open('a')
+    await press('send')
+    await toolRuns('c1')
+    await waitFor(() => expect(reply()).toHaveAttribute('data-stopped', 'true'))
+    await toolAnswers('c1')
+    await waitFor(() => expect(reply()).toHaveTextContent('Here is what I found.'))
+    await waitFor(() => expect(reply()).toHaveAttribute('data-stopped', 'false'))
+    expect(kept().words).toContain('Here is what I found.')
+    expect(kept().metadata).not.toHaveProperty('error')
+  })
+
+  it('is asked for again when it was stopped before its first word', async () => {
+    h.scripts.a = ['hangs', says('Hello.')]
+    await open('a')
+    await press('send')
+    await waitFor(() => expect(requests('a')).toBe(1))
+    await press('stop')
+    // The person stopped it: that is not the model giving an empty reply.
+    await waitFor(() => expect(reply()).toHaveAttribute('data-stopped', 'true'))
+
+    await press('continue')
+    await waitFor(() => expect(reply()).toHaveTextContent('Hello.'))
+    expect(h.sent[1].from).toBeUndefined()
+  })
+
+  it('goes on from its text when no tool had run', async () => {
+    h.scripts.a = ['hangs', says(' lit at dusk.')]
+    await open('a')
+    await press('send')
+    await waitFor(() => expect(requests('a')).toBe(1))
+    await written('The lamp was')
+    await press('stop')
+    await waitFor(() => expect(reply()).toHaveAttribute('data-stopped', 'true'))
+
+    await press('continue')
+    await waitFor(() => expect(requests('a')).toBe(2))
+    expect(h.sent[1].from).toEqual({ text: 'The lamp was', reasoning: '' })
   })
 })

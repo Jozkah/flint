@@ -353,58 +353,94 @@ export function extractLatestUserText(messages: UIMessage[]): string {
   return ''
 }
 
+/** The stream of a request that failed before it had one. */
+export function failingStream(error: unknown): ReadableStream<UIMessageChunk> {
+  return new ReadableStream({
+    start: (controller) => controller.enqueue({ type: 'start-step' }),
+    pull: (controller) => controller.error(error),
+  })
+}
+
+/** After any of these the model may still open the block the partial goes into. */
+const MAY_STILL_WRITE =
+  /^(start|start-step|message-metadata|(reasoning|text|source|data)-.*)$/
+
 /**
  * Wraps a UIMessageChunk stream so the partial content of a resumed turn is
- * injected back into the new message right away: `reasoning` into the first
+ * injected back into the new message: `reasoning` into the first
  * `reasoning-start` block and `text` into the first `text-start` block. This
  * makes the continuation look seamless instead of dropping the partial output.
+ *
+ * A model that goes straight to a tool, says nothing or fails opens no such
+ * block. The partial then goes in blocks of its own: the reader had it already.
  */
 export function prependContinuationToUIStream(
   stream: ReadableStream<UIMessageChunk>,
-  prefix: ContinuationContent,
-  options: { joinFirstDelta?: boolean } = {}
+  prefix: ContinuationContent & {
+    /** The resume started a new turn rather than continuing mid-word. */
+    newTurn?: boolean
+  }
 ): ReadableStream<UIMessageChunk> {
   const reader = stream.getReader()
-  // What the model adds to the partial reply, spaced from it when the resume
-  // started a new turn rather than continuing mid-word.
-  const rest = withoutRepeats(prefix.text ?? '', !!options.joinFirstDelta)
-  let reasoningEmitted = !prefix.reasoning
-  /** The text block the partial reply went into. */
-  let resumed: string | null = null
+  /** What of the partial is not in the new message yet. */
+  let reasoning = prefix.reasoning ?? ''
+  let text = prefix.text ?? ''
+  /** The text block the partial reply went into, and what the model adds to it. */
+  let resumed: { id: string; rest: ReturnType<typeof withoutRepeats> } | null = null
+  let failed: { error: unknown } | null = null
   return new ReadableStream<UIMessageChunk>({
     async pull(controller) {
-      const add = (type: 'reasoning-delta' | 'text-delta', id: string, delta: string) =>
-        controller.enqueue({ type, id, delta } as UIMessageChunk)
+      if (failed) throw failed.error
+      const add = (kind: 'reasoning' | 'text', id: string, delta: string) =>
+        controller.enqueue({ type: `${kind}-delta`, id, delta })
+      const addBlock = (kind: 'reasoning' | 'text', words: string) => {
+        if (!words) return
+        const id = `continued-${kind}`
+        controller.enqueue({ type: `${kind}-start`, id })
+        add(kind, id, words)
+        controller.enqueue({ type: `${kind}-end`, id })
+      }
+      const addReasoning = () => {
+        addBlock('reasoning', reasoning)
+        reasoning = ''
+      }
+      const addPartial = () => {
+        addReasoning()
+        addBlock('text', text)
+        text = ''
+      }
       try {
         for (;;) {
           const { done, value } = await reader.read()
-          const { type, id, delta } = (value ?? {}) as {
-            type?: string
-            id?: string
-            delta?: string
-          }
-          if (resumed !== null && type === 'text-delta' && id === resumed) {
-            const piece = rest.take(delta ?? '')
+          if (resumed && value?.type === 'text-delta' && value.id === resumed.id) {
+            const piece = resumed.rest.take(value.delta)
             // Said already: read on, or nothing would ask for the next piece.
             if (!piece) continue
-            return add('text-delta', resumed, piece)
+            return add('text', resumed.id, piece)
           }
-          const held = resumed === null ? '' : rest.end()
-          if (held) add('text-delta', resumed!, held)
+          const held = resumed?.rest.end()
+          if (held) add('text', resumed!.id, held)
+          if (done || !MAY_STILL_WRITE.test(value.type)) addPartial()
           if (done) return controller.close()
+          if (value.type === 'text-start') addReasoning()
           controller.enqueue(value)
-          if (!reasoningEmitted && type === 'reasoning-start') {
-            reasoningEmitted = true
-            add('reasoning-delta', id!, prefix.reasoning!)
+          if (value.type === 'reasoning-start' && reasoning) {
+            add('reasoning', value.id, reasoning)
+            reasoning = ''
           }
-          if (resumed === null && prefix.text && type === 'text-start') {
-            resumed = id!
-            add('text-delta', id!, prefix.text)
+          if (value.type === 'text-start' && text) {
+            resumed = { id: value.id, rest: withoutRepeats(text, !!prefix.newTurn) }
+            add('text', value.id, text)
+            text = ''
           }
           return
         }
       } catch (error) {
-        controller.error(error)
+        // An error takes back what is still waiting to be read, so it follows
+        // with the next read.
+        if (!reasoning && !text) return controller.error(error)
+        failed = { error }
+        addPartial()
       }
     },
     cancel() {

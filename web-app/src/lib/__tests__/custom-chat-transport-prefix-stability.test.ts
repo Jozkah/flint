@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   assistantParameters: null as Record<string, unknown> | null,
   providerId: 'openai',
   serviceHub: null as unknown,
+  /** What the coming requests stream back; an empty stream when it runs out. */
+  replies: [] as Array<unknown[]>,
 }))
 
 const mcpService = {
@@ -37,12 +39,17 @@ vi.mock('ai', async () => {
     streamText: (args: Record<string, unknown>) => {
       streamTextCalls.push(args)
       return {
-        toUIMessageStream: () =>
-          new ReadableStream({
-            start(controller) {
-              controller.close()
+        toUIMessageStream: () => {
+          const chunks = h.replies.shift() ?? []
+          return new ReadableStream({
+            pull(controller) {
+              const next = chunks.shift()
+              if (next instanceof Error) controller.error(next)
+              else if (next) controller.enqueue(next)
+              else controller.close()
             },
-          }),
+          })
+        },
       }
     },
   }
@@ -67,7 +74,8 @@ vi.mock('@/hooks/useToolAvailable', () => ({
 vi.mock('@/hooks/useModelProvider', () => ({
   useModelProvider: {
     getState: () => ({
-      selectedModel,
+      // A pick replaces the model, as in the app: a run holds the one it began on.
+      selectedModel: { ...selectedModel },
       selectedProvider: h.providerId,
       getProviderByName: () => provider,
     }),
@@ -139,6 +147,7 @@ vi.mock('../model-factory', () => ({
 
 import { CustomChatTransport } from '../custom-chat-transport'
 import { ModelFactory } from '../model-factory'
+import { continuePrompt } from '../chat/transport/continuation'
 import { useModelOverrides } from '@/hooks/useModelOverrides'
 
 const user = (id: string, text: string): UIMessage =>
@@ -356,7 +365,7 @@ describe('CustomChatTransport assistant completion (continuation prefill)', () =
       content: [
         {
           type: 'text',
-          text: 'Continue exactly where you left off, without repeating anything.',
+          text: continuePrompt('Roses are red,'),
         },
       ],
     })
@@ -430,6 +439,126 @@ describe('CustomChatTransport assistant completion (continuation prefill)', () =
       role: string
     }).role
     expect(last).toBe('user')
+  })
+
+  const start = { type: 'start' }
+  const step = { type: 'start-step' }
+  const tooLong = {
+    type: 'error',
+    errorText: "This model's maximum context length is 8192 tokens",
+  }
+  const lastOf = (call: Record<string, unknown>) =>
+    (call.messages as Array<{ role: string; content: unknown }>).at(-1)
+  /** The text a chat would show for a stream, and what it failed with. */
+  const shownBy = async (stream: ReadableStream) => {
+    const reader = stream.getReader()
+    const shown: Array<[string, string]> = []
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) return { shown, error: undefined }
+        const { type, delta, toolName, errorText } = value as Record<string, string>
+        if (delta !== undefined) shown.push([type.replace('-delta', ''), delta])
+        if (toolName) shown.push(['tool', toolName])
+        if (errorText) return { shown, error: errorText }
+      }
+    } catch (error) {
+      return { shown, error: (error as Error).message }
+    }
+  }
+
+  it('goes on from the same words when the first try is refused for its length', async () => {
+    h.replies = [[start, step, tooLong]]
+    const transport = new CustomChatTransport('you are jan', 'thread-1')
+    transport.setContinueFromContent('Roses are red,')
+    await drain(await send(transport, history))
+
+    expect(streamTextCalls).toHaveLength(2)
+    for (const call of streamTextCalls) {
+      expect(lastOf(call)).toEqual({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Roses are red,' }],
+      })
+    }
+  })
+
+  it('is not put into the next message when it could not be sent', async () => {
+    vi.mocked(ModelFactory.createModel).mockRejectedValueOnce(new Error('could not load'))
+    const transport = new CustomChatTransport('you are jan', 'thread-1')
+    transport.setContinueFromContent('Roses are red,')
+    const { error } = await send(transport, history).then(shownBy, (e: Error) => ({ error: e.message }))
+    expect(error).toContain('could not load')
+
+    await drain(await send(transport, [...history, assistant('a2', 'x'), user('u3', 'and now?')]))
+    expect(lastOf(streamTextCalls.at(-1)!)?.role).toBe('user')
+  })
+
+  // What a person had read is not taken from them because going on failed.
+  it.each([
+    ['the model does not load', () => {
+      vi.mocked(ModelFactory.createModel).mockRejectedValueOnce(new Error('gone'))
+    }],
+    ['the server refuses', () => {
+      h.replies = [[start, step, { type: 'error', errorText: 'gone' }]]
+    }],
+    ['the stream breaks', () => {
+      h.replies = [[start, step, new Error('gone')]]
+    }],
+  ])('keeps what was written when %s', async (_, fail) => {
+    fail()
+    const transport = new CustomChatTransport('you are jan', 'thread-1')
+    transport.setContinueFromContent({ reasoning: 'let me think', text: 'Roses are red,' })
+    const { shown, error } = await shownBy(await send(transport, history))
+    expect(shown).toEqual([['reasoning', 'let me think'], ['text', 'Roses are red,']])
+    expect(error).toContain('gone')
+  })
+
+  it('keeps what was written when it is stopped before the first word', async () => {
+    h.replies = [[start, step, { type: 'abort' }]]
+    const transport = new CustomChatTransport('you are jan', 'thread-1')
+    transport.setContinueFromContent('Roses are red,')
+    expect((await shownBy(await send(transport, history))).shown).toEqual([
+      ['text', 'Roses are red,'],
+    ])
+  })
+
+  it('keeps what was written when the model goes on with a tool', async () => {
+    h.replies = [[start, step, { type: 'tool-input-start', toolCallId: 'c', toolName: 'tool_a' }]]
+    const transport = new CustomChatTransport('you are jan', 'thread-1')
+    transport.setContinueFromContent('Roses are red,')
+    expect((await shownBy(await send(transport, history))).shown).toEqual([
+      ['text', 'Roses are red,'],
+      ['tool', 'tool_a'],
+    ])
+  })
+
+  it('joins what the model adds after the sources it names first', async () => {
+    h.replies = [[
+      start,
+      step,
+      { type: 'source-url', sourceId: 's', url: 'https://example.com' },
+      { type: 'text-start', id: 't' },
+      { type: 'text-delta', id: 't', delta: ' violets are blue.' },
+      { type: 'text-end', id: 't' },
+    ]]
+    const transport = new CustomChatTransport('you are jan', 'thread-1')
+    transport.setContinueFromContent('Roses are red,')
+    const reader = (await send(transport, history)).getReader()
+    const blocks: string[] = []
+    for (let r = await reader.read(); !r.done; r = await reader.read()) {
+      const { type } = r.value as { type: string }
+      if (type.endsWith('-start') && type !== 'start') blocks.push(type)
+    }
+    expect(blocks).toEqual(['text-start'])
+  })
+
+  it('is asked of the model that is chosen now, not the one that was stopped', async () => {
+    const transport = new CustomChatTransport('you are jan', 'thread-1')
+    await drain(await send(transport, history))
+    selectedModel.id = 'better'
+    transport.setContinueFromContent('')
+    await drain(await send(transport, [...history, assistant('a2', 'x')]))
+    expect(vi.mocked(ModelFactory.createModel).mock.lastCall?.[0]).toBe('better')
   })
 })
 

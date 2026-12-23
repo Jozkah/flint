@@ -61,9 +61,6 @@ export const partialOf = (message: UIMessage): PartialContent => {
   return { text: collect('text'), reasoning: collect('reasoning') }
 }
 
-export const hasPartial = (content: PartialContent) =>
-  !!(content.text || content.reasoning)
-
 type ChatCallbacksInit = ChatInit<UIMessage>
 export type ChatFinishEvent = Parameters<
   NonNullable<ChatCallbacksInit['onFinish']>
@@ -84,12 +81,8 @@ export type ChatFinishDeps = {
   getModelSelection: () => ChatModelSelection
   continueReplaceIdRef: MutableRefObject<string | null>
   pendingAssistantParentId: MutableRefObject<string | null>
-  pendingContinuationRef: MutableRefObject<{
-    message: UIMessage
-    content: PartialContent
-  } | null>
   recoverContextLimitRef: MutableRefObject<
-    ((message: UIMessage, partial: PartialContent) => Promise<boolean>) | null
+    ((message: UIMessage) => Promise<boolean>) | null
   >
   setChatMessagesRef: MutableRefObject<
     ((updater: (prev: UIMessage[]) => UIMessage[]) => void) | null
@@ -114,7 +107,6 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
     getModelSelection,
     continueReplaceIdRef,
     pendingAssistantParentId,
-    pendingContinuationRef,
     recoverContextLimitRef,
     setChatMessagesRef,
     titleAbortRef,
@@ -166,16 +158,10 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
       )
 
       if (isContextLimit && !skipContextRecovery) {
-        // Stash the partial so the manual "Increase Context Size" button can
-        // resume from here. Surface the standard banner with the manual
-        // button — auto-increase was removed; the user explicitly opts in.
-        // Reasoning too: a thinking model can fill the window before it
-        // writes any text, and its reasoning is what to resume from.
-        const partial = partialOf(message)
+        // Surface the standard banner with the manual "Increase Context Size"
+        // button — auto-increase was removed; the user explicitly opts in. It
+        // goes on from the reply, which is kept below, marked stopped.
         const showBanner = () => {
-          if (hasPartial(partial)) {
-            pendingContinuationRef.current = { message, content: partial }
-          }
           stampContextErrorOnThread(threadId)
           setContextLimitError(new Error(OUT_OF_CONTEXT_SIZE))
         }
@@ -184,12 +170,13 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
         // banner is for when that cannot be done.
         const recover = recoverContextLimitRef.current
         if (recover) {
-          void recover(message, partial).then((recovered) => {
+          void recover(message).then((recovered) => {
+            // The saved reply this one goes on with is still to be replaced.
+            if (continueReplaceId) continueReplaceIdRef.current = continueReplaceId
             if (recovered) return
             showBanner()
             // Nothing carried the reply on, so keep what the model wrote:
             // finish again as a stopped turn, which persists the partial.
-            continueReplaceIdRef.current = continueReplaceId
             handleFinish(info, true)
           })
           return
@@ -245,11 +232,32 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
       }
     }
 
-    // The turn ended before completion (user hit Stop, or the model hit its
-    // output-token cap). Persist the partial marked `stopped` so the UI can
-    // offer a "Continue" affordance, and stamp the live message so the button
-    // appears without waiting for a reload.
-    const isStoppedTurn = isAbort || finishReason === 'length'
+    // The turn ended before completion (user hit Stop, the model hit its
+    // output-token cap, or the request failed with part of the reply there).
+    // Persist the partial marked `stopped` so the UI can offer a "Continue"
+    // affordance, and stamp the live message so the button appears without
+    // waiting for a reload. An empty one is stamped too: a reply the user
+    // stopped is not one the model left empty.
+    const isStoppedTurn =
+      isAbort ||
+      finishReason === 'length' ||
+      (isError && uiMessageHasMeaningfulContent(message))
+    const { stopped: wasStopped, ...metadata } = msgMeta ?? {}
+    if (message.role === 'assistant' && isStoppedTurn !== (wasStopped === true)) {
+      setChatMessagesRef.current?.((prev) =>
+        prev.map((m) =>
+          m.id === message.id
+            ? {
+                ...m,
+                metadata: {
+                  ...(m.metadata as Record<string, unknown> | undefined),
+                  stopped: isStoppedTurn,
+                },
+              }
+            : m
+        )
+      )
+    }
 
     // The reply is over only when it ended on its own with no tool calls
     // left to run: a step that ends in tool calls goes on once they settle.
@@ -274,24 +282,8 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
       !wasPersistedOnQuit(message.id)
     ) {
       const messageMetadata = {
-        ...((message.metadata || {}) as Record<string, unknown>),
+        ...metadata,
         ...(isStoppedTurn ? { stopped: true } : {}),
-      }
-
-      if (isStoppedTurn) {
-        setChatMessagesRef.current?.((prev) =>
-          prev.map((m) =>
-            m.id === message.id
-              ? {
-                  ...m,
-                  metadata: {
-                    ...(m.metadata as Record<string, unknown> | undefined),
-                    stopped: true,
-                  },
-                }
-              : m
-          )
-        )
       }
 
       // A continuation resumes a stopped turn: the stale partial is deleted
@@ -370,7 +362,9 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
 
       for (const m of existingMessages) {
         const meta = m.metadata as Record<string, unknown> | undefined
-        if (meta?.error) {
+        // Not this reply: it was saved just now, and `m` is the copy from
+        // before. Writing that back lost the answer once it had an error.
+        if (meta?.error && m.id !== message.id) {
           const rest = { ...meta }
           delete rest.error
           updateMessage({ ...m, metadata: rest })

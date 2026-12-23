@@ -162,6 +162,26 @@ describe('persistInterruptedReplies', () => {
     expect(useMessages.getState().getMessages('t').map((m) => m.id)).toEqual(['u-t', 'c'])
   })
 
+  it('keeps the saved text of a reply that was only just asked to go on', async () => {
+    h.threads.t = {}
+    const saved = { ...user('a', 't'), role: 'assistant', metadata: { stopped: true } } as unknown as ThreadMessage
+    useMessages.setState({ messages: { t: [user('u-t', 't'), saved] } })
+    // Cut back to its last tool; what it wrote after that comes back with the
+    // first words of the model.
+    const ran = { type: 'tool-bash', toolCallId: 'c1', state: 'output-available', input: {}, output: 'ok' }
+    const s = stream('t', { id: 'a', role: 'assistant', parts: [ran] })
+    s.data.turn.continues.current = 'a'
+
+    await persistInterruptedReplies()
+    expect(h.modifyMessage).not.toHaveBeenCalled()
+    expect(s.chat.stop).toHaveBeenCalled()
+
+    s.chat.messages[1] = { id: 'a', role: 'assistant', parts: [ran, { type: 'text', text: 'It was lit' }] }
+    await persistInterruptedReplies()
+    expect(h.modifyMessage).toHaveBeenCalledTimes(1)
+    expect(h.deleteMessage).not.toHaveBeenCalled()
+  })
+
   it('skips the temporary chat, idle sessions and empty replies', async () => {
     h.threads['temporary-chat'] = {}
     h.threads.idle = {}

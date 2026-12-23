@@ -20,7 +20,6 @@ import { useMessages } from '@/hooks/useMessages'
 import {
   createChatFinishHandler,
   createChatToolCallHandler,
-  type PartialContent,
 } from '@/lib/chat/chatFinishHandler'
 import { useThreadHistoryLoad } from '@/hooks/useThreadHistoryLoad'
 import { useProcessAndSendMessage } from '@/hooks/useProcessAndSendMessage'
@@ -347,22 +346,11 @@ export function ThreadConversation({
   // Compacts and continues a reply that stopped because the window filled;
   // resolves false when it could not, and the banner is shown instead.
   const recoverContextLimitRef = useRef<
-    ((message: UIMessage, partial: PartialContent) => Promise<boolean>) | null
-  >(null)
-  const setContinueFromContentRef = useRef<
-    ((content: PartialContent) => void) | null
+    ((message: UIMessage) => Promise<boolean>) | null
   >(null)
   const setChatMessagesRef = useRef<
     ((updater: (prev: UIMessage[]) => UIMessage[]) => void) | null
   >(null)
-  // Holds the partial assistant output captured when the model stops with
-  // `finishReason === 'length'`. Consumed by `handleContextSizeIncrease` so
-  // the manual "Increase Context Size" button resumes from where the stream
-  // stopped rather than regenerating from scratch.
-  const pendingContinuationRef = useRef<{
-    message: UIMessage
-    content: PartialContent
-  } | null>(null)
 
   // Use the AI SDK chat hook
   const performanceMode = useInterfaceSettings((s) => s.performanceMode)
@@ -398,7 +386,6 @@ export function ThreadConversation({
       getModelSelection,
       continueReplaceIdRef,
       pendingAssistantParentId,
-      pendingContinuationRef,
       recoverContextLimitRef,
       setChatMessagesRef,
       toolCallAbortController,
@@ -801,6 +788,7 @@ export function ThreadConversation({
     handleRegenerate,
     chatMessagesRef,
     handleContinue,
+    handleGoOn,
     handleEditMessage,
     handleDeleteMessage,
   } = useThreadVersioning({
@@ -817,7 +805,9 @@ export function ThreadConversation({
     setContextLimitError,
     pendingAssistantParentId,
     continueReplaceIdRef,
+    toolCallAbortController,
     regenerate,
+    sendMessage,
     setContinueFromContent,
     navigate,
     t,
@@ -830,11 +820,8 @@ export function ThreadConversation({
     selectedProvider,
     getProviderByName,
     serviceHub,
-    handleRegenerate,
+    handleGoOn,
     chatMessagesRef,
-    pendingContinuationRef,
-    setContinueFromContentRef,
-    continueReplaceIdRef,
     regenerateTimerRef,
     setContextLimitError,
     setPendingContinueMessage,
@@ -842,7 +829,6 @@ export function ThreadConversation({
 
   // Keep refs in sync so onFinish always calls the latest versions
   handleContextSizeIncreaseRef.current = handleContextSizeIncrease
-  setContinueFromContentRef.current = setContinueFromContent
   setChatMessagesRef.current = setChatMessages
 
   // `/compact`, compaction after the window filled, and `/btw`.
@@ -854,11 +840,11 @@ export function ThreadConversation({
       sideQuestion,
       chatMessages,
       chatMessagesRef,
-      handleRegenerate,
+      handleContinue,
+      handleGoOn,
       t,
       thread,
       recoverContextLimitRef,
-      setContinueFromContentRef,
       setPendingContinueMessage,
     })
 
@@ -876,11 +862,6 @@ export function ThreadConversation({
   }, [oomError, backendError, contextLimitError, status, stop])
 
   useEffect(() => {
-    if (status === 'streaming' && pendingContinuationRef.current) {
-      // The new turn is now flowing; drop the saved partial so it can't be
-      // consumed by a later, unrelated "Increase Context Size" click.
-      pendingContinuationRef.current = null
-    }
     if (status === 'error' && pendingContinueMessage) {
       setPendingContinueMessage(null)
     }
@@ -1046,6 +1027,7 @@ export function ThreadConversation({
         handleCompact,
         handleContextSizeIncrease,
         handleRegenerate,
+        handleGoOn,
       }}
       memory={{ memoryProposals, memoryLocation, onMemoryProposalResolved }}
       composer={{

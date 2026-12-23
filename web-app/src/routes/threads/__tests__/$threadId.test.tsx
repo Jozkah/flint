@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
 import { render, screen, act, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import React from 'react'
@@ -1304,21 +1304,25 @@ describe('ThreadDetail route', () => {
     // text yet, and the reasoning is what to resume from.
     it('replays the reasoning of a reply that filled the window', async () => {
       h.modelProviderState.selectedProvider = 'llamacpp'
+      const message = {
+        id: 'a-len',
+        role: 'assistant',
+        parts: [{ type: 'reasoning', text: 'still thinking' }],
+        metadata: {
+          finishReason: 'length',
+          usage: { inputTokens: 3000, outputTokens: 1096 },
+        },
+      }
+      h.chatState.messages = [message]
+      // The marks put on it while it is shown; what is read from disk is not it.
+      h.mockSetChatMessages.mockImplementation((next: any) => {
+        if (typeof next === 'function')
+          h.chatState.messages = next(h.chatState.messages)
+      })
+      onTestFinished(() => void h.mockSetChatMessages.mockReset())
       renderComponent()
       act(() => {
-        ;(h as any).capturedOnFinish({
-          message: {
-            id: 'a-len',
-            role: 'assistant',
-            parts: [{ type: 'reasoning', text: 'still thinking' }],
-            metadata: {
-              finishReason: 'length',
-              usage: { inputTokens: 3000, outputTokens: 1096 },
-            },
-          },
-          isAbort: false,
-          isError: false,
-        })
+        ;(h as any).capturedOnFinish({ message, isAbort: false, isError: false })
       })
       await waitFor(() =>
         expect(screen.getByText(increaseLabel)).toBeInTheDocument()
@@ -1445,7 +1449,7 @@ describe('ThreadDetail route', () => {
   describe('characterization', () => {
     // useId values differ by tree position; they are not what is pinned here.
     const normalized = (html: string) =>
-      html.replace(/(«|:)r[0-9a-z]+(»|:)/g, 'ID')
+      html.replace(/(«|:)r[0-9a-z]+(»|:)|_r_[0-9a-z]+_/g, 'ID')
 
     it('renders the same tree', () => {
       h.chatState.messages = [

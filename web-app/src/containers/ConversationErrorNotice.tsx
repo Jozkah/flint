@@ -22,6 +22,7 @@ export function ConversationErrorNotice({
   handleCompact,
   handleContextSizeIncrease,
   handleRegenerate,
+  handleGoOn,
 }: {
   oomError: string | undefined
   backendError: string | undefined
@@ -30,9 +31,11 @@ export function ConversationErrorNotice({
   contextBannerMessage: string | undefined
   compacting: boolean
   selectedProvider: string
-  handleCompact: (opts?: { thenRegenerate?: boolean }) => Promise<void>
+  handleCompact: (opts?: { thenGoOn?: boolean }) => Promise<void>
   handleContextSizeIncrease: () => void | Promise<void>
   handleRegenerate: (messageId?: string) => void
+  /** Go on with the reply the failure broke off, or ask for one. */
+  handleGoOn: () => void
 }) {
   const { t } = useTranslation()
   return (
@@ -98,7 +101,7 @@ export function ConversationErrorNotice({
                 className="mt-3 mr-2 pointer-coarse:h-11"
                 disabled={compacting}
                 onClick={() =>
-                  void handleCompact({ thenRegenerate: true })
+                  void handleCompact({ thenGoOn: true })
                 }
               >
                 {compacting
@@ -141,7 +144,9 @@ export function ConversationErrorNotice({
               variant="outline"
               size="sm"
               className="mt-3 pointer-coarse:h-11"
-              onClick={() => handleRegenerate()}
+              onClick={() =>
+                oomError || backendError ? handleGoOn() : handleRegenerate()
+              }
             >
               <RefreshCw className="size-4" />
               {oomError || backendError

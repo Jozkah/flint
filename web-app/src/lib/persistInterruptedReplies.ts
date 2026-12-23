@@ -10,6 +10,7 @@ import { useThreads } from '@/hooks/useThreads'
 import { getServiceHub } from '@/hooks/useServiceHub'
 import { cancelPendingMessageWrites } from '@/lib/messageWriteQueue'
 import { uiMessageHasMeaningfulContent } from '@/lib/messages'
+import { planReplyResume } from '@/lib/chat/turnRecovery'
 import { getParentId, planContinuation } from '@/lib/message-branching'
 import {
   buildAssistantThreadMessage,
@@ -71,6 +72,12 @@ async function persistOne(threadId: string, { chat, data }: ChatSession) {
   if (!last || last.role !== 'assistant') return
   if (!uiMessageHasMeaningfulContent(last)) return
   if (persisted.has(last.id)) return
+  // Asked to go on, a reply waits for the model with only what it keeps. What
+  // it had written after that is in the saved copy still.
+  if (data.turn.continues.current === last.id) {
+    const added = planReplyResume([last], last.id)?.rest
+    if (added && !uiMessageHasMeaningfulContent(added)) return
+  }
 
   const message = await settleToolParts(last)
   const saved = useMessages.getState().getMessages(threadId)

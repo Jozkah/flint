@@ -127,7 +127,6 @@ describe('Stop mid-stream', () => {
           ({ selectedModel: undefined, selectedProvider: 'llamacpp' }) as never,
         continueReplaceIdRef: { current: null },
         pendingAssistantParentId: { current: null },
-        pendingContinuationRef: { current: null },
         recoverContextLimitRef: { current: null },
         setChatMessagesRef: { current: null },
         toolCallAbortController: toolAbort,

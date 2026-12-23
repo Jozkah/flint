@@ -213,6 +213,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
     selectedProvider,
     handleCompact,
     handleContextSizeIncrease,
+    handleGoOn,
   } = props.banner
   const { memoryProposals, memoryLocation, onMemoryProposalResolved } = props.memory
   const {
@@ -650,6 +651,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                   handleCompact={handleCompact}
                   handleContextSizeIncrease={handleContextSizeIncrease}
                   handleRegenerate={handleRegenerate}
+                  handleGoOn={handleGoOn}
                 />
               )}
             </ConversationContent>

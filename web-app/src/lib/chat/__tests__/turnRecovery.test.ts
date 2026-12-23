@@ -6,6 +6,7 @@ import {
   isEngineGoneError,
   isRecoverableLocalProvider,
   planEngineRecovery,
+  planReplyResume,
   resetAutoRetries,
   resolvedToolCallIds,
   turnUserMessageId,
@@ -153,6 +154,55 @@ describe('planEngineRecovery', () => {
     expect(planEngineRecovery([])).toBeUndefined()
     expect(turnUserMessageId([])).toBeUndefined()
     expect(resolvedToolCallIds(undefined)).toEqual([])
+  })
+})
+
+describe('planReplyResume', () => {
+  const asked = user('u1', 'go')
+  const reply = (parts: UIMessage['parts'], metadata?: unknown): UIMessage => ({
+    id: 'a1',
+    role: 'assistant',
+    parts,
+    metadata,
+  })
+  const ran = toolPart('call-1', 'output-available', { output: 'hi' })
+
+  it('keeps the tools that ran and goes on from what was written since', () => {
+    const before = { type: 'text' as const, text: 'Let me check.' }
+    const since = { type: 'text' as const, text: 'It says hi, wh' }
+    const stopped = reply([before, ran, since], {
+      stopped: true,
+      finishReason: 'length',
+      model: 'm',
+    })
+    const plan = planReplyResume([asked, stopped, user('u2', 'later')], 'a1')
+    expect(plan?.rest.parts).toEqual([since])
+    // It is the end of the conversation again, and how it ended is over.
+    expect(plan?.messages).toEqual([asked, reply([before, ran], { model: 'm' })])
+  })
+
+  it('has only its text to go on from when it ran no tool', () => {
+    const text = { type: 'text' as const, text: 'The lamp was' }
+    expect(planReplyResume([asked, reply([text])], 'a1')).toEqual({
+      rest: reply([text]),
+    })
+  })
+
+  it('takes a search the provider ran by itself for part of the text', () => {
+    const search = {
+      ...toolPart('search-1', 'output-available', { output: 'found' }),
+      providerExecuted: true,
+    } as UIMessage['parts'][number]
+    const text = { type: 'text' as const, text: 'The lamp was' }
+    expect(planReplyResume([asked, reply([search, text])], 'a1')?.messages).toBeUndefined()
+    // Between tools of ours it stays where it is.
+    const plan = planReplyResume([asked, reply([search, ran, text])], 'a1')
+    expect(plan?.messages?.at(-1)?.parts).toEqual([search, ran])
+  })
+
+  it('goes on with replies only', () => {
+    expect(planReplyResume([asked], 'u1')).toBeUndefined()
+    expect(planReplyResume([asked], 'gone')).toBeUndefined()
   })
 })
 

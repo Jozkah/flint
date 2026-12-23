@@ -8,19 +8,12 @@ import { useThreads } from '@/hooks/useThreads'
 import { effectiveContextLength } from '@/lib/engineModels'
 import { unloadForContextResize } from '@/lib/contextResizeUnload'
 import { stampContextErrorOnThread } from '@/lib/chat/threadHelpers'
-import {
-  hasPartial,
-  partialOf,
-  type PartialContent,
-} from '@/lib/chat/chatFinishHandler'
+import { hasRunTools } from '@/lib/chat/turnRecovery'
 import { OUT_OF_CONTEXT_SIZE } from '@/utils/error'
-
-type PendingContinuation = { message: UIMessage; content: PartialContent }
 
 /**
  * The context banner's "Increase Context Size": steps the model's window up,
- * reloads it, and resumes the reply that stopped from its partial text.
- * Lifted out of ThreadConversation.tsx unchanged, memoized on the same values.
+ * reloads it, and goes on with the reply that stopped.
  */
 export function useContextSizeIncrease({
   threadId,
@@ -28,11 +21,8 @@ export function useContextSizeIncrease({
   selectedProvider,
   getProviderByName,
   serviceHub,
-  handleRegenerate,
+  handleGoOn,
   chatMessagesRef,
-  pendingContinuationRef,
-  setContinueFromContentRef,
-  continueReplaceIdRef,
   regenerateTimerRef,
   setContextLimitError,
   setPendingContinueMessage,
@@ -42,34 +32,14 @@ export function useContextSizeIncrease({
   selectedProvider: string
   getProviderByName: ReturnType<typeof useModelProvider.getState>['getProviderByName']
   serviceHub: ServiceHub
-  handleRegenerate: (messageId?: string) => void
+  handleGoOn: () => void
   chatMessagesRef: MutableRefObject<UIMessage[]>
-  pendingContinuationRef: MutableRefObject<PendingContinuation | null>
-  setContinueFromContentRef: MutableRefObject<
-    ((content: PartialContent) => void) | null
-  >
-  continueReplaceIdRef: MutableRefObject<string | null>
   regenerateTimerRef: MutableRefObject<ReturnType<typeof setTimeout> | null>
   setContextLimitError: (error: Error | null) => void
   setPendingContinueMessage: (message: UIMessage | null) => void
 }) {
   return useCallback(async () => {
     if (!selectedModel) return
-
-    // The reply this click resumes when the turn that stopped left nothing in
-    // pendingContinuationRef (a restart or a remount empties it): the stored
-    // partial, marked `stopped`, that hydration restored. Read before the
-    // awaits below, while the transcript is still this thread's.
-    const lastMessage = chatMessagesRef.current.at(-1)
-    const storedContent =
-      lastMessage?.role === 'assistant' &&
-      (lastMessage.metadata as { stopped?: boolean } | undefined)?.stopped
-        ? partialOf(lastMessage)
-        : undefined
-    const storedPartial =
-      lastMessage && storedContent && hasPartial(storedContent)
-        ? { message: lastMessage, content: storedContent }
-        : null
 
     const updateProvider = useModelProvider.getState().updateProvider
     const provider = getProviderByName(selectedProvider)
@@ -154,18 +124,16 @@ export function useContextSizeIncrease({
       )
     }
 
-    // Resume from the partial the reply stopped at: the one captured at the
-    // `finishReason === 'length'` event, or, when none was, the stored reply
-    // read above. The regenerate then continues it, and the "Growing the
-    // Mind…" shimmer renders while the model reloads.
-    const pending = pendingContinuationRef.current ?? storedPartial
-    pendingContinuationRef.current = null
-    if (pending) {
-      setContinueFromContentRef.current?.(pending.content)
-      setPendingContinueMessage(pending.message)
-      // The partial is stored (see onFinish), so the resumed reply replaces it
-      // in place rather than forking a second version of the same answer.
-      continueReplaceIdRef.current = pending.message.id
+    // The reply that stopped is asked for again and the "Growing the Mind…"
+    // shimmer keeps its place while the model reloads. One that ran tools goes
+    // on where it is.
+    const last = chatMessagesRef.current.at(-1)
+    if (
+      last?.role === 'assistant' &&
+      (last.metadata as { stopped?: boolean } | undefined)?.stopped &&
+      !hasRunTools(last)
+    ) {
+      setPendingContinueMessage(last)
     }
 
     if (regenerateTimerRef.current) clearTimeout(regenerateTimerRef.current)
@@ -173,7 +141,7 @@ export function useContextSizeIncrease({
       regenerateTimerRef.current = null
       // Deleted in the meantime.
       if (!useThreads.getState().threads[threadId]) return
-      handleRegenerate(pending?.message.id)
+      handleGoOn()
     }, 1000)
     // The refs and state setters it also reads are stable, as they were when
     // this lived in the component.
@@ -183,7 +151,7 @@ export function useContextSizeIncrease({
     selectedProvider,
     getProviderByName,
     serviceHub,
-    handleRegenerate,
+    handleGoOn,
     threadId,
   ])
 }

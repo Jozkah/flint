@@ -773,6 +773,53 @@ describe('MessageItem', () => {
     }
   })
 
+  describe('a reply whose request failed', () => {
+    afterEach(() => useMessageErrors.setState({ errors: {} }))
+    const failed = (message: object, actions: object, isLastMessage = true) => {
+      useMessageErrors.setState({ errors: { 'msg-1': 'The server went away' } })
+      render(
+        <MessageItem
+          message={makeMsg(message) as any}
+          isFirstMessage
+          isLastMessage={isLastMessage}
+          status={'error' as any}
+          actions={actions}
+        />
+      )
+      return within(screen.getByRole('alert'))
+    }
+
+    // Regenerate starts over: the text and the tools it had run are gone.
+    it('can go on from what it had, beside starting over', () => {
+      const onContinue = vi.fn()
+      const box = failed(
+        { metadata: { stopped: true } },
+        { onContinue, onRegenerate: vi.fn() }
+      )
+      fireEvent.click(box.getByRole('button', { name: 'common:continue' }))
+      expect(onContinue).toHaveBeenCalledWith('msg-1')
+      expect(box.getByRole('button', { name: 'common:regenerate' })).toBeInTheDocument()
+    })
+
+    it('is only asked for again when there is nothing to go on from', () => {
+      const actions = { onContinue: vi.fn(), onRegenerate: vi.fn() }
+      const box = failed({ metadata: {} }, actions)
+      expect(box.queryByRole('button', { name: 'common:continue' })).toBeNull()
+    })
+
+    it('waits for a tool that still runs', () => {
+      const running = {
+        type: 'tool-lookup',
+        toolCallId: 'c1',
+        state: 'input-available',
+        input: {},
+      }
+      const actions = { onContinue: vi.fn(), onRegenerate: vi.fn() }
+      const box = failed({ parts: [running], metadata: { stopped: true } }, actions)
+      expect(box.queryByRole('button', { name: 'common:continue' })).toBeNull()
+    })
+  })
+
   it('words the per-message error title through the translations', () => {
     useMessageErrors.setState({ errors: { 'msg-1': 'model said no' } })
     try {

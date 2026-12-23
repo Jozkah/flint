@@ -13,7 +13,7 @@ import {
   type ActivityLabel,
 } from '@/lib/agentActivity'
 import type { SubagentRun } from '@/types/coworkSession'
-import { Loader, RefreshCw, TriangleAlert } from 'lucide-react'
+import { Loader, Play, RefreshCw, TriangleAlert } from 'lucide-react'
 
 import { ChainOfThoughtGroup } from './message/ChainOfThoughtGroup'
 import { WorkingIndicator } from './message/WorkingIndicator'
@@ -637,6 +637,21 @@ export const MessageItem = memo(
               </div>
               <div className="text-fg-2 break-words">{messageError}</div>
             </div>
+            {selectedModel &&
+              onContinue &&
+              !isStreaming &&
+              isLastMessage &&
+              canContinue && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleContinue}
+                  className="shrink-0 pointer-coarse:h-11"
+                >
+                  <Play className="size-3.5" />
+                  <span>{t('common:continue')}</span>
+                </Button>
+              )}
             {selectedModel &&
               onRegenerate &&
               status !== CHAT_STATUS.STREAMING &&

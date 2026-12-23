@@ -133,6 +133,23 @@ export function resolvedToolCallIds(message: UIMessage | undefined): string[] {
     .filter((id): id is string => typeof id === 'string')
 }
 
+/**
+ * Where in a reply the last tool call ended that was run here, or -1. A call
+ * the provider ran by itself is part of what it wrote.
+ */
+function lastCallRun(message: UIMessage): number {
+  let last = -1
+  message.parts.forEach((part, index) => {
+    const theirs = (part as { providerExecuted?: boolean }).providerExecuted
+    if (!theirs && isResolvedToolPart(part)) last = index
+  })
+  return last
+}
+
+/** Whether a reply ran tools: then it goes on where it is, results kept. */
+export const hasRunTools = (message: UIMessage): boolean =>
+  lastCallRun(message) >= 0
+
 /** The user message that started the turn the conversation ends with. */
 export function turnUserMessageId(
   messages: readonly UIMessage[]
@@ -150,12 +167,8 @@ export function turnUserMessageId(
  * here sends those results to the model instead of running the calls again.
  */
 export function resumableAssistantMessage(message: UIMessage): UIMessage {
-  let lastResolved = -1
-  message.parts.forEach((part, index) => {
-    if (isResolvedToolPart(part)) lastResolved = index
-  })
   const seen = new Set<string>()
-  const parts = message.parts.slice(0, lastResolved + 1).filter((part) => {
+  const parts = message.parts.slice(0, lastCallRun(message) + 1).filter((part) => {
     if (!isToolPart(part)) return true
     if (!isResolvedToolPart(part)) return false
     const id = (part as { toolCallId?: string }).toolCallId
@@ -163,11 +176,39 @@ export function resumableAssistantMessage(message: UIMessage): UIMessage {
     seen.add(id)
     return true
   })
-  const metadata = message.metadata as Record<string, unknown> | undefined
-  if (!metadata || !('error' in metadata)) return { ...message, parts }
-  const rest = { ...metadata }
-  delete rest.error
-  return { ...message, parts, metadata: rest }
+  if (!message.metadata) return { ...message, parts }
+  // It goes on, so how it ended before is over.
+  const metadata = { ...(message.metadata as Record<string, unknown>) }
+  for (const ending of ['error', 'stopped', 'finishReason']) delete metadata[ending]
+  return { ...message, parts, metadata }
+}
+
+export type ReplyResume = {
+  /** The reply with only what it wrote since its last tool call. */
+  rest: UIMessage
+  /** The conversation up to that call, results included. Absent without one. */
+  messages?: UIMessage[]
+}
+
+/**
+ * How to go on with a reply that ended before it was done. The tools it ran
+ * keep their results: asked again from the question alone, the model ran them
+ * a second time, or carried its text on without what they had told it.
+ */
+export function planReplyResume(
+  messages: readonly UIMessage[],
+  messageId: string
+): ReplyResume | undefined {
+  const at = messages.findIndex((m) => m.id === messageId)
+  const reply = messages[at]
+  if (reply?.role !== 'assistant') return undefined
+  const lastCall = lastCallRun(reply)
+  const rest = { ...reply, parts: reply.parts.slice(lastCall + 1) }
+  if (lastCall < 0) return { rest }
+  return {
+    rest,
+    messages: [...messages.slice(0, at), resumableAssistantMessage(reply)],
+  }
 }
 
 export type EngineRecoveryPlan =

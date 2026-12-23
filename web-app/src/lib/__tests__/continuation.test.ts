@@ -199,8 +199,7 @@ describe('prependContinuationToUIStream', () => {
   it('spaces the pieces when the resume started a new turn', async () => {
     const out = prependContinuationToUIStream(
       source(['The bicycle', ' is']) as never,
-      { text: 'faded as engineers' },
-      { joinFirstDelta: true }
+      { text: 'faded as engineers', newTurn: true }
     )
     expect(await collect(out)).toBe('faded as engineers The bicycle is')
   })
@@ -210,18 +209,17 @@ describe('prependContinuationToUIStream', () => {
   })
   it('does not show twice what the model says again', async () => {
     const half = 'The lamp was lit at dusk by the keeper, who'
-    for (const joinFirstDelta of [true, false]) {
+    for (const newTurn of [true, false]) {
       const out = prependContinuationToUIStream(
         source([half, ' slept', ' all day.']) as never,
-        { text: half },
-        { joinFirstDelta }
+        { text: half, newTurn }
       )
       expect(await collect(out)).toBe(`${half} slept all day.`)
     }
   })
   it('holds back nothing that was new', async () => {
     // Said before, so it could have been the start of a repeat.
-    const out = prependContinuationToUIStream(source(['Yes']) as never, { text: 'Done? Yes. Sure?' }, { joinFirstDelta: true })
+    const out = prependContinuationToUIStream(source(['Yes']) as never, { text: 'Done? Yes. Sure?', newTurn: true })
     expect(await collect(out)).toBe('Done? Yes. Sure? Yes')
   })
 })
