@@ -10,6 +10,8 @@ import {
   backfillParentIds,
   makeSibling,
   withActiveChild,
+  withParentId,
+  planUserTurn,
   repairDetachedAssistants,
   planContinuation,
   removeFromTree,
@@ -123,6 +125,37 @@ describe('message-branching', () => {
     expect(getSiblings(m, b1).map((x) => x.id)).toEqual(['b1', 'b2'])
     expect(getVersionInfo(m, b1)).toEqual({ index: 1, count: 2 })
     expect(getVersionInfo(m, b2)).toEqual({ index: 2, count: 2 })
+  })
+
+  it('leaves a new user turn unlinked in a linear thread', () => {
+    const m = [msg('u', 'user', 'hi'), msg('a', 'assistant', 'one')]
+    const turn = planUserTurn(m, msg('q', 'user', 'follow-up'))
+    expect(turn.assistantParentId).toBeNull()
+    const saved = [...m, turn.userMessage, msg('b', 'assistant', 'ok')]
+    expect(hasBranching(saved)).toBe(false)
+    expect(ids(computeActivePath(saved))).toEqual(['u', 'a', 'q', 'b'])
+  })
+
+  it('keeps a new user turn and its reply under the regenerated reply', () => {
+    // janhq/jan#9837: u -> a1 (old), u -> a2 (shown); `other` is another root.
+    const m = [
+      msg('u', 'user', 'hi', { parentId: null, activeChildId: 'a2' }),
+      msg('a1', 'assistant', 'first', { parentId: 'u' }),
+      msg('a2', 'assistant', 'retry', { parentId: 'u' }),
+      msg('other', 'user', 'edited', { parentId: null }),
+    ]
+    const turn = planUserTurn(
+      m,
+      msg('q', 'user', 'follow-up', { steered: true }),
+      'u'
+    )
+    expect(turn.userMessage.metadata).toEqual({ steered: true, parentId: 'a2' })
+    const reply = withParentId(
+      msg('b', 'assistant', 'ok'),
+      turn.assistantParentId
+    )
+    const saved = [...m, turn.userMessage, reply]
+    expect(ids(computeActivePath(saved, 'u'))).toEqual(['u', 'a2', 'q', 'b'])
   })
 
   it('selects the active root among sibling roots', () => {

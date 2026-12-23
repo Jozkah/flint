@@ -1010,6 +1010,12 @@ pub fn store_secret_record(key: &str, value: &str) -> Result<(), String> {
     store_provider_keys(&format!("auth:{key}"), &[value.to_string()])
 }
 
+/// Whether a record was stored under `key` and not deleted since, answered
+/// without reading it, so also while the keyring cannot be read.
+pub fn has_secret_record(key: &str) -> bool {
+    has_stored_key(&format!("auth:{key}"))
+}
+
 /// Read a secret record stored via [`store_secret_record`]. `None` when absent.
 pub fn load_secret_record(key: &str) -> Option<String> {
     load_provider_keys(&format!("auth:{key}"))
@@ -1062,6 +1068,13 @@ pub fn delete_secret_record(key: &str) -> Result<(), String> {
 #[cfg(test)]
 pub(crate) fn force_file_secrets() {
     KEYRING_DOWN.store(true, Ordering::Relaxed);
+}
+
+/// Remove the stored secrets but not the index that names them, which is what a
+/// keyring that cannot be read looks like. Test-only.
+#[cfg(test)]
+pub(crate) fn lose_file_secrets() {
+    fs::remove_file(secrets_file_path()).expect("stored secrets");
 }
 
 /// Keep every provider secret in the data folder's encrypted file for the

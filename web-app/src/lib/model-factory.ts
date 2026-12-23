@@ -98,6 +98,7 @@ import { isPlatformTauri } from '@/lib/platform/utils'
 import { providerRemoteApiKeyChain } from '@/lib/provider-api-keys'
 import { paramsSettings } from '@/lib/predefinedParams'
 import {
+  isGroqEndpoint,
   resolveProviderCaps,
   isModelLevelRejected,
   getMutualExclusionDrops,
@@ -109,6 +110,7 @@ import { i18n } from '@/i18n/react-i18next-compat'
 import { useAppState } from '@/hooks/useAppState'
 import { useGeneralSetting } from '@/hooks/useGeneralSetting'
 import { ensureAnthropicHeaders } from '@/lib/anthropicHeaders'
+import { anthropicCacheMiddleware } from '@/lib/anthropicCacheMiddleware'
 import { emptyTextMiddleware } from '@/lib/emptyTextMiddleware'
 import { applyCustomHeaders } from '@/lib/customHeaders'
 import { createCustomFetch } from '@/lib/model/customFetch'
@@ -1003,10 +1005,11 @@ export class ModelFactory {
       fetch: fetchImpl,
     })
 
-    // Anthropic rejects empty text blocks outright.
+    // Anthropic rejects empty text blocks outright. They go first: the cache
+    // marker belongs on the last message that is really sent.
     return wrapLanguageModel({
       model: anthropic(modelId),
-      middleware: emptyTextMiddleware(),
+      middleware: [emptyTextMiddleware(), anthropicCacheMiddleware()],
     })
   }
 
@@ -1258,8 +1261,13 @@ export class ModelFactory {
         : createCustomFetch(sendFetch, parameters, false, undefined, true)
 
     // Groq's API rejects assistant `reasoning` fields, so it always strips
-    // regardless of the toggle; other providers honor the global setting.
-    if (provider.provider === 'groq' || shouldStripReasoningFromContext()) {
+    // regardless of the toggle, whatever name the user gave the provider; other
+    // providers honor the global setting.
+    if (
+      provider.provider === 'groq' ||
+      isGroqEndpoint(provider) ||
+      shouldStripReasoningFromContext()
+    ) {
       fetchImpl = withAssistantReasoningStripped(fetchImpl)
     }
 

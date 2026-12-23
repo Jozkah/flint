@@ -1506,6 +1506,57 @@ describe('ThreadDetail route', () => {
       h.messageQueueState.takeSteering = vi.fn(() => [])
     })
 
+    // janhq/jan#9837: a queued or steered turn sent after a regenerate had no
+    // branch link, so it and its reply were gone when the chat was reopened.
+    it.each(['queued', 'steered'])(
+      'links a %s message and its reply into the regenerated branch',
+      async (how) => {
+        const saved = (id: string, role: string, at: number, metadata: object) => ({
+          id,
+          role,
+          created_at: at,
+          content: [{ type: 'text', text: { value: id, annotations: [] } }],
+          metadata,
+        })
+        h.messagesState.getMessages = vi.fn(() => [
+          saved('u1', 'user', 1, { parentId: null, activeChildId: 'a2' }),
+          saved('a1', 'assistant', 2, { parentId: 'u1' }),
+          saved('a2', 'assistant', 3, { parentId: 'u1' }),
+        ])
+        if (how === 'steered') {
+          h.messageQueueState.takeSteering = vi
+            .fn()
+            .mockReturnValueOnce([{ text: 'next' }])
+            .mockReturnValue([])
+        } else {
+          h.messageQueueState.dequeueReady = vi
+            .fn()
+            .mockReturnValueOnce({ text: 'next' })
+            .mockReturnValue(undefined)
+        }
+        renderComponent()
+        await waitFor(() => expect(h.mockSendMessage).toHaveBeenCalled())
+        act(() => {
+          ;(h as any).capturedOnFinish({
+            message: {
+              id: 'b',
+              role: 'assistant',
+              parts: [{ type: 'text', text: 'reply' }],
+              metadata: {},
+            },
+            isAbort: false,
+          })
+        })
+        const [queued, reply] = h.messagesState.addMessage.mock.calls.map(
+          (c: any[]) => c[0]
+        )
+        expect(queued.metadata.parentId).toBe('a2')
+        expect(reply.metadata.parentId).toBe(queued.id)
+        h.messageQueueState.takeSteering = vi.fn(() => [])
+        h.messageQueueState.dequeueReady = vi.fn(() => undefined)
+      }
+    )
+
     it('waits while the turn still has tools to settle', () => {
       h.appStateState.busyThreads = { 'thread-1': true }
       h.messageQueueState.dequeueReady = vi.fn(() => ({ text: 'later' }))

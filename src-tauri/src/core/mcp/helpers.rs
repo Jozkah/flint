@@ -1883,20 +1883,57 @@ pub async fn load_persisted_tool_cache<R: Runtime>(app: &AppHandle<R>) {
     let configs = app_state.mcp_active_servers.lock().await.clone();
     let usable = super::lazy::usable_cached_tools(&cache, &configs);
     let mut last_known = app_state.mcp_last_known_tools.lock().await;
-    for (name, tools) in usable {
-        last_known.entry(name).or_insert(tools);
+    let mut instructions = app_state.mcp_last_known_instructions.lock().await;
+    for (name, cached) in usable {
+        if last_known.contains_key(&name) {
+            continue;
+        }
+        if let Some(text) = cached.instructions {
+            instructions.insert(name.clone(), text);
+        }
+        last_known.insert(name, cached.tools);
     }
 }
 
-/// Persist the freshly listed tools of `name` (only when they changed).
-pub async fn persist_server_tools<R: Runtime>(
+/// Remember what a running server just listed, and persist it when it changed.
+/// A session instance's tools are kept under its template's name: every
+/// instance of it serves the same ones. What it says about using them is not
+/// kept, because that may name this session's project and the template's name
+/// is shared by every session.
+pub async fn remember_server_tools<R: Runtime>(
+    app: &AppHandle<R>,
+    name: &str,
+    peer: &rmcp::Peer<rmcp::RoleClient>,
+    tools: &[crate::core::mcp::models::ToolWithServer],
+) {
+    let app_state = app.state::<AppState>();
+    let instructions = peer
+        .peer_info()
+        .filter(|_| !super::session_vars::is_instance(name))
+        .and_then(|info| super::truncate::server_instructions(&info));
+    let name = super::session_vars::base_name(name).to_string();
+    let instructions_changed = {
+        let mut known = app_state.mcp_last_known_instructions.lock().await;
+        let before = match &instructions {
+            Some(text) => known.insert(name.clone(), text.clone()),
+            None => known.remove(&name),
+        };
+        before != instructions
+    };
+    let before = app_state.mcp_last_known_tools.lock().await.insert(name.clone(), tools.to_vec());
+    if instructions_changed || before.as_deref() != Some(tools) {
+        persist_server_tools(app, &name, tools, instructions).await;
+    }
+}
+
+/// Persist the freshly listed tools of `name` (only when they changed), under
+/// its identity.
+async fn persist_server_tools<R: Runtime>(
     app: &AppHandle<R>,
     name: &str,
     tools: &[crate::core::mcp::models::ToolWithServer],
+    instructions: Option<String>,
 ) {
-    // A session instance's tools are cached under its template's name and
-    // identity: every instance of the template serves the same tools.
-    let name = super::session_vars::base_name(name);
     let app_state = app.state::<AppState>();
     let Some(config) = app_state.mcp_active_servers.lock().await.get(name).cloned() else {
         return;
@@ -1910,6 +1947,7 @@ pub async fn persist_server_tools<R: Runtime>(
     let entry = super::lazy::CachedServerTools {
         identity: crate::core::mcp::models::definition_identity(&config),
         tools: tools.to_vec(),
+        instructions,
     };
     if cache.get(name) == Some(&entry) {
         return;
@@ -1938,12 +1976,7 @@ pub async fn refresh_server_tools<R: Runtime>(app: &AppHandle<R>, name: &str) {
                 server: super::session_vars::base_name(name).to_string(),
             })
             .collect();
-        app_state
-            .mcp_last_known_tools
-            .lock()
-            .await
-            .insert(super::session_vars::base_name(name).to_string(), mapped.clone());
-        persist_server_tools(app, name, &mapped).await;
+        remember_server_tools(app, name, &peer, &mapped).await;
     }
 }
 

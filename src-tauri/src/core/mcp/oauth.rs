@@ -10,12 +10,18 @@
 //! leaves to the caller: a persistent token store keyed by server name, the
 //! loopback listener that receives the redirect, and absolute expiry tracking.
 //!
-//! Absolute expiry is not redundant. `rmcp`'s `get_access_token` tests
-//! `expires_in()`, which is the *original* lifetime from the token response and
-//! never decreases, so its automatic refresh never fires. `StoredCredentials`
-//! stamps `expires_at` at exchange time; `authorized_client` refreshes against
+//! `StoredCredentials` stamps `expires_at` at exchange time, so a token's age is
+//! known however long ago Flint last ran: `authorized_client` refreshes against
 //! the clock when it connects, and a refresher refreshes a live connection's
 //! token ahead of its expiry for as long as that connection exists (AH-134).
+//!
+//! `rmcp` also refreshes on its own: when a request finds the token about to
+//! expire (the machine slept past the refresher) and when the server answers a
+//! live token with 401. A provider that rotates refresh tokens retires the old
+//! one each time, so a live connection's credential store is `LiveCredentials`,
+//! which writes every refresh to the secret store. With rmcp's own in-memory
+//! store the new token was lost and the next start needed a new sign-in
+//! (janhq/jan#9755).
 //!
 //! Tokens live in the OS secret store (`provider_secrets`: the keyring, or its
 //! encrypted file when the keyring is unavailable), keyed by data folder and
@@ -29,7 +35,8 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rmcp::transport::auth::{
-    AuthClient, AuthorizationManager, AuthorizationRequest, OAuthState, OAuthTokenResponse,
+    AuthClient, AuthError, AuthorizationManager, AuthorizationRequest, CredentialRefreshGuard,
+    CredentialStore, OAuthState, OAuthTokenResponse, StoredCredentials as RmcpCredentials,
 };
 use tauri_plugin_agent_tools::harness_error::{ErrorKind, HarnessError, Stage};
 
@@ -614,6 +621,127 @@ pub fn clear(data_folder: &Path, name: &str) -> Result<bool, String> {
     Ok(stored || plaintext)
 }
 
+/// The credential store of a live connection: what it sends is kept in memory,
+/// and every refresh `rmcp` makes is checked against the grant and written to
+/// the secret store.
+struct LiveCredentials {
+    data_folder: PathBuf,
+    name: String,
+    live: tokio::sync::RwLock<Live>,
+}
+
+struct Live {
+    creds: StoredCredentials,
+    /// The last refresh could not be written, so the stored record is older
+    /// than `creds` and must not replace it.
+    unsaved: bool,
+}
+
+impl LiveCredentials {
+    /// Make `manager` keep its refreshes, starting from `creds`, the record it
+    /// was built from.
+    fn attach(manager: &mut AuthorizationManager, data_folder: &Path, name: &str, creds: StoredCredentials) {
+        manager.set_credential_store(Self {
+            data_folder: data_folder.to_path_buf(),
+            name: name.to_string(),
+            live: tokio::sync::RwLock::new(Live { creds, unsaved: false }),
+        });
+    }
+
+    /// One lock per server and data folder, so two live connections in this
+    /// process cannot both spend the same refresh token.
+    fn refresh_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
+        static LOCKS: std::sync::Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>> =
+            std::sync::Mutex::new(BTreeMap::new());
+        let mut locks = LOCKS.lock().unwrap_or_else(|p| p.into_inner());
+        locks.entry(secret_key(&self.data_folder, &self.name)).or_default().clone()
+    }
+
+    /// The stored record, when it still belongs to this connection's grant.
+    fn stored(&self, creds: &StoredCredentials) -> Option<StoredCredentials> {
+        load(&self.data_folder, &self.name)
+            .filter(|stored| same_grant(stored, &creds.client_id, &creds.resource, &creds.requested_scopes))
+    }
+
+    /// Whether a refreshed record may be written. Another grant's record is not
+    /// ours to replace, and no record means the user signed out: a late refresh
+    /// must not sign them back in. A store that only cannot be read just now (a
+    /// locked keychain) looks the same, but its index still names the record,
+    /// and signing out clears that. Dropping the rotated token there would leave
+    /// the spent one for the next start.
+    fn may_store(&self, creds: &StoredCredentials) -> bool {
+        match load(&self.data_folder, &self.name) {
+            Some(stored) => same_grant(&stored, &creds.client_id, &creds.resource, &creds.requested_scopes),
+            None => provider_secrets::has_secret_record(&secret_key(&self.data_folder, &self.name)),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl CredentialStore for LiveCredentials {
+    async fn load(&self) -> Result<Option<RmcpCredentials>, AuthError> {
+        use oauth2::TokenResponse;
+        let live = self.live.read().await;
+        let creds = &live.creds;
+        // When the token was issued, not when this connection was made: rmcp
+        // counts its lifetime from here.
+        let received_at = creds
+            .expires_at
+            .zip(creds.tokens.expires_in())
+            .map(|(at, lifetime)| at.saturating_sub(lifetime.as_secs()));
+        Ok(Some(RmcpCredentials::new(
+            creds.client_id.clone(),
+            Some(creds.tokens.clone()),
+            creds.granted_scopes.clone(),
+            received_at,
+        )))
+    }
+
+    async fn save(&self, refreshed: RmcpCredentials) -> Result<(), AuthError> {
+        let Some(tokens) = refreshed.token_response else {
+            return Ok(());
+        };
+        let mut live = self.live.write().await;
+        let requested = live.creds.requested_scopes.clone();
+        // AH-135: a refresh may not widen what was granted. Refused before
+        // anything is kept, so the connection stays on the token it had.
+        let granted = granted_scopes(&tokens, &live.creds.granted_scopes);
+        check_grant(&self.name, &requested, &granted)
+            .map_err(|e| AuthError::CredentialStoreError(e.message().to_string()))?;
+        let creds = StoredCredentials::from_exchange(live.creds.client_id.clone(), tokens, live.creds.resource.clone())
+            .with_scopes(requested, granted);
+        live.unsaved = false;
+        if self.may_store(&live.creds) {
+            if let Err(e) = save(&self.data_folder, &self.name, &creds) {
+                log::warn!("refreshed the access token for '{}' but could not store it: {e}", self.name);
+                live.unsaved = true;
+            }
+        }
+        live.creds = creds;
+        Ok(())
+    }
+
+    async fn clear(&self) -> Result<(), AuthError> {
+        clear(&self.data_folder, &self.name)
+            .map(|_| ())
+            .map_err(AuthError::CredentialStoreError)
+    }
+
+    /// Held by rmcp from before it reads the refresh token until the new one is
+    /// saved. What another connection or process stored meanwhile is taken
+    /// first: its rotation made ours stale (#121).
+    async fn acquire_refresh_guard(&self) -> Result<Option<CredentialRefreshGuard>, AuthError> {
+        let guard = self.refresh_lock().lock_owned().await;
+        let mut live = self.live.write().await;
+        if !live.unsaved {
+            if let Some(stored) = self.stored(&live.creds) {
+                live.creds = stored;
+            }
+        }
+        Ok(Some(CredentialRefreshGuard::new(guard)))
+    }
+}
+
 /// Live refreshers, by secret key, so a test can prove one ends with its
 /// connection.
 static REFRESHERS: std::sync::Mutex<BTreeMap<String, usize>> = std::sync::Mutex::new(BTreeMap::new());
@@ -664,11 +792,14 @@ fn rotated_elsewhere(
     url: &str,
     requested: &[String],
 ) -> Option<StoredCredentials> {
-    let stored = stored?;
-    let same_grant = stored.client_id == client_id
+    stored.filter(|stored| same_grant(stored, client_id, url, requested) && !stored.is_expired())
+}
+
+/// Whether a stored record is for this client, resource and set of scopes.
+fn same_grant(stored: &StoredCredentials, client_id: &str, url: &str, requested: &[String]) -> bool {
+    stored.client_id == client_id
         && stored.resource == url
-        && stored.requested_scopes.as_slice() == requested;
-    (same_grant && !stored.is_expired()).then_some(stored)
+        && stored.requested_scopes.as_slice() == requested
 }
 
 /// A per-process delay before a due refresh, so processes that share a record
@@ -685,22 +816,15 @@ fn refresh_stagger() -> Duration {
 /// `REFRESH_POLL`). A refresh the provider refuses ends it too: the next
 /// request is then refused and the server reports that it needs
 /// authentication, which is where re-authorizing is offered.
-// Everything the background refresher owns for its lifetime, handed over
-// once at spawn; there is no caller to share a struct with.
-#[allow(clippy::too_many_arguments)]
 fn spawn_refresher(
     data_folder: PathBuf,
     name: String,
-    url: String,
     base: reqwest13::Client,
-    client_id: String,
     manager: Weak<tokio::sync::Mutex<AuthorizationManager>>,
-    mut current: OAuthTokenResponse,
-    mut expires_at: Option<u64>,
-    requested: Vec<String>,
-    mut granted: Vec<String>,
+    creds: StoredCredentials,
 ) {
     let alive = RefresherAlive::new(secret_key(&data_folder, &name));
+    let StoredCredentials { client_id, resource: url, requested_scopes: requested, mut expires_at, .. } = creds;
     tokio::spawn(async move {
         let _alive = alive;
         loop {
@@ -724,11 +848,10 @@ fn spawn_refresher(
             // refresh token stale, so take what it stored instead (#121).
             if let Some(stored) = rotated_elsewhere(load(&data_folder, &name), &client_id, &url, &requested) {
                 match manager_for(&name, &url, &base, &client_id, stored.tokens.clone()).await {
-                    Ok(replacement) => {
-                        *guard = replacement;
+                    Ok(mut replacement) => {
                         expires_at = stored.expires_at;
-                        current = stored.tokens;
-                        granted = stored.granted_scopes;
+                        LiveCredentials::attach(&mut replacement, &data_folder, &name, stored);
+                        *guard = replacement;
                         log::info!("took the access token for '{name}' that another session had already refreshed");
                         continue;
                     }
@@ -748,50 +871,20 @@ fn spawn_refresher(
             };
             match outcome {
                 Ok(tokens) => {
-                    // AH-135: a refresh may not widen what was granted. The
-                    // widened token is not stored, and the live connection is
-                    // put back on the token it had.
-                    let refreshed_scopes = granted_scopes(&tokens, &granted);
-                    if let Err(e) = check_grant(&name, &requested, &refreshed_scopes) {
-                        log::warn!("{}", e.message());
-                        if let Ok(previous) = manager_for(&name, &url, &base, &client_id, current.clone()).await {
-                            *guard = previous;
-                        }
-                        return;
-                    }
-                    granted = refreshed_scopes;
-                    let (tokens, carried) = keep_refresh_token(tokens, &current);
-                    if carried {
-                        // The manager holds what the provider sent, without the
-                        // refresh token; give it the whole set, or its next
-                        // refresh has nothing to send.
-                        match manager_for(&name, &url, &base, &client_id, tokens.clone()).await {
-                            Ok(replacement) => *guard = replacement,
-                            Err(e) => {
-                                log::warn!("could not keep the refresh token for '{name}' on the live connection: {e}");
-                            }
-                        }
-                    }
+                    // `LiveCredentials` checked it against the grant and kept it.
                     drop(guard);
                     drop(strong);
-                    let creds = StoredCredentials::from_exchange(client_id.clone(), tokens, url.clone())
-                        .with_scopes(requested.clone(), granted.clone());
-                    expires_at = creds.expires_at;
-                    current = creds.tokens.clone();
-                    match save(&data_folder, &name, &creds) {
-                        Ok(()) => log::info!("refreshed the access token for '{name}' ahead of its expiry"),
-                        Err(e) => log::warn!("refreshed the access token for '{name}' but could not store it: {e}"),
-                    }
+                    expires_at = expires_at_from(&tokens);
+                    log::info!("refreshed the access token for '{name}' ahead of its expiry");
                 }
                 Err(e) => {
                     // Lost a race with another process: it rotated the refresh
                     // token between our check and our request (#121).
                     if let Some(stored) = rotated_elsewhere(load(&data_folder, &name), &client_id, &url, &requested) {
-                        if let Ok(replacement) = manager_for(&name, &url, &base, &client_id, stored.tokens.clone()).await {
-                            *guard = replacement;
+                        if let Ok(mut replacement) = manager_for(&name, &url, &base, &client_id, stored.tokens.clone()).await {
                             expires_at = stored.expires_at;
-                            current = stored.tokens;
-                            granted = stored.granted_scopes;
+                            LiveCredentials::attach(&mut replacement, &data_folder, &name, stored);
+                            *guard = replacement;
                             log::info!("took the access token for '{name}' that another session refreshed first");
                             continue;
                         }
@@ -1207,19 +1300,15 @@ pub async fn authorized_client(
         }
     }
 
+    LiveCredentials::attach(&mut manager, data_folder, name, current.clone());
     let client = AuthClient::new(base.clone(), manager);
     if current.has_refresh_token() {
         spawn_refresher(
             data_folder.to_path_buf(),
             name.to_string(),
-            url.to_string(),
             base,
-            current.client_id.clone(),
             Arc::downgrade(&client.auth_manager),
-            current.tokens.clone(),
-            current.expires_at,
-            current.requested_scopes.clone(),
-            current.granted_scopes.clone(),
+            current,
         );
     }
     Ok(Some(client))
@@ -1900,6 +1989,111 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(3)).await;
             assert_eq!(fixture.entries("/token").len(), after, "a refresh after the connection was dropped");
         });
+    }
+
+    /// What an MCP request does with `client`'s token: sends it, and lets rmcp
+    /// recover from a 401 on its own.
+    async fn ask_the_server(client: &AuthClient<reqwest13::Client>, url: &str) -> Result<(), String> {
+        use rmcp::transport::streamable_http_client::StreamableHttpClient;
+        let ping = serde_json::from_value(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).unwrap();
+        client
+            .post_message(url.into(), ping, None, None, Default::default())
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// janhq/jan#9755: a refresh rmcp makes itself, after the server answers a
+    /// token that is not due with 401, reaches the secret store. The provider
+    /// rotates, so the refresh token stored at sign-in is spent by it.
+    #[test]
+    fn a_refresh_the_server_forces_is_stored_with_its_rotated_refresh_token() {
+        let dir = isolated();
+        let fixture = OauthFixture::start(&["--accept", "rt-0", "--rotate"]);
+        save(dir.path(), "srv", &fixture_creds(&fixture, "at-revoked", "rt-0", 3600)).unwrap();
+        let (url, config) = (fixture.url(), http());
+        let connect = || authorized_client(dir.path(), "srv", &url, &config, reqwest13::Client::new());
+        let refresh_token = || {
+            load(dir.path(), "srv").unwrap().tokens.refresh_token().unwrap().secret().clone()
+        };
+        runtime().block_on(async {
+            let client = connect().await.unwrap().expect("an authorized client");
+            ask_the_server(&client, &url).await.expect("answered after one silent refresh");
+            assert_eq!(refresh_token(), "rt-1", "the rotated token is the stored one");
+            assert_eq!(load(dir.path(), "srv").unwrap().tokens.access_token().secret(), "refreshed-access-1");
+
+            // A second connection made from the old record (another session)
+            // takes the rotated token instead of sending the spent one.
+            let other = connect().await.unwrap().expect("an authorized client");
+            other.auth_manager.lock().await.refresh_token().await.expect("not a spent token");
+            assert_eq!(refresh_token(), "rt-2");
+            client.auth_manager.lock().await.refresh_token().await.expect("not a spent token");
+            assert_eq!(refresh_token(), "rt-3");
+        });
+        assert!(fixture.entries("/token").iter().all(|e| e["outcome"] == "issued"), "{:?}", fixture.entries("/token"));
+    }
+
+    /// Signing out while a connection is live is final: its next refresh does
+    /// not write the record back.
+    #[test]
+    fn a_late_refresh_does_not_undo_a_sign_out() {
+        let dir = isolated();
+        let fixture = OauthFixture::start(&["--accept", "rt-0", "--rotate"]);
+        save(dir.path(), "srv", &fixture_creds(&fixture, "at-old", "rt-0", 3600)).unwrap();
+        runtime().block_on(async {
+            let client = authorized_client(dir.path(), "srv", &fixture.url(), &http(), reqwest13::Client::new())
+                .await
+                .unwrap()
+                .expect("an authorized client");
+            assert!(clear(dir.path(), "srv").unwrap());
+            client.auth_manager.lock().await.refresh_token().await.unwrap();
+        });
+        assert!(load(dir.path(), "srv").is_none(), "signed back in by a refresh");
+    }
+
+    /// A secret store that cannot be read is not a sign-out: the rotated token
+    /// is still written, or the next start would send the spent one.
+    #[test]
+    fn a_refresh_is_stored_when_the_record_cannot_be_read() {
+        let dir = isolated();
+        let fixture = OauthFixture::start(&["--accept", "rt-0", "--rotate"]);
+        save(dir.path(), "srv", &fixture_creds(&fixture, "at-old", "rt-0", 3600)).unwrap();
+        runtime().block_on(async {
+            let client = authorized_client(dir.path(), "srv", &fixture.url(), &http(), reqwest13::Client::new())
+                .await
+                .unwrap()
+                .expect("an authorized client");
+            // The index still names the record, as with a locked keychain.
+            provider_secrets::lose_file_secrets();
+            assert!(load(dir.path(), "srv").is_none());
+            client.auth_manager.lock().await.refresh_token().await.unwrap();
+        });
+        let after = load(dir.path(), "srv").expect("the refreshed record");
+        assert_eq!(after.tokens.refresh_token().unwrap().secret(), "rt-1");
+    }
+
+    /// AH-135 on a live connection: a refresh that widens the grant is refused,
+    /// neither stored nor sent.
+    #[test]
+    fn a_live_refresh_that_widens_the_grant_is_not_kept() {
+        let dir = isolated();
+        let fixture = OauthFixture::start(&["--accept", "rt-good", "--refresh-scope", "mcp:read mcp:admin"]);
+        let stored = fixture_creds(&fixture, "at-old", "rt-good", 3600)
+            .with_scopes(strings(&["mcp:read"]), strings(&["mcp:read"]));
+        save(dir.path(), "srv", &stored).unwrap();
+        let config = scoped(&fixture, &["mcp:read"]);
+        runtime().block_on(async {
+            let client = authorized_client(dir.path(), "srv", &fixture.url(), &config, reqwest13::Client::new())
+                .await
+                .unwrap()
+                .expect("an authorized client");
+            let refused = client.auth_manager.lock().await.refresh_token().await.expect_err("a widened refresh");
+            assert!(refused.to_string().contains("mcp:admin"), "{refused}");
+            assert_eq!(client.get_access_token().await.unwrap(), "at-old");
+        });
+        let after = load(dir.path(), "srv").unwrap();
+        assert_eq!(after.tokens.access_token().secret(), "at-old");
+        assert_eq!(after.granted_scopes, strings(&["mcp:read"]));
     }
 
     /// AH-134: a provider that does not resend the refresh token on refresh

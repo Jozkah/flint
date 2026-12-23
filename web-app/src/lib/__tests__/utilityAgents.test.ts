@@ -49,6 +49,16 @@ describe('runUtilityAgent', () => {
     expect(args.toolChoice).toBe('none')
   })
 
+  it('says when the answer stopped at the output limit, and only then', async () => {
+    const onTruncated = vi.fn()
+    generateText.mockResolvedValue({ text: 'done', finishReason: 'stop' })
+    await runUtilityAgent(request({ onTruncated }))
+    expect(onTruncated).not.toHaveBeenCalled()
+    generateText.mockResolvedValue({ text: 'half a', finishReason: 'length' })
+    expect(await runUtilityAgent(request({ onTruncated }))).toBe('half a')
+    expect(onTruncated).toHaveBeenCalledOnce()
+  })
+
   it('records a success with counts and without content', async () => {
     generateText.mockResolvedValue({
       text: 'Trip plan to Lisbon',

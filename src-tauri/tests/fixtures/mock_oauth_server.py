@@ -19,6 +19,9 @@ the grant to the listed scopes. A refresh returns no `scope` unless
 --omit-granted-scope is given (RFC 6749 section 5.1: then it is the scope that
 was requested).
 
+With --rotate every refresh token is accepted once and answered with the next
+one (rt-1, rt-2, ...), as OAuth 2.1 asks of a provider with public clients.
+
 Every exchange, refresh and MCP request is logged to the file named by --log as
 one JSON line -- tokens recorded only as a short fingerprint -- so a test can
 assert what was asked for, what was granted and which token each MCP request
@@ -177,7 +180,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._exchange(form)
         refresh = form.get("refresh_token", [""])[0]
         entry = {"at": time.time(), "path": "/token", "grant": grant, "refresh_token": refresh}
-        if grant != "refresh_token" or refresh != ARGS.accept:
+        with LOCK:
+            accepted = grant == "refresh_token" and refresh == ARGS.accept
+            if accepted and ARGS.rotate:
+                ARGS.rotate += 1
+                ARGS.accept = f"rt-{ARGS.rotate - 1}"
+        if not accepted:
             entry["outcome"] = "refused"
             log(entry)
             return self._json(400, {"error": "invalid_grant"})
@@ -289,6 +297,7 @@ def main():
     parser.add_argument("--initial-access", default="")
     parser.add_argument("--expires-in", type=int, default=3600)
     parser.add_argument("--omit-refresh", action="store_true")
+    parser.add_argument("--rotate", action="store_const", const=1, default=0)
     parser.add_argument("--grant-extra-scope", default="")
     parser.add_argument("--grant-only", default=None)
     parser.add_argument("--refresh-scope", default="")

@@ -122,6 +122,7 @@ macro_rules! invoke_commands_with_extras {
         core::system::commands::relaunch,
         core::system::shutdown::shutdown_for_update,
         core::system::commands::open_app_directory,
+        core::system::host_open::open_external_url,
         core::system::commands::factory_reset,
         core::system::commands::take_pending_webdata_reset,
         core::system::commands::take_factory_reset_report,
@@ -1132,6 +1133,7 @@ pub fn build_app() -> tauri::App {
             model_param_defaults: Arc::new(Mutex::new(HashMap::new())),
             mcp_reconnect_notify: Arc::new(tokio::sync::Notify::new()),
             mcp_last_known_tools: Arc::new(Mutex::new(HashMap::new())),
+            mcp_last_known_instructions: Default::default(),
             mcp_generation: Arc::new(Mutex::new(HashMap::new())),
             mcp_lazy: Default::default(),
         })
@@ -1902,6 +1904,8 @@ mod startup_guard_tests {
         );
     }
 
+    // The dialog, and so the function, is not part of the CLI build.
+    #[cfg(not(feature = "cli"))]
     #[test]
     fn busy_exit_recreates_a_missing_main_window_only() {
         assert!(super::exit_dialog_needs_window(false, false));

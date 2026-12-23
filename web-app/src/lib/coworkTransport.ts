@@ -542,6 +542,7 @@ export class CoworkChatTransport extends CustomChatTransport {
     const base = this.frozenTools ?? this.tools
     this.mcpStarting = []
     this.mcpStartingText = null
+    this.mcpInstructionsText = null
     this.mcpWithheldLabels = []
     this.mcpRead = true
     const { overlay, servers } = await loadCoworkMcpOverlay(base, this.config.planMode, {
@@ -553,6 +554,9 @@ export class CoworkChatTransport extends CustomChatTransport {
       },
       startingText: (text) => {
         this.mcpStartingText = text
+      },
+      instructionsText: (text) => {
+        this.mcpInstructionsText = text
       },
       record: (offered, listed) => this.recordMcpSet(offered, listed),
     }, this.threadId)

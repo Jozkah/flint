@@ -2,7 +2,6 @@ use crate::core::threads::helpers::write_file_atomically;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
-use tauri_plugin_opener::OpenerExt;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
@@ -157,16 +156,16 @@ async fn collect_mcp_tools<R: Runtime>(
     };
     let listed = futures_util::future::join_all(peers.into_iter().map(
         |(name, peer)| async move {
-            let result = match peer {
+            let result = match &peer {
                 Some(peer) => Some(timeout(list_timeout, peer.list_all_tools()).await),
                 None => None,
             };
-            (name, result)
+            (name, peer, result)
         },
     ))
     .await;
 
-    for (server_name, maybe_list_result) in listed {
+    for (server_name, peer, maybe_list_result) in listed {
         let fresh_tools = match maybe_list_result {
             Some(Ok(Ok(tools))) => {
                 let mapped: Vec<ToolWithServer> = tools
@@ -178,17 +177,8 @@ async fn collect_mcp_tools<R: Runtime>(
                         server: session_vars::base_name(&server_name).to_string(),
                     })
                     .collect();
-                // A session instance's tools are kept under its template's
-                // name: every instance of it serves the same tools.
-                let cache_key = session_vars::base_name(&server_name).to_string();
-                let changed = {
-                    let mut last_known = state.mcp_last_known_tools.lock().await;
-                    let changed = last_known.get(&cache_key) != Some(&mapped);
-                    last_known.insert(cache_key, mapped.clone());
-                    changed
-                };
-                if changed {
-                    super::helpers::persist_server_tools(app, &server_name, &mapped).await;
+                if let Some(peer) = &peer {
+                    super::helpers::remember_server_tools(app, &server_name, peer, &mapped).await;
                 }
                 Some(mapped)
             }
@@ -435,6 +425,7 @@ pub async fn deactivate_mcp_server<R: Runtime>(
         let mut last_known = state.mcp_last_known_tools.lock().await;
         last_known.remove(&name);
     }
+    state.mcp_last_known_instructions.lock().await.remove(&name);
     state.mcp_lazy.forget(&name);
 
     // Now remove and stop the server
@@ -623,13 +614,15 @@ pub async fn get_mcp_session_placeholders(
         .collect())
 }
 
-/// Returns name, capability tags, and description for all enabled MCP servers
-/// (regardless of live connection state — see `collect_mcp_tools`).
+/// Returns name, capability tags, description and own instructions for all
+/// enabled MCP servers, by name (regardless of live connection state — see
+/// `collect_mcp_tools`).
 #[tauri::command]
 pub async fn get_server_summaries(
     state: State<'_, AppState>,
 ) -> Result<Vec<ServerSummary>, String> {
-    let active_servers = state.mcp_active_servers.lock().await;
+    let active_servers = state.mcp_active_servers.lock().await.clone();
+    let instructions = state.mcp_last_known_instructions.lock().await;
     let mut summaries = Vec::new();
 
     for name in active_servers.keys().filter(|n| !session_vars::is_instance(n)) {
@@ -655,9 +648,11 @@ pub async fn get_server_summaries(
             name: name.clone(),
             capabilities,
             description,
+            instructions: instructions.get(name).cloned(),
         });
     }
 
+    summaries.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(summaries)
 }
 
@@ -1633,10 +1628,7 @@ pub async fn authorize_mcp_server<R: Runtime>(
         .unwrap_or(false);
     if !scheme_ok {
         log::warn!("Refusing to open a non-http(s) authorization url for '{name}'");
-    } else if let Err(e) = app
-        .opener()
-        .open_url(&pending.authorization_url, None::<&str>)
-    {
+    } else if let Err(e) = crate::core::system::host_open::open_url(&app, &pending.authorization_url) {
         log::warn!("Could not open the browser for '{name}': {e}");
     }
 

@@ -48,7 +48,13 @@ import {
   mergeSettledToolParts,
 } from '@/lib/messages'
 import { newUserThreadContent } from '@/lib/completion'
-import { computeActivePath, getVersionInfo, hasBranching } from '@/lib/message-branching'
+import {
+  activeRootIdOf,
+  computeActivePath,
+  getVersionInfo,
+  hasBranching,
+  planUserTurn,
+} from '@/lib/message-branching'
 import { useChatAttachments, NEW_THREAD_ATTACHMENT_KEY } from '@/hooks/useChatAttachments'
 import { useStreamQuiet } from '@/hooks/useStreamQuiet'
 import { isLocalContextOverflowMessage, parseContextOverflow } from '@/utils/error'
@@ -660,11 +666,18 @@ export function ThreadConversation({
   const sendQueuedMessage = useCallback(
     async (text: string, steered = false) => {
       const messageId = generateId()
-      const userMessage = newUserThreadContent(threadId, text, [], messageId)
+      const queued = newUserThreadContent(threadId, text, [], messageId)
       // janhq/jan#8864: marked where it entered a run as steering.
       if (steered) {
-        userMessage.metadata = { ...(userMessage.metadata ?? {}), steered: true }
+        queued.metadata = { ...(queued.metadata ?? {}), steered: true }
       }
+      // Linked at send time, so it follows the reply that just finished.
+      const { userMessage, assistantParentId } = planUserTurn(
+        useMessages.getState().getMessages(threadId),
+        queued,
+        activeRootIdOf(useThreads.getState().threads[threadId]?.metadata)
+      )
+      if (assistantParentId) pendingAssistantParentId.current = assistantParentId
       addMessage(userMessage)
 
       sendMessage({

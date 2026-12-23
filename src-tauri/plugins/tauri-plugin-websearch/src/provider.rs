@@ -66,6 +66,14 @@ const YOU_COM_USER_AGENT: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (https://github.com/Jozkah/flint)"
 );
+// Sent when a page is fetched from this machine. reqwest sends no User-Agent of
+// its own, and sites such as Wikipedia answer a request without one with 403
+// (janhq/jan#9842). Names the app; it does not pose as a browser.
+const PAGE_FETCH_USER_AGENT: &str = concat!(
+    "flint-websearch/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/Jozkah/flint)"
+);
 const YOU_COM_CLIENT_INFO: &str = concat!(
     "plugin; client=jan-websearch/",
     env!("CARGO_PKG_VERSION"),
@@ -543,6 +551,7 @@ fn build_public_fetch_client(hook: Option<&'static ProxyHook>) -> Result<reqwest
         builder = builder.proxy(proxy);
     }
     builder
+        .user_agent(PAGE_FETCH_USER_AGENT)
         .timeout(std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS))
         .dns_resolver(std::sync::Arc::new(PublicOnlyResolver))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
@@ -2403,6 +2412,12 @@ ok")
         assert_eq!(body, "ok");
         let request = server.await.unwrap();
         assert!(request.starts_with("GET http://93.184.216.34/page"), "{request}");
+        // Wikipedia and others answer 403 to a request that names no agent
+        // (janhq/jan#9842).
+        assert!(
+            request.to_ascii_lowercase().contains("user-agent: flint-websearch/"),
+            "{request}"
+        );
     }
 
     #[test]
