@@ -579,8 +579,7 @@ describe("Flint's own engine", () => {
     expect(revive).toHaveBeenCalledTimes(1)
   })
 
-  it('is reported at once where something else brings it back', async () => {
-    // Chat loads the engine again itself and says so.
+  it('is reported at once where nothing can load it again', async () => {
     const dead = serverOf([gone])
     const out = await settled(read(patient(dead.model, { local: true, engine: true })))
     expect(out.error).toBeDefined()

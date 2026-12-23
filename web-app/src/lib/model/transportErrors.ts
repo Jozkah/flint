@@ -6,8 +6,8 @@
 
 /**
  * What a llama.cpp turn fails with when the router answered 500 with no body:
- * its child crashed. The model is reloaded at once; the chat's automatic
- * retry (lib/chat/turnRecovery.ts) recognises the turn by this text.
+ * its child crashed. The model is reloaded at once; what waits for it
+ * (lib/model/patientModel.ts) recognises the crash by this text.
  */
 export const LLAMACPP_CRASH_MESSAGE =
   'The model crashed and is being reloaded. Please retry.'

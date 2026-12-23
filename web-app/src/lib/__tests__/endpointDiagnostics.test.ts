@@ -229,6 +229,15 @@ describe('describeChatFailure', () => {
     expect(describeChatFailure(err, 'X')).toBe('context too long')
   })
 
+  it("says in plain words that Flint's own engine stopped again", () => {
+    const cut =
+      'localhost:3141 failed: error decoding response body: connection reset (os error 10054)'
+    const message = describeChatFailure(new Error(cut), 'llamacpp')
+    expect(message).toMatch(/^The model engine stopped again\./)
+    expect(message).toContain(cut)
+    expect(describeChatFailure(new Error(cut), 'X')).toBe(cut)
+  })
+
   it('leaves other errors unchanged', () => {
     expect(describeChatFailure(new Error('boom'), 'X')).toBe('boom')
     const err = Object.assign(new Error('Bad request'), {

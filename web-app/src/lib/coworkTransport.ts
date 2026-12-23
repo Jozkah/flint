@@ -63,8 +63,6 @@ export class CoworkChatTransport extends CustomChatTransport {
   protected override compactsAtThreshold = false
   /** Nobody is waiting on the next word of a run, and a restart takes minutes. */
   protected override patienceMs = RUN_PATIENCE_MS
-  /** A run has no turn to answer again: it goes on, or it is over. */
-  protected override revivesEngine = true
   protected override abandonedCall(toolCallId: string): UIMessageChunk[] {
     return [droppedCall(toolCallId)]
   }

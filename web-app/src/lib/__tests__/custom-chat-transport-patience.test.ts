@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
   models: {} as Record<string, unknown>,
   created: [] as string[],
   fallback: [] as string[],
+  reloadModel: vi.fn(async () => undefined),
 }))
 
 vi.mock('../model-factory', () => ({
@@ -46,6 +47,7 @@ vi.mock('@/hooks/useServiceHub', () => {
   const serviceHub = {
     mcp: () => ({ getTools: async () => [], getServerSummaries: async () => [] }),
     rag: () => ({ getTools: async () => [] }),
+    models: () => ({ reloadModel: h.reloadModel }),
   }
   return {
     useServiceStore: { getState: () => ({ serviceHub }) },
@@ -53,6 +55,11 @@ vi.mock('@/hooks/useServiceHub', () => {
   }
 })
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }))
+vi.mock('@janhq/tauri-plugin-llamacpp-api', () => ({
+  getLoadedModels: vi.fn(async () => ['main']),
+  unloadLlamaModel: vi.fn(),
+  cancelModelLoad: vi.fn(),
+}))
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), warning: vi.fn() } }))
 
 import { CustomChatTransport } from '../custom-chat-transport'
@@ -228,6 +235,64 @@ describe('Chat over a server that falters', () => {
     expect(out.text).toEqual(['from the spare'])
     expect(main.sent).toHaveLength(4)
     expect(Date.now() - started).toBeLessThan(10_000)
+  })
+
+  describe("on Flint's own engine, when it dies", () => {
+    const CUT =
+      'localhost:3141 failed: error decoding response body: connection reset (os error 10054)'
+    const waits = () => {
+      const seen: unknown[] = []
+      const off = useAppState.subscribe((s) => seen.push(s.connectionWaits?.['thread-1']))
+      return { seen, off }
+    }
+    beforeEach(() => {
+      h.reloadModel.mockClear()
+      useModelProvider.setState((s) => ({
+        selectedProvider: 'llamacpp',
+        providers: [
+          ...s.providers,
+          {
+            provider: 'llamacpp',
+            active: true,
+            settings: [],
+            models: [{ id: 'main', capabilities: ['tools'] }],
+          } as never,
+        ],
+      }))
+    })
+
+    it('goes on with the reply from where it was, once the model is loaded again', async () => {
+      const dead = serve('main', [drops([says('The lamp was l')], CUT)])
+      let loaded!: ReturnType<typeof serve>
+      h.reloadModel.mockImplementationOnce(async () => {
+        loaded = serve('main', [sends(says('it at dusk.'), delta({}, 'stop'))])
+        return undefined
+      })
+      const { seen, off } = waits()
+      const out = await settled(reply(new Transport('sys', 'thread-1'))).finally(off)
+      expect(out.error).toBeUndefined()
+      expect(out.text).toEqual(['The lamp was lit at dusk.'])
+      expect(h.reloadModel).toHaveBeenCalledTimes(1)
+      expect(dead.sent).toHaveLength(1)
+      expect(loaded.sent[0].messages.at(-1)).toMatchObject({ role: 'assistant' })
+      // No time is known for a load.
+      expect(seen).toContainEqual(expect.objectContaining({ until: null }))
+      expect(useAppState.getState().connectionWaits).toEqual({})
+    })
+
+    it('asks the fallback model at once, unless the reply had begun', async () => {
+      useGeneralSetting.setState({ fallbackModels: ['gateway::spare'] })
+      serve('spare', [answers('from the spare')])
+      serve('main', [unreachable(CUT)])
+      const out = await settled(reply(new Transport('sys', 'thread-1')))
+      expect(out.text).toEqual(['from the spare'])
+      expect(h.reloadModel).not.toHaveBeenCalled()
+
+      serve('main', [drops([says('The lamp')], CUT), sends(says(' was lit.'), delta({}, 'stop'))])
+      const begun = await settled(reply(new Transport('sys', 'thread-2')))
+      expect(begun.text).toEqual(['The lamp was lit.'])
+      expect(h.reloadModel).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('reports what a server refuses at once, in its own words', async () => {

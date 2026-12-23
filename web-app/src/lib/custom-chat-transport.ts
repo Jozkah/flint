@@ -475,12 +475,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
 
   /** How long a model server that is down is waited for. */
   protected patienceMs = DEFAULT_PATIENCE_MS
-  /**
-   * Whether a local engine that died is loaded again in the middle of a
-   * request. Chat does it between two instead, where it says so and can answer
-   * the turn again (`useEngineRecovery`).
-   */
-  protected revivesEngine = false
 
   /**
    * Whether a length refusal of this request would be compacted and sent
@@ -1956,9 +1950,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       this.model = patientFor(await create(options.abortSignal), provider, {
         forMs: this.patienceMs,
         fallback: hasFallback,
-        ...(this.revivesEngine
-          ? { revive: reviving(modelId, updatedProvider ?? provider, create) }
-          : {}),
+        revive: reviving(modelId, updatedProvider ?? provider, create),
       })
       useAppState.getState().updateLoadingModel(false)
       useAppState.getState().updateThreadLoadingModel(threadId, false)

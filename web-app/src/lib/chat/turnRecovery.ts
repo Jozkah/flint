@@ -3,18 +3,15 @@ import { isContextOverflowMessage } from '@/utils/error'
 import { LLAMACPP_CRASH_MESSAGE } from '@/lib/model/transportErrors'
 
 /**
- * Getting a local turn back to an answer after its engine went away, without
- * the user retyping anything.
+ * Getting a turn back to an answer after it ended early, without the user
+ * retyping anything: what an engine that died looks like, and how a reply goes
+ * on after the tools it ran, their results reused by `toolCallId`, so no tool
+ * ever runs twice. Nothing is deleted from the thread.
  *
- * When llama.cpp dies under a request (the child crashed, the router went
- * down, the connection was cut mid-answer) the turn is retried once on its
- * own after the model is loaded again. A turn whose earlier steps already ran
- * tools is resumed after them, their results reused by `toolCallId`, so no
- * tool ever runs twice. Nothing is deleted from the thread.
- *
- * Context overflow is not handled here: the transport already compacts and
- * resends a request the engine refused for its length (overflowRecovery.ts),
- * and the context banner covers the rest.
+ * An engine that died is loaded again by the patient model
+ * (lib/model/patientModel.ts). A request the engine refused for its length is
+ * compacted and sent again by the transport (overflowRecovery.ts), and the
+ * context banner covers the rest.
  */
 
 /** Providers whose engine Flint runs itself and can load again. */
@@ -23,9 +20,6 @@ const RECOVERABLE_LOCAL_PROVIDERS: ReadonlySet<string> = new Set(['llamacpp'])
 export function isRecoverableLocalProvider(provider: string | undefined): boolean {
   return !!provider && RECOVERABLE_LOCAL_PROVIDERS.has(provider)
 }
-
-/** Automatic retries one turn gets. A second failure is shown as it is. */
-export const MAX_AUTO_RETRIES_PER_TURN = 1
 
 /**
  * OS error codes of a refused or dropped loopback connection: Windows
@@ -124,15 +118,6 @@ function isResolvedToolPart(part: Part): boolean {
   return state === 'output-available' || state === 'output-error'
 }
 
-/** `toolCallId`s of the tool calls in `message` that already ran. */
-export function resolvedToolCallIds(message: UIMessage | undefined): string[] {
-  if (!message || message.role !== 'assistant') return []
-  return message.parts
-    .filter(isResolvedToolPart)
-    .map((part) => (part as { toolCallId?: string }).toolCallId)
-    .filter((id): id is string => typeof id === 'string')
-}
-
 /**
  * Where in a reply the last tool call ended that was run here, or -1. A call
  * the provider ran by itself is part of what it wrote.
@@ -146,23 +131,13 @@ function lastCallRun(message: UIMessage): number {
   return last
 }
 
-/** The user message that started the turn the conversation ends with. */
-export function turnUserMessageId(
-  messages: readonly UIMessage[]
-): string | undefined {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index].role === 'user') return messages[index].id
-  }
-  return undefined
-}
-
 /**
  * The failed assistant message cut back to its last tool call that ran: the
  * failed step's partial text and any call it queued but never ran go, every
  * call that ran keeps its result (each `toolCallId` once). Continuing from
  * here sends those results to the model instead of running the calls again.
  */
-export function resumableAssistantMessage(message: UIMessage): UIMessage {
+function resumableAssistantMessage(message: UIMessage): UIMessage {
   const seen = new Set<string>()
   const parts = message.parts.slice(0, lastCallRun(message) + 1).filter((part) => {
     if (!isToolPart(part)) return true
@@ -205,76 +180,4 @@ export function planReplyResume(
     rest,
     messages: [...messages.slice(0, at), resumableAssistantMessage(reply)],
   }
-}
-
-export type EngineRecoveryPlan =
-  | {
-      /** Answer the turn again from its user message. */
-      kind: 'regenerate'
-      /** The user message the turn started from; the retry cap is per key. */
-      turnKey: string
-      /** The failed assistant message the retry replaces, when there is one. */
-      failedMessageId: string | undefined
-    }
-  | {
-      /**
-       * Continue the failed assistant message after its finished tool calls:
-       * their results are sent again, the calls are not run again.
-       */
-      kind: 'resume'
-      turnKey: string
-      failedMessageId: string
-      /** The conversation to continue: the failed message cut back. */
-      messages: UIMessage[]
-      reusedToolCallIds: string[]
-    }
-
-/**
- * How to retry the turn the conversation ends with, or `undefined` when there
- * is none. A turn whose earlier steps already ran tools is resumed in place:
- * a regenerate would throw their results away and the model would ask for
- * the same calls again -- a command run twice, a message sent twice.
- */
-export function planEngineRecovery(
-  messages: readonly UIMessage[]
-): EngineRecoveryPlan | undefined {
-  const turnKey = turnUserMessageId(messages)
-  if (!turnKey) return undefined
-  const last = messages.at(-1)
-  if (!last) return undefined
-  if (last.role === 'user') {
-    return { kind: 'regenerate', turnKey, failedMessageId: undefined }
-  }
-  const reusedToolCallIds = resolvedToolCallIds(last)
-  if (reusedToolCallIds.length === 0) {
-    return { kind: 'regenerate', turnKey, failedMessageId: last.id }
-  }
-  return {
-    kind: 'resume',
-    turnKey,
-    failedMessageId: last.id,
-    messages: [...messages.slice(0, -1), resumableAssistantMessage(last)],
-    reusedToolCallIds: [...new Set(reusedToolCallIds)],
-  }
-}
-
-/**
- * Turns, by the id of the user message that started them, and how many
- * automatic retries each has had. Module-wide, not per render: a thread's
- * Chat (and its error) outlives the page, and a page mounted again on the
- * same failed turn must not retry it again.
- */
-const autoRetries = new Map<string, number>()
-
-/** Takes one automatic retry for `turnKey`; false once the cap is spent. */
-export function claimAutoRetry(turnKey: string): boolean {
-  const used = autoRetries.get(turnKey) ?? 0
-  if (used >= MAX_AUTO_RETRIES_PER_TURN) return false
-  autoRetries.set(turnKey, used + 1)
-  return true
-}
-
-/** Test seam. */
-export function resetAutoRetries(): void {
-  autoRetries.clear()
 }

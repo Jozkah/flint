@@ -1,15 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { UIMessage } from '@ai-sdk/react'
 import {
-  MAX_AUTO_RETRIES_PER_TURN,
-  claimAutoRetry,
   isEngineGoneError,
   isRecoverableLocalProvider,
-  planEngineRecovery,
   planReplyResume,
-  resetAutoRetries,
-  resolvedToolCallIds,
-  turnUserMessageId,
 } from '../turnRecovery'
 import { LLAMACPP_CRASH_MESSAGE } from '@/lib/model/transportErrors'
 import { OUT_OF_CONTEXT_SIZE } from '@/utils/error'
@@ -82,81 +76,6 @@ const toolPart = (id: string, state: string, extra: Record<string, unknown> = {}
     ...extra,
   }) as unknown as UIMessage['parts'][number]
 
-describe('planEngineRecovery', () => {
-  it('regenerates a failed turn that ran no tools, keyed by its user message', () => {
-    const messages: UIMessage[] = [
-      user('u1', 'hello'),
-      {
-        id: 'a1',
-        role: 'assistant',
-        parts: [{ type: 'text', text: 'Half an ans' }],
-        metadata: { error: RESET_MID_STREAM },
-      },
-    ]
-    expect(planEngineRecovery(messages)).toEqual({
-      kind: 'regenerate',
-      turnKey: 'u1',
-      failedMessageId: 'a1',
-    })
-  })
-
-  it('regenerates when the turn failed before any reply', () => {
-    expect(planEngineRecovery([user('u1', 'a'), user('u2', 'b')])).toEqual({
-      kind: 'regenerate',
-      turnKey: 'u2',
-      failedMessageId: undefined,
-    })
-  })
-
-  it('resumes after finished tool calls, reusing them by toolCallId', () => {
-    const failed: UIMessage = {
-      id: 'a1',
-      role: 'assistant',
-      parts: [
-        { type: 'text', text: 'Let me check.' },
-        toolPart('call-1', 'output-available', { output: 'hi' }),
-        toolPart('call-2', 'output-error', { errorText: 'denied' }),
-        { type: 'text', text: 'Now the half-written next st' },
-        toolPart('call-3', 'input-available'),
-      ],
-      metadata: { error: LLAMACPP_CRASH_MESSAGE, model: 'm' },
-    }
-    const plan = planEngineRecovery([user('u1', 'go'), failed])
-    expect(plan?.kind).toBe('resume')
-    if (plan?.kind !== 'resume') return
-    expect(plan.turnKey).toBe('u1')
-    expect(plan.reusedToolCallIds).toEqual(['call-1', 'call-2'])
-    const resumed = plan.messages.at(-1)!
-    expect(resumed.id).toBe('a1')
-    // The finished calls stay with their results; the failed step's partial
-    // text and the call it never ran go, and so does the stored error.
-    expect(resumed.parts).toEqual(failed.parts.slice(0, 3))
-    expect(resumed.metadata).toEqual({ model: 'm' })
-  })
-
-  it('keeps each toolCallId once', () => {
-    const failed: UIMessage = {
-      id: 'a1',
-      role: 'assistant',
-      parts: [
-        toolPart('call-1', 'output-available', { output: 'x' }),
-        toolPart('call-1', 'output-available', { output: 'x' }),
-      ],
-    }
-    const plan = planEngineRecovery([user('u1', 'go'), failed])
-    expect(plan?.kind).toBe('resume')
-    if (plan?.kind !== 'resume') return
-    expect(plan.reusedToolCallIds).toEqual(['call-1'])
-    expect(plan.messages.at(-1)!.parts).toHaveLength(1)
-  })
-
-  it('has nothing to retry without a user message', () => {
-    expect(planEngineRecovery([])).toBeUndefined()
-    expect(turnUserMessageId([])).toBeUndefined()
-    expect(resolvedToolCallIds(undefined)).toEqual([])
-  })
-})
-
 describe('planReplyResume', () => {
   const asked = user('u1', 'go')
   const reply = (parts: UIMessage['parts'], metadata?: unknown): UIMessage => ({
@@ -181,6 +100,24 @@ describe('planReplyResume', () => {
     expect(plan?.messages).toEqual([asked, reply([before, ran], { model: 'm' })])
   })
 
+  it('keeps every call that ran once, and none that did not', () => {
+    const failed = reply(
+      [
+        ran,
+        toolPart('call-1', 'output-available', { output: 'hi' }),
+        toolPart('call-4', 'input-available'),
+        toolPart('call-2', 'output-error', { errorText: 'denied' }),
+        { type: 'text', text: 'Now the half-written next st' },
+        toolPart('call-3', 'input-available'),
+      ],
+      { error: LLAMACPP_CRASH_MESSAGE, model: 'm' }
+    )
+    const plan = planReplyResume([asked, failed], 'a1')
+    expect(plan?.messages?.at(-1)).toEqual(
+      reply([ran, toolPart('call-2', 'output-error', { errorText: 'denied' })], { model: 'm' })
+    )
+  })
+
   it('has only its text to go on from when it ran no tool', () => {
     const text = { type: 'text' as const, text: 'The lamp was' }
     expect(planReplyResume([asked, reply([text])], 'a1')).toEqual({
@@ -203,16 +140,5 @@ describe('planReplyResume', () => {
   it('goes on with replies only', () => {
     expect(planReplyResume([asked], 'u1')).toBeUndefined()
     expect(planReplyResume([asked], 'gone')).toBeUndefined()
-  })
-})
-
-describe('claimAutoRetry', () => {
-  beforeEach(() => resetAutoRetries())
-
-  it('allows one automatic retry per turn', () => {
-    expect(MAX_AUTO_RETRIES_PER_TURN).toBe(1)
-    expect(claimAutoRetry('u1')).toBe(true)
-    expect(claimAutoRetry('u1')).toBe(false)
-    expect(claimAutoRetry('u2')).toBe(true)
   })
 })

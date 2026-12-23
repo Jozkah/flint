@@ -214,7 +214,8 @@ async function untilWorthTrying(
   if (patience.engine && isEngineGoneError(failure)) {
     // Another request on this line already brought it back.
     if (line.model !== sentTo) return
-    if (!patience.revive || request.revived) throw markRetried(failure)
+    const replaceable = patience.fallback && !request.begun
+    if (!patience.revive || request.revived || replaceable) throw markRetried(failure)
     request.revived = true
     hooks.onWait?.({ reason, until: null, attempt })
     try {

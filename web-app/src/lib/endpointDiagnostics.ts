@@ -10,7 +10,9 @@
  */
 
 import { isLoopback, originOf } from '@/hooks/useProviderReachability'
+import { isEngineGoneError, isRecoverableLocalProvider } from '@/lib/chat/turnRecovery'
 import { errorText } from '@/lib/errorText'
+import { uiText } from '@/lib/uiText'
 
 export type EndpointScope = 'loopback' | 'private' | 'public' | 'unknown'
 
@@ -198,6 +200,14 @@ export function describeChatFailure(error: unknown, provider?: string): string {
       }
     | undefined
   const call = typeof err?.statusCode === 'number' ? err : (err?.lastError as typeof err)
+  // It was loaded again once already, and this request ended it again.
+  if (isRecoverableLocalProvider(provider) && isEngineGoneError(error)) {
+    const said = uiText(
+      'chat:turnRecovery.retryFailed',
+      'The model engine stopped again. Flint retried once; use Regenerate to try again.'
+    )
+    return `${said} (${fallback})`
+  }
   if (!call || typeof call.url !== 'string' || typeof call.statusCode !== 'number') {
     return fallback
   }
