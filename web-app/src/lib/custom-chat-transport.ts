@@ -71,6 +71,8 @@ import { ReasoningLoopGuard } from './reasoningLoopGuard'
 import { recordMemoryUses } from './memoryUses'
 import { getServiceHub, useServiceStore } from '@/hooks/useServiceHub'
 import { DISPATCH_PARAM_KEY, ModelFactory } from './model-factory'
+import { ABANDONED_CALL, attend } from './model/attendModel'
+import { DEFAULT_PATIENCE_MS, withPatience } from './model/patientModel'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useAssistant } from '@/hooks/useAssistant'
 import { useThreads } from '@/hooks/useThreads'
@@ -227,6 +229,8 @@ import {
   stripRetryErrorWrapper,
 } from '@/lib/chat/transport/transportErrors'
 import { isLocalChatServer } from '@/lib/chat/transport/localServer'
+import { waitForEngineReady } from '@/lib/chat/engineReadiness'
+import { isRecoverableLocalProvider } from '@/lib/chat/turnRecovery'
 import { untilAborted } from '@/lib/chat/untilAborted'
 import { UNKNOWN_WINDOW_TOAST_ID } from '@/lib/toastIds'
 
@@ -447,6 +451,15 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    */
   protected compactsAtThreshold = true
 
+  /** How long a model server that is down is waited for. */
+  protected patienceMs = DEFAULT_PATIENCE_MS
+  /**
+   * Whether a local engine that died is loaded again in the middle of a
+   * request. Chat does it between two instead, where it says so and can answer
+   * the turn again (`useEngineRecovery`).
+   */
+  protected revivesEngine = false
+
   /**
    * Whether a length refusal of this request would be compacted and sent
    * again. The pre-flight context check is lenient only then: with no such
@@ -513,6 +526,10 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   private sentCompaction: CompactionRecord | null = null
   /** HTTP status of the failure `onError` last reported, for the fallback decision. */
   private lastFailureStatus: number | undefined
+  /** What the last request failed with, as the provider's layer raised it. */
+  lastFailure: unknown
+  /** The next request has a fallback model behind it. */
+  private hasFallback = false
   /** One a failed attempt made, for the retry's reply to announce. */
   private carriedCompaction: CompactionRecord | null = null
   public model: LanguageModel | null = null
@@ -1627,6 +1644,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       this.lastFailureStatus = undefined
       const held: UIMessageChunk[] = []
       let reader: ReadableStreamDefaultReader<UIMessageChunk> | undefined
+      this.hasFallback = chain[next] !== undefined
       try {
         const stream = await this.sendOnce(options)
         reader = stream.getReader()
@@ -1725,6 +1743,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       // reads nothing from here, so it stays on the model that answered it.
       this.turnModel = original
       this.carriedCompaction = null
+      this.hasFallback = false
     }
   }
 
@@ -1781,6 +1800,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     const providerId = selection.selectedProvider
     const effectiveProviderName = providerId
     const provider = useModelProvider.getState().getProviderByName(providerId)
+    const hasFallback = this.hasFallback
+    this.lastFailure = undefined
     if (!this.serviceHub || !modelId || !provider) {
       throw new Error(i18n.t('chat:transport.serviceUnavailable'))
     }
@@ -1875,14 +1896,39 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         slotParams:
           providerId === 'llamacpp' ? this.slotParams(threadId) : undefined,
       })
-      this.model = await this.createModelOrAbort(
-        modelId,
-        updatedProvider ?? provider,
-        mergedParams,
-        providerId,
-        options.abortSignal,
-        requestId
-      )
+      const create = (signal: AbortSignal | undefined) =>
+        this.createModelOrAbort(
+          modelId,
+          updatedProvider ?? provider,
+          mergedParams,
+          providerId,
+          signal,
+          requestId
+        )
+      const model = await create(options.abortSignal)
+      // An external agent runs its own tools: asked again, it would run them
+      // again.
+      this.model = isAcpProvider(providerId)
+        ? model
+        : withPatience(model, {
+            forMs: this.patienceMs,
+            server: provider.base_url || providerId,
+            local: isLocalChatServer(providerId, provider.base_url),
+            engine: isRecoverableLocalProvider(providerId),
+            fallback: hasFallback,
+            // A server that ignores the prefill flag writes the reply again
+            // from the start, and here nobody is watching to notice.
+            resume:
+              continuationStrategy(provider) === 'prefill' ? 'prefill' : 'user-turn',
+            ...(this.revivesEngine
+              ? {
+                  revive: async (signal: AbortSignal | undefined) => {
+                    await this.loadAgain(updatedProvider ?? provider, modelId, signal)
+                    return create(signal)
+                  },
+                }
+              : {}),
+          })
       useAppState.getState().updateLoadingModel(false)
       useAppState.getState().updateThreadLoadingModel(threadId, false)
       useAppState.getState().updateModelLoadProgress(undefined)
@@ -2411,13 +2457,17 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     if (options.abortSignal?.aborted) forwardStop()
     else options.abortSignal?.addEventListener('abort', forwardStop, { once: true })
 
+    const attended = attend(this.model, {
+      onWait: (wait) =>
+        useAppState.getState().updateThreadConnectionWait(threadId, wait),
+      abandoned: (id, name) => this.abandonedCall(id, name),
+    })
     const result = streamText({
-      model: this.model,
+      model: attended.model,
       messages: modelMessages,
       abortSignal: requestAbort.signal,
-      // Hosted providers keep the SDK's two backoff retries for transient
-      // 429/5xx; local servers fail at once (see isLocalChatServer).
-      maxRetries: isLocalChatServer(providerId, provider.base_url) ? 0 : 2,
+      // The model waits for its server itself (`withPatience`).
+      maxRetries: 0,
       tools: shouldEnableTools ? normalizeToolSet(this.tools) : undefined,
       toolChoice: shouldEnableTools ? this.toolChoiceForStep() : undefined,
       system: requestSystem,
@@ -2745,6 +2795,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         // The error can be reported again, bare, by a stream wrapper; keep the
         // status the first report carried.
         if (httpStatus !== undefined) this.lastFailureStatus = httpStatus
+        if (typeof unwrapped !== 'string') this.lastFailure ??= unwrapped
         const rawMessage = unwrapped == null
           ? 'Unknown error'
           : typeof unwrapped === 'string'
@@ -2811,7 +2862,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     // `this.tools`, so the SDK would reject it and end the turn. Hand it to the
     // tool loop instead, which answers it with the "turned off" refusal.
     const finalStream = routeRefusedToolCalls(
-      continuedStream,
+      attended.through(continuedStream),
       (toolName) =>
         toolName === SHELL_TOOL_NAME &&
         !(toolName in (this.tools ?? {})) &&
@@ -2853,6 +2904,43 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         ...({ cancel: endIdle } as object),
       })
     )
+  }
+
+  /** Loads a local model again after its engine went away. */
+  private async loadAgain(
+    provider: ProviderObject,
+    modelId: string,
+    signal: AbortSignal | undefined
+  ): Promise<void> {
+    const ready = await waitForEngineReady({
+      provider,
+      modelId,
+      serviceHub: getServiceHub(),
+      signal,
+    })
+    if (ready.ok) return
+    throw engineFailure(
+      'model-errors:createModelFailed',
+      new Error(ready.error ?? `could not load ${modelId} again: ${ready.reason}`)
+    )
+  }
+
+  /**
+   * What the reply's stream says of a tool call it lost half-written: that it
+   * failed, and that a new step begins. The chat asks for another request when
+   * every call of the last step is settled, and nothing new came of this one.
+   */
+  protected abandonedCall(toolCallId: string, toolName: string): UIMessageChunk[] {
+    return [
+      {
+        type: 'tool-input-error',
+        toolCallId,
+        toolName,
+        input: {},
+        errorText: ABANDONED_CALL,
+      },
+      { type: 'start-step' },
+    ]
   }
 
   async reconnectToStream(

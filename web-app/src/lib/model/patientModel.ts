@@ -64,6 +64,8 @@ export type Patience = {
    * each try would run the whole prompt again.
    */
   local?: boolean
+  /** Another model is asked instead when this one does not start to answer. */
+  fallback?: boolean
   /** Flint's own engine: gone means gone until something loads it again. */
   engine?: boolean
   /**
@@ -141,7 +143,7 @@ function patientDelay(attempt: number): number {
 /** How long to wait before trying again after failure number `attempt`, or null not to. */
 function nextDelay(
   facts: FailureFacts,
-  patience: Patience,
+  { patience, begun }: Request,
   attempt: number,
   elapsedMs: number
 ): number | null {
@@ -152,7 +154,11 @@ function nextDelay(
     facts.status == null &&
     patience.server !== undefined &&
     !answered.has(patience.server)
-  if ((!outage || stranger || isTimeout(facts)) && attempt >= QUICK_TRIES) {
+  const replaceable = patience.fallback && !begun
+  if (
+    (!outage || stranger || replaceable || isTimeout(facts)) &&
+    attempt >= QUICK_TRIES
+  ) {
     return null
   }
   const named = parseRetryAfter(facts.retryAfter, Date.now()) ?? 0
@@ -171,6 +177,8 @@ type Request = {
   hooks: PatienceHooks
   signal: AbortSignal | undefined
   revived: boolean
+  /** The server took it: from here on no other model can stand in. */
+  begun: boolean
 }
 
 /**
@@ -208,7 +216,7 @@ async function untilWorthTrying(
     return
   }
 
-  const delay = nextDelay(facts, patience, attempt, elapsedMs)
+  const delay = nextDelay(facts, request, attempt, elapsedMs)
   if (delay == null) throw markRetried(failure)
   console.warn(`[model] ${reason}; trying again in ${Math.round(delay / 1000)}s`)
   hooks.onWait?.({ reason, until: Date.now() + delay, attempt })
@@ -227,6 +235,7 @@ async function persevere<T>(
       try {
         const result = await send(sentTo)
         if (request.patience.server) answered.add(request.patience.server)
+        request.begun = true
         return result
       } catch (failure) {
         failedAt ??= Date.now()
@@ -288,6 +297,7 @@ async function patientStream(
     hooks,
     signal: halt.signal,
     revived: false,
+    begun: false,
   }
   const send = (ask: CallOptions) =>
     persevere(request, (model) =>
@@ -312,6 +322,8 @@ async function patientStream(
   let text = ''
   let thought = ''
   let wholeCalls = 0
+  /** The provider ran a tool of its own: asking again could run it twice. */
+  let ranItself = false
   const thinking = new Set<string>()
   const writing = new Set<string>()
   const calling = new Set<string>()
@@ -366,7 +378,7 @@ async function patientStream(
       return null
     }
     const partial = text.trim() !== ''
-    if (drops >= MAX_DROPS || (partial && !how)) {
+    if (ranItself || drops >= MAX_DROPS || (partial && !how)) {
       return { failure: markRetried(failure) }
     }
     try {
@@ -452,8 +464,8 @@ async function patientStream(
         return part
       case 'tool-call':
         calling.delete(part.toolCallId)
-        // One the provider runs itself brings its own result in this stream.
-        if (!part.providerExecuted) wholeCalls++
+        if (part.providerExecuted) ranItself = true
+        else wholeCalls++
         return part
       default:
         return part
@@ -580,7 +592,14 @@ export function withPatience(
         if (prop === 'doGenerate') {
           return (options: CallOptions) =>
             persevere(
-              { line, patience, hooks, signal: options.abortSignal, revived: false },
+              {
+                line,
+                patience,
+                hooks,
+                signal: options.abortSignal,
+                revived: false,
+                begun: false,
+              },
               (current) => current.doGenerate(options)
             )
         }

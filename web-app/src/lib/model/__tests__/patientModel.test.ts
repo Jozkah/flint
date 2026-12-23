@@ -156,6 +156,20 @@ describe('a server that is down', () => {
     expect((await settled(read(model))).text).toBe('again')
   })
 
+  it('is given up on quickly when another model is there to ask instead', async () => {
+    const s = serverOf([httpError(503, 'down')])
+    const out = await settled(read(patient(s.model, { fallback: true })))
+    expect(s.sent).toHaveLength(3)
+    expect(out.tookMs).toBeLessThan(10_000)
+    // Not once its reply has begun: nobody else can finish that.
+    const begun = serverOf([
+      drops([says('Half')]),
+      ...repeat(5, httpError(503, 'down')),
+      sends(says('done'), delta({}, 'stop')),
+    ])
+    expect((await settled(read(patient(begun.model, { fallback: true })))).text).toBe('Half done')
+  })
+
   it('is asked again when it says to, not sooner', async () => {
     const s = serverOf([httpError(429, 'slow down', { 'retry-after': '40' }), answers('ok')])
     const out = await settled(read(patient(s.model)))
@@ -358,6 +372,46 @@ describe('a connection that drops', () => {
     })
     expect(abandoned).toEqual(['call_2'])
     expect(s.sent).toHaveLength(1)
+  })
+})
+
+describe('a tool the provider runs itself', () => {
+  it('is never run twice: a drop after it is reported', async () => {
+    let asked = 0
+    const agent = {
+      specificationVersion: 'v3',
+      provider: 'agent',
+      modelId: 'agent',
+      supportedUrls: {},
+      doGenerate: () => Promise.reject(new Error('unused')),
+      doStream: async () => {
+        asked++
+        const parts = [
+          { type: 'stream-start', warnings: [] },
+          {
+            type: 'tool-call',
+            toolCallId: 'c1',
+            toolName: 'edit',
+            input: '{}',
+            providerExecuted: true,
+            dynamic: true,
+          },
+        ]
+        return {
+          stream: new ReadableStream({
+            async pull(c) {
+              await new Promise((r) => setTimeout(r, 10))
+              const part = parts.shift()
+              if (part) c.enqueue(part)
+              else c.error(new Error('connection reset by peer'))
+            },
+          }),
+        }
+      },
+    } as unknown as LanguageModel
+    const out = await settled(read(patient(agent)))
+    expect(asked).toBe(1)
+    expect(failureFacts(out.error).message).toBe('connection reset by peer')
   })
 })
 
