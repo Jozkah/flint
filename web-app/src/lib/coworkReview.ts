@@ -8,7 +8,7 @@
 
 import { invokeCommand as invoke } from '@/lib/backend'
 import { useModelProvider } from '@/hooks/useModelProvider'
-import { ModelFactory } from '@/lib/model-factory'
+import { createPatientModel } from '@/lib/model/patientFor'
 import { runUtilityAgent } from '@/lib/utilityAgents'
 
 export type ReviewSeverity = 'high' | 'medium' | 'low'
@@ -61,7 +61,7 @@ export async function runDiffReview(
   const modelId = state.selectedModel?.id
   const provider = providerName ? state.getProviderByName(providerName) : undefined
   if (!provider || !modelId) throw new Error('no model is selected')
-  const model = await ModelFactory.createModel(modelId, provider, {})
+  const model = await createPatientModel(modelId, provider)
 
   const ask = (prompt: ReviewPrompt, maxOutputTokens: number) =>
     runUtilityAgent({
@@ -73,7 +73,8 @@ export async function runDiffReview(
       messages: [{ role: 'user', content: prompt.user }],
       maxOutputTokens,
       abortSignal: opts.signal,
-      maxRetries: 1,
+      // The patient model is the one that tries again.
+      maxRetries: 0,
     })
 
   const prepared = await invoke<ReviewPrepared>('agent_review_prepare', {
