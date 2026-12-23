@@ -109,6 +109,7 @@ import { i18n } from '@/i18n/react-i18next-compat'
 import { useAppState } from '@/hooks/useAppState'
 import { useGeneralSetting } from '@/hooks/useGeneralSetting'
 import { ensureAnthropicHeaders } from '@/lib/anthropicHeaders'
+import { anthropicCacheMiddleware } from '@/lib/anthropicCacheMiddleware'
 import { emptyTextMiddleware } from '@/lib/emptyTextMiddleware'
 import { applyCustomHeaders } from '@/lib/customHeaders'
 import { createCustomFetch } from '@/lib/model/customFetch'
@@ -1003,10 +1004,11 @@ export class ModelFactory {
       fetch: fetchImpl,
     })
 
-    // Anthropic rejects empty text blocks outright.
+    // Anthropic rejects empty text blocks outright. They go first: the cache
+    // marker belongs on the last message that is really sent.
     return wrapLanguageModel({
       model: anthropic(modelId),
-      middleware: emptyTextMiddleware(),
+      middleware: [emptyTextMiddleware(), anthropicCacheMiddleware()],
     })
   }
 
