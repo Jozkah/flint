@@ -3,7 +3,7 @@ import { cleanReply } from './cleanReply'
 import { participantSampling } from './persona'
 import { estimateTokens } from '@/lib/context-manager'
 import { isAbortLike } from '@/lib/coworkRunner'
-import { decideRetry, waitFor } from '@/lib/runRetry'
+import { decideRetry, isOutage, waitFor } from '@/lib/runRetry'
 import {
   CONSECUTIVE_ERRORS_TO_SUSPEND,
   checkModel,
@@ -153,7 +153,16 @@ export class RoomRunTurns extends RoomRunBase {
           messages: [{ role: 'user', content: prompt }],
           maxOutputTokens: maxOut,
           signal: this.signal,
+          ...this.patienceFor(model),
           onText: () => {},
+          onWait: (wait) => {
+            if (!forLive) return
+            this.emit({
+              type: 'live',
+              roomId: this.roomId,
+              live: { ...forLive, text: '', compacting: true, waiting: wait ?? undefined },
+            })
+          },
         })
         this.room = {
           ...this.room,
@@ -367,6 +376,7 @@ export class RoomRunTurns extends RoomRunBase {
           })
           this.room = { ...this.room, usage: addCallUsage(this.room.usage, usage, pricing) }
           if (args.participant) this.errorStreaks.set(args.participant.id, 0)
+          this.downProviders.delete(args.model.provider)
           // What a tool turn grew past its prompt (definitions and results), as
           // the provider counted it, sizes the room left for the next one.
           if (args.participant && res.toolActivity?.length && !usage.estimated) {
@@ -523,7 +533,12 @@ export class RoomRunTurns extends RoomRunBase {
         ? { contextBudget: { window: this.contextWindow(args.model) } }
         : {}),
       signal: this.signal,
+      ...this.patienceFor(args.model),
       onStreamActivity: tick,
+      onWait: (wait) => {
+        live.waiting = wait ?? undefined
+        this.emit({ type: 'live', roomId: this.roomId, live: { ...live } })
+      },
       onText: (delta) => {
         tick()
         live.text += delta
@@ -598,6 +613,7 @@ export class RoomRunTurns extends RoomRunBase {
       throw new RunAborted()
     }
     const err = toRoomCallError(e, this.signal)
+    if (err.facts.retried && isOutage(err.facts)) this.downProviders.add(args.model.provider)
 
     if (err.kind === 'overflow' && !st.shrink) {
       // The provider refused the request for length: compact harder and
@@ -624,7 +640,7 @@ export class RoomRunTurns extends RoomRunBase {
       // happened, so it does not count toward the ceiling.
       this.calls--
       const delay = Math.min(BUSY_BACKOFF_MAX_MS, BUSY_BACKOFF_START_MS * 2 ** st.busyTries++)
-      if (st.busyWaitedMs + delay <= BUSY_WAIT_MAX_MS) {
+      if (!err.facts.retried && st.busyWaitedMs + delay <= BUSY_WAIT_MAX_MS) {
         st.busyWaitedMs += delay
         const sleep = this.deps.sleep ?? waitFor
         const waited = await sleep(delay, this.signal)

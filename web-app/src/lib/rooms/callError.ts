@@ -8,7 +8,13 @@
 import { isContextLengthError } from '@/lib/compaction'
 import { isAbortLike } from '@/lib/coworkRunner'
 import { parseServerContextLimit } from '@/lib/contextLimitRecovery'
-import { classifyFailure, type FailureClass, type FailureFacts } from '@/lib/runRetry'
+import {
+  classifyFailure,
+  failureFacts,
+  type FailureClass,
+  type FailureFacts,
+} from '@/lib/runRetry'
+import type { Waiting } from '@/lib/model/patientModel'
 import { redactSecrets } from '@/lib/redact'
 import type { CoworkMode } from '@/lib/coworkMode'
 import type { PromptMessage } from './context'
@@ -103,6 +109,10 @@ export type StreamReplyInput = {
   onText: (delta: string) => void
   /** Any piece of output arriving (text, reasoning, tool-call arguments), for timing. */
   onStreamActivity?: () => void
+  /** The model's server is being waited for, or, with null, no longer. */
+  onWait?: (wait: Waiting | null) => void
+  /** How long a server that is down is waited for; absent, as long as any run does. */
+  patienceMs?: number
   /** Read-only tools for this turn, when the participant may use them. */
   toolContext?: RoomToolContext
   /** Reports each tool the participant runs, for the live/settled transcript. */
@@ -165,19 +175,6 @@ export class RoomCallError extends Error {
   }
 }
 
-function statusOf(e: unknown): number | null {
-  const o = e as { statusCode?: unknown; status?: unknown } | null
-  const s = o?.statusCode ?? o?.status
-  return typeof s === 'number' ? s : null
-}
-
-function retryAfterOf(e: unknown): string | null {
-  const headers = (e as { responseHeaders?: Record<string, string> } | null)?.responseHeaders
-  if (!headers) return null
-  const key = Object.keys(headers).find((k) => k.toLowerCase() === 'retry-after')
-  return key ? headers[key] : null
-}
-
 /**
  * Cleaned, bounded error message with credentials redacted. It is stored in
  * the journal and shown in system notes, so secrets are removed before the
@@ -195,11 +192,7 @@ export function toRoomCallError(e: unknown, signal?: AbortSignal): RoomCallError
     return new RoomCallError('aborted', 'cancelled', 'The turn was cancelled.', { aborted: true })
   }
   const message = cleanErrorMessage(e)
-  const facts: FailureFacts = {
-    status: statusOf(e),
-    retryAfter: retryAfterOf(e),
-    message,
-  }
+  const facts: FailureFacts = { ...failureFacts(e), message }
   if (isSlotBusyMessage(message)) return new RoomCallError('busy', 'busy', message, facts)
   let serverLimit = null
   try {

@@ -31,6 +31,7 @@ import {
   type EngineDeps,
   type RunOptions,
   RunAborted,
+  BRIEF_PATIENCE_MS,
   CONTEXT_MIN_EXTRA_TOKENS,
   DEFAULT_TOOL_GROWTH_TOKENS,
 } from './engineShared'
@@ -58,6 +59,11 @@ export class RoomRunBase {
   readonly toolNoted = new Set<string>()
   /** The windows servers named when they refused a request for length. */
   readonly learnedWindows = new Map<string, number>()
+  /**
+   * Providers whose server was waited for in vain, until it answers. The next
+   * speaker is often on the same one, and would sit through the same wait.
+   */
+  readonly downProviders = new Set<string>()
   /** Per participant: how far recent tool turns grew past their prompt. */
   readonly toolGrowth = new Map<string, number[]>()
   droppedNoted = false
@@ -191,6 +197,11 @@ export class RoomRunBase {
     // A server that said what its window really is outranks any setting.
     const learned = this.learnedWindows.get(modelKey(model))
     return learned != null && learned > 0 ? Math.min(known, learned) : known
+  }
+
+  /** How long to wait for the server of `model`, when not the usual time. */
+  patienceFor(model: RoomModelRef): { patienceMs?: number } {
+    return this.downProviders.has(model.provider) ? { patienceMs: BRIEF_PATIENCE_MS } : {}
   }
 
   /** Remember the window a server named in a refusal for length. */

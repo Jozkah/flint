@@ -44,13 +44,14 @@ describe('a participant that delegates', () => {
       delegation = d
       return {}
     })
-    const model = {} as LanguageModel
+    const createModel = vi.fn(async () => ({ modelId: 'the one it speaks with' }) as LanguageModel)
     const res = await streamParticipantReply(input(), {
       lookup,
-      createModel: async () => model,
+      createModel,
       streamText: stream() as never,
     })
-    expect(delegation?.model()).toBe(model)
+    expect(delegation?.model()).toMatchObject({ modelId: 'the one it speaks with' })
+    expect(createModel).toHaveBeenCalledTimes(1)
     expect(delegation?.modelId).toBe('model-1')
     // Nothing delegated: the turn's own usage, untouched.
     expect(res.usage).toEqual({ inputTokens: 100, outputTokens: 20 })

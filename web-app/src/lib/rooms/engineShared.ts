@@ -128,6 +128,9 @@ export const BUSY_BACKOFF_START_MS = 1_000
 export const BUSY_BACKOFF_MAX_MS = 15_000
 export const BUSY_WAIT_MAX_MS = 60_000
 
+/** How long a server is waited for that was just waited for in vain. */
+export const BRIEF_PATIENCE_MS = 5_000
+
 /** A pause longer than this between streamed pieces is a wait, not writing. */
 export const STREAM_GAP_MS = 2000
 

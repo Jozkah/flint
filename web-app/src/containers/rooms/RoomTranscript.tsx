@@ -52,6 +52,7 @@ import {
 } from '@/services/rooms'
 import { useRoomsApi } from './roomsBindings'
 import { CompactionDivider } from '@/containers/CompactionDivider'
+import { ConnectionWait } from '@/containers/ConnectionWait'
 import { WidgetCard } from '@/containers/message/WidgetCard'
 import { SHOW_WIDGET_TOOL } from '@/lib/visualize/constants'
 
@@ -880,9 +881,11 @@ function LiveCard({
     >
       <header className="flex flex-wrap items-center gap-1.5 text-xs">
         <AuthorName author={live.author} room={room} t={t} />
-        <span className="text-muted-foreground motion-safe:animate-pulse">
-          {liveStatusLabel(liveStatus(live, approvalTool), t)}
-        </span>
+        {!live.waiting && (
+          <span className="text-muted-foreground motion-safe:animate-pulse">
+            {liveStatusLabel(liveStatus(live, approvalTool), t)}
+          </span>
+        )}
       </header>
       <CappedAnswer name={authorLabel(live.author, room, t)} streamedLength={live.text.length} t={t}>
       {live.tools && live.tools.length > 0 && !quiet && <ToolTrace calls={live.tools} t={t} />}
@@ -897,6 +900,7 @@ function LiveCard({
         />
       ) : null}
       </CappedAnswer>
+      {live.waiting && <ConnectionWait wait={live.waiting} />}
     </article>
   )
 }

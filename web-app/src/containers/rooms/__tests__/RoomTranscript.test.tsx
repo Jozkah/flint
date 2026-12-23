@@ -143,6 +143,27 @@ describe('RoomTranscript', () => {
     expect(within(msg).getByText('to you')).toBeInTheDocument()
   })
 
+  it('says that the server of a participant is being waited for', () => {
+    render(
+      <RoomTranscript
+        room={makeRoom()}
+        journal={[]}
+        liveTurn={{
+          roomId: 'r1',
+          turnId: 't1',
+          author: { kind: 'participant', participantId: 'p2', name: 'Bob' },
+          text: '',
+          startedAt: 1,
+          waiting: { reason: 'llm-host could not connect', until: Date.now() + 12_000, attempt: 2 },
+        }}
+      />
+    )
+    const card = screen.getByTestId('room-live-turn')
+    expect(card).toHaveTextContent('llm-host could not connect')
+    expect(card).toHaveTextContent('retryingIn')
+    expect(card).not.toHaveTextContent(t('rooms:transcript.thinking'))
+  })
+
   it('uses a polite log for complete messages and streams the live turn outside it', () => {
     render(
       <RoomTranscript

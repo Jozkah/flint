@@ -20,6 +20,8 @@ import { ModelFactory } from '@/lib/model-factory'
 import { isAcpProvider } from '@/lib/acp/acpAgents'
 import { isAbortLike } from '@/lib/coworkRunner'
 import { notifyToolBatch } from '@/lib/agentTools'
+import { patientFor, reviving } from '@/lib/model/patientFor'
+import { listening, RUN_PATIENCE_MS } from '@/lib/model/patientModel'
 import { unloadLlamaModel } from '@janhq/tauri-plugin-llamacpp-api'
 import { defaultProviderLookup, type ProviderLookup } from './availability'
 import { buildRoomTools, roomMcpServerOf } from './roomTools'
@@ -153,17 +155,22 @@ export async function streamParticipantReply(
     provider.models?.find((m) => m.id === input.model.id)
   )
 
-  let languageModel: LanguageModel
-  try {
-    languageModel = await createModelOrAbort(
+  const load = (signal: AbortSignal = input.signal) =>
+    createModelOrAbort(
       input.model,
       provider,
-      input.signal,
+      signal,
       deps.createModel,
       // The model's own sampling, then the assistant's; the participant's own
       // reasoning setting wins where they overlap.
       { ...modelSampling, ...(input.sampling ?? {}), ...(reasoning.params ?? {}) }
     )
+  let languageModel: LanguageModel
+  try {
+    languageModel = patientFor(await load(), provider, {
+      forMs: input.patienceMs ?? RUN_PATIENCE_MS,
+      revive: reviving(input.model.id, provider, load),
+    })
   } catch (e) {
     if (isAbortLike(e, input.signal)) throw toRoomCallError(e, input.signal)
     // Every slot of the local engine is taken: a wait, never a load failure.
@@ -246,7 +253,9 @@ export async function streamParticipantReply(
   )
   try {
     const result = stream({
-      model: languageModel,
+      model: listening(languageModel, { onWait: input.onWait }),
+      // The model waits for its server itself.
+      maxRetries: 0,
       system: input.system,
       messages: input.messages,
       maxOutputTokens: input.maxOutputTokens,
