@@ -26,7 +26,13 @@ pub(super) fn handle_mouse(app: &mut App, mouse: MouseEvent) {
             } else {
                 SelectionMode::Linear
             };
-            app.selection = Some(Selection::new((mouse.column, mouse.row), mode));
+            let at = (mouse.column, mouse.row);
+            app.selection = Some(Selection {
+                // A docked prompt and the input lie below the transcript, not
+                // past its edge: a drag over them scrolls nothing.
+                dragging: app.transcript_rect.contains(at.into()),
+                ..Selection::new(at, mode)
+            });
         }
         MouseEventKind::Drag(MouseButton::Left) => {
             if let Some(sel) = app.selection.as_mut() {

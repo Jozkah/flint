@@ -23,7 +23,8 @@ pub(super) struct Selection {
     pub(super) anchor: (u16, u16),
     pub(super) head: (u16, u16),
     pub(super) mode: SelectionMode,
-    /// Button still held, so edge auto-scroll may run.
+    /// Button still held after a press on the transcript, so edge auto-scroll
+    /// may run.
     pub(super) dragging: bool,
     /// The pointer moved since the press. A press that never moves is a click
     /// (expand a tool row), not a selection.
