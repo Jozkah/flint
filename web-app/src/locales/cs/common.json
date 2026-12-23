@@ -1282,7 +1282,7 @@
     "stoppedSteps": "Zastaveno po {{max}} krocích. Agent neskončil.",
     "keepGoing": "Pokračovat",
     "stoppedTokens": "Zastaveno — tento požadavek vyčerpal svůj limit {{max}} tokenů. Pokračovat začne nový limit.",
-    "stoppedWindow": "Zastaveno před odesláním: konverzace se už nevejde do kontextového okna modelu ({{detail}}). Pokud model zvládne více, zvyšte Max Context Tokens v nastavení modelu asistenta; jinak začněte novou relaci.",
+    "stoppedWindow": "Zastaveno před odesláním: konverzace se už nevejde do kontextového okna modelu ({{detail}}).",
     "compact": "Zhustit",
     "compacting": "Zhušťování…",
     "compactFailed": "Zatím není co zhustit.",

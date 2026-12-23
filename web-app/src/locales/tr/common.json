@@ -1253,7 +1253,7 @@
     "stoppedSteps": "{{max}} adımda durduruldu. Ajan bitiremedi.",
     "keepGoing": "Devam et",
     "stoppedTokens": "Durduruldu — bu istek {{max}} tokenlik payını kullandı. Devam et yeni bir pay başlatır.",
-    "stoppedWindow": "Göndermeden önce durduruldu: konuşma artık modelin bağlam penceresine sığmıyor ({{detail}}). Model daha fazlasını kabul ediyorsa asistanın model ayarlarında Max Context Tokens değerini artırın; aksi halde yeni bir oturum başlatın.",
+    "stoppedWindow": "Göndermeden önce durduruldu: konuşma artık modelin bağlam penceresine sığmıyor ({{detail}}).",
     "compact": "Kısa bağlam",
     "compacting": "Sıkıştırılıyor…",
     "compactFailed": "Henüz sıkıştırılacak bir şey yok.",

@@ -1255,7 +1255,7 @@
     "stoppedSteps": "已在 {{max}} 步停止。Agent 尚未完成。",
     "keepGoing": "继续",
     "stoppedTokens": "已停止 — 此请求已用完 {{max}} 个令牌的额度。继续将开始新的额度。",
-    "stoppedWindow": "发送前已停止：对话已超出模型的上下文窗口（{{detail}}）。如果模型能接受更多，请在助手的模型设置中调高 Max Context Tokens；否则请开始新会话。",
+    "stoppedWindow": "发送前已停止：对话已超出模型的上下文窗口（{{detail}}）。",
     "compact": "压缩",
     "compacting": "正在压缩…",
     "compactFailed": "暂无可压缩的内容。",
