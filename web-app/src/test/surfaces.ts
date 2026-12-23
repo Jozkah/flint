@@ -124,6 +124,8 @@ export class Chat {
   messages: UIMessage[] = []
   error: Error | undefined
   tools: Record<string, ReturnType<typeof offers>> = { look: offers() }
+  /** Called when the calls of a reply have been run. */
+  ran: () => void = () => {}
   system: string
 
   constructor(system = 'Be brief.') {
@@ -199,6 +201,7 @@ export class Chat {
         call.state = 'output-available'
         call.output = 'found'
       }
+      this.ran()
     }
     throw new Error('the chat never came to an end')
   }

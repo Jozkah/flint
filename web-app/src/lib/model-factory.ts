@@ -58,7 +58,11 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { isGenuineOpenAIHost, resolveApiFormat, type ApiFormat } from '@/lib/apiFormat'
 import { withApiFormatFallback } from '@/lib/apiFormatFallback'
 import { callSignatures, keepsCallSignatures } from '@/lib/model/callSignatures'
-import { chatThinking, marksThinkingThatGoesBack } from '@/lib/model/earlierThinking'
+import {
+  chatThinking,
+  marksThinkingThatGoesBack,
+  sealedThinking,
+} from '@/lib/model/earlierThinking'
 import { withQuirks } from '@/lib/model/serverQuirks'
 import { requestUrlOf } from '@/lib/model/transportErrors'
 import { rememberApiFormat } from '@/lib/apiFormatMemory'
@@ -994,15 +998,17 @@ export class ModelFactory {
     ensureAnthropicHeaders(provider, headers)
 
     const keyChain = providerRemoteApiKeyChain(provider)
+    const thinking = sealedThinking({ baseUrl: provider.base_url, modelId })
+    const sendFetch = withQuirks(getRuntimeFetch(), [thinking])
     const fetchImpl =
       keyChain.length > 1
         ? createApiKeyRotatingFetch(
-            getRuntimeFetch(),
+            sendFetch,
             keyChain,
             parameters,
             'x-api-key'
           )
-        : createCustomFetch(getRuntimeFetch(), parameters)
+        : createCustomFetch(sendFetch, parameters)
 
     const anthropic = createAnthropic({
       apiKey: requireRemoteApiKey(provider, keyChain),
@@ -1017,6 +1023,7 @@ export class ModelFactory {
     return wrapLanguageModel({
       model: anthropic(modelId),
       middleware: [
+        marksThinkingThatGoesBack(thinking),
         replyCapMiddleware(anthropicReplyCap(modelId, window)),
         emptyTextMiddleware(),
         anthropicCacheMiddleware(),
@@ -1095,14 +1102,17 @@ export class ModelFactory {
       )
     }
     // Signing must be innermost: nothing may touch the body after the SigV4
-    // hash is taken. OpenAI-style assistant params are not merged into the
+    // hash is taken, and a request sent again is signed again. OpenAI-style
+    // assistant params are not merged into the
     // Converse body (they are invalid there); only dispatch identity rides.
     const dispatchOnly: Record<string, unknown> =
       parameters[DISPATCH_PARAM_KEY] !== undefined
         ? { [DISPATCH_PARAM_KEY]: parameters[DISPATCH_PARAM_KEY] }
         : {}
     const fetchImpl = createCustomFetch(
-      createBedrockSigningFetch(getRuntimeFetch()),
+      withQuirks(createBedrockSigningFetch(getRuntimeFetch()), [
+        sealedThinking({ baseUrl: baseURL, modelId }),
+      ]),
       dispatchOnly
     )
     const bedrock = createAmazonBedrock({
@@ -1270,6 +1280,7 @@ export class ModelFactory {
     const sendFetch = withReasoningRejectionRetry(
       withQuirks(getRuntimeFetch(), [
         thinking,
+        sealedThinking({ baseUrl: provider.base_url, modelId }),
         callSignatures({ baseUrl: provider.base_url, modelId }),
       ]),
       () => rememberReasoningRejected(provider.provider, modelId)
