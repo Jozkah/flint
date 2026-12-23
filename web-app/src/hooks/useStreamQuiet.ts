@@ -26,12 +26,14 @@ function signature(parts: readonly LoosePart[]): string {
 
 /**
  * While a reply streams, the moment its last token landed once nothing has
- * arrived for QUIET_STREAM_MS, else null. A tool that is still running does not
- * count: that wait is the tool's. Ticks from the shared second clock.
+ * arrived for QUIET_STREAM_MS, or its server is `away` and being waited for,
+ * else null. A tool that is still running does not count: that wait is the
+ * tool's. Ticks from the shared second clock.
  */
 export function useStreamQuiet(
   status: string,
-  messages: readonly UIMessage[]
+  messages: readonly UIMessage[],
+  away = false
 ): number | null {
   const streaming = status === 'streaming'
   const now = useSecondClock(streaming)
@@ -47,5 +49,5 @@ export function useStreamQuiet(
     last.current = { sig, at: Date.now() }
   }
   if (toolPending(parts)) return null
-  return now - last.current.at >= QUIET_STREAM_MS ? last.current.at : null
+  return away || now - last.current.at >= QUIET_STREAM_MS ? last.current.at : null
 }

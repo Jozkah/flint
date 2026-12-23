@@ -32,6 +32,22 @@ describe('useStreamQuiet', () => {
     expect(result.current).toBe(start)
   })
 
+  // Ten seconds of a reply that just stands still look like a hang.
+  it('counts at once while the server is being waited for', () => {
+    const start = Date.now()
+    const m = msg([{ type: 'text', text: 'a' }])
+    const { result, rerender } = renderHook(
+      ({ away }) => useStreamQuiet('streaming', m, away),
+      { initialProps: { away: false } }
+    )
+    expect(result.current).toBeNull()
+    act(() => void vi.advanceTimersByTime(1000))
+    rerender({ away: true })
+    expect(result.current).toBe(start)
+    rerender({ away: false })
+    expect(result.current).toBeNull()
+  })
+
   it('stays null when not streaming', () => {
     const m = msg([{ type: 'text', text: 'a' }])
     const { result } = renderHook(() => useStreamQuiet('submitted', m))

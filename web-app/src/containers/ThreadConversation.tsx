@@ -532,7 +532,8 @@ export function ThreadConversation({
     return !!last && last.role === 'assistant'
   }, [chatMessages])
 
-  const quietSince = useStreamQuiet(status, chatMessages)
+  const serverAway = useAppState((s) => !!s.connectionWaits?.[threadId])
+  const quietSince = useStreamQuiet(status, chatMessages, serverAway)
 
   useEffect(() => {
     if (status === 'streaming') {
