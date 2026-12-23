@@ -341,6 +341,8 @@ features = ["protocol-asset", "macos-private-api", "test", "unstable"]
 [dev-dependencies]
 jan-process = { path = "./process", features = ["console-watch"] }
 tauri-plugin-agent-tools = { path = "./plugins/tauri-plugin-agent-tools", default-features = false, features = ["test-default-trusted"] }
+# The parser tauri-plugin-http reads its URL scopes with; keep it on that version.
+urlpattern = "0.3"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "=0.30.1", features = ["signal", "process", "resource"] }
