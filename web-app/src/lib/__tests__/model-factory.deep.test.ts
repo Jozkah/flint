@@ -317,6 +317,22 @@ describe('model-factory deep coverage', () => {
       expect(body.max_tokens).toBe(-1)
     })
 
+    // Without the flag llama-server says the whole of it again before it goes on.
+    it('asks for a reply that stopped part-way to be gone on with', async () => {
+      vi.mocked(invoke).mockResolvedValue({ port: 8080, api_key: 'k' })
+      await ModelFactory.createModel('m', mkProvider('llamacpp'), {})
+      const messages = [{ role: 'user', content: 'a' }]
+      const opts = getOpts()
+      for (const asked of [messages, [...messages, { role: 'assistant', content: 'half' }]]) {
+        await opts.fetch('http://x', { method: 'POST', body: JSON.stringify({ messages: asked }) })
+      }
+      const sent = vi
+        .mocked(httpFetch)
+        .mock.calls.map(([, init]) => JSON.parse(init!.body as string))
+      expect(sent.map((b) => b.continue_final_message)).toEqual([undefined, true])
+      expect(sent.map((b) => b.add_generation_prompt)).toEqual([undefined, false])
+    })
+
     it('throws when startModel fails with Error', async () => {
       mockStartModel.mockRejectedValueOnce(new Error('GPU fail'))
       await expect(ModelFactory.createModel('m', mkProvider('llamacpp'), {})).rejects.toThrow('Failed to start model: GPU fail')

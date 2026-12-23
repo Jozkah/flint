@@ -27,9 +27,11 @@ export function patientFor(
     server: provider.base_url || provider.provider,
     local: isLocalChatServer(provider.provider, provider.base_url),
     engine: isRecoverableLocalProvider(provider.provider),
-    // A server that ignores the prefill flag writes the reply again from the
-    // start, and here nobody is watching to notice.
-    resume: continuationStrategy(provider) === 'prefill' ? 'prefill' : 'user-turn',
+    // Only Flint's own engines are known to go on from a prefill. Another server
+    // may take the reply for finished and end it there, where it broke off.
+    resume: isRecoverableLocalProvider(provider.provider)
+      ? continuationStrategy(provider)
+      : 'user-turn',
     ...over,
   })
 }

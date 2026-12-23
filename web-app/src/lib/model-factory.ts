@@ -824,6 +824,7 @@ export class ModelFactory {
     ) {
       customFetch = withAssistantReasoningStripped(customFetch)
     }
+    customFetch = withContinueFinalMessage(customFetch)
 
     const llamaConfig = {
       provider: 'llamacpp',

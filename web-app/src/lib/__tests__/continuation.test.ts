@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
-  CONTINUE_PROMPT,
   buildContinuationMessages,
   continuationJoin,
   continuationStrategy,
   withContinueFinalMessage,
+  withoutRepeats,
 } from '../chat/transport/continuation'
 import { prependContinuationToUIStream } from '../chat/transport/messageShaping'
 
@@ -12,9 +12,13 @@ const p = (provider: string, base_url?: string, api_type?: 'anthropic' | 'openai
   ({ provider, base_url, api_type }) as Parameters<typeof continuationStrategy>[0]
 
 describe('continuationStrategy', () => {
-  it('keeps the engine prefill for llama.cpp and MLX', () => {
-    expect(continuationStrategy(p('llamacpp'))).toBe('prefill')
+  it('keeps the engine prefill for MLX', () => {
     expect(continuationStrategy(p('mlx'))).toBe('prefill')
+  })
+  // llama.cpp goes on by itself too, but then says the whole prefill again
+  // first. Told to continue it, it does not.
+  it('tells llama.cpp to continue the final message', () => {
+    expect(continuationStrategy(p('llamacpp'))).toBe('prefill-flag')
   })
   it('asks OpenAI-compatible servers to continue the final message', () => {
     expect(continuationStrategy(p('my-vllm', 'http://100.1.2.3:8553/v1'))).toBe('prefill-flag')
@@ -38,11 +42,28 @@ describe('buildContinuationMessages', () => {
     expect(buildContinuationMessages(base, partial, 'prefill')).toEqual([...base, partial])
     expect(buildContinuationMessages(base, partial, 'prefill-flag')).toEqual([...base, partial])
   })
-  it('adds the continue request as a user turn otherwise', () => {
+  it('asks for the rest as a user turn otherwise', () => {
     const out = buildContinuationMessages(base, partial, 'user-turn')
     expect(out).toHaveLength(3)
     expect(out[1]).toBe(partial)
-    expect(out[2]).toEqual({ role: 'user', content: [{ type: 'text', text: CONTINUE_PROMPT }] })
+    expect(out[2]).toMatchObject({ role: 'user', content: [{ type: 'text' }] })
+  })
+  // A small model asked only to go on often starts over; one that is told
+  // where it stopped rarely does.
+  it('says where the reply stopped', () => {
+    const asked = (content: unknown) => {
+      const out = buildContinuationMessages<{ role: string; content: unknown }>(
+        base,
+        { role: 'assistant', content },
+        'user-turn'
+      )
+      return (out[2].content as { text: string }[])[0].text
+    }
+    expect(asked('half')).toContain('\n\nhalf\n\n')
+    const long = `${'begin '.repeat(60)}and here it stopped`
+    const text = asked([{ type: 'reasoning', text: 'hm' }, { type: 'text', text: long }])
+    expect(text).toContain('begin and here it stopped\n\n')
+    expect(text.length).toBeLessThan(long.length)
   })
 })
 
@@ -55,6 +76,82 @@ describe('continuationJoin', () => {
     expect(continuationJoin('engineers', ' the')).toBe('')
     expect(continuationJoin('engineers', '.')).toBe('')
     expect(continuationJoin('', 'x')).toBe('')
+  })
+})
+
+describe('withoutRepeats', () => {
+  /** What is shown of `next`, which has to be the same whatever pieces it comes in. */
+  const shown = (before: string, next: string, newTurn = true) => {
+    const ways = [[next], [...next], next.match(/\s*\S+|\s+$/g) ?? []].map((pieces) => {
+      const rest = withoutRepeats(before, newTurn)
+      return pieces.map((piece) => rest.take(piece)).join('') + rest.end()
+    })
+    expect(new Set(ways).size).toBe(1)
+    return ways[0]
+  }
+  const LAMP =
+    'In the 19th century, lighthouses kept ships away from rocky shores. These structures were'
+
+  it('passes on what a reply goes on with', () => {
+    expect(shown('faded as engineers', 'The bicycle is')).toBe(' The bicycle is')
+    expect(shown('faded as engineers', ', who')).toBe(', who')
+    expect(shown('faded as engineer', 'ing past', false)).toBe('ing past')
+    expect(shown(LAMP, ' built high up', false)).toBe(' built high up')
+  })
+
+  it('leaves out a reply that is said again from the start', () => {
+    for (const newTurn of [true, false]) {
+      expect(shown(LAMP, `${LAMP} built high up`, newTurn)).toBe(' built high up')
+      expect(shown(`\n\n${LAMP}`, `${LAMP} built`, newTurn)).toBe(' built')
+    }
+    // Cut off in the middle of a word.
+    expect(shown('Lighthouses were essential for ma', 'Lighthouses were essential for maritime')).toBe('ritime')
+  })
+
+  it('leaves out the last words when they are said again', () => {
+    expect(shown(LAMP, 'These structures were often high.')).toBe(' often high.')
+    expect(shown(`${LAMP} essential for ma`, 'were essential for maritime use')).toBe('ritime use')
+  })
+
+  it('leaves out even one word when it is the very last, said again', () => {
+    expect(shown('It all changed with the rise', 'the rise of steam')).toBe(' of steam')
+    expect(shown('It all changed with the rise', 'rise of steam')).toBe(' of steam')
+    expect(shown('return foo', 'foo(bar)')).toBe('(bar)')
+    // A longer word, a bracket that closes another one, a row of its own.
+    expect(shown('half the price per', 'person')).toBe(' person')
+    expect(shown('if (a) {\n  b()\n}', '}')).toBe('}')
+    expect(shown('| the | end |\n', '| the | next |')).toBe('| the | next |')
+    // An engine that goes on by itself means what it says.
+    expect(shown('oh no', ' no no', false)).toBe(' no no')
+  })
+
+  it('starts a new paragraph for a reply that starts over and takes another turn', () => {
+    const next = 'In the 19th century, lighthouses were often built by hand.'
+    expect(shown(LAMP, next)).toBe(`\n\n${next}`)
+  })
+
+  it('leaves out nothing that only looks like a repeat', () => {
+    // An engine that goes on by itself, cut off inside a number.
+    expect(shown('1', '10 euros', false)).toBe('10 euros')
+    expect(shown(`1${'0'.repeat(20)}`, `${'0'.repeat(15)}1`, false)).toBe(`${'0'.repeat(15)}1`)
+    // The next line begins as the first one did.
+    const line = 'SELECT * FROM users WHERE id ='
+    expect(shown(`${line} 1;\n`, `${line} 2;`, false)).toBe(`${line} 2;`)
+    expect(shown(`${line} 1;\n`, `${line} 2;`)).toContain(`${line} 2;`)
+  })
+
+  it('does not take words in common for a repeat', () => {
+    expect(shown('The lamp was lit at dusk. The', 'lamp was bright.')).toBe(' lamp was bright.')
+    expect(shown('const a = 1\nconst b = 2\n', 'const c = 3')).toBe('const c = 3')
+    expect(shown('Is it done? Yes', '.')).toBe('.')
+    expect(shown('Is it done? Yes.', 'Yes')).toBe(' Yes')
+  })
+
+  it('adds nothing when nothing new is said', () => {
+    expect(shown(LAMP, 'These structures were')).toBe('')
+    expect(shown(LAMP, LAMP)).toBe('')
+    expect(shown(LAMP, LAMP.slice(0, 40))).toBe('')
+    expect(shown(LAMP, '')).toBe('')
   })
 })
 
@@ -110,5 +207,21 @@ describe('prependContinuationToUIStream', () => {
   it('joins nothing for a prefill that continues mid-word', async () => {
     const out = prependContinuationToUIStream(source(['ing past']) as never, { text: 'engineer' })
     expect(await collect(out)).toBe('engineering past')
+  })
+  it('does not show twice what the model says again', async () => {
+    const half = 'The lamp was lit at dusk by the keeper, who'
+    for (const joinFirstDelta of [true, false]) {
+      const out = prependContinuationToUIStream(
+        source([half, ' slept', ' all day.']) as never,
+        { text: half },
+        { joinFirstDelta }
+      )
+      expect(await collect(out)).toBe(`${half} slept all day.`)
+    }
+  })
+  it('holds back nothing that was new', async () => {
+    // Said before, so it could have been the start of a repeat.
+    const out = prependContinuationToUIStream(source(['Yes']) as never, { text: 'Done? Yes. Sure?' }, { joinFirstDelta: true })
+    expect(await collect(out)).toBe('Done? Yes. Sure? Yes')
   })
 })

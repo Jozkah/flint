@@ -8,7 +8,7 @@ import type {
 } from '@ai-sdk/provider'
 import {
   buildContinuationMessages,
-  continuationJoin,
+  withoutRepeats,
   type ContinuationStrategy,
 } from '@/lib/chat/transport/continuation'
 import { isEngineGoneError } from '@/lib/chat/turnRecovery'
@@ -256,6 +256,15 @@ async function persevere<T>(
   }
 }
 
+/** What may come while a text is still being written. */
+const WITHIN_TEXT = new Set<string | undefined>(['text-delta', 'text-end', 'raw'])
+
+/** The reply a request is itself going on with, when it is a prefill. */
+const prefilled = ({ prompt }: CallOptions, how: ContinuationStrategy | undefined) => {
+  const last = prompt[prompt.length - 1]
+  return how !== 'user-turn' && last?.role === 'assistant' ? last : null
+}
+
 /** The request that asks for the rest of a reply that got as far as `text`. */
 function resuming(
   options: CallOptions,
@@ -263,10 +272,9 @@ function resuming(
   thought: string,
   how: ContinuationStrategy
 ): CallOptions {
-  const last = options.prompt[options.prompt.length - 1]
   // A prefill is one message. When the reply was already being continued from
   // one, what came since belongs to it.
-  const begun = how !== 'user-turn' && last?.role === 'assistant' ? last : null
+  const begun = prefilled(options, how)
   const partial: LanguageModelV3Message = {
     role: 'assistant',
     content: [
@@ -348,8 +356,16 @@ async function patientStream(
   let failed = false
   /** An event the SDK could not read, in case it turns out to be the failure. */
   let garbled: unknown
-  /** The text part a picked-up reply goes on writing in, and its id there. */
-  let goingOn: { part: string; as?: string; joined: boolean } | null = null
+  /**
+   * The text part a picked-up reply goes on writing in, its id there, and what
+   * the reply adds to what was written.
+   */
+  let goingOn: {
+    part: string
+    as?: string
+    begun: boolean
+    rest: ReturnType<typeof withoutRepeats>
+  } | null = null
   /**
    * The end of a text part, until what comes next shows it was one. A stream
    * that was cut off closes its text on the way out, just as a whole one does.
@@ -424,8 +440,13 @@ async function patientStream(
     abandon()
     close(thinking, 'reasoning-end')
     const [part] = writing
-    if (partial && part !== undefined) goingOn = { part, joined: false }
-    else close(writing, 'text-end')
+    if (partial && part !== undefined) {
+      const before = (prefilled(options, how)?.content ?? [])
+        .map((p) => (p.type === 'text' ? p.text : ''))
+        .join('')
+      const rest = withoutRepeats(before + text, how === 'user-turn')
+      goingOn = { part, begun: false, rest }
+    } else close(writing, 'text-end')
     return null
   }
 
@@ -439,7 +460,7 @@ async function patientStream(
       case 'reasoning-start':
         // The rest of a reply belongs in the text it interrupted: thinking
         // about it again would split that text, and a code block, in two.
-        if (goingOn && !goingOn.joined) return null
+        if (goingOn && !goingOn.begun) return null
         thinking.add(part.id)
         return part
       case 'reasoning-delta':
@@ -456,14 +477,14 @@ async function patientStream(
         writing.add(part.id)
         return part
       case 'text-delta': {
-        const same = goingOn && part.id === goingOn.as ? goingOn : null
-        let piece = part.delta
-        if (same && !same.joined && piece) {
-          same.joined = true
-          if (how === 'user-turn') piece = continuationJoin(text, piece) + piece
+        if (!goingOn || part.id !== goingOn.as) {
+          text += part.delta
+          return part
         }
+        if (part.delta) goingOn.begun = true
+        const piece = goingOn.rest.take(part.delta)
         text += piece
-        return { ...part, id: same ? same.part : part.id, delta: piece }
+        return piece ? { ...part, id: goingOn.part, delta: piece } : null
       }
       case 'text-end': {
         const id = goingOn && part.id === goingOn.as ? goingOn.part : part.id
@@ -485,6 +506,11 @@ async function patientStream(
 
   /** Queues a part for the reader, after the end of the text before it. */
   const hand = (part: Part | null) => {
+    if (goingOn && (ending || !WITHIN_TEXT.has(part?.type))) {
+      const held = goingOn.rest.end()
+      text += held
+      if (held) queue.push({ type: 'text-delta', id: goingOn.part, delta: held })
+    }
     const last = ending && pass(ending)
     ending = null
     if (last) queue.push(last)
@@ -499,6 +525,8 @@ async function patientStream(
   /** Reports a failure in the stream: one that throws takes the text with it. */
   const report = (failure: unknown) => {
     failed = true
+    // Text still held back was cut off before it could show it was no repeat.
+    goingOn?.rest.end()
     hand({ type: 'error', error: failure })
   }
 

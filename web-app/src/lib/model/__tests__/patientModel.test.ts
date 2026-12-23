@@ -17,7 +17,7 @@ import {
   thinks,
   unreachable,
 } from '@/test/scriptedServer'
-import { CONTINUE_PROMPT } from '@/lib/chat/transport/continuation'
+import { continuePrompt } from '@/lib/chat/transport/continuation'
 import { failureFacts } from '@/lib/runRetry'
 import { forgetServers, listening, withPatience, type Patience } from '../patientModel'
 
@@ -267,7 +267,7 @@ describe('a connection that drops', () => {
     expect(said(s.sent[1])).toEqual([
       'user: go',
       'assistant: The answer is',
-      `user: ${CONTINUE_PROMPT}`,
+      `user: ${continuePrompt('The answer is')}`,
     ])
     // One text part: a code block cut in half must not become two.
     expect(out.kinds.filter((k) => k === 'text-start')).toHaveLength(1)
@@ -284,6 +284,55 @@ describe('a connection that drops', () => {
     expect(said(s.sent[2])[1]).toBe('assistant: one two')
   })
 
+  it('is not shown twice what a model that starts over repeats', async () => {
+    const half = 'The lamp was lit at dusk by the keeper, who'
+    const again = sends(
+      says('The lamp was lit at'),
+      says(' dusk by the keeper, who slept'),
+      says(' all day.'),
+      delta({}, 'stop')
+    )
+    // Asked in words it may start over; an engine may hand the prefill back.
+    for (const resume of ['user-turn', 'prefill'] as const) {
+      const s = serverOf([drops([says(half)]), again])
+      const out = await settled(read(patient(s.model, { resume })))
+      expect(out.text, resume).toBe(`${half} slept all day.`)
+      expect(out.kinds.filter((k) => k === 'text-start')).toHaveLength(1)
+    }
+  })
+
+  it('leaves no trace of a repeat that was itself cut off', async () => {
+    const half = 'The lamp was lit at dusk by the keeper, who'
+    // The connection breaks, or the reply just stops short.
+    for (const cut of [drops([says('The lamp')]), sends(says('The lamp'))]) {
+      const s = serverOf([
+        answers('up'),
+        drops([says(half)]),
+        cut,
+        sends(says('slept all day.'), delta({}, 'stop')),
+      ])
+      const model = patient(s.model)
+      await settled(read(model))
+      expect((await settled(read(model))).text).toBe(`${half} slept all day.`)
+      expect(said(s.sent[3])[1]).toBe(`assistant: ${half}`)
+    }
+    // Nor when that was the last try.
+    const s = serverOf([drops([says(half)]), drops([says('The lamp')])])
+    expect((await settled(read(patient(s.model)))).text).toBe(half)
+  })
+
+  it('gives out what was held back before anything that follows it', async () => {
+    // Said before, so it could have been the start of a repeat.
+    const s = serverOf([
+      drops([says('It is done? It is')]),
+      sends(says('done'), calls('call_1', 'write', '{"path":"a"}'), delta({}, 'tool_calls')),
+    ])
+    const out = await settled(read(patient(s.model)))
+    expect(out.text).toBe('It is done? It is done')
+    expect(out.kinds.lastIndexOf('text-delta')).toBeLessThan(out.kinds.indexOf('tool-input-start'))
+    expect(out.toolCalls).toHaveLength(1)
+  })
+
   it('is not chased for ever, and what was written stays', async () => {
     const s = serverOf([drops([says('half')])])
     const out = await settled(read(patient(s.model)))
@@ -291,7 +340,7 @@ describe('a connection that drops', () => {
     expect(failureFacts(out.error).message).toContain('error decoding response body')
     // Reported in the stream, which then ends as every reply does: one that
     // throws instead takes the text down with it.
-    expect(out.text).toBe('half half half half')
+    expect(out.text).toBe('half')
     expect(out.kinds.slice(-2)).toEqual(['finish-step', 'finish'])
   })
 
@@ -327,6 +376,23 @@ describe('a connection that drops', () => {
     expect(said(s.sent[1])).toEqual(['user: count', 'assistant: one two'])
   })
 
+  it('in such a reply is not shown the whole of it again either', async () => {
+    const begun = 'The lamp was lit at dusk'
+    const s = serverOf([
+      drops([says(' by the keeper,')]),
+      sends(says(`${begun} by the keeper, who slept.`), delta({}, 'stop')),
+    ])
+    const result = streamText({
+      model: patient(s.model, { resume: 'prefill' }),
+      messages: [
+        { role: 'user', content: 'go on' },
+        { role: 'assistant', content: begun },
+      ],
+      maxRetries: 0,
+    })
+    expect(await settled(Promise.resolve(result.text))).toBe(' by the keeper, who slept.')
+  })
+
   it('goes back to asking in words when the server will not take a prefill', async () => {
     const s = serverOf([
       drops([says('Half')]),
@@ -336,7 +402,7 @@ describe('a connection that drops', () => {
     const out = await settled(read(patient(s.model, { resume: 'prefill' })))
     expect(out.text).toBe('Half done')
     expect(said(s.sent[1]).at(-1)).toBe('assistant: Half')
-    expect(said(s.sent[2]).at(-1)).toBe(`user: ${CONTINUE_PROMPT}`)
+    expect(said(s.sent[2]).at(-1)).toBe(`user: ${continuePrompt('Half')}`)
   })
 
   it('halfway through a tool call names the call that will never finish', async () => {

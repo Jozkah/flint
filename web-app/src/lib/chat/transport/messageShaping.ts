@@ -2,7 +2,7 @@
 // waves, alternation, images a server cannot take, and continuations. Pure;
 // used by CustomChatTransport.
 
-import { continuationJoin } from '@/lib/chat/transport/continuation'
+import { withoutRepeats } from '@/lib/chat/transport/continuation'
 import { hasToolImageSentinel, stripToolImageSentinels } from '@/lib/tool-image-sentinel'
 import { i18n } from '@/i18n/react-i18next-compat'
 import type { UIMessage } from '@ai-sdk/react'
@@ -365,49 +365,43 @@ export function prependContinuationToUIStream(
   options: { joinFirstDelta?: boolean } = {}
 ): ReadableStream<UIMessageChunk> {
   const reader = stream.getReader()
-  // The model's first words after the partial reply, spaced from it when the
-  // resume started a new turn rather than continuing mid-word.
-  let joinPending = !!options.joinFirstDelta && !!prefix.text
+  // What the model adds to the partial reply, spaced from it when the resume
+  // started a new turn rather than continuing mid-word.
+  const rest = withoutRepeats(prefix.text ?? '', !!options.joinFirstDelta)
   let reasoningEmitted = !prefix.reasoning
-  let textEmitted = !prefix.text
+  /** The text block the partial reply went into. */
+  let resumed: string | null = null
   return new ReadableStream<UIMessageChunk>({
     async pull(controller) {
+      const add = (type: 'reasoning-delta' | 'text-delta', id: string, delta: string) =>
+        controller.enqueue({ type, id, delta } as UIMessageChunk)
       try {
-        const { done, value: chunk } = await reader.read()
-        if (done) {
-          controller.close()
-          return
-        }
-        let value = chunk
-        const type = (value as { type: string }).type
-        if (joinPending && type === 'text-delta') {
-          const delta = (value as { delta?: string }).delta ?? ''
-          if (delta) {
-            joinPending = false
-            value = {
-              ...(value as object),
-              delta: continuationJoin(prefix.text ?? '', delta) + delta,
-            } as UIMessageChunk
+        for (;;) {
+          const { done, value } = await reader.read()
+          const { type, id, delta } = (value ?? {}) as {
+            type?: string
+            id?: string
+            delta?: string
           }
-        }
-        controller.enqueue(value)
-        if (!reasoningEmitted && type === 'reasoning-start') {
-          reasoningEmitted = true
-          const id = (value as { id: string }).id
-          controller.enqueue({
-            type: 'reasoning-delta',
-            id,
-            delta: prefix.reasoning,
-          } as UIMessageChunk)
-        }
-        if (!textEmitted && type === 'text-start') {
-          textEmitted = true
-          const id = (value as { id: string }).id
-          controller.enqueue({
-            type: 'text-delta',
-            id,
-            delta: prefix.text,
-          } as UIMessageChunk)
+          if (resumed !== null && type === 'text-delta' && id === resumed) {
+            const piece = rest.take(delta ?? '')
+            // Said already: read on, or nothing would ask for the next piece.
+            if (!piece) continue
+            return add('text-delta', resumed, piece)
+          }
+          const held = resumed === null ? '' : rest.end()
+          if (held) add('text-delta', resumed!, held)
+          if (done) return controller.close()
+          controller.enqueue(value)
+          if (!reasoningEmitted && type === 'reasoning-start') {
+            reasoningEmitted = true
+            add('reasoning-delta', id!, prefix.reasoning!)
+          }
+          if (resumed === null && prefix.text && type === 'text-start') {
+            resumed = id!
+            add('text-delta', id!, prefix.text)
+          }
+          return
         }
       } catch (error) {
         controller.error(error)

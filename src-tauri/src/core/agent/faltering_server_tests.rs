@@ -213,6 +213,81 @@ async fn a_reply_cut_off_part_way_is_gone_on_with() {
     assert_eq!(messages[2]["role"], "user");
 }
 
+/// A small model asked to go on often starts over, or finds its place by saying
+/// its last words again.
+#[tokio::test]
+async fn what_a_model_says_again_is_not_shown_twice() {
+    let half = "The keeper lit the lamp at dusk, and";
+    for again in [
+        ["The keeper lit", " the lamp at dusk, and slept all day."],
+        ["lamp at dusk, and", " slept all day."],
+    ] {
+        let (listener, addr) = listen("127.0.0.1:0").await;
+        let server = tokio::spawn(answer(
+            listener,
+            vec![dropped(&[says(half)]), whole(&[says(again[0]), says(again[1]), stops("stop")])],
+        ));
+        let (tx, rx) = mpsc::unbounded_channel();
+        let completion = ask(&url(addr), &tx).await.expect("the reply is gone on with");
+
+        let answer = format!("{half} slept all day.");
+        assert_eq!(text_of(&completion), answer.as_str());
+        assert_eq!(told(rx), answer);
+        let sent = server.await.expect("server");
+        let asked = sent[1]["messages"][2]["content"].as_str().expect("asked in words");
+        assert!(asked.contains(half), "says where it stopped: {asked}");
+    }
+}
+
+/// Two drops in a row, the second while the model was still finding its place.
+#[tokio::test]
+async fn a_repeat_that_is_itself_cut_off_leaves_no_trace() {
+    let half = "The keeper lit the lamp at dusk, and";
+    let (listener, addr) = listen("127.0.0.1:0").await;
+    let server = tokio::spawn(answer(
+        listener,
+        vec![
+            dropped(&[says(half)]),
+            dropped(&[says("The keeper")]),
+            whole(&[says("slept all day."), stops("stop")]),
+        ],
+    ));
+    let (tx, rx) = mpsc::unbounded_channel();
+    let completion = ask(&url(addr), &tx).await.expect("the reply is gone on with");
+    let answer = format!("{half} slept all day.");
+    assert_eq!(text_of(&completion), answer.as_str());
+    assert_eq!(told(rx), answer);
+    let sent = server.await.expect("server");
+    assert_eq!(sent[2]["messages"][1]["content"], half);
+}
+
+/// Text that could have been the start of a repeat, until a call came after it.
+#[tokio::test]
+async fn text_held_back_is_shown_before_what_follows_it() {
+    let (listener, addr) = listen("127.0.0.1:0").await;
+    let server = tokio::spawn(answer(
+        listener,
+        vec![
+            dropped(&[says("Is it done? It is")]),
+            whole(&[says("done"), calls("c1", "{\"path\":\"a.rs\"}"), stops("tool_calls")]),
+        ],
+    ));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let completion = ask(&url(addr), &tx).await.expect("the reply is gone on with");
+    assert_eq!(text_of(&completion), "Is it done? It is done");
+
+    let mut told = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        match event {
+            StreamEvent::Token { text } => told.push(text),
+            StreamEvent::ToolCallStarted { id, .. } => told.push(id),
+            _ => {}
+        }
+    }
+    assert_eq!(told, ["Is it done? It is", " done", "c1"]);
+    server.await.expect("server");
+}
+
 #[tokio::test]
 async fn a_reply_cut_off_while_thinking_is_asked_for_again() {
     let (listener, addr) = listen("127.0.0.1:0").await;

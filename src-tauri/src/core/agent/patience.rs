@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
+use super::continuation::{ask_for_the_rest, Rest};
 use super::events::StreamEvent;
 use super::genai_bridge::{next_delay, request, ChatPlan};
 use super::verification::strip_reasoning;
@@ -18,10 +19,6 @@ use super::verification::strip_reasoning;
 /// How many times one reply is picked up again. Each time costs the tokens it
 /// had already used, so a connection that never holds has to end somewhere.
 pub(super) const MAX_DROPS: u32 = 3;
-
-/// What asks the model to go on. In words and as a turn of its own, because
-/// not every provider can be handed the start of a reply to complete.
-const CONTINUE_PROMPT: &str = "Continue exactly where you left off, without repeating anything.";
 
 /// One reply to `body`, over as many requests as it takes. `plan` prepares the
 /// request for a body, in whichever format the provider speaks.
@@ -44,7 +41,10 @@ pub(super) async fn see_through<'a>(
         // In this one task, so a run that is stopped takes both with it.
         let (ended, ()) = tokio::join!(asking, reply.pass_on(heard, events));
         let ended = match ended {
-            Ok(completion) => return Ok(reply.complete(completion)),
+            Ok(completion) => {
+                reply.let_go(events);
+                return Ok(reply.complete(completion));
+            }
             Err(ended) => ended,
         };
         if drops >= ended.pick_ups {
@@ -91,6 +91,8 @@ struct Reply {
     before: Written,
     /// By the request under way.
     now: Written,
+    /// What of its text is new, when it goes on with an answer.
+    rest: Option<Rest>,
 }
 
 impl Reply {
@@ -102,7 +104,8 @@ impl Reply {
         };
         let mut messages = messages.clone();
         messages.push(json!({ "role": "assistant", "content": self.before.text }));
-        messages.push(json!({ "role": "user", "content": CONTINUE_PROMPT }));
+        let ask = ask_for_the_rest(&strip_reasoning(&self.before.text));
+        messages.push(json!({ "role": "user", "content": ask }));
         let mut body = body.clone();
         body["messages"] = Value::Array(messages);
         Cow::Owned(body)
@@ -117,15 +120,27 @@ impl Reply {
         while let Some(mut event) = heard.recv().await {
             match &mut event {
                 StreamEvent::Token { text } => {
-                    if self.now.text.is_empty() {
-                        text.insert_str(0, join(&self.before.text, text));
+                    if let Some(rest) = &mut self.rest {
+                        *text = rest.take(text);
+                    }
+                    if text.is_empty() {
+                        continue;
                     }
                     self.now.text.push_str(text);
                 }
                 StreamEvent::Reasoning { text } => self.now.reasoning.push_str(text),
-                _ => {}
+                _ => self.let_go(events),
             }
             let _ = events.send(event);
+        }
+    }
+
+    /// Hand on the text that was held back as a possible repeat and is none.
+    fn let_go(&mut self, events: &mpsc::UnboundedSender<StreamEvent>) {
+        let text = self.rest.as_mut().map(Rest::end).unwrap_or_default();
+        if !text.is_empty() {
+            self.now.text.push_str(&text);
+            let _ = events.send(StreamEvent::Token { text });
         }
     }
 
@@ -138,9 +153,11 @@ impl Reply {
         let set_format = body.pointer("/response_format/type").is_some_and(|kind| kind != "text");
         if set_format || strip_reasoning(&self.before.text).trim().is_empty() {
             self.before = Written::default();
+            self.rest = None;
             return;
         }
         self.before.reasoning = both(&self.before.reasoning, &now.reasoning);
+        self.rest = Some(Rest::of(&self.before.text));
     }
 
     /// The completion of the whole reply, from that of its last request.
@@ -149,8 +166,9 @@ impl Reply {
             return completion;
         }
         if let Some(message) = completion.pointer_mut("/choices/0/message") {
-            let rest = message["content"].as_str().unwrap_or_default();
-            let text = format!("{}{}{rest}", self.before.text, join(&self.before.text, rest));
+            let content = message["content"].as_str().unwrap_or_default();
+            let mut rest = Rest::of(&self.before.text);
+            let text = [self.before.text.as_str(), &rest.take(content), &rest.end()].concat();
             message["content"] = json!(text);
             let thought = message["reasoning_content"].as_str().unwrap_or_default();
             let thought = both(&self.before.reasoning, thought);
@@ -167,37 +185,9 @@ fn both(first: &str, second: &str) -> String {
     format!("{first}{gap}{second}")
 }
 
-/// What goes between a reply that broke off and what goes on with it. The
-/// model starts afresh, so usually a space; none where there is one already,
-/// or before a mark that closes the sentence. As `continuationJoin` in the app.
-fn join(before: &str, next: &str) -> &'static str {
-    let (Some(last), Some(first)) = (before.chars().last(), next.chars().next()) else {
-        return "";
-    };
-    if last.is_whitespace() || first.is_whitespace() || ".,;:!?)]}%".contains(first) {
-        return "";
-    }
-    " "
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_space_goes_in_only_where_two_words_would_run_together() {
-        for (before, next, want) in [
-            ("one", "two", " "),
-            ("one ", "two", ""),
-            ("one", "\ntwo", ""),
-            ("one", ", two", ""),
-            ("(one", ")", ""),
-            ("", "one", ""),
-            ("one", "", ""),
-        ] {
-            assert_eq!(join(before, next), want, "{before:?} + {next:?}");
-        }
-    }
 
     /// Reasoning some servers leave in the text is not an answer to go on with.
     #[test]
