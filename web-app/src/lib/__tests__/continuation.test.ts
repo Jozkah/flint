@@ -92,6 +92,10 @@ describe('buildContinuationMessages', () => {
     const text = asked([{ type: 'reasoning', text: 'hm' }, { type: 'text', text: long }])
     expect(text).toContain('begin and here it stopped.\n\n')
     expect(text.length).toBeLessThan(long.length)
+    // Asked to write "only" what comes next, a model ends its turn there. The
+    // tool call it was about to make never comes, and the run is over half done.
+    expect(text).not.toMatch(/\bonly\b/i)
+    expect(text).toMatch(/then make the tool calls .+, if any\.$/)
   })
 })
 

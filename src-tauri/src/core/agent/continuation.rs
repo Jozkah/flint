@@ -18,7 +18,9 @@ const QUOTES: &str = "\"'“‘*_~`$";
 /// Asks for the rest of a reply that got as far as `partial`. In words and as a
 /// turn of its own, because not every provider can be handed the start of a
 /// reply to complete. The place is quoted: a small model that is only told to
-/// go on tends to start over.
+/// go on tends to start over. The tool calls are named: asked for the words
+/// alone, a model ends its turn after them, and what it was about to do is
+/// never done.
 pub(super) fn ask_for_the_rest(partial: &str) -> String {
     let text = partial.trim_end();
     if text.is_empty() {
@@ -34,7 +36,8 @@ pub(super) fn ask_for_the_rest(partial: &str) -> String {
     };
     format!(
         "Your last message was cut off. It ended with these words:\n\n{words}\n\n\
-         Write only what comes after them. Do not start over and do not repeat any of it."
+         Go on right after them, without starting over or repeating any of it: write the rest \
+         of the message, then make the tool calls it was leading up to, if any."
     )
 }
 
@@ -424,6 +427,10 @@ mod tests {
         assert!(asked.contains("\n\nüber über"), "{asked}");
         assert!(asked.contains("über and here it stopped\n\n"), "{asked}");
         assert!(asked.len() < long.len());
+        // Asked to write "only" what comes next, a model ends its turn there,
+        // and the tool call it was about to make never comes.
+        assert!(!asked.contains("only"), "{asked}");
+        assert!(asked.contains("then make the tool calls"), "{asked}");
         assert!(!ask_for_the_rest("  ").contains("cut off"));
     }
 }
