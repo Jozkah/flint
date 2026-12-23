@@ -230,10 +230,14 @@ export function buildRequestBody(
   // carry a non-empty string name. Keep malformed discovery data from
   // reaching strict servers (for example: Expected 'function.name' to be a
   // string) even when a caller supplied tools directly in the request body.
+  // Only Chat Completions keeps a tool under `function`: the Messages,
+  // Responses and Gemini APIs each have a form of their own, and tools in
+  // those are not nameless.
   if (Array.isArray(merged.tools)) {
     merged.tools = merged.tools.filter((tool) => {
-      const name = (tool as { function?: { name?: unknown } })?.function?.name
-      return typeof name === 'string' && name.trim().length > 0
+      const fn = (tool as { function?: { name?: unknown } })?.function
+      if (!fn) return true
+      return typeof fn.name === 'string' && fn.name.trim().length > 0
     })
   }
   if (keepLlamacppOnly) {
