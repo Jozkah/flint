@@ -641,7 +641,7 @@ export const MessageItem = memo(
               onContinue &&
               !isStreaming &&
               isLastMessage &&
-              canContinue && (
+              isStopped && (
                 <Button
                   variant="outline"
                   size="sm"

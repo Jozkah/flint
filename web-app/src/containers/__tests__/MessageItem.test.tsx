@@ -803,7 +803,7 @@ describe('MessageItem', () => {
 
     it('is only asked for again when there is nothing to go on from', () => {
       const actions = { onContinue: vi.fn(), onRegenerate: vi.fn() }
-      const box = failed({ metadata: {} }, actions)
+      const box = failed({ parts: [], metadata: {} }, actions)
       expect(box.queryByRole('button', { name: 'common:continue' })).toBeNull()
     })
 
