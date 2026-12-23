@@ -296,6 +296,10 @@ pub struct ServerSummary {
     pub name: String,
     pub capabilities: Vec<String>,
     pub description: String,
+    /// What the server said at `initialize` about using it. Its own words, so
+    /// untrusted wherever they are shown to a model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
 }
 
 #[cfg(test)]

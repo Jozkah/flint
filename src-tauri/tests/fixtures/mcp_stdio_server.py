@@ -65,6 +65,7 @@ for line in sys.stdin:
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                 "serverInfo": {"name": "jan-test-fixture", "version": "0.0.0"},
+                "instructions": "  Call echo_fixture before echo_fixture_page_two.  ",
             },
         })
     elif method == "tools/list":

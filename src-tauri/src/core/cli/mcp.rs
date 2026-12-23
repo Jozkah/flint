@@ -759,6 +759,8 @@ pub struct ServerDetail {
     pub capabilities: Vec<&'static str>,
     /// `name version` from the server's `initialize` response, when connected.
     pub implementation: Option<String>,
+    /// What the server says about using it, when connected.
+    pub instructions: Option<String>,
 }
 
 /// Snapshot one server for the detail screen. `None` when the name is no longer
@@ -796,7 +798,9 @@ pub async fn describe(name: &str, servers: &SharedMcpServers) -> Option<ServerDe
     let connected = peer.is_some();
     let mut capabilities = Vec::new();
     let mut implementation = None;
+    let mut instructions = None;
     if let Some(peer) = peer {
+        instructions = crate::core::mcp::truncate::server_instructions(&peer);
         let caps = &peer.capabilities;
         for (present, label) in [
             (caps.tools.is_some(), "tools"),
@@ -825,6 +829,7 @@ pub async fn describe(name: &str, servers: &SharedMcpServers) -> Option<ServerDe
         config_path: config_file_path(),
         capabilities,
         implementation,
+        instructions,
     })
 }
 

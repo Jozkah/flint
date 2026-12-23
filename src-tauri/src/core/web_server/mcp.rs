@@ -406,6 +406,7 @@ pub async fn summaries(host: &Host) -> Vec<Value> {
                 "name": name,
                 "capabilities": detail.capabilities,
                 "description": detail.implementation.unwrap_or_default(),
+                "instructions": detail.instructions,
             }));
         }
     }

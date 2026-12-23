@@ -308,7 +308,7 @@ export type ServiceHub = {
     ): Promise<MCPTool[]>
     /** TauriMCPService only */
     getServerSummaries?(): Promise<
-      Array<{ name: string; capabilities: string[]; description: string }>
+      Array<{ name: string; capabilities: string[]; description: string; instructions?: string }>
     >
   }
 }
@@ -530,6 +530,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   /** Kept until the set changes again, so the prompt prefix stays stable. */
   private mcpChangeText: string | null = null
   protected mcpStartingText: string | null = null
+  protected mcpInstructionsText: string | null = null
   // Smart tool routing selects tools from the latest user message, which would
   // change the tool set (and thus the cached prompt prefix) every turn. Freeze
   // the routed set for the thread's lifetime so the prefix stays stable;
@@ -1188,6 +1189,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       set frozenRoutedSig(v) { self.frozenRoutedSig = v },
       get mcpStartingText() { return self.mcpStartingText },
       set mcpStartingText(v) { self.mcpStartingText = v },
+      get mcpInstructionsText() { return self.mcpInstructionsText },
+      set mcpInstructionsText(v) { self.mcpInstructionsText = v },
       get mcpChangeText() { return self.mcpChangeText },
       set mcpChangeText(v) { self.mcpChangeText = v },
       getModelSelection: () => self.getModelSelection(),
@@ -1209,7 +1212,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   }
 
   protected mcpPromptNotes(): string[] {
-    return [this.mcpChangeText, this.mcpStartingText].filter(
+    // The instructions change least, so they come first.
+    return [this.mcpInstructionsText, this.mcpChangeText, this.mcpStartingText].filter(
       (s): s is string => typeof s === 'string' && s.length > 0
     )
   }

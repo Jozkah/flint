@@ -257,6 +257,9 @@ pub struct AppState {
     /// Cleared only on explicit user deactivation, never on a transient
     /// list-tools failure.
     pub mcp_last_known_tools: Arc<Mutex<HashMap<String, Vec<ToolWithServer>>>>,
+    /// The `instructions` each server gave at `initialize`, kept and cleared
+    /// with its last-known tools for the same reason.
+    pub mcp_last_known_instructions: Arc<Mutex<HashMap<String, String>>>,
     /// Which instance of a named server is the current one.
     ///
     /// A name can be started, stopped and started again with a different
@@ -289,6 +292,7 @@ impl Default for AppState {
             model_param_defaults: Default::default(),
             mcp_reconnect_notify: Arc::new(Notify::new()),
             mcp_last_known_tools: Default::default(),
+            mcp_last_known_instructions: Default::default(),
             mcp_generation: Default::default(),
             mcp_lazy: Default::default(),
         }

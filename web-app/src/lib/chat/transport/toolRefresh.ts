@@ -27,6 +27,7 @@ import { ExtensionTypeEnum, VectorDBExtension, type MCPTool } from '@janhq/core'
 import { mcpOrchestrator } from '@/lib/mcp-orchestrator'
 import { isRouterModelSelectable } from '@/lib/mcp-router-model-filter'
 import { announceMcpChange, announceMcpWithheld, mcpAvailability, diffMcpSnapshots, enabledMcpServers, getMcpGeneration, loadLiveMcpTools, mcpChangeNote, mcpStartingNote, readMcpBaseline, snapshotMcpTools, syncMcpStore, writeMcpBaseline } from '@/lib/mcpLiveTools'
+import { mcpInstructionsFor } from '@/lib/mcpInstructions'
 import { isSelfApprovalTool } from '@/lib/selfApprovalTools'
 import { filterToolsByServers, threadMcpAllowList } from '@/lib/projectMcpServers'
 import { chatWithholdsUnresolved, gateUnresolvedTools, threadMcpVars } from '@/lib/mcpSessionScope'
@@ -55,6 +56,8 @@ export interface ToolRefreshHost {
   frozenRoutedTools: MCPTool[] | null
   frozenRoutedSig: string
   mcpStartingText: string | null
+  /** What the servers offered on this request say about using them. */
+  mcpInstructionsText: string | null
   mcpChangeText: string | null
   getModelSelection(): {
     selectedModel?: { id?: string; capabilities?: string[] } | null
@@ -173,6 +176,9 @@ export async function refreshTools(
     recordRunWebTools(host.threadId, host.tools)
     return
   }
+
+  // Set again below, once the servers that offer tools are known.
+  host.mcpInstructionsText = null
 
   // Only load tools if model supports them
   if (modelSupportsTools) {
@@ -336,6 +342,7 @@ export async function refreshTools(
             .join(' ') || null
         announceMcpWithheld(availability.withheld)
       }
+      host.mcpInstructionsText = await mcpInstructionsFor(mcpService, toolServers.values())
       recordMcpSet(host, 
         [...toolServers].map(([name, server]) => ({ name, server })),
         fullListing ? ungated : undefined
