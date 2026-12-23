@@ -1448,7 +1448,10 @@ impl App {
 
     /// The provider request is being retried.
     pub(super) fn on_retry(&mut self, attempt: u32, max_attempts: u32, delay_ms: u64, reason: String) {
-        if attempt == 2 {
+        // The next request writes its own calls.
+        self.starting.clear();
+        // Not in the middle of an answer: the next request goes on with it.
+        if attempt == 2 && self.assistant_buf.trim().is_empty() {
             self.finalize_tool_group();
             self.flush_assistant();
             self.note(&format!("{reason}; retrying"));

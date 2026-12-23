@@ -1826,8 +1826,8 @@ pub(super) struct App {
     /// session budget), and since when. Display-only: unlike `compacting` it
     /// gates nothing, because the run that compacts is the one already going.
     pub(super) run_compacting: Option<Instant>,
-    /// The running turn's upstream request failed before anything streamed and
-    /// the loop is waiting to resend it. Display-only; cleared by the next event
+    /// The running turn's upstream request failed and the loop is waiting to
+    /// send it again. Display-only; cleared by the next event
     /// of the parent run, and by the run ending or being cancelled.
     pub(super) retrying: Option<RetryWait>,
     /// The in-flight compaction was triggered by a context-overflow error, so

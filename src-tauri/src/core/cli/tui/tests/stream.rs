@@ -2572,7 +2572,7 @@ async fn streamed_reasoning_before_mixed_tool_batch_keeps_results_paired() {
             None,
             &json!({"model": "m", "messages": [{"role": "user", "content": "go"}]}),
             &tx,
-            None,
+            Default::default(),
         ),
     )
     .await
@@ -3614,6 +3614,28 @@ fn a_retry_is_shown_live_and_cleared_by_the_next_event() {
     assert_eq!(notes(&mut app), 1, "later retries stay out of the transcript");
     app.apply(StreamEvent::Token { text: "hi".into() });
     assert!(app.retrying.is_none(), "the answer arriving ends the wait");
+}
+
+/// The reply is asked for again, and the call it was writing with it.
+#[test]
+fn a_retry_drops_the_call_that_was_half_written() {
+    let mut app = test_app();
+    app.apply(StreamEvent::ToolCallStarted { id: "c1".into(), name: "write".into() });
+    app.apply(StreamEvent::ToolCallArgsDelta { id: "c1".into(), delta: "{\"path\":\"notes.md\"".into() });
+    assert_eq!(app.starting.len(), 1);
+    app.apply(retry_event(2, 5_000));
+    assert!(app.starting.is_empty(), "a call nobody is writing any more");
+}
+
+/// A reply that broke off is gone on with, so nothing may land in its middle.
+#[test]
+fn a_retry_does_not_split_the_answer_it_goes_on_with() {
+    let mut app = test_app();
+    app.apply(StreamEvent::Token { text: "The first half,".into() });
+    app.apply(retry_event(2, 5_000));
+    assert!(app.retrying.is_some(), "the wait still shows");
+    app.apply(StreamEvent::Token { text: " and the second.".into() });
+    assert_eq!(app.assistant_buf, "The first half, and the second.");
 }
 
 #[test]

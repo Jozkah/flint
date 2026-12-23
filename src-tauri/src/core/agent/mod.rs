@@ -118,6 +118,7 @@ pub mod slash;
 pub mod advisor;
 pub mod attribution;
 pub mod monitor;
+pub(crate) mod patience;
 pub mod schedule_tool;
 pub mod spend;
 pub mod state_schema;

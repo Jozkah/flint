@@ -20,6 +20,10 @@ use tauri_plugin_llamacpp::state::LlamacppState;
 use tokio::sync::{mpsc, Mutex};
 
 use crate::core::agent::events::StreamEvent;
+use crate::core::agent::genai_bridge::{
+    is_local_endpoint, keys_to_try, provider_retry_after, stream_idle_timeout, Cause, ChatPlan,
+    Failure, Sending, Wire,
+};
 use crate::core::openai_schema::normalize_openai_tool_parameters_schema;
 use crate::core::server::converters::UpstreamConverter;
 #[cfg(not(feature = "cli"))]
@@ -2106,7 +2110,6 @@ pub(crate) fn is_reasoning_field_error(err: &str) -> bool {
 /// connection, TLS mismatch, dropped socket) is one or more sources down and is
 /// otherwise lost to the user. Consecutive duplicates are collapsed: hyper and
 /// its io error often stringify identically.
-#[cfg(any(not(feature = "cli"), test))]
 fn error_source_chain(err: &dyn std::error::Error) -> Vec<String> {
     let mut chain = Vec::new();
     let mut cur = err.source();
@@ -2207,8 +2210,9 @@ pub(crate) fn agent_http_client() -> reqwest13::Client {
     super::genai_bridge::shared_http_client()
 }
 
-/// The converted native-wire path can rotate through configured credentials on
-/// the same auth failures as the desktop proxy.
+/// A rejected or rate-limited key is worth another configured one, as in the
+/// desktop proxy.
+#[cfg(not(feature = "cli"))]
 fn should_try_next_api_key(status: reqwest::StatusCode) -> bool {
     matches!(
         status,
@@ -2222,7 +2226,6 @@ fn should_try_next_api_key(status: reqwest::StatusCode) -> bool {
 /// routinely carry credentials). A proxy set in the environment is a common
 /// reason a request fails for Flint and for nothing else, and it is invisible in
 /// the error itself.
-#[cfg(not(feature = "cli"))]
 fn proxy_env_hint() -> Option<String> {
     proxy_env_hint_in(|name| std::env::var_os(name))
 }
@@ -2231,7 +2234,6 @@ fn proxy_env_hint() -> Option<String> {
 /// without setting a proxy for every other test in the process: reqwest reads
 /// `HTTPS_PROXY` whenever a client is built, and a concurrent test's client
 /// would have routed through it.
-#[cfg(any(not(feature = "cli"), test))]
 fn proxy_env_hint_in(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<String> {
     const VARS: &[&str] = &[
         "HTTPS_PROXY",
@@ -2255,7 +2257,6 @@ fn proxy_env_hint_in(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option
 /// `reqwest` message, its whole cause chain, and -- for a connect or timeout
 /// failure, where the environment is usually the culprit -- which proxy
 /// variables are set.
-#[cfg(not(feature = "cli"))]
 pub(crate) fn describe_request_error(err: &reqwest::Error) -> String {
     let stage = if err.is_timeout() {
         "timed out"
@@ -2328,7 +2329,7 @@ pub(crate) async fn stream_openai_chat_completions(
     api_type: Option<&str>,
     body: &serde_json::Value,
     events: &mpsc::UnboundedSender<StreamEvent>,
-    client_request_id: Option<&str>,
+    sending: Sending<'_>,
 ) -> Result<serde_json::Value, String> {
     // A start line with no `stream: done` after it pins a hang to this call,
     // and the elapsed time tells a stall from a slow provider.
@@ -2345,7 +2346,7 @@ pub(crate) async fn stream_openai_chat_completions(
         api_type,
         body,
         events,
-        client_request_id,
+        sending,
     )
     .await;
     log::info!(
@@ -2396,6 +2397,9 @@ fn loose_converter_client() -> Client {
 /// `upstream_url` is the resolved base + "/chat/completions" (see
 /// [`resolve_upstream_for_model`]); the base is recovered by stripping that
 /// suffix and the native path appended in its place.
+///
+/// Retries, key rotation and going on with a reply that broke off are the
+/// chat/completions path's own (see [`super::genai_bridge`]).
 pub(crate) async fn stream_converted_chat_completions(
     client: &Client,
     upstream_url: &str,
@@ -2403,47 +2407,91 @@ pub(crate) async fn stream_converted_chat_completions(
     converter: &dyn UpstreamConverter,
     body: &serde_json::Value,
     events: &mpsc::UnboundedSender<StreamEvent>,
-    client_request_id: Option<&str>,
+    sending: Sending<'_>,
 ) -> Result<serde_json::Value, String> {
-    // Base is upstream_url minus the trailing "/chat/completions". Recover it
-    // the same way the proxy does when it swaps the destination path.
-    let base = upstream_url
-        .strip_suffix("/chat/completions")
-        .unwrap_or(upstream_url)
-        .trim_end_matches('/');
-    let native_path = converter.upstream_path(body);
-    let native_url = format!("{base}{native_path}");
-    // Only for an endpoint the user switched "allow invalid certificates" on
-    // for; everything else keeps the client it was given.
-    let loose = crate::core::net::tls::allows_invalid_certs_for_url(&native_url)
-        .then(loose_converter_client);
-    let client = loose.as_ref().unwrap_or(client);
+    super::patience::see_through(body, events, |body| {
+        Ok(ChatPlan {
+            upstream_url,
+            keys: keys_to_try(api_keys),
+            replaceable: sending.replaceable,
+            wire: Wire::Native(NativeCall::new(
+                client,
+                upstream_url,
+                converter,
+                body,
+                sending.client_request_id,
+            )),
+        })
+    })
+    .await
+}
 
-    // Force streaming so the converter emits the SSE form and `upstream_path`
-    // (Google) selects the `?alt=sse` variant, matching the OpenAI path.
-    let mut native_body = body.clone();
-    if let Some(obj) = native_body.as_object_mut() {
-        obj.insert("stream".to_string(), serde_json::json!(true));
+/// One request in a provider's own format, ready to go out with any of its keys.
+pub(super) struct NativeCall<'a> {
+    client: Client,
+    url: String,
+    converter: &'a dyn UpstreamConverter,
+    body: String,
+    client_request_id: Option<&'a str>,
+}
+
+impl<'a> NativeCall<'a> {
+    fn new(
+        client: &Client,
+        upstream_url: &str,
+        converter: &'a dyn UpstreamConverter,
+        body: &serde_json::Value,
+        client_request_id: Option<&'a str>,
+    ) -> Self {
+        // Base is upstream_url minus the trailing "/chat/completions". Recover it
+        // the same way the proxy does when it swaps the destination path.
+        let base = upstream_url
+            .strip_suffix("/chat/completions")
+            .unwrap_or(upstream_url)
+            .trim_end_matches('/');
+        let url = format!("{base}{}", converter.upstream_path(body));
+        // Only for an endpoint the user switched "allow invalid certificates" on
+        // for; everything else keeps the client it was given.
+        let client = if crate::core::net::tls::allows_invalid_certs_for_url(&url) {
+            loose_converter_client()
+        } else {
+            client.clone()
+        };
+        // Force streaming so the converter emits the SSE form and `upstream_path`
+        // (Google) selects the `?alt=sse` variant, matching the OpenAI path.
+        let mut body = body.clone();
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("stream".to_string(), serde_json::json!(true));
+        }
+        Self {
+            client,
+            url,
+            converter,
+            body: converter.convert_request(&body).to_string(),
+            client_request_id,
+        }
     }
-    let native_body = converter.convert_request(&native_body);
 
-    let attempts: Vec<Option<&str>> = if api_keys.is_empty() {
-        vec![None]
-    } else {
-        api_keys.iter().map(|s| Some(s.as_str())).collect()
-    };
-
-    let mut last_err = String::new();
-    for (i, key_ref) in attempts.iter().enumerate() {
-        let mut req = client
-            .post(&native_url)
+    /// One attempt with one key. Sets `progressed` as soon as anything has been
+    /// handed to the consumer, which makes the request unsafe to send again.
+    pub(super) async fn attempt(
+        &self,
+        key: Option<&str>,
+        events: &mpsc::UnboundedSender<StreamEvent>,
+        progressed: &mut bool,
+    ) -> Result<serde_json::Value, Failure> {
+        let converter = self.converter;
+        let idle_limit = stream_idle_timeout();
+        let mut req = self
+            .client
+            .post(&self.url)
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
             .header("Accept-Encoding", "identity");
 
         // The converter decides the auth scheme (Bearer default, but Google
         // uses x-goog-api-key and Anthropic x-api-key).
-        if let Some(key) = key_ref {
+        if let Some(key) = key {
             let (auth_name, auth_value) = converter.auth_header(key);
             req = req.header(auth_name, auth_value);
             for (name, value) in converter.credential_headers(key) {
@@ -2457,33 +2505,16 @@ pub(crate) async fn stream_converted_chat_completions(
         // Correlation id, so this request is findable in the provider's usage
         // records. Harmless to a provider that does not use it: an unknown
         // request header is ignored.
-        if let Some(id) = client_request_id.filter(|id| !id.is_empty()) {
+        if let Some(id) = self.client_request_id.filter(|id| !id.is_empty()) {
             req = req.header(
                 crate::core::agent::correlation::CLIENT_REQUEST_ID_HEADER,
                 id,
             );
         }
 
-        let resp = req
-            .body(native_body.to_string())
-            .send()
-            .await
-            .map_err(|e| format!("Upstream request failed: {e}"))?;
-
-        let status = resp.status();
-        if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            last_err = format!("Upstream returned HTTP {status}: {text}");
-            if is_context_overflow_body(&text) {
-                last_err = format!("[{CONTEXT_OVERFLOW_MARKER}] {last_err}");
-            }
-            if should_try_next_api_key(status) && i + 1 < attempts.len() {
-                log::warn!(
-                    "converted stream: HTTP {status} with API key index {i}, trying next key"
-                );
-                continue;
-            }
-            return Err(last_err);
+        let resp = in_time(idle_limit, req.body(self.body.clone()).send()).await??;
+        if !resp.status().is_success() {
+            return Err(refusal(resp, idle_limit).await);
         }
 
         // Every converted call above requests a stream. Some native backends
@@ -2508,21 +2539,74 @@ pub(crate) async fn stream_converted_chat_completions(
             .map(str::to_string);
 
         let mut completion = if is_sse {
-            consume_converted_sse(resp, converter, events).await?
+            let local = is_local_endpoint(&self.url);
+            consume_converted_sse(resp, converter, events, progressed, local, idle_limit).await?
         } else {
-            let bytes = resp
-                .bytes()
-                .await
-                .map_err(|e| format!("Upstream body read failed: {e}"))?;
-            decode_converted_response(&bytes, converter)?
+            decode_converted_response(&in_time(idle_limit, resp.bytes()).await??, converter)?
         };
         if let Some(id) = execution_id {
             crate::core::agent::correlation::attach_execution_id(&mut completion, &id);
         }
-        return Ok(completion);
+        Ok(completion)
     }
+}
 
-    Err(last_err)
+/// The next thing from the provider, unless nothing comes within `limit`.
+async fn in_time<T>(
+    limit: Option<std::time::Duration>,
+    next: impl std::future::Future<Output = T>,
+) -> Result<T, Failure> {
+    match limit {
+        Some(limit) => tokio::time::timeout(limit, next)
+            .await
+            .map_err(|_| Failure::silent(limit)),
+        None => Ok(next.await),
+    }
+}
+
+impl From<reqwest::Error> for Failure {
+    fn from(err: reqwest::Error) -> Self {
+        Self {
+            cause: if err.is_connect() {
+                Cause::Unreachable
+            } else if err.is_timeout() {
+                Cause::Silence
+            } else {
+                Cause::Connection
+            },
+            said: String::new(),
+            retry_after: None,
+            certificate: crate::core::net::tls::certificate_failure(&err),
+            described: describe_request_error(&err),
+        }
+    }
+}
+
+/// A request the provider turned down. Its status decides what happens next;
+/// the words only explain it, so they are not waited for without end.
+async fn refusal(resp: reqwest::Response, limit: Option<std::time::Duration>) -> Failure {
+    let status = resp.status();
+    let retry_after = provider_retry_after(resp.headers());
+    let said = in_time(limit, resp.text()).await.ok();
+    let said = said.and_then(Result::ok).unwrap_or_default();
+    Failure {
+        cause: Cause::Status(status.as_u16()),
+        retry_after,
+        described: if said.trim().is_empty() { status.to_string() } else { said.clone() },
+        said,
+        certificate: None,
+    }
+}
+
+/// An error the provider reported after it had answered 200.
+fn reported(said: String) -> Failure {
+    Failure {
+        cause: Cause::Reported,
+        retry_after: None,
+        described: said.clone(),
+        said,
+        certificate: None,
+    }
 }
 
 /// Read a native SSE stream, translating each event through `converter` and
@@ -2532,37 +2616,45 @@ async fn consume_converted_sse(
     resp: reqwest::Response,
     converter: &dyn UpstreamConverter,
     events: &mpsc::UnboundedSender<StreamEvent>,
-) -> Result<serde_json::Value, String> {
+    progressed: &mut bool,
+    local: bool,
+    idle_limit: Option<std::time::Duration>,
+) -> Result<serde_json::Value, Failure> {
     let mut stream = resp.bytes_stream();
     let mut frame = crate::core::server::converters::SseAccumulator::new();
     let mut state = crate::core::server::converters::StreamState::default();
     // Reassembles the translated chat/completions SSE into one completion.
     let mut acc = SseAccumulator::default();
 
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("Upstream stream error: {e}"))?;
+    while let Some(chunk) = in_time(idle_limit, stream.next()).await? {
         // Bytes, not per-chunk text: a UTF-8 character split across two
         // network chunks was decoded as two replacement characters (#195).
-        for event in frame.push_bytes(&chunk) {
+        for event in frame.push_bytes(&chunk?) {
             for payload in converter.convert_stream_event(&event, &mut state) {
                 // Each payload is one chat-shaped JSON chunk or `[DONE]`.
                 acc.ingest(&payload, events);
             }
         }
+        *progressed = acc.has_any();
     }
     if let Some(event) = frame.finish() {
         for payload in converter.convert_stream_event(&event, &mut state) {
             acc.ingest(&payload, events);
         }
+        *progressed = acc.has_any();
     }
 
     if let Some(err) = acc.error.take() {
-        let msg = format!("Upstream stream error: {err}");
-        return Err(if is_context_overflow_body(&err) {
-            format!("[{CONTEXT_OVERFLOW_MARKER}] {msg}")
-        } else {
-            msg
-        });
+        return Err(reported(err));
+    }
+    // Every one of these formats says when it is done, so a stream that ends
+    // without a word was cut off. A local server gets the benefit of the doubt
+    // for plain text, as it does on the chat/completions path.
+    if !state.finished {
+        if !local || acc.content.is_empty() || !acc.tool_calls.is_empty() {
+            return Err(Failure::cut_short(*progressed));
+        }
+        log::warn!("converted stream: local stream closed without a completion signal; keeping its text");
     }
 
     Ok(acc.into_completion())
@@ -2572,24 +2664,27 @@ async fn consume_converted_sse(
 fn decode_converted_response(
     bytes: &[u8],
     converter: &dyn UpstreamConverter,
-) -> Result<serde_json::Value, String> {
-    let upstream: serde_json::Value = serde_json::from_slice(bytes)
-        .map_err(|e| format!("Upstream returned invalid JSON: {e}"))?;
+) -> Result<serde_json::Value, Failure> {
+    let upstream: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| Failure {
+        described: format!("the provider returned invalid JSON: {e}"),
+        ..Failure::cut_short(false)
+    })?;
     let completion = converter.convert_response(&upstream);
-    if let Some(err) = completion.get("error") {
-        let message = err
-            .get("message")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| err.to_string());
-        let msg = format!("Upstream stream error: {message}");
-        return Err(if is_context_overflow_body(&message) {
-            format!("[{CONTEXT_OVERFLOW_MARKER}] {msg}")
-        } else {
-            msg
-        });
+    match completion.get("error") {
+        Some(err) => Err(reported(error_words(err))),
+        None => Ok(completion),
     }
-    Ok(completion)
+}
+
+/// What an error object from a provider says: its message, with its type in
+/// front when it gives one.
+pub(super) fn error_words(err: &serde_json::Value) -> String {
+    let field = |name| err.get(name).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let message = field("message").map_or_else(|| err.to_string(), str::to_string);
+    match field("type") {
+        Some(kind) => format!("{kind}: {message}"),
+        None => message,
+    }
 }
 
 /// Rewrite repeated tool-call ids so every call in one assistant turn is
@@ -2653,6 +2748,13 @@ struct SseAccumulator {
 }
 
 impl SseAccumulator {
+    /// Whether any of the reply has been handed to the consumer.
+    fn has_any(&self) -> bool {
+        !self.content.is_empty()
+            || !self.reasoning.is_empty()
+            || self.tool_calls.iter().any(|call| call.started_emitted)
+    }
+
     /// Parse one raw SSE line (`data: {...}`); non-`data:`/blank lines are ignored.
     #[cfg(test)]
     fn ingest_line(&mut self, line: &str, events: &mpsc::UnboundedSender<StreamEvent>) {
@@ -2679,16 +2781,7 @@ impl SseAccumulator {
         };
 
         if let Some(err) = json.get("error").filter(|e| !e.is_null()) {
-            let message = err
-                .get("message")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| err.to_string());
-            let kind = err.get("type").and_then(|v| v.as_str());
-            self.error = Some(match kind {
-                Some(t) if !t.is_empty() => format!("{t}: {message}"),
-                _ => message,
-            });
+            self.error = Some(error_words(err));
             return;
         }
 
@@ -3654,7 +3747,7 @@ mod tests {
             None,
             &json!({ "model": "m", "messages": [] }),
             &tx,
-            None,
+            Sending::default(),
         )
         .await
         .expect("the retry carries the turn");
@@ -3713,7 +3806,7 @@ mod tests {
                 "messages": [{"role": "user", "content": "hi"}],
             }),
             &tx,
-            Some("jan-session-7"),
+            Sending { client_request_id: Some("jan-session-7"), ..Default::default() },
         )
         .await
         .expect("request");
@@ -3730,6 +3823,40 @@ mod tests {
             Some("exec-abc".to_string()),
             "the execution id must be read off the response headers"
         );
+    }
+
+    /// A provider that goes quiet without closing the connection.
+    #[tokio::test]
+    async fn a_native_provider_that_says_nothing_is_not_waited_for_forever() {
+        let limit = Some(std::time::Duration::from_millis(20));
+        let failure = in_time(limit, std::future::pending::<()>()).await.expect_err("silent");
+        assert!(failure.cause == Cause::Silence, "{}", failure.described);
+        assert!(in_time(limit, async {}).await.is_ok());
+        assert!(in_time(None, tokio::time::sleep(std::time::Duration::from_millis(40))).await.is_ok());
+    }
+
+    /// A proxy that turns a request down and then never finishes its page.
+    #[tokio::test]
+    async fn a_refusal_that_never_finishes_what_it_says_still_counts() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}/", listener.local_addr().expect("addr"));
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let _ = socket.read(&mut [0u8; 4096]).await.expect("request");
+            let head = "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 7\r\nContent-Length: 100\r\n\r\nSorry";
+            socket.write_all(head.as_bytes()).await.expect("head");
+            socket
+        });
+        let resp = Client::new().get(&url).send().await.expect("answered");
+        let _open = server.await.expect("server");
+        let limit = Some(std::time::Duration::from_millis(50));
+        let failure = tokio::time::timeout(std::time::Duration::from_secs(5), refusal(resp, limit))
+            .await
+            .expect("not waited for forever");
+        assert!(failure.cause == Cause::Status(503), "{}", failure.described);
+        assert_eq!(failure.retry_after, Some(std::time::Duration::from_secs(7)));
     }
 
     /// No session means no correlation id, and the header must then be absent
@@ -3768,7 +3895,7 @@ mod tests {
             converter.as_ref(),
             &json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]}),
             &tx,
-            None,
+            Sending::default(),
         )
         .await
         .expect("request");

@@ -418,7 +418,7 @@ export interface CompactionEvent {
   "type": "compaction"
 }
 
-/** The upstream request failed before anything streamed and is about to be sent again after `delay_ms`. `attempt` is the 1-based attempt that follows the wait, out of `max_attempts`; `reason` is the failure that prompted it. Sent once per retry so a consumer can say "retrying" rather than show a spinner that looks like a slow model. Display-only and never journaled; the turn continues with the next event or ends in `Error`. */
+/** The upstream request failed and is about to be sent again after `delay_ms`. `attempt` is the 1-based attempt that follows the wait, out of `max_attempts`; `reason` is the failure that prompted it. When part of the reply had already streamed, what follows goes on from its text rather than repeating it, and a tool call that was only started is void. Sent once per retry so a consumer can say "retrying" rather than show a spinner that looks like a slow model. Display-only and never journaled; the turn continues with the next event or ends in `Error`. */
 export interface RetryEvent {
   "attempt": number
   "max_attempts": number

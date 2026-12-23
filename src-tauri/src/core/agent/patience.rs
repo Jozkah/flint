@@ -1,0 +1,254 @@
+//! Seeing one reply through.
+//!
+//! A long reply is a long time to hold a connection open. One that breaks off
+//! part-way is gone on with from where it stopped, so a Wi-Fi hiccup or a
+//! provider that restarts costs a pause, not the run and everything it had
+//! written. The app does the same for its own runs
+//! (`web-app/src/lib/model/patientModel.ts`).
+
+use std::borrow::Cow;
+
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+
+use super::events::StreamEvent;
+use super::genai_bridge::{next_delay, request, ChatPlan};
+use super::verification::strip_reasoning;
+
+/// How many times one reply is picked up again. Each time costs the tokens it
+/// had already used, so a connection that never holds has to end somewhere.
+pub(super) const MAX_DROPS: u32 = 3;
+
+/// What asks the model to go on. In words and as a turn of its own, because
+/// not every provider can be handed the start of a reply to complete.
+const CONTINUE_PROMPT: &str = "Continue exactly where you left off, without repeating anything.";
+
+/// One reply to `body`, over as many requests as it takes. `plan` prepares the
+/// request for a body, in whichever format the provider speaks.
+pub(super) async fn see_through<'a>(
+    body: &Value,
+    events: &mpsc::UnboundedSender<StreamEvent>,
+    plan: impl Fn(&Value) -> Result<ChatPlan<'a>, String>,
+) -> Result<Value, String> {
+    let mut reply = Reply::default();
+    let mut drops = 0;
+    loop {
+        let plan = plan(&reply.asked_in(body))?;
+        let (sink, heard) = mpsc::unbounded_channel();
+        let asking = async {
+            let ended = request(&plan, &sink).await;
+            // Closes the channel, which is what ends the passing on.
+            drop(sink);
+            ended
+        };
+        // In this one task, so a run that is stopped takes both with it.
+        let (ended, ()) = tokio::join!(asking, reply.pass_on(heard, events));
+        let ended = match ended {
+            Ok(completion) => return Ok(reply.complete(completion)),
+            Err(ended) => ended,
+        };
+        if drops >= ended.pick_ups {
+            return Err(ended.error);
+        }
+        let delay = next_delay(drops, None, rand::random::<f64>());
+        drops += 1;
+        reply.broke_off(body);
+        log::warn!(
+            "agent: a reply broke off ({}) -- picking it up in {}ms ({drops}/{MAX_DROPS})",
+            ended.error,
+            delay.as_millis()
+        );
+        let _ = events.send(StreamEvent::Retry {
+            attempt: drops + 1,
+            max_attempts: MAX_DROPS + 1,
+            delay_ms: delay.as_millis() as u64,
+            reason: ended.error.split_whitespace().collect::<Vec<_>>().join(" "),
+        });
+        if let Some(reason) =
+            tauri_plugin_agent_tools::lifecycle::sleep_unless_stopped(delay).await
+        {
+            return Err(format!(
+                "{} (retry {} while waiting to retry)",
+                ended.error,
+                reason.as_str()
+            ));
+        }
+    }
+}
+
+/// What has been written, as whoever is reading along has it.
+#[derive(Default)]
+struct Written {
+    text: String,
+    reasoning: String,
+}
+
+/// A reply and the requests it takes.
+#[derive(Default)]
+struct Reply {
+    /// By the requests that broke off. Empty while there is no answer to go on
+    /// with: the reply is then asked for from the start.
+    before: Written,
+    /// By the request under way.
+    now: Written,
+}
+
+impl Reply {
+    /// The body that asks for what is still missing.
+    fn asked_in<'b>(&self, body: &'b Value) -> Cow<'b, Value> {
+        let messages = body.get("messages").and_then(Value::as_array);
+        let (false, Some(messages)) = (self.before.text.is_empty(), messages) else {
+            return Cow::Borrowed(body);
+        };
+        let mut messages = messages.clone();
+        messages.push(json!({ "role": "assistant", "content": self.before.text }));
+        messages.push(json!({ "role": "user", "content": CONTINUE_PROMPT }));
+        let mut body = body.clone();
+        body["messages"] = Value::Array(messages);
+        Cow::Owned(body)
+    }
+
+    /// Hand the request's events on, and keep what they said.
+    async fn pass_on(
+        &mut self,
+        mut heard: mpsc::UnboundedReceiver<StreamEvent>,
+        events: &mpsc::UnboundedSender<StreamEvent>,
+    ) {
+        while let Some(mut event) = heard.recv().await {
+            match &mut event {
+                StreamEvent::Token { text } => {
+                    if self.now.text.is_empty() {
+                        text.insert_str(0, join(&self.before.text, text));
+                    }
+                    self.now.text.push_str(text);
+                }
+                StreamEvent::Reasoning { text } => self.now.reasoning.push_str(text),
+                _ => {}
+            }
+            let _ = events.send(event);
+        }
+    }
+
+    /// The request under way broke off. Only an answer is gone on with: a
+    /// thought, or a tool call that was half written, is asked for again. So is
+    /// an answer in a set format, whose two halves would not parse as one.
+    fn broke_off(&mut self, body: &Value) {
+        let now = std::mem::take(&mut self.now);
+        self.before.text.push_str(&now.text);
+        let set_format = body.pointer("/response_format/type").is_some_and(|kind| kind != "text");
+        if set_format || strip_reasoning(&self.before.text).trim().is_empty() {
+            self.before = Written::default();
+            return;
+        }
+        self.before.reasoning = both(&self.before.reasoning, &now.reasoning);
+    }
+
+    /// The completion of the whole reply, from that of its last request.
+    fn complete(self, mut completion: Value) -> Value {
+        if self.before.text.is_empty() {
+            return completion;
+        }
+        if let Some(message) = completion.pointer_mut("/choices/0/message") {
+            let rest = message["content"].as_str().unwrap_or_default();
+            let text = format!("{}{}{rest}", self.before.text, join(&self.before.text, rest));
+            message["content"] = json!(text);
+            let thought = message["reasoning_content"].as_str().unwrap_or_default();
+            let thought = both(&self.before.reasoning, thought);
+            if !thought.is_empty() {
+                message["reasoning_content"] = json!(thought);
+            }
+        }
+        completion
+    }
+}
+
+fn both(first: &str, second: &str) -> String {
+    let gap = if first.is_empty() || second.is_empty() { "" } else { "\n\n" };
+    format!("{first}{gap}{second}")
+}
+
+/// What goes between a reply that broke off and what goes on with it. The
+/// model starts afresh, so usually a space; none where there is one already,
+/// or before a mark that closes the sentence. As `continuationJoin` in the app.
+fn join(before: &str, next: &str) -> &'static str {
+    let (Some(last), Some(first)) = (before.chars().last(), next.chars().next()) else {
+        return "";
+    };
+    if last.is_whitespace() || first.is_whitespace() || ".,;:!?)]}%".contains(first) {
+        return "";
+    }
+    " "
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_space_goes_in_only_where_two_words_would_run_together() {
+        for (before, next, want) in [
+            ("one", "two", " "),
+            ("one ", "two", ""),
+            ("one", "\ntwo", ""),
+            ("one", ", two", ""),
+            ("(one", ")", ""),
+            ("", "one", ""),
+            ("one", "", ""),
+        ] {
+            assert_eq!(join(before, next), want, "{before:?} + {next:?}");
+        }
+    }
+
+    /// Reasoning some servers leave in the text is not an answer to go on with.
+    #[test]
+    fn only_an_answer_is_gone_on_with() {
+        let body = json!({ "messages": [{ "role": "user", "content": "hi" }] });
+        let asked_for = |body: &Value, written: &str| {
+            let mut reply = Reply { now: Written { text: written.into(), ..Default::default() }, ..Default::default() };
+            reply.broke_off(body);
+            reply.asked_in(body)["messages"].as_array().map(Vec::len)
+        };
+        for (written, goes_on) in [
+            ("", false),
+            ("  \n", false),
+            ("<think>Let me see", false),
+            ("<think>Seen.</think>\n", false),
+            ("<think>Seen.</think>Hello", true),
+            ("Hello", true),
+        ] {
+            assert_eq!(asked_for(&body, written), Some(if goes_on { 3 } else { 1 }), "{written:?}");
+        }
+        // Half of a JSON object and the start of another are not one.
+        let mut body = body;
+        body["response_format"] = json!({ "type": "json_schema" });
+        assert_eq!(asked_for(&body, "{\"a\":"), Some(1));
+    }
+
+    #[test]
+    fn the_completion_carries_the_whole_reply() {
+        let broke_off = |text: &str, reasoning: &str| {
+            let now = Written { text: text.into(), reasoning: reasoning.into() };
+            let mut reply = Reply { now, ..Default::default() };
+            reply.broke_off(&json!({}));
+            reply
+        };
+        let last = json!({
+            "choices": [{
+                "message": { "content": "two.", "reasoning_content": "second", "tool_calls": [{ "id": "c" }] },
+                "finish_reason": "tool_calls",
+            }],
+            "usage": { "total_tokens": 9 },
+        });
+        let whole = broke_off("One,", "first").complete(last);
+        let message = &whole["choices"][0]["message"];
+        assert_eq!(message["content"], "One, two.");
+        assert_eq!(message["reasoning_content"], "first\n\nsecond");
+        assert_eq!(message["tool_calls"][0]["id"], "c");
+        assert_eq!(whole["usage"]["total_tokens"], 9);
+
+        // A model with nothing to add has said it all already.
+        let whole = broke_off("All of it.", "")
+            .complete(json!({ "choices": [{ "message": { "content": null } }] }));
+        assert_eq!(whole["choices"][0]["message"]["content"], "All of it.");
+    }
+}
