@@ -66,6 +66,9 @@ import { prepareCoworkAttachments, type CoworkAttachmentInput } from '@/lib/cowo
 import { type FileOrigin } from '@/lib/fileActivity'
 import { loadGitStatus } from '@/lib/coworkGit'
 import { configuredContextTokens } from '@/lib/coworkContextWindow'
+import { planningCapabilities, runningWindow } from '@/lib/runningWindow'
+import { smallContextActive } from '@/lib/smallContext'
+import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
 import { useCoworkUserEdits } from '@/hooks/useCoworkUserEdits'
 import { withUserEditNotice } from '@/lib/coworkCodeEdit'
 import {
@@ -735,6 +738,10 @@ export async function runCoworkRequest(
     return owed
   }
 
+  // Asked while the rest is prepared. A server of the user's own runs a model in
+  // what it was started with, whatever the model takes, and what has to fit
+  // decides how many tools the run starts with. Null when nobody says.
+  const askingWindow = runningWindow(selectedProvider, selectedModel.id, controller.signal)
   // Warm the sandbox probe: the transport's prompt and tool set read it
   // synchronously via sandboxEnforces().
   if ((await prepared(getSandboxStatus())) === STOPPED) return
@@ -847,13 +854,24 @@ export async function runCoworkRequest(
     if (loaded === STOPPED) return
     rs.runTooling = loaded.prompt
   }
+  const running = await prepared(askingWindow)
+  if (running === STOPPED) return
+  const runWindow = configuredContextTokens(
+    planningCapabilities(
+      modelCapabilities,
+      running,
+      useModelProvider.getState().getProviderByName(selectedProvider)
+    ),
+    largestAcceptedPrompt(current?.turns)
+  )
+  const isSmallWindow = (tokens: number | null) =>
+    smallContextActive(useLeanToolsConfig.getState().smallContextMode, tokens)
   // A campaign coordinator or task on a window of 32K or less gets the
   // slim tool set: the full one alone would fill most of it.
-  const campaignWindow = configuredContextTokens(modelCapabilities)
   const campaignSlim: 'coordinator' | 'task' | undefined =
     current?.campaign &&
-    campaignWindow != null &&
-    campaignWindow <= SMALL_WINDOW_TOKENS
+    runWindow != null &&
+    runWindow <= SMALL_WINDOW_TOKENS
       ? current.campaign.role === 'coordinator'
         ? 'coordinator'
         : 'task'
@@ -879,6 +897,7 @@ export async function runCoworkRequest(
           history: current?.messages ?? [],
           fromSession: !!from,
         }),
+    smallWindow: !campaignSlim && isSmallWindow(runWindow),
     webSearch,
     // The campaign tools go to a top-level session that is not itself a
     // campaign task, and only when there is a repository to branch from.
@@ -920,6 +939,9 @@ export async function runCoworkRequest(
     networkFromShell: useAgentToolsConfig.getState().bashNetworkEnabled,
   })
   transportRef.current = transport
+  // The app's own engine says its window once the model is loaded, which may be
+  // with the run's first request.
+  const learnedWindow = () => effectiveWindow(transport.runningWindow, rs.learnedWindow)
   // Project memory is keyed by the attached folder's own identity file, not
   // by the tree this run reads: a managed worktree is the same project, and
   // a session with no folder has no project memory at all. Never temporary.
@@ -1030,7 +1052,7 @@ export async function runCoworkRequest(
       selectedModel,
       selectedProvider,
       transport,
-      window: () => effectiveWindow(runWindow, rs.learnedWindow),
+      window: () => effectiveWindow(runWindow, learnedWindow()),
       runAgents,
       controller,
       liveSessionMode,
@@ -1080,10 +1102,6 @@ export async function runCoworkRequest(
   // payload exists: `messages` is what the request carries, and the transport
   // adds the system prompt and the advertised tools to it. Measuring earlier
   // would report a conversation one turn short of the one being sent.
-  const runWindow = configuredContextTokens(
-    modelCapabilities,
-    largestAcceptedPrompt(current?.turns)
-  )
   const measured = transport.measureContext(messages, runWindow)
 
   /**
@@ -1111,7 +1129,7 @@ export async function runCoworkRequest(
     modelId: selectedModel.id,
     session: sid,
     maxOutputTokens: compactionPolicy.summaryMaxTokens,
-    window: () => effectiveWindow(runWindow, rs.learnedWindow),
+    window: () => effectiveWindow(runWindow, learnedWindow()),
     model: () => transport.model,
   })
   const compactRun = createCompactRun({
@@ -1124,9 +1142,13 @@ export async function runCoworkRequest(
     selectedModelId: selectedModel.id,
     transport,
     summarize: summarizeRun,
-    getLearnedWindow: () => rs.learnedWindow,
-    setLearnedWindow: (tokens) => {
+    getLearnedWindow: learnedWindow,
+    setLearnedWindow: (tokens, msgs) => {
       rs.learnedWindow = tokens
+      if (!isSmallWindow(tokens)) return
+      transport.narrowToSmallWindow(
+        groupsToOffer({ text: text ?? '', history: msgs, fromSession: !!from })
+      )
     },
     setCompacting: (on) => setCompacting(sid, on),
     pushLive: (turns) => pushLive(turns),

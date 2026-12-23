@@ -15,10 +15,12 @@ import {
 import {
   answers,
   calls,
+  completes,
   delta,
   drops,
   httpError,
   readsPromptFor,
+  refuses,
   repeat,
   says,
   sends,
@@ -91,21 +93,29 @@ const question: UIMessage = {
   parts: [{ type: 'text', text: 'go' }],
 }
 
-const send = (transport: CustomChatTransport, abortSignal?: AbortSignal) =>
+const send = (
+  transport: CustomChatTransport,
+  abortSignal?: AbortSignal,
+  messages: UIMessage[] = [question]
+) =>
   transport.sendMessages({
     chatId: 'thread-1',
-    messages: [question],
+    messages,
     abortSignal,
     trigger: 'submit-message',
     messageId: undefined,
   })
 
 /** The message a chat ends up with, and the error it would show. */
-async function reply(transport: CustomChatTransport, abortSignal?: AbortSignal) {
+async function reply(
+  transport: CustomChatTransport,
+  abortSignal?: AbortSignal,
+  messages?: UIMessage[]
+) {
   let message: UIMessage | undefined
   let error: unknown
   for await (const next of readUIMessageStream({
-    stream: await send(transport, abortSignal),
+    stream: await send(transport, abortSignal, messages),
     onError: (e) => {
       error = e
     },
@@ -293,6 +303,25 @@ describe('Chat over a server that falters', () => {
       expect(begun.text).toEqual(['The lamp was lit.'])
       expect(h.reloadModel).toHaveBeenCalledTimes(1)
     })
+  })
+
+  // Both used to end the chat: xAI's words were not known for what they mean, and
+  // of vLLM's the SDK had kept "Bad Request".
+  it.each([
+    ['xAI', { error: { message: "This model's maximum prompt length is 8000 but the request contains 90000 tokens." } }],
+    ['an older vLLM', { object: 'error', message: "This model's maximum context length is 8000 tokens. However, you requested 90000 tokens" }],
+  ])('shortens a chat that %s says is too long, and goes on', async (_who, body) => {
+    const server = serve('main', [refuses(body), completes('what was said'), answers('Here you go.')])
+    const long = Array.from({ length: 40 }, (_, at) => ({
+      id: `m${at}`,
+      role: at % 2 ? ('assistant' as const) : ('user' as const),
+      parts: [{ type: 'text' as const, text: `turn ${at} `.repeat(1_000) }],
+    }))
+    const out = await settled(reply(new Transport('sys', 'thread-1'), undefined, [...long, question]))
+    expect(out.error).toBeUndefined()
+    expect(out.text).toEqual(['Here you go.'])
+    const sizes = server.sent.map((s) => JSON.stringify(s.messages).length)
+    expect(sizes.at(-1)).toBeLessThan(8_000 * 4)
   })
 
   it('reports what a server refuses at once, in its own words', async () => {

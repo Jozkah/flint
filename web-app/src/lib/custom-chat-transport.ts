@@ -45,13 +45,9 @@ import {
   userMessageText,
   withPromptContext,
 } from '@/lib/ccContextHooks'
-import { fetchServerWindow, resolveServerWindowHeaders } from '@/lib/serverWindow'
-import {
-  fetchOllamaWindow,
-  isOllamaProvider,
-  shouldNoticeOllamaTruncation,
-} from '@/lib/ollamaWindow'
-import { knownContextWindowDetail } from '@/lib/knownContextWindow'
+import { serverRunningWindow } from '@/lib/runningWindow'
+import { isOllamaProvider, shouldNoticeOllamaTruncation } from '@/lib/ollamaWindow'
+import { guessIsPlannedFor, knownContextWindowDetail } from '@/lib/knownContextWindow'
 import { useUsageStats } from '@/stores/usage-stats-store'
 import { useGeneralSetting } from '@/hooks/useGeneralSetting'
 import { fallbackRef, resolveFallbackChain, shouldFallback } from '@/lib/fallbackChain'
@@ -91,6 +87,7 @@ import { useAgentToolsConfig } from '@/hooks/useAgentToolsConfig'
 import { SHELL_TOOL_NAME } from '@/lib/agentTools'
 import { useChatShell } from '@/hooks/useChatShell'
 import { routeRefusedToolCalls } from '@/lib/disabledToolCalls'
+import { MIN_REPLY_RESERVE } from '@/lib/coworkBudget'
 import { subagentGuide } from '@/lib/coworkPrompt'
 import { truncateStaleWidgetCode } from '@/lib/visualize/history'
 import { errorText } from '@/lib/errorText'
@@ -483,6 +480,17 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    * this off so a request is never compacted twice.
    */
   protected compactsAtThreshold = true
+
+  /**
+   * The window the engine or server said it runs the model in, when the last
+   * request was built. Null when only a setting, a list or a guess is known.
+   */
+  runningWindow: number | null = null
+
+  /** The request about to be built goes to a small window: a transport that keeps its own tool set can cut it down here. */
+  protected fitSmallWindow(messages: UIMessage[]): void {
+    void messages
+  }
 
   /** How long a model server that is down is waited for. */
   protected patienceMs = DEFAULT_PATIENCE_MS
@@ -2040,28 +2048,21 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       } catch {
         // The router has not loaded the model yet. Preserve the configured limit.
       }
+    } else {
+      // A server of the user's own says what it runs the model in: it refuses
+      // more, or drops it without a word (janhq/jan#9476), whatever the
+      // settings, its model list or an earlier answer say.
+      liveContextTokens =
+        (await serverRunningWindow(provider, modelId, options.abortSignal)) ?? undefined
     }
+    this.runningWindow = usableContextValue(liveContextTokens)
+    const ollamaWindow = isOllamaProvider(provider) ? this.runningWindow : null
     // A model with no window of its own (a custom OpenAI-compatible one) still
     // has a best available one: what the provider describes, what its model
-    // list named, the last one this chat showed, or what the server says now.
+    // list named, or the last one this chat showed.
     const providerWindow = knownContextWindowDetail(selectedModel, provider)
-    // Ollama keeps only its loaded `num_ctx` of a prompt (janhq/jan#9476).
-    const ollama = isOllamaProvider(provider)
-    let ollamaWindow: number | null = null
-    const resolvedWindow = await resolveCompactionWindow({
-      known: effectiveContextWindow(
-        configuredContextTokens,
-        liveContextTokens,
-        providerId === 'llamacpp'
-      ),
-      fetchLoaded: ollama
-        ? async () =>
-            (ollamaWindow = await fetchOllamaWindow(
-              provider?.base_url,
-              modelId,
-              await resolveServerWindowHeaders(provider)
-            ))
-        : undefined,
+    const resolvedWindow = resolveCompactionWindow({
+      known: effectiveContextWindow(configuredContextTokens, liveContextTokens, true),
       provider: providerWindow.bundled ? null : providerWindow.tokens,
       bundled: providerWindow.bundled ? providerWindow.tokens : null,
       listed: listedWindow(provider?.base_url, modelId),
@@ -2070,14 +2071,11 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         threadId,
         modelId
       ),
-      fetchServer: async () =>
-        fetchServerWindow(
-          provider?.base_url,
-          modelId,
-          await resolveServerWindowHeaders(provider)
-        ),
     })
-    const knownContextTokens = resolvedWindow.tokens
+    // What models of this name usually have is not what this one has: it says
+    // at most when to compact, and never that a request does not fit.
+    const guess = resolvedWindow.source === 'guess' ? resolvedWindow.tokens : 0
+    const knownContextTokens = guess ? 0 : resolvedWindow.tokens
     // The resend after a length refusal plans against what the refusal named
     // when that is smaller, and against an assumed window when nothing is
     // known: a request that was refused has to shrink, not be sent again.
@@ -2087,8 +2085,9 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         ? retryWindow != null && retryWindow < knownContextTokens
           ? retryWindow
           : knownContextTokens
-        : (retryWindow ?? ASSUMED_WINDOW_TOKENS)
-      : knownContextTokens
+        : (retryWindow ?? (guess || ASSUMED_WINDOW_TOKENS))
+      : knownContextTokens || (guessIsPlannedFor(provider) ? guess : 0)
+    const onlyGuessed = guess > 0 && retryWindow == null
     // AH-076: the shared compaction policy -- the same file the desktop agent
     // loop and the CLI read. A policy file the backend refuses fails the
     // request rather than silently compacting at a default point.
@@ -2125,6 +2124,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       useLeanToolsConfig.getState().smallContextMode,
       maxContextTokens
     )
+    if (this.smallContext) this.fitSmallWindow(messagesToConvert)
     // Memory is read once the window is known: a small window takes less of it.
     await this.refreshMemory(this.smallContext ? SMALL_CONTEXT_MEMORY_CHARS : undefined)
     const leanWindows = useLeanToolsConfig.getState().leanSmallWindows
@@ -2430,23 +2430,35 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     // checked here (with no reserve: a request that fits the window without it
     // is never refused).
     this.lastPreflightRefusal = null
-    if (!localServer) {
+    if (onlyGuessed) {
+      // Nobody stated a window: the server's own answer decides.
+    } else if (!localServer) {
       const check = {
-        source: this.overflowRetry ? 'the last refusal' : resolvedWindow.source,
+        source: this.overflowRetry
+          ? 'the last refusal'
+          : this.runningWindow === maxContextTokens
+            ? 'server'
+            : resolvedWindow.source,
         breakdown: estimateParts,
       }
       const strict = this.overflowRetry != null || !(await this.lengthRecoveryAvailable())
+      // History is folded to leave room for a long reply, but nothing is refused
+      // for the lack of one: what fits is sent. A cap the user set goes out with
+      // the request, and the provider counts it.
+      const replyNeeds = maxOutputTokens
+        ? reserveTokens
+        : Math.min(reserveTokens, MIN_REPLY_RESERVE)
       // What the strict check says, kept even when this send goes out on the
       // lenient one: a run loop whose compaction then has nothing to fold
       // ends on this explanation instead of resending (`preflightRefusal`).
       try {
         assertEstimatedContextFits(dispatchedEstimate, estimateRatio, maxContextTokens,
-          reserveTokens, { ...check, strict: true })
+          replyNeeds, { ...check, strict: true })
       } catch (refusal) {
         if (strict) throw refusal
         this.lastPreflightRefusal = refusal as Error
       }
-      assertEstimatedContextFits(dispatchedEstimate, estimateRatio, maxContextTokens, reserveTokens, {
+      assertEstimatedContextFits(dispatchedEstimate, estimateRatio, maxContextTokens, replyNeeds, {
         ...check,
         strict: false,
       })

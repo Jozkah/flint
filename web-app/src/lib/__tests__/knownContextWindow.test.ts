@@ -1,7 +1,9 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import {
   contextIsResizable,
+  guessIsPlannedFor,
   knownContextWindow,
+  statedContextWindow,
   stoppedAtContextLimit,
 } from '@/lib/knownContextWindow'
 import {
@@ -62,9 +64,41 @@ describe('knownContextWindow', () => {
     }
   })
 
+  it('uses the window Groq lists with its models', () => {
+    const groq = { provider: 'groq', base_url: 'https://api.groq.com/openai/v1' }
+    recordListedWindows(groq.base_url, {
+      data: [{ id: 'some-model', context_window: 131072, max_completion_tokens: 32768 }],
+    })
+    try {
+      expect(knownContextWindow({ id: 'some-model' }, groq)).toBe(131072)
+    } finally {
+      resetListedWindows()
+    }
+  })
+
   it('has nothing to say without a model', () => {
     expect(knownContextWindow(null, customProvider)).toBeNull()
     expect(knownContextWindow({ id: '' }, customProvider)).toBeNull()
+  })
+})
+
+describe('a window only guessed from the model name', () => {
+  const hosted = { provider: 'my-cloud', base_url: 'https://api.example.com/v1' }
+
+  it('is not one anybody stated', () => {
+    // A hosted Qwen3 cut off by its reply cap at 30k was called out of context.
+    expect(statedContextWindow({ id: 'qwen3-coder-plus' }, hosted)).toBeNull()
+    expect(
+      statedContextWindow({ id: 'qwen3-coder-plus', context_length: 262144 }, hosted)
+    ).toBe(262144)
+  })
+
+  it("is planned for on a server of the user's own, never on a hosted one", () => {
+    expect(guessIsPlannedFor(hosted)).toBe(false)
+    // One that says nothing may cut a long prompt without a word.
+    expect(guessIsPlannedFor(customProvider)).toBe(true)
+    expect(guessIsPlannedFor({ base_url: 'http://llm-box:5001/v1' })).toBe(true)
+    expect(guessIsPlannedFor({ provider: 'llamacpp' })).toBe(true)
   })
 })
 

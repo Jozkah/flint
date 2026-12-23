@@ -9,6 +9,8 @@
  *   it launched with, which can be far below what the model was trained for.
  * - vLLM, which has no `/props`, in its model list: `GET /v1/models`, each
  *   entry's `max_model_len`.
+ * - LM Studio in neither, but in its own API: `GET /api/v0/models`, a loaded
+ *   entry's `loaded_context_length` (4,096 unless the user raised it).
  *
  * Only asked of an endpoint that is not a hosted service: this machine, this
  * network, or a bare hostname (`http://v100:8559/v1`), which is a LAN box as
@@ -139,6 +141,35 @@ export function parseModelsWindow(
   return listedEntryWindow(entry)
 }
 
+/**
+ * The context LM Studio loaded a model with, out of its own model list: `data`
+ * in `/api/v0/models`, `models` in the newer `/api/v1/models`. A model it has
+ * not loaded names only its maximum, which is not what it will run in.
+ */
+export function parseLmStudioWindow(
+  list: unknown,
+  modelId?: string | null
+): number | null {
+  if (!list || typeof list !== 'object') return null
+  const { data, models } = list as { data?: unknown; models?: unknown }
+  for (const entry of [data, models].filter(Array.isArray).flat()) {
+    if (!entry || typeof entry !== 'object') continue
+    const e = entry as {
+      id?: unknown
+      key?: unknown
+      loaded_context_length?: unknown
+      loaded_instances?: { id?: unknown; config?: { context_length?: unknown } }[]
+    }
+    const instances = Array.isArray(e.loaded_instances) ? e.loaded_instances : []
+    if (![e.id, e.key, ...instances.map((i) => i?.id)].includes(modelId)) continue
+    return (
+      usableContextValue(e.loaded_context_length) ??
+      usableContextValue(instances[0]?.config?.context_length)
+    )
+  }
+  return null
+}
+
 const TTL_MS = 60_000
 const TIMEOUT_MS = 3_000
 const cache = new Map<string, { at: number; tokens: number | null }>()
@@ -148,6 +179,12 @@ const inFlight = new Map<string, Promise<number | null>>()
 export function resetServerWindowCache(): void {
   cache.clear()
   inFlight.clear()
+}
+
+/** Ask this server again at the next request, whatever it said a moment ago. */
+export function forgetServerWindow(baseUrl: string | null | undefined): void {
+  const models = modelsUrl(baseUrl)
+  for (const key of cache.keys()) if (key.startsWith(`${models}|`)) cache.delete(key)
 }
 
 async function getJson(
@@ -194,7 +231,14 @@ export async function fetchServerWindow(
   const request = (async () => {
     const fromProps = parseServerWindow(await getJson(props, headers))
     if (fromProps != null) return fromProps
-    return parseModelsWindow(await getJson(models, headers), modelId)
+    const listed = parseModelsWindow(await getJson(models, headers), modelId)
+    if (listed != null) return listed
+    const { origin } = new URL(models)
+    for (const path of ['/api/v0/models', '/api/v1/models']) {
+      const loaded = parseLmStudioWindow(await getJson(origin + path, headers), modelId)
+      if (loaded != null) return loaded
+    }
+    return null
   })()
   inFlight.set(key, request)
   try {

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import {
   rememberedWindowFor,
   resolveCompactionWindow,
@@ -10,94 +10,46 @@ import {
 } from '../listedWindows'
 
 describe('resolveCompactionWindow', () => {
-  it('uses the configured or live window first, without asking anyone', async () => {
-    const fetchServer = vi.fn()
-    const r = await resolveCompactionWindow({
-      known: 8192,
-      provider: 32000,
-      listed: 16000,
-      remembered: 4000,
-      fetchServer,
-    })
-    expect(r).toEqual({ tokens: 8192, source: 'configured' })
-    expect(fetchServer).not.toHaveBeenCalled()
-  })
-
-  it('then what the provider describes', async () => {
-    const r = await resolveCompactionWindow({
-      known: 0,
-      provider: 32000,
-      listed: 16000,
-      remembered: 4000,
-    })
-    expect(r).toEqual({ tokens: 32000, source: 'provider' })
-  })
-
-  it('then the window the endpoint listed', async () => {
-    const r = await resolveCompactionWindow({
-      known: 0,
-      provider: null,
-      listed: 16000,
-      remembered: 4000,
-    })
-    expect(r).toEqual({ tokens: 16000, source: 'listed' })
-  })
-
-  it('then the last window this chat showed', async () => {
-    const fetchServer = vi.fn()
-    const r = await resolveCompactionWindow({
-      known: 0,
-      remembered: 4000,
-      fetchServer,
-    })
-    expect(r).toEqual({ tokens: 4000, source: 'remembered' })
-    expect(fetchServer).not.toHaveBeenCalled()
-  })
-
-  it('then asks the server', async () => {
-    const r = await resolveCompactionWindow({
-      known: 0,
-      fetchServer: async () => 65536,
-    })
-    expect(r).toEqual({ tokens: 65536, source: 'server' })
-  })
-
-  it('uses the bundled family window only after everything else', async () => {
+  it('uses the configured or live window first', () => {
     expect(
-      await resolveCompactionWindow({
-        known: 0,
-        bundled: 32768,
-        remembered: 262144,
-      })
+      resolveCompactionWindow({ known: 8192, provider: 32000, listed: 16000, remembered: 4000 })
+    ).toEqual({ tokens: 8192, source: 'configured' })
+  })
+
+  it('then what the provider describes', () => {
+    expect(
+      resolveCompactionWindow({ known: 0, provider: 32000, listed: 16000, remembered: 4000 })
+    ).toEqual({ tokens: 32000, source: 'provider' })
+  })
+
+  it('then the window the endpoint listed', () => {
+    expect(
+      resolveCompactionWindow({ known: 0, provider: null, listed: 16000, remembered: 4000 })
+    ).toEqual({ tokens: 16000, source: 'listed' })
+  })
+
+  it('then the last window this chat showed', () => {
+    expect(resolveCompactionWindow({ known: 0, remembered: 4000 })).toEqual({
+      tokens: 4000,
+      source: 'remembered',
+    })
+  })
+
+  it('uses the bundled family window only after everything else', () => {
+    expect(
+      resolveCompactionWindow({ known: 0, bundled: 32768, remembered: 262144 })
     ).toEqual({ tokens: 262144, source: 'remembered' })
-    expect(
-      await resolveCompactionWindow({
-        known: 0,
-        bundled: 32768,
-        fetchServer: async () => 262144,
-      })
-    ).toEqual({ tokens: 262144, source: 'server' })
-    expect(await resolveCompactionWindow({ known: 0, bundled: 32768 })).toEqual({
+    // Named for what it is: nobody stated it, so nothing may be refused for it.
+    expect(resolveCompactionWindow({ known: 0, bundled: 32768 })).toEqual({
       tokens: 32768,
-      source: 'provider',
+      source: 'guess',
     })
   })
 
-  it('reports none when nothing knows, including a server that fails', async () => {
-    expect(await resolveCompactionWindow({ known: 0 })).toEqual({
-      tokens: 0,
-      source: 'none',
-    })
+  it('reports none when nothing knows', () => {
+    expect(resolveCompactionWindow({ known: 0 })).toEqual({ tokens: 0, source: 'none' })
     expect(
-      await resolveCompactionWindow({
-        known: 0,
-        provider: 0,
-        listed: -5,
-        remembered: Number.NaN,
-        fetchServer: async () => {
-          throw new Error('down')
-        },
-      })
+      resolveCompactionWindow({ known: 0, provider: 0, listed: -5, remembered: Number.NaN })
     ).toEqual({ tokens: 0, source: 'none' })
   })
 })

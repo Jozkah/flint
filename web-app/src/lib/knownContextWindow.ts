@@ -18,6 +18,7 @@ import { resolveModelCapabilities } from '@/lib/modelCapabilities'
 import { serverReportedLimit } from '@/lib/contextLimitRecovery'
 import { modelMetadata, modelOverride } from '@/lib/modelLimits'
 import { listedWindow } from '@/lib/listedWindows'
+import { endpointScope } from '@/lib/endpointDiagnostics'
 
 type ModelLike = { id?: string | null; settings?: unknown } & Record<
   string,
@@ -68,6 +69,27 @@ export function knownContextWindowDetail(
     tokens: caps.contextTokens,
     bundled: caps.source === 'bundled',
   }
+}
+
+/** The window somebody stated for this model: a guess from its name is null. */
+export function statedContextWindow(
+  model: ModelLike | null | undefined,
+  provider: ProviderLike | null | undefined
+): number | null {
+  const known = knownContextWindowDetail(model, provider)
+  return known.bundled ? null : known.tokens
+}
+
+/**
+ * Whether a guess from the model's name is worth planning a conversation for.
+ *
+ * On a server of the user's own it is: one that states no window may cut a long
+ * prompt without a word, so compacting at the usual size is the smaller mistake.
+ * A hosted model mostly takes far more than the guess (32,768 for every Qwen3),
+ * and refuses what it cannot take, which is recovered from.
+ */
+export function guessIsPlannedFor(provider: ProviderLike | null | undefined): boolean {
+  return endpointScope(provider?.base_url) !== 'public'
 }
 
 /**

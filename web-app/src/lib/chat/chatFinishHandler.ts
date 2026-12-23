@@ -10,7 +10,7 @@ import { useMessageErrors } from '@/stores/message-errors'
 import { i18n } from '@/i18n/react-i18next-compat'
 import { notifyAnswerFinished } from '@/lib/completionSound'
 import {
-  knownContextWindow,
+  statedContextWindow,
   stoppedAtContextLimit,
 } from '@/lib/knownContextWindow'
 import { uiMessageHasMeaningfulContent } from '@/lib/messages'
@@ -145,13 +145,13 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
       const modelProviderState = useModelProvider.getState()
       const isContextLimit = stoppedAtContextLimit(
         totalTokens,
-        knownContextWindow(
+        statedContextWindow(
           selectedModelState as unknown as Parameters<
-            typeof knownContextWindow
+            typeof statedContextWindow
           >[0],
           modelProviderState.getProviderByName(
             modelSelection.selectedProvider
-          ) as unknown as Parameters<typeof knownContextWindow>[1]
+          ) as unknown as Parameters<typeof statedContextWindow>[1]
         )
       )
 

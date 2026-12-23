@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
 import type { UIMessage } from '@ai-sdk/react'
 
@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
   instructions: {} as Record<string, string>,
   getRelevantTools: vi.fn(),
   getModelProps: vi.fn(),
+  /** What a server of the user's own says it runs the model in. */
+  serverWindow: vi.fn(async (): Promise<number | null> => null),
   assistantParameters: null as Record<string, unknown> | null,
   providerId: 'openai',
   serviceHub: null as unknown,
@@ -122,6 +124,7 @@ vi.mock('@janhq/tauri-plugin-llamacpp-api', () => ({
 vi.mock('@/lib/llamacppRouterProps', () => ({
   getLlamacppExtension: () => ({ getModelProps: h.getModelProps }),
 }))
+vi.mock('@/lib/runningWindow', () => ({ serverRunningWindow: h.serverWindow }))
 vi.mock('@/lib/mcp-orchestrator', () => ({
   mcpOrchestrator: { getRelevantTools: h.getRelevantTools },
 }))
@@ -149,6 +152,7 @@ import { CustomChatTransport } from '../custom-chat-transport'
 import { ModelFactory } from '../model-factory'
 import { continuePrompt } from '../chat/transport/continuation'
 import { useModelOverrides } from '@/hooks/useModelOverrides'
+import { useContextBreakdown } from '@/hooks/useContextBreakdown'
 
 const user = (id: string, text: string): UIMessage =>
   ({ id, role: 'user', parts: [{ type: 'text', text }] }) as UIMessage
@@ -650,12 +654,27 @@ describe('CustomChatTransport reply reserve (local vs cloud)', () => {
     expect(streamTextCalls).toHaveLength(1)
   })
 
-  it('still refuses the same prompt on a hosted model with the 8K headroom', async () => {
+  // It left 7K for the reply, and Flint refused it for not leaving 8K.
+  it('sends it to a hosted model too, which has room to answer', async () => {
     h.providerId = 'openai'
     provider.provider = 'openai'
     selectedModel.id = 'gpt'
     const transport = new CustomChatTransport('you are jan', 'thread-reserve-cloud')
-    await expect(send(transport, big())).rejects.toThrow('exceeds the available context size')
+    await drain(await send(transport, big()))
+    expect(streamTextCalls).toHaveLength(1)
+  })
+
+  it.each([
+    ['no room for a reply at all', 16_300, {}],
+    ['less than the reply the user asked for', 12_650, { max_output_tokens: 8_192 }],
+  ])('refuses a hosted model a prompt that leaves %s', async (_what, words, parameters) => {
+    h.providerId = 'openai'
+    provider.provider = 'openai'
+    selectedModel.id = 'gpt'
+    h.assistantParameters = { max_context_tokens: 32_768, ...parameters }
+    const transport = new CustomChatTransport('you are jan', 'thread-reserve-over')
+    const prompt = [user('u1', `summarize ${'pasted '.repeat(words)}`)]
+    await expect(send(transport, prompt)).rejects.toThrow('exceeds the available context size')
     expect(streamTextCalls).toHaveLength(0)
   })
 
@@ -668,9 +687,9 @@ describe('CustomChatTransport reply reserve (local vs cloud)', () => {
     ;(transport as unknown as {
       contextEstimate: { observe(key: string, estimated: number, reported: number): void }
     }).contextEstimate.observe('openai:gpt', 1000, 1600)
-    // About 18,000 heuristic tokens: fits 32K minus the 8K reserve as
-    // counted, but not once scaled by 1.6.
-    const prompt = [user('u1', `summarize ${'pasted '.repeat(9_000)}`)]
+    // About 22,000 heuristic tokens: fits 32K as counted, but not once
+    // scaled by 1.6.
+    const prompt = [user('u1', `summarize ${'pasted '.repeat(11_000)}`)]
     await drain(await send(transport, prompt))
     expect(streamTextCalls).toHaveLength(1)
     // The strict verdict is kept for a run loop with nothing left to fold.
@@ -691,9 +710,179 @@ describe('CustomChatTransport reply reserve (local vs cloud)', () => {
     ;(transport as unknown as {
       contextEstimate: { observe(key: string, estimated: number, reported: number): void }
     }).contextEstimate.observe('openai:gpt', 1000, 1600)
-    const prompt = [user('u1', `summarize ${'pasted '.repeat(9_000)}`)]
+    const prompt = [user('u1', `summarize ${'pasted '.repeat(11_000)}`)]
     await expect(send(transport, prompt)).rejects.toThrow(/Most of it is the latest message/)
     expect(streamTextCalls).toHaveLength(0)
+  })
+})
+
+/**
+ * A window nobody stated is guessed from the model's name: 32,768 for any Qwen3
+ * or Mistral. A hosted one takes 128K and more, and Flint itself refused it a
+ * 30K message.
+ */
+describe('CustomChatTransport with a window only guessed from the model name', () => {
+  const at = provider as { base_url?: string }
+  beforeEach(() => {
+    useLeanToolsConfig.setState({ smallContextMode: 'never' })
+    streamTextCalls.length = 0
+    h.disabledTools = []
+    h.servers = []
+    h.assistantParameters = null
+    h.getRelevantTools.mockReset()
+    h.getRelevantTools.mockResolvedValue([])
+    h.providerId = 'my-provider'
+    provider.provider = 'my-provider'
+    provider.settings = []
+    selectedModel.id = 'qwen3-coder-plus'
+    selectedModel.capabilities = ['tools']
+  })
+  afterEach(() => {
+    delete at.base_url
+  })
+  const long = (n: number) => `summarize ${'pasted '.repeat(n)}`
+
+  it('sends a hosted model a message longer than the guess', async () => {
+    at.base_url = 'https://api.example.com/v1'
+    const transport = new CustomChatTransport('you are jan', 'thread-guess-hosted')
+    await drain(await send(transport, [user('u1', long(15_000))]))
+    expect(streamTextCalls).toHaveLength(1)
+  })
+
+  it('sends it the whole conversation, not what would fit the guess', async () => {
+    at.base_url = 'https://api.example.com/v1'
+    const transport = new CustomChatTransport('you are jan', 'thread-guess-history')
+    const messages = [
+      user('u1', `the code word is heron. ${long(9_000)}`),
+      assistant('a1', long(9_000)),
+      user('u2', 'what was the code word?'),
+    ]
+    await drain(await send(transport, messages))
+    expect(JSON.stringify(streamTextCalls[0].messages)).toContain('heron')
+  })
+
+  it('never refuses for a guess on a server of the local network either', async () => {
+    at.base_url = 'http://192.168.1.20:5001/v1'
+    const transport = new CustomChatTransport('you are jan', 'thread-guess-lan')
+    await drain(await send(transport, [user('u1', long(15_000))]))
+    expect(streamTextCalls).toHaveLength(1)
+  })
+})
+
+describe("a server of the user's own", () => {
+  const at = provider as { base_url?: string }
+  beforeEach(() => {
+    useLeanToolsConfig.setState({ smallContextMode: 'never' })
+    streamTextCalls.length = 0
+    h.disabledTools = []
+    h.servers = []
+    h.assistantParameters = null
+    h.getRelevantTools.mockReset()
+    h.getRelevantTools.mockResolvedValue([])
+    h.providerId = 'ollama'
+    provider.provider = 'ollama'
+    provider.settings = []
+    at.base_url = 'http://localhost:11434/v1'
+    selectedModel.id = 'llama-x'
+    selectedModel.capabilities = []
+  })
+  afterEach(() => {
+    delete at.base_url
+    h.serverWindow.mockReset()
+    h.serverWindow.mockResolvedValue(null)
+    useContextBreakdown.getState().clear('thread-own')
+  })
+  const long = (n: number) => 'pasted '.repeat(n)
+  const messages = () => [
+    user('u1', `the code word is heron. ${long(2_000)}`),
+    assistant('a1', long(2_000)),
+    user('u2', 'what was the code word?'),
+  ]
+  const sent = () => JSON.stringify(streamTextCalls[0].messages)
+
+  // Ollama drops what is over its own window without a word, system prompt first.
+  it('is not sent more than it runs with, whatever Max Context Tokens says', async () => {
+    h.serverWindow.mockResolvedValue(4_096)
+    h.assistantParameters = { max_context_tokens: 32_768, auto_compact: false }
+    const transport = new CustomChatTransport('you are jan', 'thread-own')
+    await drain(await send(transport, messages()))
+    expect(sent()).not.toContain('heron')
+    expect(transport.runningWindow).toBe(4_096)
+  })
+
+  it('is sent the whole chat again once it was restarted with more room', async () => {
+    // What this chat was held to before.
+    useContextBreakdown.getState().setWindow('thread-own', 4_096, 'llama-x')
+    h.serverWindow.mockResolvedValue(32_768)
+    const transport = new CustomChatTransport('you are jan', 'thread-own')
+    await drain(await send(transport, messages()))
+    expect(sent()).toContain('heron')
+  })
+
+  it('is held to what the chat last showed while it does not answer', async () => {
+    useContextBreakdown.getState().setWindow('thread-own', 4_096, 'llama-x')
+    h.assistantParameters = { auto_compact: false }
+    const transport = new CustomChatTransport('you are jan', 'thread-own')
+    await drain(await send(transport, messages()))
+    expect(sent()).not.toContain('heron')
+    expect(transport.runningWindow).toBeNull()
+  })
+})
+
+describe('a window found to be small while the request is prepared', () => {
+  /** Drops a tool when it is told, as Cowork does. */
+  class Fits extends CustomChatTransport {
+    fitted: number[] = []
+    protected override fitSmallWindow(messages: UIMessage[]) {
+      this.fitted.push(messages.length)
+      this.tools = Object.fromEntries(
+        Object.entries(this.tools).filter(([name]) => name !== 'tool_a')
+      )
+    }
+  }
+  const sentTools = () => Object.keys((streamTextCalls[0].tools as object | undefined) ?? {})
+
+  beforeEach(() => {
+    useLeanToolsConfig.setState({ smallContextMode: 'auto' })
+    streamTextCalls.length = 0
+    h.disabledTools = []
+    h.servers = ['srv']
+    h.assistantParameters = null
+    h.providerId = 'llamacpp'
+    provider.provider = 'llamacpp'
+    provider.settings = []
+    selectedModel.id = 'llama-local'
+    selectedModel.capabilities = ['tools']
+    h.getModelProps.mockReset()
+    h.getRelevantTools.mockReset()
+    h.getRelevantTools.mockResolvedValue([
+      { name: 'tool_a', description: 'a', inputSchema: {}, server: 'srv' },
+    ])
+  })
+
+  it('is told to the transport before that very request is built', async () => {
+    h.getModelProps.mockResolvedValue({ nCtx: 16_384 })
+    const transport = new Fits('you are jan', 'thread-fit')
+    await drain(await send(transport, [user('u1', 'hi')]))
+    expect(transport.fitted).toEqual([1])
+    expect(sentTools()).not.toContain('tool_a')
+    expect(transport.runningWindow).toBe(16_384)
+  })
+
+  it('leaves the tools alone on a large one', async () => {
+    h.getModelProps.mockResolvedValue({ nCtx: 131_072 })
+    const transport = new Fits('you are jan', 'thread-fit-large')
+    await drain(await send(transport, [user('u1', 'hi')]))
+    expect(transport.fitted).toEqual([])
+    expect(sentTools()).toContain('tool_a')
+  })
+
+  it('does not call a size out of the settings the running one', async () => {
+    h.getModelProps.mockRejectedValue(new Error('not loaded'))
+    h.assistantParameters = { max_context_tokens: 50_000 }
+    const transport = new Fits('you are jan', 'thread-fit-configured')
+    await drain(await send(transport, [user('u1', 'hi')]))
+    expect(transport.runningWindow).toBeNull()
   })
 })
 

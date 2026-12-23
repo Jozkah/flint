@@ -95,6 +95,13 @@ describe('discovery order', () => {
     ).toBe('provider-metadata')
   })
 
+  // 8,192 is Gemma 2's window. A Gemma 3 of any size takes 32K and more, and
+  // was compacted before nearly every step.
+  it('does not take a Gemma 3 for a Gemma 2', () => {
+    expect(bundledContextFor('gemma2:9b')).toBe(8192)
+    expect(bundledContextFor('gemma3:12b')).toBe(32768)
+  })
+
   it('leaves an unknown window unknown rather than guessing', () => {
     const caps = resolveModelCapabilities({ modelId: 'something-nobody-ships' })
     expect(caps.contextTokens).toBe(null)

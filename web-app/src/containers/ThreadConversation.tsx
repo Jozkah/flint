@@ -59,7 +59,8 @@ import { useStreamQuiet } from '@/hooks/useStreamQuiet'
 import { isLocalContextOverflowMessage, parseContextOverflow } from '@/utils/error'
 import { PREFLIGHT_CONTEXT_ERROR_PREFIX } from '@/lib/contextEstimate'
 import { useTranslation } from '@/i18n/react-i18next-compat'
-import { parseServerContextLimit, rememberServerLimit } from '@/lib/contextLimitRecovery'
+import { parseServerContextLimit } from '@/lib/contextLimitRecovery'
+import { learnServerLimit } from '@/lib/runningWindow'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { useThreadStatus } from '@/containers/ThreadStatusMark'
 import { notifyToolBatch } from '@/lib/agentTools'
@@ -292,7 +293,7 @@ export function ThreadConversation({
     // number instead of the same guess that just failed.
     if (!raw || !selectedModel?.id) return
     const provider = getProviderByName(selectedProvider)
-    rememberServerLimit(
+    learnServerLimit(
       {
         provider: selectedProvider ?? '',
         baseUrl: (provider?.base_url as string) ?? '',
@@ -674,7 +675,7 @@ export function ThreadConversation({
         metadata: userMessage.metadata,
       })
     },
-    [sendMessage, threadId, addMessage]
+    [sendMessage, threadId, addMessage, pendingAssistantParentId]
   )
 
   // A widget's button sends its prompt as the user's next message, once the
