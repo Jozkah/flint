@@ -17,9 +17,18 @@ import {
   SHELL_ROUTING_GUIDANCE_NO_BASH,
   buildAgentToolsSystemInstruction,
   buildColorOutputInstruction,
+  buildDocumentsInstruction,
   buildFilesSystemInstruction,
   buildWebSearchSystemInstruction,
 } from '@/lib/chat/transport/promptBuilder'
+import {
+  DOCUMENT_TEXT_MAX_CHARS,
+  RETRIEVE_TOOL,
+  chatDocumentText,
+  documentNames,
+  listChatDocuments,
+  withChatDocumentText,
+} from '@/lib/chat/transport/chatDocuments'
 import { buildContextBreakdown } from '@/lib/contextBreakdown'
 import { currentDescriber, describeImagesInMessages } from '@/lib/imageDescription'
 import { useContextBreakdown } from '@/hooks/useContextBreakdown'
@@ -122,6 +131,7 @@ import { threadToolsGranted } from '@/hooks/useThreadToolGrants'
 import type { MCPTool } from '@janhq/core'
 import {
   trimMessages,
+  deriveToolOutputCap,
   estimateTokens,
   estimateMessageTokens,
   estimateToolTokens,
@@ -291,6 +301,7 @@ export type ServiceHub = {
     getTools(): Promise<
       Array<{ name: string; description: string; inputSchema: unknown }>
     >
+    callTool?: Parameters<typeof chatDocumentText>[3]
   }
   mcp(): {
     /**
@@ -539,6 +550,10 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   private frozenRoutedSig = ''
   private onTokenUsage?: TokenUsageCallback
   private hasDocuments = false
+  /** Names of the project documents this request's tools can search. */
+  private searchableDocuments = ''
+  /** The documents' text, for a model that cannot search them itself. */
+  private documentText: string | null = null
   private modelSupportsTools = false
   private ragFeatureAvailable = false
   protected systemMessage?: string
@@ -2090,6 +2105,34 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         messagesToConvert
       ) as typeof this.tools
     }
+    const modelSupportsTools =
+      (selectedModel?.capabilities?.includes('tools') ?? this.modelSupportsTools) ||
+      threadToolsGranted(this.threadId)
+    const documents = await listChatDocuments(this.threadId)
+    this.searchableDocuments =
+      documents?.scope === 'project' &&
+      RETRIEVE_TOOL in this.tools &&
+      !this.toolServers.has(RETRIEVE_TOOL)
+        ? documentNames(documents)
+        : ''
+    const documentRoom = Math.min(
+      deriveToolOutputCap(maxContextTokens) ?? DOCUMENT_TEXT_MAX_CHARS,
+      DOCUMENT_TEXT_MAX_CHARS
+    )
+    this.documentText =
+      documents &&
+      !modelSupportsTools &&
+      !selectedModel?.capabilities?.includes('raw_completion') &&
+      messagesToConvert.at(-1)?.role === 'user'
+        ? await chatDocumentText(
+            documents,
+            this.lastUserMessage,
+            // The message it rides on is never trimmed, so a resend after a
+            // length refusal has to carry less of it.
+            this.overflowRetry ? Math.floor(documentRoom / 2) : documentRoom,
+            (args) => this.serviceHub!.rag().callTool!(args)
+          )
+        : null
     const effectiveSystem = appendSessionContext(
       this.buildSystemPrompt(messagesToConvert),
       ccContext.sessionStart
@@ -2138,6 +2181,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       const systemPromptTokens =
         (effectiveSystem ? estimateTokens(effectiveSystem) + 4 : 0) +
         (ccContext.promptSubmit.length ? estimateTokens(ccContext.promptSubmit.join('\n')) + 8 : 0) +
+        (this.documentText ? estimateTokens(this.documentText) + 4 : 0) +
         (this.continueFromContent ? estimateTokens(
           (this.continueFromContent.text ?? '') + (this.continueFromContent.reasoning ?? '')
         ) + 4 : 0) +
@@ -2216,6 +2260,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     }
     // Old widgets replay as a one-line note; the stored message keeps the code.
     effectiveMessages = truncateStaleWidgetCode(effectiveMessages)
+    effectiveMessages = withChatDocumentText(effectiveMessages, this.documentText)
     effectiveMessages = withPromptContext(effectiveMessages, ccContext.promptSubmit)
 
     // The server may have refused images for this model (a limit of 0): then
@@ -2362,9 +2407,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
 
     // Include tools only if we have tools loaded AND model supports them
     const hasTools = Object.keys(this.tools).length > 0
-    const modelSupportsTools =
-      (selectedModel?.capabilities?.includes('tools') ?? this.modelSupportsTools) ||
-      threadToolsGranted(this.threadId)
     const shouldEnableTools = hasTools && modelSupportsTools
 
     // Cloud providers take reasoning via the AI SDK's per-request
@@ -2879,7 +2921,15 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   }
 
   buildFilesSystemInstruction(messages: UIMessage[]): string {
-    return buildFilesSystemInstruction(messages)
+    const documents = buildDocumentsInstruction(
+      this.searchableDocuments,
+      this.documentText !== null
+    )
+    // With the text on the message there are no retrieval tools to point at.
+    if (this.documentText !== null) return documents
+    return [buildFilesSystemInstruction(messages), documents]
+      .filter(Boolean)
+      .join('\n\n')
   }
 
   buildWebSearchSystemInstruction(): string {
