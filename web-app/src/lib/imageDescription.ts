@@ -1,7 +1,9 @@
 import type { UIMessage } from 'ai'
 import { toast } from 'sonner'
 import { invokeCommand as invoke } from '@/lib/backend'
+import { isLocalChatServer } from '@/lib/chat/transport/localServer'
 import { ModelFactory } from '@/lib/model-factory'
+import { STREAM_IDLE_TIMEOUT_MS } from '@/lib/streamIdle'
 import { runUtilityAgent } from '@/lib/utilityAgents'
 import { useImageDescription } from '@/hooks/useImageDescription'
 import { useModelProvider } from '@/hooks/useModelProvider'
@@ -77,6 +79,7 @@ export const DESCRIBE_PROMPT =
   'and note the details that matter for answering questions about it. Be factual and concise. Do not guess at what is not visible.'
 
 const MAX_DESCRIPTION_TOKENS = 700
+/** For a hosted model. One on this machine may need minutes to read an image. */
 const DESCRIBE_TIMEOUT_MS = 90_000
 const CACHE_LIMIT = 64
 
@@ -111,7 +114,12 @@ export async function describeDataUrl(
   const model = await ModelFactory.createModel(describer.modelId, provider, {})
 
   const timeout = new AbortController()
-  const timer = setTimeout(() => timeout.abort(), DESCRIBE_TIMEOUT_MS)
+  const timer = setTimeout(
+    () => timeout.abort(),
+    isLocalChatServer(provider.provider, provider.base_url)
+      ? STREAM_IDLE_TIMEOUT_MS
+      : DESCRIBE_TIMEOUT_MS
+  )
   const onAbort = () => timeout.abort()
   opts.signal?.addEventListener('abort', onAbort, { once: true })
   try {
