@@ -8,6 +8,8 @@
  * The limit is generous because a local model can take minutes to read a long
  * prompt before its first token, and a reasoning model can think a long while
  * between parts. It is a limit on silence, not on how long a reply may take.
+ * The native transport's own limit (`REMOTE_IDLE_TIMEOUT` in `transport.rs`)
+ * has to stay above it.
  */
 export const STREAM_IDLE_TIMEOUT_MS = 10 * 60_000
 
