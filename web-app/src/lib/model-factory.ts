@@ -98,6 +98,7 @@ import { isPlatformTauri } from '@/lib/platform/utils'
 import { providerRemoteApiKeyChain } from '@/lib/provider-api-keys'
 import { paramsSettings } from '@/lib/predefinedParams'
 import {
+  isGroqEndpoint,
   resolveProviderCaps,
   isModelLevelRejected,
   getMutualExclusionDrops,
@@ -1260,8 +1261,13 @@ export class ModelFactory {
         : createCustomFetch(sendFetch, parameters, false, undefined, true)
 
     // Groq's API rejects assistant `reasoning` fields, so it always strips
-    // regardless of the toggle; other providers honor the global setting.
-    if (provider.provider === 'groq' || shouldStripReasoningFromContext()) {
+    // regardless of the toggle, whatever name the user gave the provider; other
+    // providers honor the global setting.
+    if (
+      provider.provider === 'groq' ||
+      isGroqEndpoint(provider) ||
+      shouldStripReasoningFromContext()
+    ) {
       fetchImpl = withAssistantReasoningStripped(fetchImpl)
     }
 
