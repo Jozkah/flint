@@ -15,18 +15,23 @@ vi.mock('@/hooks/usePrompt', () => ({
   usePrompt: Object.assign(() => '', { getState: () => ({ setPrompt: m.setPrompt }) }),
 }))
 vi.mock('@/containers/MessageItem', () => ({
-  MessageItem: ({ message }: { message: { id: string } }) => <div data-testid={`msg-${message.id}`} />,
+  MessageItem: ({ message, view }: { message: { id: string }; view?: { midReply?: boolean } }) => (
+    <div data-testid={`msg-${message.id}`} data-mid-reply={view?.midReply === true} />
+  ),
 }))
 vi.mock('@/components/ai-elements/conversation', () => ({
   Conversation: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   ConversationContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   ConversationScrollButton: () => null,
 }))
-vi.mock('@/lib/coworkTurns', () => ({
+vi.mock('@/lib/coworkTurns', async (original) => ({
+  ...(await original<typeof import('@/lib/coworkTurns')>()),
   segmentAssistantMessage: (msg: unknown) => [msg],
   workflowSegmentIndex: () => -1,
 }))
 vi.mock('@/lib/coworkActivity', () => ({ workflowAnchoredAt: () => null }))
+// Needs a router, and only a running session draws it.
+vi.mock('@/components/PromptProgress', () => ({ PromptProgress: () => null }))
 vi.mock('@/lib/assistantSwitch', () => ({ switchedFromOf: () => undefined }))
 
 import { CoworkTranscript } from '../CoworkTranscript'
@@ -94,5 +99,41 @@ describe('CoworkTranscript', () => {
     expect(screen.getByTestId('msg-b')).toBeTruthy()
     await userEvent.click(screen.getByTestId('show-earlier-messages'))
     expect(setEarlierShown).toHaveBeenCalledWith({ sid: 's1', pages: 1 })
+  })
+
+  describe('a run that compacted its history on the way', () => {
+    const rows = [
+      { id: 'ask', role: 'user', parts: [{ type: 'text', text: 'write it' }] },
+      { id: 'first', role: 'assistant', parts: [{ type: 'tool-write', state: 'output-available' }] },
+      {
+        id: 'fold',
+        role: 'assistant',
+        parts: [{ type: 'data-compaction', data: { at: 1, summarizedCount: 2, summary: 's' } }],
+      },
+      { id: 'rest', role: 'assistant', parts: [{ type: 'text', text: 'Written.' }] },
+    ]
+    const transcript = (uiMessages: unknown[], running = false) =>
+      show({ displayedTurns: [{ id: 't1' }], uiMessages, running })
+
+    it('draws the divider as a divider, not as a model that answered nothing', () => {
+      transcript(rows)
+      expect(screen.getByText(/2 earlier messages summarized/)).toBeTruthy()
+      expect(screen.queryByTestId('msg-fold')).toBeNull()
+    })
+
+    it('does not take the part above the divider for the end of the run', () => {
+      transcript(rows)
+      expect(screen.getByTestId('msg-first').dataset.midReply).toBe('true')
+      expect(screen.getByTestId('msg-rest').dataset.midReply).toBe('false')
+    })
+
+    it('nor while the run has yet to write below it', () => {
+      const { unmount } = transcript(rows.slice(0, 3), true)
+      expect(screen.getByTestId('msg-first').dataset.midReply).toBe('true')
+      unmount()
+      // It did end there: then the part above it is the end.
+      transcript(rows.slice(0, 3))
+      expect(screen.getByTestId('msg-first').dataset.midReply).toBe('false')
+    })
   })
 })

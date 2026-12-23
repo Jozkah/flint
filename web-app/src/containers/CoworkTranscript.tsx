@@ -41,7 +41,12 @@ import { artifactsFromParts } from '@/lib/coworkArtifacts'
 import { type CoworkAttachmentInput, type SubmittedFile } from '@/lib/coworkAttachments'
 import { MAX_AGENT_STEPS } from '@/lib/coworkBudget'
 import { continueRequest, shouldShowRunOutcome } from '@/lib/coworkRunOutcome'
-import { segmentAssistantMessage, workflowSegmentIndex } from '@/lib/coworkTurns'
+import {
+  goesOnPastMarker,
+  isMarkerRow,
+  segmentAssistantMessage,
+  workflowSegmentIndex,
+} from '@/lib/coworkTurns'
 import { samePlan } from '@/lib/todoLabels'
 import { fromCoworkUsage } from '@/lib/tokenUsage'
 import { stopToolCall } from '@/lib/toolCallStop'
@@ -261,8 +266,10 @@ export function CoworkTranscript({
                         workflow.tasks.map((task) => task.callId)
                       )
                     : -1
+                  const goesOn = goesOnPastMarker(uiMessages, i, running)
                   return segments.map((message, k) => (
                   <Fragment key={message.id}>
+                    {isMarkerRow(message) ? null : (
                     <MessageItem
                       message={message}
                       isFirstMessage={i === 0 && k === 0}
@@ -276,7 +283,8 @@ export function CoworkTranscript({
                           k === 0 ? switchedFromOf(uiMessages, i) : undefined,
                         hideActions: k < segments.length - 1 || undefined,
                         continuation: k > 0 || undefined,
-                        midReply: k < segments.length - 1 || undefined,
+                        midReply:
+                          k < segments.length - 1 || goesOn || undefined,
                         runParts:
                           segments.length > 1 ? whole.parts : undefined,
                         // The tool calls are the work here, not scaffolding
@@ -292,6 +300,7 @@ export function CoworkTranscript({
                       }}
                       actions={{ onRegenerate: handleRegenerate }}
                     />
+                    )}
                     {/* The plan as this run left it, after its prompt. */}
                     {k === segments.length - 1 &&
                     snapshotByAnchor.has(whole.id) &&

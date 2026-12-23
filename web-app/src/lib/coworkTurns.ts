@@ -322,6 +322,37 @@ export function appendLiveMessages(
   return [...committed.slice(0, -1), joined, ...live.slice(1)]
 }
 
+/**
+ * A row that only marks a point in the conversation: it was compacted here, or
+ * another session stopped the run here. It has no author and holds no reply,
+ * so nothing may judge it as one that came back empty.
+ */
+export function isMarkerRow(message: UIMessage): boolean {
+  return (
+    message.parts.length > 0 &&
+    message.parts.every(
+      ({ type }) => type === 'data-compaction' || type === 'data-session-stop'
+    )
+  )
+}
+
+/**
+ * Whether the reply at `index` goes on below a marker row. A run that compacts
+ * its history writes on in a new message, so the part above the divider is not
+ * the end of the run, also while the run has yet to write anything below it.
+ */
+export function goesOnPastMarker(
+  messages: UIMessage[],
+  index: number,
+  running: boolean
+): boolean {
+  if (messages[index].role !== 'assistant') return false
+  let next = index + 1
+  while (next < messages.length && isMarkerRow(messages[next])) next += 1
+  if (next === index + 1) return false
+  return next < messages.length ? messages[next].role === 'assistant' : running
+}
+
 const segmentCache = new WeakMap<UIMessage, UIMessage[]>()
 
 /**
