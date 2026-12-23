@@ -112,6 +112,8 @@ import { useGeneralSetting } from '@/hooks/useGeneralSetting'
 import { ensureAnthropicHeaders } from '@/lib/anthropicHeaders'
 import { anthropicCacheMiddleware } from '@/lib/anthropicCacheMiddleware'
 import { emptyTextMiddleware } from '@/lib/emptyTextMiddleware'
+import { anthropicReplyCap, replyCapMiddleware } from '@/lib/anthropicReplyCap'
+import { modelContextWindow } from '@/lib/modelLimits'
 import { applyCustomHeaders } from '@/lib/customHeaders'
 import { createCustomFetch } from '@/lib/model/customFetch'
 import { createApiKeyRotatingFetch } from '@/lib/model/keyRotation'
@@ -1006,11 +1008,16 @@ export class ModelFactory {
       fetch: fetchImpl,
     })
 
+    const window = modelContextWindow(provider.models?.find((m) => m.id === modelId))
     // Anthropic rejects empty text blocks outright. They go first: the cache
     // marker belongs on the last message that is really sent.
     return wrapLanguageModel({
       model: anthropic(modelId),
-      middleware: [emptyTextMiddleware(), anthropicCacheMiddleware()],
+      middleware: [
+        replyCapMiddleware(anthropicReplyCap(modelId, window)),
+        emptyTextMiddleware(),
+        anthropicCacheMiddleware(),
+      ],
     })
   }
 
