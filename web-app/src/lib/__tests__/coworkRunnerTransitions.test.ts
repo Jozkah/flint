@@ -100,6 +100,16 @@ describe('afterStep', () => {
     })
   })
 
+  it('gives a run that has moved on its recoveries back', async () => {
+    const calls = [{ toolCallId: 'c', toolName: 't', input: {} }] as StepResult['toolCalls']
+    const st = state({ autoContinued: true, timeoutResumed: true, emptyNudges: 2 })
+    await afterStep(st, deps(), live, step({ toolCalls: calls }), new Map([['c', { output: 'ok' }]]))
+    expect(stepFailed(st, deps(), live, new Error('stalled'), true)).toEqual({ kind: 'continue' })
+    expect(await afterStep(st, deps(), live, step({ text: '' }), new Map())).toEqual({
+      kind: 'continue',
+    })
+  })
+
   it('continues a reply cut off by the output limit once', async () => {
     const st = state()
     const cut = step({ finishReason: 'length' })

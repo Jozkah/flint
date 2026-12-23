@@ -1007,7 +1007,14 @@ async function afterStep(
   if ([...outcomes.values()].some((one) => one.endsTurn)) return finish(st, 'done')
   appendHarnessNotes(st, deps, result, outcomes)
   // Tool calls mean the model asked for more work.
-  if (result.toolCalls.length > 0) return CONTINUE
+  if (result.toolCalls.length > 0) {
+    // The run has moved on, so what it was helped over earlier no longer
+    // counts against it: a run of hours is cut off or stalled more than once.
+    st.autoContinued = false
+    st.timeoutResumed = false
+    st.emptyNudges = 0
+    return CONTINUE
+  }
   // No tool calls means the model answered rather than asked for more work.
   // Input that arrived while that answer was written continues this run:
   // the answer is already in the history, the input follows it, and the

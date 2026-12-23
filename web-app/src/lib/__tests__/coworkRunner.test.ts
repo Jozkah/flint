@@ -1230,6 +1230,19 @@ describe('automatic recovery', () => {
     expect(d.sendStep).toHaveBeenCalledTimes(2)
   })
 
+  // A run of hours is cut off more than once. The second time used to end it.
+  it('recovers again once the run has moved on', async () => {
+    const d = deps([
+      cutOff('Looking at'),
+      toolStep('read', 'c1'),
+      cutOff('The class is'),
+      textStep(' `Parent`.'),
+    ])
+    const out = await run(d)
+    expect(out.stoppedBy).toBe('done')
+    expect(d.sendStep).toHaveBeenCalledTimes(4)
+  })
+
   it('asks once more after an empty reply', async () => {
     const d = deps([textStep(''), textStep('answer')])
     const out = await run(d)
