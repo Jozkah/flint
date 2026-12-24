@@ -123,6 +123,10 @@ describe('what it sounds like', () => {
   it.each<[string, number | null]>([
     ['Failed to parse tool call arguments as JSON: syntax error', 500],
     ['Failed to parse tools: missing field; tools = []', 500],
+    // The template of the model, about the conversation.
+    ['While executing CallExpression at line 9, column 2 in source: … Error: Jinja Exception: Tool call IDs should be alphanumeric strings with length 9!', 500],
+    ['JSON schema conversion failed:\nJSON schema error at #/properties/x: expected a string', 500],
+    ['failed to parse grammar: number of repetitions exceeds sane defaults, unexpected', 500],
     ['invalid tool call arguments', 400],
     ["Invalid schema for function 'look': array schema missing items", 400],
     ["Invalid 'tools': array too long. Expected an array with maximum length 128, but got an array with length 210 instead.", 400],

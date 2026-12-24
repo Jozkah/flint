@@ -464,6 +464,32 @@ describe('what one refusal says about every tool', () => {
     })
   })
 
+  // llama.cpp says where in the schema, and not in the schema of which tool.
+  it.each([
+    'JSON schema conversion failed:\nInvalid pattern ^[a-z$: unterminated character class',
+    'Failed to initialize samplers: failed to parse grammar',
+  ])('what it cannot make a grammar of: %s', async (refusal) => {
+    selects({ ...own, model: refusal })
+    const server = scripted([answers('one'), answers('two')], ({ tools }) =>
+      JSON.stringify(tools).includes('"pattern"') ? httpError(400, refusal) : undefined
+    )
+    net.fetch = server.fetch
+    const chat = new Chat()
+    const name = { type: 'string', description: 'Lower case.', pattern: '^[a-z$' }
+    chat.tools = { save: taking({ name }, ['name']), look: offers() }
+    expect(await chat.say('hi')).toBe('one')
+    expect(chat.error).toBeUndefined()
+    const { tools } = server.sent.at(-1)!
+    expect(tools).toHaveLength(2)
+    expect(tools[0].function.parameters).toEqual({
+      type: 'object',
+      properties: { name: { type: 'string', description: 'Lower case.' } },
+      required: ['name'],
+    })
+    expect(await chat.say('more')).toBe('two')
+    expect(server.refused).toHaveLength(1)
+  })
+
   it('an argument must have a type', async () => {
     selects(google)
     const untyped = (schema: unknown): boolean =>

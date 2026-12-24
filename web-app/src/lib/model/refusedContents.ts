@@ -18,6 +18,8 @@ const WANTS_TURNS =
 // Three of Mistral's, on its own service and wherever its models are served.
 const WANTS_AN_ANSWER = /unexpected role .?user.? after role .?tool/i
 const WANTS_THEM_APART = /either content or tool_calls, but not both/i
+// Llama 3's template.
+const WANTS_ONE_CALL = /only supports? single tool-?calls?/i
 const thinks = (message: Message): boolean =>
   Array.isArray(message.content) &&
   message.content.some((part: TextPart) => part?.type === 'thinking')
@@ -72,24 +74,36 @@ function toldByTheUser(messages: Message[]): Message[] {
   return out
 }
 
+/** Calls made at once, one after the other: each with its result right behind it. */
+function oneByOne(messages: Message[]): Message[] {
+  const out: Message[] = []
+  for (let i = 0; i < messages.length; i++) {
+    const { tool_calls: calls = [] } = messages[i]
+    out.push(calls.length > 1 ? { ...messages[i], tool_calls: [calls[0]] } : messages[i])
+    if (calls.length < 2) continue
+    const results: Message[] = []
+    while (messages[i + 1]?.role === 'tool') results.push(messages[++i])
+    calls.forEach((call, n) => {
+      if (n > 0) out.push({ role: 'assistant', content: '', tool_calls: [call] })
+      out.push(...results.filter((result) => result.tool_call_id === call.id))
+    })
+  }
+  return out
+}
+
 /** Messages of one speaker in a row, as one. A call and its result stay as they are. */
 function inTurns(messages: Message[]): Message[] {
   const out: Message[] = []
   for (const message of messages) {
     const before = out[out.length - 1]
-    if (
-      before?.role !== message.role ||
-      message.role === 'tool' ||
-      before.tool_calls ||
-      message.tool_calls
-    ) {
+    if (before?.role !== message.role || message.role === 'tool' || before.tool_calls) {
       out.push(message)
     } else {
-      const contents = [before?.content, message.content]
+      const contents = [before.content, message.content].filter((c) => c)
       const content = contents.every((c) => typeof c === 'string')
         ? contents.join('\n\n')
-        : contents.flatMap((c) => (Array.isArray(c) ? c : { type: 'text', text: c ?? '' }))
-      out[out.length - 1] = { ...before, content }
+        : contents.flatMap((c) => (Array.isArray(c) ? c : { type: 'text', text: c }))
+      out[out.length - 1] = { ...before, ...message, content }
     }
   }
   return out
@@ -109,19 +123,29 @@ const apart = (message: Message): Message[] => {
   return tool_calls && message.content ? [said, { ...message, content: '' }] : [message]
 }
 
-/** The user's word after a tool's result only once the assistant had one. */
-const answered = (messages: Message[]): Message[] =>
-  messages.flatMap((message, i) =>
-    message.role === 'user' && messages[i - 1]?.role === 'tool'
-      ? [{ role: 'assistant', content: ' ' }, message]
-      : [message]
-  )
+/**
+ * Somebody's word wherever it was not their turn. A call and its result are
+ * nobody's, so a user who speaks after one speaks twice in a row; and the first
+ * turn is the user's.
+ */
+function answered(messages: Message[]): Message[] {
+  let last = 'assistant'
+  return messages.flatMap((message) => {
+    const { role } = message
+    if (role !== 'user' && (role !== 'assistant' || message.tool_calls)) return [message]
+    const between = { role: last === 'user' ? 'assistant' : 'user', content: last === 'user' ? ' ' : '…' }
+    const outOfTurn = role === last
+    last = role
+    return outOfTurn ? [between, message] : [message]
+  })
+}
 
 type Plain = {
   text?: boolean
   noSystem?: boolean
   turns?: boolean
   noCalls?: boolean
+  oneCall?: boolean
   answered?: boolean
   apart?: boolean
   noThinking?: boolean
@@ -145,33 +169,36 @@ export function plainContents(server: {
       let messages = body.messages as Message[]
       if (wanted.noThinking) messages = messages.map(withoutThinking)
       if (wanted.noCalls) messages = toldByTheUser(messages)
+      if (wanted.oneCall) messages = oneByOne(messages)
       if (wanted.noSystem) messages = saidByTheUser(messages)
-      if (wanted.turns) messages = inTurns(messages)
-      if (wanted.apart) messages = messages.flatMap(apart)
+      if (wanted.turns || wanted.answered) messages = inTurns(messages)
       if (wanted.answered) messages = answered(messages)
+      if (wanted.apart) messages = messages.flatMap(apart)
       if (wanted.text) messages = messages.map((m) => ({ ...m, content: asText(m.content) }))
       return { ...body, messages }
     },
     learn(refusal, sent) {
       const before = plain.get() ?? {}
       const turns = WANTS_TURNS.test(refusal)
+      // DeepSeek's "successive" is about nothing but two in a row.
+      const strict = turns && !/successive/i.test(refusal)
+      // A template that takes a system message says so: "After the optional
+      // system message, …". Most of those take calls as well, so they are told
+      // in words only where it still refuses.
+      const plainest = strict && !/optional system/i.test(refusal)
+      const messages = (sent.messages ?? []) as Message[]
+      const stillCalls =
+        strict && !!before.answered && messages.some((m) => m.tool_calls || m.role === 'tool')
       const now: Plain = {
         text: before.text || WANTS_TEXT.test(refusal),
-        // A template that takes one of these says so: "After the optional system
-        // message, roles must alternate … except for tool calls and results."
-        // DeepSeek's "successive" is about nothing but two in a row.
-        noSystem:
-          before.noSystem ||
-          WANTS_NO_SYSTEM.test(refusal) ||
-          (turns && !/optional system|successive/i.test(refusal)),
-        noCalls:
-          before.noCalls || (turns && !/except for tool calls|successive/i.test(refusal)),
+        noSystem: before.noSystem || WANTS_NO_SYSTEM.test(refusal) || plainest,
+        noCalls: before.noCalls || plainest || stillCalls,
+        oneCall: before.oneCall || WANTS_ONE_CALL.test(refusal),
         turns: before.turns || turns,
-        answered: before.answered || WANTS_AN_ANSWER.test(refusal),
+        answered: before.answered || WANTS_AN_ANSWER.test(refusal) || strict,
         apart: before.apart || WANTS_THEM_APART.test(refusal),
         noThinking:
-          before.noThinking ||
-          (/thinking/i.test(refusal) && !!(sent.messages as Message[] | undefined)?.some(thinks)),
+          before.noThinking || (/thinking/i.test(refusal) && messages.some(thinks)),
       }
       if (!(Object.keys(now) as (keyof Plain)[]).some((k) => !!now[k] !== !!before[k])) return false
       plain.set(now)

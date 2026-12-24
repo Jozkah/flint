@@ -388,18 +388,76 @@
       "properties": {
         "gone": { "$ref": "#/$defs/Gone" },
         "far": { "$ref": "https://example.com/point.json", "description": "Elsewhere." },
-        "odd": { "$ref": "#/$defs/Map%3Cstring%3E" }
-      },
-      "$defs": { "Map<string>": { "type": "object", "properties": {} } }
+        "odd": { "$ref": "#/$defs/%" }
+      }
     },
     "wanted": {
       "type": "object",
       "properties": {
         "gone": {},
         "far": { "type": "string", "description": "Elsewhere." },
-        "odd": { "$ref": "#/$defs/Map%3Cstring%3E" }
+        "odd": {}
+      }
+    }
+  },
+  {
+    "name": "a reference to a name that has to be escaped",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "one": { "$ref": "#/$defs/Map%3Cstring%3E" },
+        "two": { "$ref": "#/definitions/a~1b" },
+        "three": { "$ref": "#/$defs/Point-2.d_1" }
       },
-      "$defs": { "Map<string>": { "type": "object", "properties": {} } }
+      "$defs": {
+        "Map<string>": { "type": "object", "properties": {} },
+        "Point-2.d_1": { "type": "string" }
+      },
+      "definitions": { "a/b": { "type": "number" } }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "one": { "$ref": "#/$defs/defs_Map_string" },
+        "two": { "$ref": "#/$defs/definitions_a_1b" },
+        "three": { "$ref": "#/$defs/Point-2.d_1" }
+      },
+      "$defs": {
+        "Map<string>": { "type": "object", "properties": {} },
+        "Point-2.d_1": { "type": "string" },
+        "defs_Map_string": { "type": "object", "properties": {} },
+        "definitions_a_1b": { "type": "number" }
+      },
+      "definitions": { "a/b": { "type": "number" } }
+    }
+  },
+  {
+    "name": "keywords that say nothing",
+    "schema": {
+      "type": "object",
+      "description": null,
+      "properties": {
+        "s": { "type": "string", "pattern": null, "format": null, "title": null, "default": null },
+        "l": { "type": "array", "items": null, "examples": null },
+        "n": { "const": null },
+        "c": { "type": "string", "enum": null, "anyOf": [], "oneOf": null, "allOf": {} },
+        "e": { "anyOf": [], "oneOf": [{ "type": "string" }, { "type": "number" }] },
+        "o": { "type": "object", "properties": null, "additionalProperties": "no" },
+        "m": { "type": "object", "properties": {}, "additionalProperties": { "type": "str" } }
+      },
+      "additionalProperties": null
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "s": { "type": "string", "default": null },
+        "l": { "type": "array", "items": {} },
+        "n": { "type": "null" },
+        "c": { "type": "string" },
+        "e": { "anyOf": [{ "type": "string" }, { "type": "number" }] },
+        "o": { "type": "object", "properties": {} },
+        "m": { "type": "object", "properties": {}, "additionalProperties": { "type": "string" } }
+      }
     }
   },
   {

@@ -29,8 +29,13 @@ const PARSED =
   /\b(?:tool|function|call|arguments?|parameters?|arg_key|json|xml)s?\b|invalid character '/i
 const FAULT =
   /\b(?:pars(?:e|ing)|invalid|incomplete|unfinished|unterminated|malformed|mismatched|missing|empty|repeated|(?:un)?expected|ended inside|no tool calls? found|not (?:declared|found))\b/i
-/** llama.cpp about the request: what it was sent, not what its model wrote. */
-const OF_THE_REQUEST = /failed to parse (?:messages|tools|request)\b|tool call arguments as json/i
+/**
+ * llama.cpp about the request: what it was sent, not what its model wrote. The
+ * template of a model reads the conversation, and a tool's schema is made into
+ * a grammar.
+ */
+const OF_THE_REQUEST =
+  /failed to parse (?:messages|tools|request|grammar)\b|tool call arguments as json|\bjinja\b|parser for this template|json schema (?:error|conversion)/i
 
 /** Whether the words of a failure, its code or an ending can only be about a reply. */
 export const tellsOfAReply = (said: string): boolean =>

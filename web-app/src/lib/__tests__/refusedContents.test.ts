@@ -167,10 +167,17 @@ describe('a server that is particular about who speaks after whom', () => {
     expect(server.refused).toHaveLength(1)
   })
 
-  it.each([
-    'After the optional system message, conversation roles must alternate user and assistant roles except for tool calls and results.',
-    'deepseek-reasoner does not support successive user or assistant messages (messages[1] and messages[2] in your input). You should interleave the user/assistant messages in the message sequence.',
-  ])('wants turns, and has the calls and the system message kept: %s', (refusal) => {
+  it.each<[string, { role: string; content: string }[]]>([
+    [
+      'After the optional system message, conversation roles must alternate user and assistant roles except for tool calls and results.',
+      // A result is nobody's turn, so the user would speak twice in a row.
+      [{ role: 'assistant', content: ' ' }],
+    ],
+    [
+      'deepseek-reasoner does not support successive user or assistant messages (messages[1] and messages[2] in your input). You should interleave the user/assistant messages in the message sequence.',
+      [],
+    ],
+  ])('wants turns, and has the calls and the system message kept: %s', (refusal, between) => {
     const quirk = plainContents({ baseUrl: 'https://x', modelId: refusal })
     const call = (id: string) => ({ id, function: { name: 'look', arguments: '{}' } })
     const system = { role: 'system', content: 'Be brief.' }
@@ -189,9 +196,49 @@ describe('a server that is particular about who speaks after whom', () => {
       system,
       user('one\n\ntwo'),
       ...called,
+      ...between,
       user('three\n\nfour'),
     ])
-    expect(quirk.learn(refusal, sent)).toBe(false)
+  })
+
+  it('is told of the calls in words only when it has its turns and still refuses', () => {
+    const refusal =
+      'After the optional system message, conversation roles must alternate user/assistant/user/assistant/...'
+    const quirk = plainContents({ baseUrl: 'https://x', modelId: 'a-template-without-tools' })
+    const messages = [
+      { role: 'system', content: 'Be brief.' },
+      { role: 'user', content: 'one' },
+      { role: 'assistant', content: null, tool_calls: [{ id: 'c', function: { name: 'look', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'c', content: 'found' },
+    ]
+    expect(quirk.learn(refusal, { messages })).toBe(true)
+    const sent = quirk.fit({ messages })
+    expect(sent.messages).toEqual(messages)
+    expect(quirk.learn(refusal, sent)).toBe(true)
+    const last = quirk.fit({ messages })
+    expect(last.messages).toEqual([
+      messages[0],
+      { role: 'user', content: 'one\n\n[look({}) returned]\nfound' },
+    ])
+    expect(quirk.learn(refusal, last)).toBe(false)
+  })
+
+  it('has what was said before a call said with it', () => {
+    const quirk = plainContents({ baseUrl: 'https://x', modelId: 'said-before-a-call' })
+    const call = { id: 'c', function: { name: 'look', arguments: '{}' } }
+    const messages = [
+      { role: 'user', content: 'one' },
+      { role: 'assistant', content: 'Let me look.' },
+      { role: 'assistant', content: '', tool_calls: [call] },
+      { role: 'tool', tool_call_id: 'c', content: 'found' },
+      { role: 'assistant', content: 'There.' },
+    ]
+    quirk.learn('After the optional system message, conversation roles must alternate …', { messages })
+    expect(quirk.fit({ messages }).messages).toEqual([
+      messages[0],
+      { role: 'assistant', content: 'Let me look.', tool_calls: [call] },
+      ...messages.slice(3),
+    ])
   })
 
   it('takes words and calls only in messages of their own', async () => {

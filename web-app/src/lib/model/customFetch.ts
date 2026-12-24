@@ -11,7 +11,7 @@ import {
   filterDefaultSseEvents,
   sanitizeOpenAiToolCallSseEvents,
 } from '@/lib/sseEventTypeFilter'
-import { wordsOf } from '@/lib/runRetry'
+import { refusesItsReply, wordsOf } from '@/lib/runRetry'
 import { callsIn } from './callIds'
 import { notifySamplingStripped } from './refusedSettings'
 import {
@@ -170,6 +170,8 @@ export function createCustomFetch(
     // What it says, in whichever shape: only OpenAI's own is `error.message`.
     const said = innerMessage ?? wordsOf(body)
     if (!said) return res
+    // Of what the model wrote: no picture and no setting is to blame for that.
+    const ofTheRequest = res.status < 500 && !refusesItsReply(body)
 
     // Image-rejection auto-retry: a model marked as having vision that has
     // none rejects any request carrying an image, and the image stays in the
@@ -177,8 +179,7 @@ export function createCustomFetch(
     // with each image replaced by a short note and tell the user why.
     if (
       rawBody &&
-      res.status >= 400 &&
-      res.status < 500 &&
+      ofTheRequest &&
       isImageInputRejection(said) &&
       typeof init?.body === 'string'
     ) {
@@ -206,8 +207,7 @@ export function createCustomFetch(
     // and the request looked like a chat completion / messages POST.
     if (
       rawBody &&
-      res.status >= 400 &&
-      res.status < 500 &&
+      ofTheRequest &&
       isSamplingParamRejection(said) &&
       Object.keys(parameters).length > 0
     ) {

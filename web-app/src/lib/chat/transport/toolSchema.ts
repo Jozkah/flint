@@ -46,11 +46,20 @@ type References = {
   moved: Record<string, unknown>
 }
 
+/** `ref` without the escapes of an address. */
+function unescaped(ref: string): string {
+  try {
+    return decodeURIComponent(ref)
+  } catch {
+    return ref
+  }
+}
+
 /** What a `#/…` reference stands for. */
 function referredTo(ref: unknown, root: ToolInputSchema): unknown {
   if (ref === '#') return root
   if (typeof ref !== 'string' || !ref.startsWith('#/')) return undefined
-  return ref
+  return unescaped(ref)
     .slice(2)
     .split('/')
     .map((step) => step.replace(/~1/g, '/').replace(/~0/g, '~'))
@@ -68,15 +77,13 @@ function referredTo(ref: unknown, root: ToolInputSchema): unknown {
 function plainReference(ref: unknown, references: References): string | undefined {
   const { root, names, moved } = references
   const target = referredTo(ref, root)
-  if (typeof ref !== 'string') return undefined
-  if (/^#\/(\$defs|definitions)\/[^/]+$/.test(ref)) {
-    // An escaped name is left to the reader.
-    return target !== undefined || ref.includes('%') ? ref : undefined
-  }
+  if (typeof ref !== 'string' || target === undefined) return undefined
+  // Not every reader takes an escape out of a name.
+  if (/^#\/(\$defs|definitions)\/[\w.-]+$/.test(ref)) return ref
   if (!isRecord(target)) return undefined
   let name = names.get(ref)
   if (name === undefined) {
-    name = ref.replace(/[^A-Za-z0-9]+/g, ' ').trim().replace(/ /g, '_') || 'root'
+    name = unescaped(ref).replace(/[^A-Za-z0-9]+/g, ' ').trim().replace(/ /g, '_') || 'root'
     while (name in moved || (isRecord(root.$defs) && name in root.$defs)) name += '_'
     names.set(ref, name)
     moved[name] = {}
@@ -126,8 +133,9 @@ function mendChoice(node: Record<string, unknown>): void {
 /**
  * What only one reader or the other minds, and then refuses every request over:
  * a type there is none of, values it does not have, a reference it does not
- * follow, a bound past what an integer holds, properties written as a list, an
- * array that does not say what is in it or says so place by place.
+ * follow, a bound past what an integer holds, properties written as a list, a
+ * choice of nothing, an array that does not say what is in it or says so place
+ * by place.
  */
 function mendNode(node: Record<string, unknown>, references: References): void {
   if ('$ref' in node) {
@@ -135,7 +143,10 @@ function mendNode(node: Record<string, unknown>, references: References): void {
     if (ref) node.$ref = ref
     else delete node.$ref
   }
-  if (Array.isArray(node.oneOf) && !('anyOf' in node)) {
+  for (const key of ['anyOf', 'oneOf', 'allOf']) {
+    if (listed(node[key]).length === 0) delete node[key]
+  }
+  if ('oneOf' in node && !('anyOf' in node)) {
     node.anyOf = node.oneOf
     delete node.oneOf
   }
@@ -169,6 +180,9 @@ function mendNode(node: Record<string, unknown>, references: References): void {
     else if (isRecord(properties)) {
       node.required = unique(required).filter((name) => typeof name === 'string' && name in properties)
     }
+  }
+  if (typeof node.additionalProperties !== 'boolean' && !isRecord(node.additionalProperties)) {
+    delete node.additionalProperties
   }
   if (Array.isArray(node.items)) {
     const each = [...new Map(node.items.map((one) => [JSON.stringify(one), one])).values()]
@@ -209,8 +223,12 @@ function normalizeToolInputSchemaValue(value: unknown, references: References): 
     return value
   }
 
-  const normalized = Object.fromEntries(
-    Object.entries(value as Record<string, unknown>).map(([key, childValue]) => {
+  // Generators write `null` for what nobody said; only these two can mean it.
+  const said = Object.entries(value).filter(
+    ([key, part]) => part !== null || key === 'default' || key === 'const'
+  )
+  const normalized: Record<string, unknown> = Object.fromEntries(
+    said.map(([key, childValue]) => {
       // Schema-node containers: their direct children are sub-schemas, so a
       // bare-string primitive type name should expand to `{ type: <name> }`.
       if (

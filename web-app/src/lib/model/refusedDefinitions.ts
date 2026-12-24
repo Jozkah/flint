@@ -26,6 +26,8 @@ type Known = {
   filled?: boolean
   /** The keywords of a schema that it does not take. */
   without?: string[]
+  /** Something in one of the schemas, and it did not say in which: they keep what they need. */
+  bare?: boolean
   /** The most tools a request may hold. */
   most?: number
 }
@@ -123,7 +125,7 @@ function shortened(text: string, longest: number): string {
 /** `one` as the server is known to take it; nothing when it is known not to. */
 function taken(one: Definition, known: Known): Definition | undefined {
   let next = one
-  const { longest, names, typed, filled, without } = known
+  const { longest, names, typed, filled, without, bare } = known
   if (longest !== undefined && next.description) {
     next = { ...next, description: shortened(next.description, longest) }
   }
@@ -132,8 +134,12 @@ function taken(one: Definition, known: Known): Definition | undefined {
   const change = (schema: Json): Json => {
     let mended = typed ? withType(schema) : schema
     if (filled) mended = withFilledValues(mended)
-    if (without) {
-      mended = Object.fromEntries(Object.entries(mended).filter(([key]) => !without.includes(key)))
+    if (without || bare) {
+      mended = Object.fromEntries(
+        Object.entries(mended).filter(
+          ([key]) => !without?.includes(key) && (!bare || ESSENTIAL.test(key))
+        )
+      )
     }
     if (rule && isJson(mended.properties)) {
       const kept = Object.entries(mended.properties).filter(([name]) => rule.test(name))
@@ -143,7 +149,7 @@ function taken(one: Definition, known: Known): Definition | undefined {
     }
     return mended
   }
-  if (typed || filled || without || names !== undefined) {
+  if (typed || filled || without || bare || names !== undefined) {
     for (const key of ['parameters', 'parametersJsonSchema', 'input_schema', 'inputSchema']) {
       const schema = next[key]
       if (!isJson(schema)) continue
@@ -214,6 +220,9 @@ function definitionMeant(said: string, sent: Json, all: Definition[]): Definitio
   return all.find((one) => one.name !== undefined && quoted.includes(one.name))
 }
 
+/** Servers that hold a model to the schemas of its tools make a grammar of them first. */
+const NO_GRAMMAR = /\bgrammar\b|json schema (error|conversion)/i
+
 /** What a schema says nothing without. */
 const ESSENTIAL =
   /^(type|properties|items|required|anyOf|oneOf|allOf|\$ref|\$defs|definitions|description|enum)$/
@@ -268,8 +277,8 @@ export function refusedDefinitions(server: Server): Quirk {
       const one = definitionMeant(said, sent, all)
       if (!one) {
         const most = mostIn(said, all.length)
-        if (most === undefined) return false
-        about.set({ ...known, most })
+        if (most === undefined && (known.bare || !NO_GRAMMAR.test(said))) return false
+        about.set({ ...known, ...(most === undefined ? { bare: true } : { most }) })
         return true
       }
       const now = rulesIn(said, known)

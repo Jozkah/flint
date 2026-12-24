@@ -16,7 +16,8 @@ import type { LanguageModelV3Middleware, LanguageModelV3StreamPart } from '@ai-s
 import { isOwnServer } from '@/lib/remoteSamplingDefaults'
 import { memoryOf, type Json, type Quirk } from './serverQuirks'
 
-type Wish = 'back' | 'gone'
+/** `always`: whether or not there are tools in the request. */
+type Wish = 'back' | 'always' | 'gone'
 
 type Server = { baseUrl: string | undefined; modelId: string }
 
@@ -53,6 +54,10 @@ function wishIn(refusal: string): Wish | undefined {
   return MISSED.test(refusal) ? 'back' : undefined
 }
 
+const usesTools = ({ tools, messages }: Json): boolean =>
+  (Array.isArray(tools) && tools.length > 0) ||
+  (Array.isArray(messages) && (messages as ChatMessage[]).some((m) => m?.tool_calls))
+
 /** Thinking as `reasoning_content`. `strict`: the server is known not to take it. */
 export function chatThinking(server: Server & { strict?: boolean }): EarlierThinking {
   const memory = memoryOf<Wish>('earlier thinking', server.baseUrl, server.modelId)
@@ -60,18 +65,16 @@ export function chatThinking(server: Server & { strict?: boolean }): EarlierThin
   const wish = () => memory.get() ?? presumed
 
   return {
-    goesBack: () => wish() === 'back',
+    goesBack: () => ['back', 'always'].includes(wish() ?? ''),
     fit: (body) => {
       const wanted = wish()
       if (!wanted || !Array.isArray(body.messages)) return body
       const messages = body.messages as ChatMessage[]
-      const usesTools =
-        (Array.isArray(body.tools) && body.tools.length > 0) || messages.some((m) => m?.tool_calls)
-      if (wanted === 'back' && !usesTools) return body
+      if (wanted === 'back' && !usesTools(body)) return body
       let changed = false
       const fitted = messages.map((message) => {
         if (message?.role !== 'assistant') return message
-        if (wanted === 'back') {
+        if (wanted !== 'gone') {
           if (message.reasoning_content) return message
           changed = true
           return { ...message, reasoning_content: NO_THINKING }
@@ -85,10 +88,11 @@ export function chatThinking(server: Server & { strict?: boolean }): EarlierThin
       })
       return changed ? { ...body, messages: fitted } : body
     },
-    learn: (refusal) => {
+    learn: (refusal, sent) => {
       const asked = wishIn(refusal)
-      if (!asked || asked === wish()) return false
-      memory.set(asked)
+      const next = asked === 'back' && !usesTools(sent) ? 'always' : asked
+      if (!next || next === wish() || (asked === 'back' && wish() === 'always')) return false
+      memory.set(next)
       return true
     },
   }

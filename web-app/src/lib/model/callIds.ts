@@ -91,8 +91,8 @@ export function distinctCallIds(): LanguageModelV3Middleware {
 }
 
 const WANTS_OTHER_IDS = [
-  // Mistral.
-  /call id.{0,80}length of 9/i,
+  // Mistral: its service, the templates of its models.
+  /call ids?.{0,80}length (?:of |>= )?9\b/i,
   // Claude, Bedrock.
   /tool_?use(_?id|\.id).{0,120}pattern|tool_use.? ids must be unique/i,
   // OpenAI.

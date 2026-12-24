@@ -178,6 +178,16 @@ describe('a chat in which another model called tools goes on', () => {
       'Tool call id was functions.look:0 but must be a-z, A-Z, 0-9, with a length of 9.',
     ],
     [
+      'the template of a Mistral',
+      /^[a-zA-Z0-9]{9}$/,
+      'Error: Jinja Exception: Tool call IDs should be alphanumeric strings with length 9!',
+    ],
+    [
+      'the one vLLM has for it',
+      /^[a-zA-Z0-9]{9,}$/,
+      'Tool call IDs should be alphanumeric strings with length >= 9!',
+    ],
+    [
       'OpenAI, which takes no long ones',
       /^.{1,12}$/,
       "Invalid 'messages[2].tool_calls[0].id': string too long. Expected a string with maximum length 12, but got a string with length 16 instead.",

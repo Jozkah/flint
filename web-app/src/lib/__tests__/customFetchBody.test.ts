@@ -53,6 +53,26 @@ const params = {
   },
 }
 
+describe('createCustomFetch on a refusal of what the model wrote', () => {
+  it('does not take a setting or a picture for the reason', async () => {
+    const message =
+      'tool call validation failed: parameters for tool write did not match schema: errors: [/content must be a string, unknown field `pth`]'
+    const base = vi.fn(async () => Response.json({ error: { message } }, { status: 400 }))
+    const body = JSON.stringify({
+      ...raw,
+      messages: [
+        { role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AA' } }] },
+      ],
+    })
+    const reply = await createCustomFetch(base as never, params)('http://x/v1/chat/completions', {
+      method: 'POST',
+      body,
+    })
+    expect(await reply.json()).toMatchObject({ error: { message } })
+    expect(base).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('createCustomFetch request body', () => {
   it('remote provider: normalises params and drops client-side keys', async () => {
     const { base, calls } = capture()

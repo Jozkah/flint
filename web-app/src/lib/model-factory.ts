@@ -795,6 +795,21 @@ export class ModelFactory {
   }
 
   /**
+   * How to reach one of Flint's own engines. The chat template of the model
+   * decides what it takes, and refuses the rest as a server elsewhere would;
+   * what was learned of it holds whatever port the engine is on.
+   */
+  private static engineFetch(engine: string, modelId: string): typeof globalThis.fetch {
+    const server = { baseUrl: `http://127.0.0.1/${engine}`, modelId }
+    return withQuirks(httpFetch, [
+      chatThinking(server),
+      plainContents(server),
+      plainCallIds(server),
+      refusedDefinitions(server),
+    ])
+  }
+
+  /**
    * Create a llamacpp model by starting the model and finding the running session
    */
   private static async createLlamaCppModel(
@@ -848,7 +863,7 @@ export class ModelFactory {
     // but never for a preserve_thinking model: its template re-emits prior
     // <think> from that field, so stripping it would diverge the KV-cache prefix.
     let customFetch = createCustomFetch(
-      httpFetch,
+      this.engineFetch('llamacpp', modelId),
       parameters,
       true,
       onLlamacppServerError,
@@ -947,7 +962,7 @@ export class ModelFactory {
     // raw stream) with every other provider, then layer MLX's /cancel-on-abort
     // on top.
     let baseCustomFetch = createCustomFetch(
-      httpFetch,
+      this.engineFetch('mlx', modelId),
       parameters,
       false,
       undefined,

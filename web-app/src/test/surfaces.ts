@@ -32,10 +32,14 @@ vi.mock('@/hooks/useServiceHub', () => {
   return { useServiceStore: { getState: () => ({ serviceHub }) }, getServiceHub: () => serviceHub }
 })
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }))
-// What Flint's own engines are reached with, whatever the surroundings.
+// What Flint's own engines are reached with, whatever the surroundings. Asked
+// about itself, a server does not answer.
 vi.mock('@/lib/providerFetch', async (orig) => ({
   ...(await orig<typeof import('@/lib/providerFetch')>()),
-  providerFetch: (...args: Parameters<typeof fetch>) => hoisted.fetch(...args),
+  providerFetch: async (...args: Parameters<typeof fetch>) => {
+    if (!String(args[0]).endsWith('/chat/completions')) throw new Error('nobody there')
+    return hoisted.fetch(...args)
+  },
 }))
 vi.mock('sonner', () => ({
   toast: { info: vi.fn(), warning: vi.fn(), error: vi.fn(), success: vi.fn() },
