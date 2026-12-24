@@ -281,27 +281,30 @@ fn checked_root(record: &WorkspaceRecord) -> Result<PathBuf, RoomError> {
 }
 
 /// Copy `from` into `to`, refusing past the size caps. Links are skipped.
-fn copy_tree(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64) -> Result<(), String> {
-    fs::create_dir_all(to).map_err(|e| e.to_string())?;
-    for entry in fs::read_dir(from).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let meta = fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
-        let name = entry.file_name();
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            if COPY_SKIP.iter().any(|s| name == *s) {
+fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    let (mut files, mut bytes) = (0usize, 0u64);
+    let mut left = vec![(from.to_path_buf(), to.to_path_buf())];
+    while let Some((from, to)) = left.pop() {
+        fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+        for entry in fs::read_dir(&from).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let meta = fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+            let name = entry.file_name();
+            if meta.file_type().is_symlink() {
                 continue;
             }
-            copy_tree(&entry.path(), &to.join(&name), files, bytes)?;
-        } else if meta.is_file() {
-            *files += 1;
-            *bytes += meta.len();
-            if *files > COPY_MAX_FILES || *bytes > COPY_MAX_BYTES {
-                return Err("the folder is too large to copy for an isolated workspace".into());
+            if meta.is_dir() {
+                if !COPY_SKIP.iter().any(|s| name == *s) {
+                    left.push((entry.path(), to.join(&name)));
+                }
+            } else if meta.is_file() {
+                files += 1;
+                bytes += meta.len();
+                if files > COPY_MAX_FILES || bytes > COPY_MAX_BYTES {
+                    return Err("the folder is too large to copy for an isolated workspace".into());
+                }
+                fs::copy(entry.path(), to.join(&name)).map_err(|e| e.to_string())?;
             }
-            fs::copy(entry.path(), to.join(&name)).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
@@ -471,8 +474,7 @@ pub fn ensure(
             }
         }
         None => {
-            let (mut files, mut bytes) = (0usize, 0u64);
-            if let Err(e) = copy_tree(folder, &root, &mut files, &mut bytes) {
+            if let Err(e) = copy_tree(folder, &root) {
                 let _ = fs::remove_dir_all(&root);
                 return Err(err(e));
             }
@@ -963,6 +965,16 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("a.txt"), "one\n").unwrap();
         (tmp, rooms, folder)
+    }
+
+    #[test]
+    fn a_folder_copied_into_itself_does_not_end_the_program() {
+        use crate::core::migration::fsutil::{count_files, deep};
+        let (t, ..) = setup();
+        let (from, to) = (t.path().join("a"), t.path().join("c"));
+        let files = deep::copied_into_itself(&from);
+        deep::on_a_small_stack(|| copy_tree(&from, &to).unwrap());
+        assert_eq!(count_files(&to), files);
     }
 
     #[test]
