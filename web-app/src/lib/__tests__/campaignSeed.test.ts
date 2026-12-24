@@ -104,6 +104,12 @@ describe('seed hints', () => {
       context: { decisions, handoffs: [] },
     })
 
+  it('says that installed packages are not in the copy', () => {
+    const text = seed({})
+    expect(text).toContain('installed packages')
+    expect(text).toContain('do not write a stand-in')
+  })
+
   it('says which dependencies a person skipped', () => {
     const text = seed({ skippedDeps: ['a1'] })
     expect(text).toContain('Skipped dependencies')

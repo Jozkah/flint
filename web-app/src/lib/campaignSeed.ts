@@ -129,6 +129,10 @@ export function buildTaskSeed(input: {
   }
   parts.push(
     '## How to finish',
+    'Your worktree is a fresh checkout: what git ignores, such as installed ' +
+      'packages and build output, is not in it. Install there what a check ' +
+      'needs, or name in your handoff the check you could not run; do not ' +
+      'write a stand-in for a missing package.',
     'Do not merge, push or touch other branches. When the work is done, end ' +
       'with a short handoff: what you did, which files changed, how you ' +
       'checked it, and any open questions. Your final message is recorded as ' +

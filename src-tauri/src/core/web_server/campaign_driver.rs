@@ -309,6 +309,10 @@ pub fn build_task_seed(
     }
     parts.push("## How to finish".into());
     parts.push(
+        "Your worktree is a fresh checkout: what git ignores, such as installed packages and build output, is not in it. Install there what a check needs, or name in your handoff the check you could not run; do not write a stand-in for a missing package."
+            .into(),
+    );
+    parts.push(
         "Do not merge, push or touch other branches. When the work is done, end with a short handoff: what you did, which files changed, how you checked it, and any open questions. Your final message is recorded as your handoff and read by the coordinator and by tasks that depend on you."
             .into(),
     );
@@ -2860,6 +2864,13 @@ mod tests {
     }
 
     // ---- pure pieces -------------------------------------------------------
+
+    #[test]
+    fn a_seed_says_that_installed_packages_are_not_in_the_copy() {
+        let t = CampaignTask::from_plan(task("a", &[], "src/a"));
+        let seed = build_task_seed("Ship", &t, None, "", &[]);
+        assert!(seed.contains("installed packages") && seed.contains("do not write a stand-in"), "{seed}");
+    }
 
     #[test]
     fn a_seed_fences_other_agents_text_and_caps_it() {
