@@ -27,11 +27,16 @@ vi.mock('@/hooks/useServiceHub', () => {
   const serviceHub = {
     mcp: () => ({ getTools: async () => [], getServerSummaries: async () => [] }),
     rag: () => ({ getTools: async () => [] }),
-    models: () => ({ reloadModel: vi.fn() }),
+    models: () => ({ startModel: vi.fn(), reloadModel: vi.fn() }),
   }
   return { useServiceStore: { getState: () => ({ serviceHub }) }, getServiceHub: () => serviceHub }
 })
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }))
+// What Flint's own engines are reached with, whatever the surroundings.
+vi.mock('@/lib/providerFetch', async (orig) => ({
+  ...(await orig<typeof import('@/lib/providerFetch')>()),
+  providerFetch: (...args: Parameters<typeof fetch>) => hoisted.fetch(...args),
+}))
 vi.mock('sonner', () => ({
   toast: { info: vi.fn(), warning: vi.fn(), error: vi.fn(), success: vi.fn() },
 }))

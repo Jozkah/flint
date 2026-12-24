@@ -9,6 +9,7 @@ import type { UIMessage } from '@ai-sdk/react'
 import type { UIMessageChunk } from 'ai'
 import type { ContinuationContent } from '@/lib/custom-chat-transport'
 import { hasAudioSentinel } from '@/lib/audio-sentinel'
+import { isSummaryMessage } from '@/lib/compaction'
 import { limitImageParts } from '@/lib/imageLimit'
 import { hasVideoSentinel } from '@/lib/video-sentinel'
 
@@ -267,6 +268,14 @@ export function splitAssistantToolWaves(messages: UIMessage[]): UIMessage[] {
 }
 
 /**
+ * Whether a user message stands for a conversation the model no longer sees:
+ * the summary a compaction left, or the one a continued chat opens with.
+ */
+const standsForEarlier = (message: UIMessage) =>
+  isSummaryMessage(message) ||
+  !!(message.metadata as { continuedFrom?: unknown } | undefined)?.continuedFrom
+
+/**
  * Enforce strict user/assistant alternation on the message history before it
  * goes to the model.
  *
@@ -285,6 +294,7 @@ export function splitAssistantToolWaves(messages: UIMessage[]): UIMessage[] {
  *    attachments are carried forward (see carryAttachmentsForward).
  *    With `keepUnanswered` they become one message instead: in Cowork the
  *    earlier one is the task, and the later one may be Flint's own reminder.
+ *    A summary of what came before is no question, and stays either way.
  *
  * Adjacent assistant messages are intentionally left alone: the Anthropic
  * serial-tool-use wave-split in `sendMessages` deliberately produces them.
@@ -297,22 +307,24 @@ export function coalesceMessagesForAlternation(
   if (filtered.length <= 1) return filtered
 
   const out: UIMessage[] = [filtered[0]]
+  /** How many parts at the start of the last message are such a summary. */
+  let kept = 0
   for (let i = 1; i < filtered.length; i++) {
     const prev = out[out.length - 1]
     const cur = filtered[i]
     if (prev.role === 'user' && cur.role === 'user') {
-      // The summary a continued chat opens with is a user turn the model must
-      // still read: keep it ahead of the next question instead of replacing it.
-      const seed = (prev.metadata as Record<string, unknown> | undefined)
-        ?.continuedFrom
+      const parts = prev.parts ?? []
+      if (keepUnanswered || standsForEarlier(prev)) kept = parts.length
       out[out.length - 1] = {
         ...cur,
-        parts: seed || keepUnanswered
-          ? [...(prev.parts ?? []), ...(cur.parts ?? [])]
-          : carryAttachmentsForward(prev.parts, cur.parts),
+        parts: [
+          ...parts.slice(0, kept),
+          ...carryAttachmentsForward(parts.slice(kept), cur.parts),
+        ],
       }
     } else {
       out.push(cur)
+      kept = 0
     }
   }
   return out

@@ -271,7 +271,9 @@ describe('CustomChatTransport prompt-prefix stability across turns', () => {
     const serialized = JSON.stringify(requestMessages)
     expect(h.getModelProps).toHaveBeenCalledWith('llama-local')
     expect(requestMessages).toHaveLength(1)
-    expect(serialized).not.toContain('old-user')
+    // What did not fit is told in short, ahead of the question.
+    expect(serialized).toContain('Context compacted')
+    expect(serialized).not.toContain(`old-user ${'context '.repeat(150)}`)
     expect(serialized).toContain('latest-user')
   })
 

@@ -498,6 +498,24 @@ describe('coalesceMessagesForAlternation', () => {
     expect(text).toContain('what was the codeword?')
   })
 
+  it('keeps that summary too when the first question was never answered', () => {
+    const seed = {
+      ...userMsg('seed', 'Summary: codeword quartz'),
+      metadata: { continuedFrom: { threadId: 't0', title: 'Old' } },
+    } as UIMessage
+    const out = coalesceMessagesForAlternation([
+      seed,
+      userMsg('u1', 'failed question'),
+      userMsg('u2', 'what was the codeword?'),
+    ])
+    expect(out.map((m) => m.parts)).toEqual([
+      [
+        { type: 'text', text: 'Summary: codeword quartz' },
+        { type: 'text', text: 'what was the codeword?' },
+      ],
+    ])
+  })
+
   it('drops a failed turn instead of resending it inside the next question', () => {
     const input = [
       userMsg('u1', 'failed question'),
