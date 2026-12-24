@@ -18,7 +18,8 @@ type ChangeLine = {
 /** A line with both sides' numbers, as a unified diff shows them. */
 type NumberedLine = ChangeLine & { oldNum: string; newNum: string }
 
-const LINE = /^([+\- ]) \s*(\d+) \| ?(.*)$/
+// `\r` is not matched by `.`: a Windows file's lines arrive with it still on.
+const LINE = /^([+\- ]) \s*(\d+) \| ?(.*?)\r?$/
 
 const parseLine = (line: string): ChangeLine => {
   if (line.startsWith('@@')) return { kind: 'hunk', num: '', text: line }
