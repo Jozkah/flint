@@ -254,3 +254,18 @@
   --lite-b: #383633;
   --chart-1: #ECEAE5;
 }
+
+/* The duotone icons (components/ui/icon, and `.ic` on the phone) carry their
+   slate strokes in the markup and are inverted for dark. These are the greys
+   that come out warm after that invert: #B8B5AE for the main stroke, like the
+   labels beside them, and #5F5C56 for the faint one. */
+.dark.warm .ic [stroke='#4B5563'],
+.dark.warm .ic [stroke='#565D76'] {
+  stroke: #4D4A43;
+}
+.dark.warm .ic [fill='#4B5563'] {
+  fill: #4D4A43;
+}
+.dark.warm .ic [stroke='#9CA3AF'] {
+  stroke: #A6A39D;
+}
