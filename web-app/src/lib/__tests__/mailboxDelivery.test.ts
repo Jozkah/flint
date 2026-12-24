@@ -359,8 +359,21 @@ describe('mailbox delivery', () => {
       .enqueue('A', { id: 'p1', text: 'look', createdAt: 1, attachments })
     const run = vi.fn()
     await drainIdleSession('A', run, fake.mailbox)
-    expect(run).toHaveBeenCalledWith('look', undefined, attachments)
+    expect(run).toHaveBeenCalledWith('look', undefined, attachments, expect.any(Function))
     expect(q('A')).toEqual([])
+  })
+
+  it('gives a message back, held, when its run is refused', async () => {
+    const attachments = { files: [], docs: [] }
+    useMessageQueue.getState().enqueue('A', { id: 'p1', text: 'look', createdAt: 1, attachments })
+    useMessageQueue.getState().enqueue('A', { id: 'p2', text: 'next', createdAt: 2 })
+    let refuse = () => {}
+    await drainIdleSession('A', (_text, _from, _attachments, refused) => (refuse = refused), fake.mailbox)
+    expect(q('A').map((m) => m.id)).toEqual(['p2'])
+    refuse()
+    // In its place, with all it had, and not sent again on its own.
+    expect(q('A').map((m) => [m.id, m.held === true])).toEqual([['p1', true], ['p2', false]])
+    expect(q('A')[0].attachments).toEqual(attachments)
   })
 
   it('leaves normal held input alone', async () => {

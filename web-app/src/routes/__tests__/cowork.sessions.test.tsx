@@ -247,6 +247,8 @@ import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { Route } from '@/routes/cowork'
 import { getSandboxStatus } from '@/lib/agentTools'
 import { useMessageQueue } from '@/stores/message-queue-store'
+import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
+import { useDirectEditGrants } from '@/hooks/useDirectEditGrants'
 
 const CoworkPage = (Route as any).component as () => React.ReactElement
 
@@ -611,6 +613,100 @@ describe('a turn the app was closed under', () => {
       expect.arrayContaining(['write the report', 'The first half'])
     )
     expect(session.inFlight?.runId).not.toBe('gone')
+  })
+})
+
+describe('a message that waits in the queue', () => {
+  const wait = (sid: string, text: string) =>
+    act(() => useMessageQueue.getState().enqueue(sid, { id: 'm1', text, createdAt: 1 }))
+  const queued = (sid: string) =>
+    useMessageQueue.getState().getQueue(sid).map((m) => [m.text, m.held === true])
+
+  /** Session C works in a copy of its own; what the platform allows is `capability`. */
+  const inItsOwnCopy = (
+    capability: ReturnType<typeof useDirectEditGrants.getState>['capability']
+  ) =>
+    act(() => {
+      useDirectEditGrants.setState({
+        capability,
+        bySession: { C: { sessionId: 'C', folder: '/wt', grantId: 'g' } },
+      })
+      const copy = { path: '/wt', branch: 'b', sourceRoot: '/repo', uncommittedAtCreation: [] }
+      useCoworkWorktrees.setState({ bySession: { C: copy as never } })
+      useCoworkSessions.setState({
+        sessions: [seed('C', { folder: '/repo', access: 'managed-worktree' })],
+        currentId: 'C',
+      })
+    })
+  const allowed = { known: true, directEdit: true, managedWorktree: true } as const
+
+  // Seen live: a campaign's assignment was gone at the start of the app, and
+  // the campaign waited for a run that never began.
+  it('is not used up before the session can write to its own copy', async () => {
+    await inItsOwnCopy({ known: false, reason: 'loading' })
+    await wait('C', 'your task')
+    expect(h.runs).toHaveLength(0)
+    expect(queued('C')).toEqual([['your task', false]])
+
+    await act(() => useDirectEditGrants.setState({ capability: allowed }))
+    await waitFor(() => expect(h.runs).toHaveLength(1))
+    expect(JSON.stringify(h.runs[0].opts.messages)).toContain('your task')
+    expect(queued('C')).toEqual([])
+  })
+
+  it('goes behind a run that began in the same moment', async () => {
+    await act(async () => {
+      screen.getByTestId('submit').click()
+      useMessageQueue.getState().enqueue('A', { id: 'm1', text: 'and the tests', createdAt: 1 })
+    })
+    await waitFor(() => expect(h.runs).toHaveLength(1))
+    expect(queued('A')).toEqual([['and the tests', false]])
+    await settle(h.runs[0])
+    await waitFor(() => expect(h.runs).toHaveLength(2))
+    expect(JSON.stringify(h.runs[1].opts.messages.at(-1))).toContain('and the tests')
+  })
+
+  it('goes behind a run that was only being prepared when it was taken', async () => {
+    await inItsOwnCopy(allowed)
+    const { check } = useCoworkWorktrees.getState()
+    let ready = () => {}
+    const looked = vi.fn(() => new Promise<null>((r) => (ready = () => r(null))))
+    const both: (() => void)[] = []
+    useCoworkWorktrees.setState({
+      check: () => {
+        const answer = looked()
+        both.push(ready)
+        return answer
+      },
+    })
+    try {
+      await userEvent.click(screen.getByTestId('submit'))
+      await wait('C', 'and the tests')
+      await waitFor(() => expect(looked).toHaveBeenCalledTimes(2))
+      await act(async () => both.forEach((answer) => answer()))
+      await waitFor(() => expect(h.runs).toHaveLength(1))
+      expect(JSON.stringify(h.runs[0].opts.messages.at(-1))).toContain('do the thing')
+      expect(queued('C')).toEqual([['and the tests', false]])
+    } finally {
+      useCoworkWorktrees.setState({ check })
+    }
+  })
+
+  it('is held back for the user when it cannot be sent', async () => {
+    const model = { provider: 'llamacpp', id: 'no-tools' }
+    h.models.providers[0].models.push({ id: 'no-tools', capabilities: [] })
+    try {
+      await act(() => {
+        useCoworkSessions.setState({ sessions: [seed('C', { model })], currentId: 'C' })
+      })
+      await wait('C', 'and the tests')
+      await waitFor(() => expect(h.toast.error).toHaveBeenCalled())
+      expect(h.runs).toHaveLength(0)
+      expect(queued('C')).toEqual([['and the tests', true]])
+      expect(screen.getByTestId('cowork-held-input')).toHaveTextContent('and the tests')
+    } finally {
+      h.models.providers[0].models.pop()
+    }
   })
 })
 

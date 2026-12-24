@@ -289,7 +289,7 @@ export async function runCoworkRequest(
   } = env
   const sid = ensureCurrentSession(paneSessionIdRef.current)
   // This session's run only: another session running is no reason to wait.
-  if (useCoworkRun.getState().runs[sid]) return
+  if (useCoworkRun.getState().runs[sid]) return onRefused?.()
   // A session the server runs is driven there: this page only sends the
   // message and mirrors the events (lib/remoteCowork.ts).
   if (isRemoteSession(sid)) {
@@ -435,7 +435,7 @@ export async function runCoworkRequest(
 
   // The guard at the top ran before the profile choice and the worktree check
   // awaited: a second send in that window passed it too. Only one may claim.
-  if (useCoworkRun.getState().runs[sid]) return
+  if (useCoworkRun.getState().runs[sid]) return onRefused?.()
 
   // Claimed before the first await (janhq/jan#8905): the run id, its
   // cancellation handle and the session's running state all exist from

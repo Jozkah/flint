@@ -982,6 +982,7 @@ export function CoworkPage() {
     phoneStrip,
   } = useCoworkViewState({
     running,
+    awaitsCopy: access === 'managed-worktree' && effective.destination !== 'managed',
     session,
     runRequestRef,
     transcriptRef,

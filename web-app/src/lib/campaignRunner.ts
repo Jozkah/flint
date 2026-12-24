@@ -138,6 +138,8 @@ export type RunnerHost = {
   isShown?: (sessionId: string) => boolean
   /** The session's last run ended and nobody has settled it yet. */
   hasEnded?: (sessionId: string) => boolean
+  /** Forget how the session's last run ended: it is about to go on. */
+  forgetEnding?: (sessionId: string) => void
   /**
    * A desktop notification, shown only when the person allowed it and the
    * window is not in front. Returns whether one was shown.
@@ -363,6 +365,8 @@ export function createCampaignRunner(
               'stopped. Look at your worktree (git status, git log) and ' +
               'continue from where it stopped; do not redo finished work.\n\n'
             : ''
+    // Else a run that never begins would pass for one that has ended.
+    host.forgetEnding?.(sessionId)
     host.enqueueSeed(
       sessionId,
       resolverBrief ? lead + resolverBrief : lead + seed

@@ -209,25 +209,32 @@ export function isSessionInView(sid: string): boolean {
 
 export async function drainIdleSession(
   sid: string,
-  /** `attachments`: a phone's message queued with them, to send with it. */
+  /**
+   * `attachments`: a phone's message queued with them, to send with it.
+   * `refused`: to be called when no run took the message after all. It goes
+   * back to its place then: behind a run that began meanwhile, else held for
+   * the user, since asking again would be refused again.
+   */
   run: (
     text: string,
-    from?: QueuedMessageSender,
-    attachments?: QueuedAttachments
+    from: QueuedMessageSender | undefined,
+    attachments: QueuedAttachments | undefined,
+    refused: () => void
   ) => void,
   mailbox: ClaimMailbox = sessionMailbox
 ): Promise<void> {
   const next = await dequeueClaimedReady(sid, mailbox)
   if (!next) return
-  if (!isSessionInView(sid)) {
-    if (next.from) rememberBounded(preclaimed, next.from.messageId)
+  const putBack = (message: QueuedMessage) => {
+    if (message.from) rememberBounded(preclaimed, message.from.messageId)
     useMessageQueue.setState((state) => ({
-      queues: { ...state.queues, [sid]: [next, ...(state.queues[sid] ?? [])] },
+      queues: { ...state.queues, [sid]: [message, ...(state.queues[sid] ?? [])] },
     }))
-    return
   }
-  if (next.attachments) run(next.text, next.from, next.attachments)
-  else run(next.text, next.from)
+  if (!isSessionInView(sid)) return putBack(next)
+  run(next.text, next.from, next.attachments, () =>
+    putBack(isRunning(sid) ? next : { ...next, held: true })
+  )
 }
 
 /** The sender fields a transcript row carries, from a queued message's sender. */

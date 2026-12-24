@@ -173,6 +173,7 @@ function fixture(
       endings.get(sid) ?? { stoppedBy: 'done', lastReply: 'all done', tokens: 10 },
     abortRun: vi.fn(),
     notifyCoordinator: (to, text) => notices.push({ to, text }),
+    forgetEnding: (sid) => void endings.delete(sid),
     ...hostOver,
   }
   const runner = createCampaignRunner(host, api)
@@ -321,6 +322,17 @@ describe('campaign runner: starting tasks', () => {
     expect(back.started).toEqual(['a'])
     // What waits for a skipped task is for a person to decide.
     expect(f.current().tasks[1].status).toBe('blocked')
+  })
+
+  // An older ending looked like the end of the run that had only been asked
+  // for, so nobody noticed when that run never began.
+  it('forgets how the last run of a session ended when it goes on in it', async () => {
+    const f = fixture([task('a', 'queued', [], { sessionId: 'old' })])
+    f.sessions.set('old', { title: 'a', mode: 'auto', link: null })
+    f.endings.set('old', { stoppedBy: 'done', lastReply: 'before', tokens: 1 })
+    expect((await f.runner.kick('c1')).started).toEqual(['a'])
+    expect(f.current().tasks[0].sessionId).toBe('old')
+    expect(f.endings.has('old')).toBe(false)
   })
 
   // The last pane was free when the task was chosen, and something else had

@@ -8,6 +8,7 @@
 import { invokeCommand as invoke } from '@/lib/backend'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
+import { omitKey } from '@/hooks/coworkRun/turns'
 import {
   useCoworkWorktrees,
   type WorktreeRecord,
@@ -277,6 +278,8 @@ export function createRunnerHost(): RunnerHost {
         .getState()
         .panes.some((p) => p.kind === 'cowork' && p.refId === sid),
     hasEnded: (sid) => !!useCoworkRun.getState().outcomes[sid],
+    forgetEnding: (sid) =>
+      useCoworkRun.setState((s) => ({ outcomes: omitKey(s.outcomes, sid) })),
     desktopNotify: (title, body) => notifyInBackground(title, body),
   }
 }

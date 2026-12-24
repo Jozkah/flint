@@ -27,6 +27,8 @@ import type { CodeOpenOptions } from '@/lib/codeOpen'
 
 export type CoworkViewStateArgs = {
   running: boolean
+  /** The session works in a copy of its own that it may not write to yet. */
+  awaitsCopy: boolean
   session: CoworkSession | null
   runRequestRef: RefObject<(text: string | null, from?: QueuedMessageSender | undefined, hidden?: boolean | undefined, attachmentInput?: CoworkAttachmentInput | undefined, onRefused?: (() => void) | undefined) => Promise<void>>
   transcriptRef: RefObject<HTMLDivElement | null>
@@ -42,6 +44,7 @@ export type CoworkViewStateArgs = {
 
 export function useCoworkViewState({
   running,
+  awaitsCopy,
   session,
   runRequestRef,
   transcriptRef,
@@ -102,25 +105,27 @@ export function useCoworkViewState({
   )
   const idleDrainRef = useRef(false)
   useEffect(() => {
-    if (running || !session?.id || idleDrainRef.current) return
+    // Until the session may write to its own copy (the platform is asked and
+    // the grant fetched anew after a start), a run would be refused.
+    if (running || awaitsCopy || !session?.id || idleDrainRef.current) return
     // Held input waits for the user; only what is ready goes. Mail is claimed
     // first, so a reply a tool already consumed is not sent again.
     idleDrainRef.current = true
     // The message is sent only into the session it was drained from; see
     // drainIdleSession.
     const sid = session.id
-    void drainIdleSession(sid, (text, from, attachments) => {
+    void drainIdleSession(sid, (text, from, attachments, refused) => {
       // A phone's message queued with attachments goes through the
       // session's composer entry, as a phone's send to an idle session does.
       if (attachments) {
         void sendQueuedViaComposer('cowork', sid, text, attachments).then(
           (sent) => {
-            if (!sent) void runRequestRef.current(text, from)
+            if (!sent) void runRequestRef.current(text, from, false, undefined, refused)
           }
         )
         return
       }
-      void runRequestRef.current(text, from)
+      void runRequestRef.current(text, from, false, undefined, refused)
     })
       .then(() => {
         idleDrainRef.current = false
@@ -128,7 +133,7 @@ export function useCoworkViewState({
       .catch(() => {
         idleDrainRef.current = false
       })
-  }, [running, session?.id, readyCount, runRequestRef])
+  }, [running, awaitsCopy, session?.id, readyCount, runRequestRef])
 
   /**
    * Where the transcript was scrolled to, kept across a trip to Settings.
