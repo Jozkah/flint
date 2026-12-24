@@ -683,6 +683,23 @@ describe('campaign runner: verify and merge', () => {
     expect(f.sessions.size).toBe(1)
   })
 
+  it('a retry with a hint is told the hint and what the check had found', async () => {
+    const f = fixture([task('a')])
+    withIntegration(f, 'VERDICT: FAIL\nEVIDENCE: the migration is missing')
+    await f.runner.kick('c1')
+    await settleA(f)
+    await vi.waitFor(() => expect(f.current().tasks[0].attempt).toBe(1))
+    f.seeds.clear()
+    Object.assign(f.current().tasks[0], {
+      status: 'queued',
+      detail: 'hint: use the new schema\n\nverification FAIL: no migration for users',
+    })
+    await f.runner.kick('c1')
+    const seed = f.seeds.get('sess-1') as string
+    expect(seed).toMatch(/<<<direction\nuse the new schema\ndirection>>>/)
+    expect(seed).toMatch(/<<<verifier\nverification FAIL: no migration for users\nverifier>>>/)
+  })
+
   it('a second FAIL is final and never merges', async () => {
     const f = fixture([task('a', 'completed', [], { sessionId: 'sess-1', attempt: 1 })])
     withIntegration(f, 'VERDICT: PARTIAL\nEVIDENCE: half')

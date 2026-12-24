@@ -440,6 +440,17 @@ describe('the rest of the tools', () => {
     expect(body.tasks[0]).toMatchObject({ id: 'a', status: 'running' })
   })
 
+  it('status tells a long finding with its end, where the defect stands', async () => {
+    const { d, records } = deps()
+    const detail = `verification FAIL: - first ${'- met.\n'.repeat(500)}- the last tide is lost`
+    records[0] = campaign({ tasks: [baseTask({ status: 'failed', detail })] })
+    const out = await executeCampaignTool(call('campaign_status', {}), ctx(), d)
+    const told: string = JSON.parse(out.output).tasks[0].detail
+    expect(told).toMatch(/^verification FAIL: - first/)
+    expect(told).toMatch(/- the last tide is lost$/)
+    expect(told.length).toBeLessThan(1_700)
+  })
+
   it('collect fences handoffs as untrusted data', async () => {
     const { d, records } = deps()
     records[0] = campaign({

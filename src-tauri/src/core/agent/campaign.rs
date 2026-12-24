@@ -1381,6 +1381,9 @@ pub struct TaskPatch {
     pub accept: Option<ManualAccept>,
 }
 
+/// Marks a `detail` that is a person's direction for the next attempt.
+pub(crate) const RETRY_HINT_PREFIX: &str = "hint: ";
+
 fn apply_patch(t: &mut CampaignTask, p: TaskPatch) {
     let cap = |s: String, n: usize| s.chars().take(n).collect::<String>();
     if let Some(v) = p.session_id {
@@ -1407,7 +1410,13 @@ fn apply_patch(t: &mut CampaignTask, p: TaskPatch) {
         t.fingerprint = Some(cap(v, 128));
     }
     if let Some(v) = p.detail {
-        t.detail = cap(v, MAX_DETAIL);
+        let detail = cap(v, MAX_DETAIL);
+        // The next attempt is told what the check found besides the direction.
+        t.detail = if detail.starts_with(RETRY_HINT_PREFIX) && t.detail.starts_with("verification ") {
+            format!("{detail}\n\n{}", t.detail)
+        } else {
+            detail
+        };
     }
 }
 

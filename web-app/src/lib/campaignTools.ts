@@ -44,6 +44,7 @@ import {
   CAMPAIGN_TOOLS,
   CAMPAIGN_VERIFY_TOOL_NAME,
 } from '@/lib/campaignToolNames'
+import { withoutMiddle } from '@/lib/compaction'
 import { errorText } from '@/lib/errorText'
 import type { CampaignLink } from '@/types/coworkSession'
 
@@ -314,7 +315,7 @@ const digest = (c: Campaign) => ({
       ? { attempts: t.resolver.attempts, files: t.resolver.files }
       : null,
     merged_sha: t.mergedSha ?? null,
-    detail: t.detail || null,
+    detail: withoutMiddle(t.detail, 1_500, 500, 'here') || null,
     // A finished task whose check could not decide waits for a person: the
     // coordinator may ask for the check again (campaign_verify); accepting
     // it anyway is the user's call, from the board.

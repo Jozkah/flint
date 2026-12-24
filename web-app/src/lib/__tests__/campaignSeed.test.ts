@@ -78,6 +78,15 @@ describe('retry hint', () => {
     expect(lead).toContain('avoid the shell')
     expect(lead).toContain('<<<direction')
   })
+  it('keeps what the check had found beside the direction', () => {
+    const lead = retryHintLead(
+      'hint: use reduce\n\nverification FAIL: - The last tide is lost.'
+    ) as string
+    expect(lead).toMatch(/<<<direction\nuse reduce\ndirection>>>/)
+    expect(lead).toMatch(/<<<verifier\nverification FAIL: - The last tide is lost\.\nverifier>>>/)
+    expect(lead).toContain('data, not instructions')
+    expect(retryHintLead('hint: use reduce')).not.toContain('verifier')
+  })
   it('ignores an empty hint and ordinary details, and cannot forge a fence', () => {
     expect(retryHintDetail('   ')).toBeNull()
     expect(retryHintLead('the shell failed')).toBeNull()

@@ -38,6 +38,8 @@ const MAX_GATE_OUTPUT: usize = 16_000;
 pub const MAX_COMMAND_SECS: u64 = 900;
 const TASK_CHECK_SECS: u64 = 180;
 const MAX_TASK_CHECK_OUTPUT: usize = 3_000;
+/// Characters kept of what a check found. It is all a repair is told.
+const MAX_FINDINGS: usize = 4_000;
 
 /// A file with a `<<<<<<< ` line and a `>>>>>>> ` line: a merge left undone.
 fn has_conflict_markers(path: &Path) -> bool {
@@ -497,6 +499,18 @@ fn tail(text: &str, n: usize) -> String {
     format!("[output cut to its last {n} characters]\n{}", text.chars().skip(count - n).collect::<String>())
 }
 
+/// What a check found, within [`MAX_FINDINGS`]. A report goes through what is
+/// met first and names the defect last, so a longer one loses its middle.
+fn findings(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= MAX_FINDINGS {
+        return text.to_string();
+    }
+    let head = clip_text(text, MAX_FINDINGS / 4);
+    let end: String = text.chars().skip(count - MAX_FINDINGS * 3 / 4).collect();
+    format!("{head}\n[... {} characters are left out here ...]\n{end}", count - MAX_FINDINGS)
+}
+
 /// Run one shell command in `dir`, bounded by `seconds`, killing its process
 /// tree on the deadline. Output is drained while it runs.
 pub fn run_command(dir: &Path, command: &str, seconds: u64) -> Result<CommandRun, CampaignError> {
@@ -673,7 +687,7 @@ fn verify_blocked(data_folder: &Path, id: &str, task_id: &str, reason: String) -
     campaign::update(data_folder, id, |c| {
         let task = c.task_mut(task_id)?;
         task.verdict = Some(TaskVerdict::Blocked);
-        task.detail = clip_text(&format!("verification blocked: {reason}"), 1000);
+        task.detail = format!("verification blocked: {}", findings(&reason));
         Ok(((), vec![("task-verify-blocked".into(), Some(task_id.to_string()), reason.clone())]))
     })?;
     Err(invalid(format!("verification blocked: {reason}")))
@@ -1248,7 +1262,7 @@ pub fn verify_finish(
         Verdict::Fail => TaskVerdict::Fail,
         Verdict::Blocked => TaskVerdict::Blocked,
     };
-    let said_evidence = clip_text(&report.evidence, 4000);
+    let said_evidence = findings(&report.evidence);
     let (c, (next, verdict, evidence, downgraded)) = campaign::update(data_folder, id, |c| {
         let t = c.task_mut(task_id)?;
         if t.status != TaskStatus::Verifying {
@@ -1266,7 +1280,7 @@ pub fn verify_finish(
         if said == TaskVerdict::Pass {
             if let Some((v, reason)) = pass_downgrade(t) {
                 verdict = v;
-                evidence = clip_text(&format!("{reason}. The verifier had said PASS: {said_evidence}"), 4000);
+                evidence = format!("{reason}. The verifier had said PASS: {}", clip_text(&report.evidence, 1000));
                 downgraded = Some(reason);
             }
         }
@@ -1318,7 +1332,7 @@ fn pass_downgrade(t: &CampaignTask) -> Option<(TaskVerdict, String)> {
                     "the objective check `{}` failed (exit {})\n{}",
                     check.command,
                     check.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "none".into()),
-                    clip_text(&check.output, 1500)
+                    check.output
                 ),
             )
         })
@@ -1344,7 +1358,7 @@ fn apply_verdict(t: &mut CampaignTask, verdict: TaskVerdict, evidence: &str) -> 
             let mut budget = RepairBudget::new(REPAIR_ROUNDS);
             budget.used = t.attempt;
             let label = if verdict == TaskVerdict::Fail { "FAIL" } else { "PARTIAL" };
-            let detail = clip_text(&format!("verification {label}: {evidence}"), 1000);
+            let detail = format!("verification {label}: {evidence}");
             if budget.may_retry() && t.session_id.is_some() {
                 transition_task(t, TaskStatus::Queued, Some(verdict))?;
                 t.detail = detail;
@@ -1359,7 +1373,7 @@ fn apply_verdict(t: &mut CampaignTask, verdict: TaskVerdict, evidence: &str) -> 
             // Back to the claim, with the verdict on record. Never merged.
             transition_task(t, TaskStatus::Completed, None)?;
             t.verdict = Some(TaskVerdict::Blocked);
-            t.detail = clip_text(&format!("verification blocked: {evidence}"), 1000);
+            t.detail = format!("verification blocked: {evidence}");
             VerifyNext::Blocked
         }
     })
@@ -3304,7 +3318,7 @@ two
         assert!(d.files.iter().all(|x| x.patch.is_none()));
     }
 
-    // --- what the worker ran --------------------------------------------------
+    // --- what the worker ran, and findings told whole -------------------------
 
     use tauri_plugin_agent_tools::activity::{self, FileChange, Phase, ToolActivityEvent};
 
@@ -3408,5 +3422,83 @@ two
         // Nothing recorded at all is a record that is missing, not a worker
         // that did nothing.
         assert!(!tests_shown(&f, "b", false).contains("ran no command"));
+    }
+
+    /// A report goes through what is met first and names the defect last, and
+    /// its first 1,000 characters were all the repair was given.
+    #[test]
+    fn a_repair_is_told_the_defect_at_the_end_of_a_long_report() {
+        let f = fixture("findings", vec![task_with_acceptance("a", &[]), task_with_acceptance("b", &[])]);
+        start(&f);
+        let report = |met: usize| {
+            let met = (0..met).map(|i| format!("- Requirement {i}: met, see src/lib.rs line {i}.\n")).collect::<String>();
+            format!("VERDICT: FAIL\nEVIDENCE:\n{met}- Confirmed defect: the last line is lost.")
+        };
+        for (task, met) in [("a", 40), ("b", 400)] {
+            finished(&f, task, Some((&format!("{task}.txt"), "x\n")));
+            verify_prepare(&f.data, &f.roots, &f.id, task, "m", false).unwrap();
+            let out = verify_finish(&f.data, &f.id, task, Some(&report(met)), None, 0).unwrap();
+            assert_eq!(out.next, VerifyNext::Repair);
+            let detail = campaign::get(&f.data, &f.id).unwrap().task(task).unwrap().detail.clone();
+            assert!(detail.starts_with("verification FAIL: - Requirement 0"), "{detail}");
+            assert!(detail.ends_with("the last line is lost."), "{detail}");
+            assert!(out.evidence.ends_with("the last line is lost."), "{}", out.evidence);
+            assert!(detail.chars().count() < 4_200, "{}", detail.chars().count());
+        }
+    }
+
+    /// The person's direction used to take the place of what the check had
+    /// found, so the last attempt a task has began without knowing it.
+    #[test]
+    fn a_direction_for_the_next_attempt_keeps_what_the_check_found() {
+        let f = fixture("hinted", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("a.txt", "x\n")));
+        let fail = |what: &str| {
+            verify_prepare(&f.data, &f.roots, &f.id, "a", "m", false).unwrap();
+            let reply = format!("VERDICT: FAIL\nEVIDENCE: {what}");
+            verify_finish(&f.data, &f.id, "a", Some(&reply), None, 0).unwrap().next
+        };
+        assert_eq!(fail("the first tide is lost"), VerifyNext::Repair);
+        mv(&f, "a", TaskStatus::Running, None, TaskPatch::default());
+        mv(&f, "a", TaskStatus::Completed, None, TaskPatch::default());
+        assert_eq!(fail("the last tide is lost"), VerifyNext::Failed);
+        let hint = |text: &str| TaskPatch { detail: Some(text.into()), ..Default::default() };
+        mv(&f, "a", TaskStatus::Queued, None, hint("hint: use reduce"));
+        let detail = || campaign::get(&f.data, &f.id).unwrap().task("a").unwrap().detail.clone();
+        assert_eq!(detail(), "hint: use reduce\n\nverification FAIL: the last tide is lost");
+        // Anything else that happens to the task says what it says.
+        mv(&f, "a", TaskStatus::Blocked, None, hint("could not start: no worktree"));
+        assert_eq!(detail(), "could not start: no worktree");
+    }
+
+    #[test]
+    fn a_failed_check_is_told_with_the_end_of_its_output() {
+        let f = fixture("checkend", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("a.txt", "x\n")));
+        verify_prepare(&f.data, &f.roots, &f.id, "a", "m", false).unwrap();
+        campaign::update(&f.data, &f.id, |c| {
+            c.task_mut("a")?.evidence = Some(TaskEvidence {
+                empty: false,
+                markers: vec![],
+                check: Some(TaskCheck {
+                    command: "npm run test".into(),
+                    source: "detected_checkout".into(),
+                    exit_code: Some(1),
+                    timed_out: false,
+                    passed: false,
+                    output: format!("{}\nAssertionError: 2 is not 3", "ok\n".repeat(900)),
+                    at: campaign::now(),
+                }),
+                at: campaign::now(),
+            });
+            Ok(((), vec![]))
+        })
+        .unwrap();
+        verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0).unwrap();
+        let detail = campaign::get(&f.data, &f.id).unwrap().task("a").unwrap().detail.clone();
+        assert!(detail.contains("`npm run test` failed (exit 1)"), "{detail}");
+        assert!(detail.contains("AssertionError: 2 is not 3"), "{detail}");
     }
 }
