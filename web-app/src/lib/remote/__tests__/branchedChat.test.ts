@@ -96,6 +96,22 @@ describe('a branched chat on the phone', () => {
 })
 
 describe('chat and Cowork messages on the phone', () => {
+  it("keeps a model's thinking out of the reply text", async () => {
+    store.messages = [
+      {
+        ...msg('a', 'assistant', null),
+        metadata: {},
+        content: [
+          { type: ContentType.Reasoning, text: { value: 'The user wants $$ a table', annotations: [] } },
+          { type: ContentType.Text, text: { value: '## Answer', annotations: [] } },
+        ],
+      },
+    ]
+    const [reply] = await appSources.chatMessages('c1')
+    expect(reply.text).toBe('## Answer')
+    expect(reply.reasoning).toBe('The user wants $$ a table')
+  })
+
   it('converts one page of a chat, the same as paging the whole chat', async () => {
     store.messages = Array.from({ length: 6 }, (_, i) => ({
       ...msg(`m${i}`, i % 2 ? 'assistant' : 'user', null),

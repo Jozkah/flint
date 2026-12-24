@@ -100,8 +100,10 @@ export function chatErrorText(m: ThreadMessage): string {
   return text ? `The reply failed: ${text.slice(0, 300)}` : 'The reply failed'
 }
 
+/** What the reply says. Its thinking travels on its own, as `reasoning`. */
 export function threadMessageText(m: ThreadMessage): string {
   return (m.content ?? [])
+    .filter((c) => c.type !== 'reasoning')
     .map((c) => removeReasoningContent(c.text?.value ?? ''))
     .filter(Boolean)
     .join('\n')
