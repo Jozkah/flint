@@ -623,7 +623,25 @@
     "dark": "어둡게",
     "light": "밝게"
   },
+  "effort": {
+    "low": "낮음",
+    "medium": "보통",
+    "high": "높음",
+    "xhigh": "매우 높음"
+  },
+  "duration": {
+    "seconds": "{{count}}초",
+    "minutes": "{{count}}분"
+  },
   "studio": {
+    "phase": {
+      "queued": "대기 중",
+      "encoding": "프롬프트 읽는 중",
+      "sampling": "그리는 중",
+      "decoding": "마무리하는 중",
+      "saving": "저장하는 중",
+      "working": "작업 중"
+    },
     "status": {
       "making": "만드는 중",
       "done": "완료",

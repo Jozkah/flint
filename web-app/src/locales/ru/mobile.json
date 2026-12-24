@@ -641,7 +641,25 @@
     "dark": "Тёмная",
     "light": "Светлая"
   },
+  "effort": {
+    "low": "Низкий",
+    "medium": "Средний",
+    "high": "Высокий",
+    "xhigh": "Очень высокий"
+  },
+  "duration": {
+    "seconds": "{{count}} с",
+    "minutes": "{{count}} мин"
+  },
   "studio": {
+    "phase": {
+      "queued": "Ожидание",
+      "encoding": "Чтение промпта",
+      "sampling": "Рисование",
+      "decoding": "Завершение",
+      "saving": "Сохранение",
+      "working": "Работа"
+    },
     "status": {
       "making": "Создаётся",
       "done": "Готово",

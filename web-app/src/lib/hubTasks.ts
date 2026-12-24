@@ -1,9 +1,5 @@
-import {
-  inferModalities,
-  inferParameterCount,
-  type HuggingFaceFile,
-  type HuggingFaceModel,
-} from '@/lib/huggingface'
+import type { HuggingFaceFile, HuggingFaceModel } from '@/lib/huggingface'
+import { inferModalities, inferParameterCount } from '@/lib/huggingfaceTraits'
 
 /**
  * Plain-language ways to browse Discover. Each task maps to Hugging Face

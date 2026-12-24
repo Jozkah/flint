@@ -68,27 +68,27 @@ describe('phone strings', () => {
     expect(matchLanguage(undefined, folders)).toBeNull()
   })
 
-  it('falls back to English for a key a language has not translated yet', () => {
+  it('falls back to English for a key a language has not translated yet', async () => {
     const before = getLanguage()
     try {
-      setLanguage('de')
+      await setLanguage('de')
       // German has no mobile file yet: either it is served or English stands in.
       expect(t('archive.title')).toBeTruthy()
       expect(t('archive.title')).not.toBe('archive.title')
     } finally {
-      setLanguage(before)
+      await setLanguage(before)
     }
   })
 
-  it('remembers the language where the app keeps it', () => {
+  it('remembers the language where the app keeps it', async () => {
     const before = getLanguage()
     try {
-      saveLanguage('en')
+      await saveLanguage('en')
       const saved = JSON.parse(localStorage.getItem('setting-general') ?? '{}') as { state?: { currentLanguage?: string } }
       expect(saved.state?.currentLanguage).toBe('en')
     } finally {
       localStorage.removeItem('setting-general')
-      setLanguage(before)
+      await setLanguage(before)
     }
   })
 })

@@ -623,7 +623,25 @@
     "dark": "Gelap",
     "light": "Terang"
   },
+  "effort": {
+    "low": "Rendah",
+    "medium": "Sedang",
+    "high": "Tinggi",
+    "xhigh": "Sangat tinggi"
+  },
+  "duration": {
+    "seconds": "{{count}} dtk",
+    "minutes": "{{count}} mnt"
+  },
   "studio": {
+    "phase": {
+      "queued": "Menunggu",
+      "encoding": "Membaca prompt",
+      "sampling": "Menggambar",
+      "decoding": "Menyelesaikan",
+      "saving": "Menyimpan",
+      "working": "Bekerja"
+    },
     "status": {
       "making": "Membuat",
       "done": "Selesai",

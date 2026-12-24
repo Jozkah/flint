@@ -13,7 +13,6 @@
 
 import {
   anthropicTakesAnExplicitBudget,
-  thinkingBudgetLabel,
   type ThinkingBudgetLevelKey,
 } from '@/lib/thinkingBudget'
 
@@ -24,11 +23,6 @@ export const EFFORT_LEVELS: EffortLevel[] = ['low', 'medium', 'high', 'xhigh']
 
 export const isEffortLevel = (value: unknown): value is EffortLevel =>
   typeof value === 'string' && (EFFORT_LEVELS as string[]).includes(value)
-
-/** The label the shared level list already gives this level. */
-export function effortLabel(level: EffortLevel): string {
-  return thinkingBudgetLabel(level)
-}
 
 // Anthropic's adaptive thinking sizes itself, so a level changes nothing on
 // models that support it. Only the pre-4.6 family takes an explicit

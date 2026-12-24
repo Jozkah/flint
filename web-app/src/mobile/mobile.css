@@ -23,10 +23,19 @@
   --color-border: var(--border);
 }
 
-@font-face { font-family: 'Inter'; font-weight: 400; src: url('../../public/fonts/inter/Inter_18pt-Regular.ttf') format('truetype'); }
-@font-face { font-family: 'Inter'; font-weight: 500; src: url('../../public/fonts/inter/Inter_18pt-Medium.ttf') format('truetype'); }
-@font-face { font-family: 'Inter'; font-weight: 600; src: url('../../public/fonts/inter/Inter_18pt-SemiBold.ttf') format('truetype'); }
-@font-face { font-family: 'Inter'; font-weight: 700; src: url('../../public/fonts/inter/Inter_18pt-Bold.ttf') format('truetype'); }
+/* The desktop's Inter (public/fonts/inter), cut in two so that a page fetches
+ * only the letters it shows: Latin with the usual signs, and all others (Greek,
+ * Cyrillic, Vietnamese). Made with fontTools, once per weight and part:
+ *   pyftsubset Inter_18pt-Regular.ttf --unicodes=<unicode-range below>
+ *     --flavor=woff2 --layout-features+=tnum --output-file=Inter-Regular-latin.woff2 */
+@font-face { font-family: 'Inter'; font-weight: 400; font-display: swap; src: url('./fonts/Inter-Regular-latin.woff2') format('woff2'); unicode-range: U+20-17F, U+2C6-2DC, U+2000-206F, U+20A0-20C0, U+2116-2122, U+2190-22FF, U+2318, U+25A0-25FF, U+2713-2717; }
+@font-face { font-family: 'Inter'; font-weight: 500; font-display: swap; src: url('./fonts/Inter-Medium-latin.woff2') format('woff2'); unicode-range: U+20-17F, U+2C6-2DC, U+2000-206F, U+20A0-20C0, U+2116-2122, U+2190-22FF, U+2318, U+25A0-25FF, U+2713-2717; }
+@font-face { font-family: 'Inter'; font-weight: 600; font-display: swap; src: url('./fonts/Inter-SemiBold-latin.woff2') format('woff2'); unicode-range: U+20-17F, U+2C6-2DC, U+2000-206F, U+20A0-20C0, U+2116-2122, U+2190-22FF, U+2318, U+25A0-25FF, U+2713-2717; }
+@font-face { font-family: 'Inter'; font-weight: 700; font-display: swap; src: url('./fonts/Inter-Bold-latin.woff2') format('woff2'); unicode-range: U+20-17F, U+2C6-2DC, U+2000-206F, U+20A0-20C0, U+2116-2122, U+2190-22FF, U+2318, U+25A0-25FF, U+2713-2717; }
+@font-face { font-family: 'Inter'; font-weight: 400; font-display: swap; src: url('./fonts/Inter-Regular-more.woff2') format('woff2'); unicode-range: U+180-2C5, U+2DD-58F, U+1D00-1FFF, U+2070-209F, U+20C1-2115, U+2123-218F, U+2300-2317, U+2319-259F, U+2600-2712, U+2718-2BFF, U+2C60-2C7F, U+A640-A7FF; }
+@font-face { font-family: 'Inter'; font-weight: 500; font-display: swap; src: url('./fonts/Inter-Medium-more.woff2') format('woff2'); unicode-range: U+180-2C5, U+2DD-58F, U+1D00-1FFF, U+2070-209F, U+20C1-2115, U+2123-218F, U+2300-2317, U+2319-259F, U+2600-2712, U+2718-2BFF, U+2C60-2C7F, U+A640-A7FF; }
+@font-face { font-family: 'Inter'; font-weight: 600; font-display: swap; src: url('./fonts/Inter-SemiBold-more.woff2') format('woff2'); unicode-range: U+180-2C5, U+2DD-58F, U+1D00-1FFF, U+2070-209F, U+20C1-2115, U+2123-218F, U+2300-2317, U+2319-259F, U+2600-2712, U+2718-2BFF, U+2C60-2C7F, U+A640-A7FF; }
+@font-face { font-family: 'Inter'; font-weight: 700; font-display: swap; src: url('./fonts/Inter-Bold-more.woff2') format('woff2'); unicode-range: U+180-2C5, U+2DD-58F, U+1D00-1FFF, U+2070-209F, U+20C1-2115, U+2123-218F, U+2300-2317, U+2319-259F, U+2600-2712, U+2718-2BFF, U+2C60-2C7F, U+A640-A7FF; }
 
 :root{
   --sans:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
