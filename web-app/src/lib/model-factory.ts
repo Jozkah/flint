@@ -609,6 +609,18 @@ function getReasoningTagName(modelId: string): string {
 }
 
 /**
+ * The makers' own services make sense of every call of their models: what looks
+ * like one in a reply of theirs is part of the answer.
+ */
+function readsItsCalls({ provider, base_url }: ProviderObject): boolean {
+  const name = provider.toLowerCase()
+  if (name === 'google' || name === 'gemini') return true
+  const url = base_url?.trim()
+  if (!url) return name === 'openai' || name === 'anthropic'
+  return isGenuineOpenAIHost(url) || /^https:\/\/api\.anthropic\.com\b/i.test(url)
+}
+
+/**
  * Does an `openai` provider point somewhere other than OpenAI? A blank Base URL
  * and api.openai.com are the genuine service; anything else is a gateway.
  */
@@ -680,7 +692,14 @@ export class ModelFactory {
     const model = await this.createFor(modelId, provider, parameters, streamThreadId)
     return wrapLanguageModel({
       model: model as LanguageModelV3,
-      middleware: [withoutSilentTurns(), plainTools(), distinctCallIds(), endsWithoutAWord()],
+      middleware: [
+        withoutSilentTurns(),
+        plainTools(),
+        distinctCallIds(),
+        endsWithoutAWord(),
+        // A call the server could not make sense of otherwise ends the work.
+        ...(readsItsCalls(provider) ? [] : [textToolCallMiddleware()]),
+      ],
     })
   }
 
@@ -922,16 +941,9 @@ export class ModelFactory {
       return new OpenAICompatibleCompletionLanguageModel(modelId, llamaConfig)
     }
 
-    const llamaModel = new OpenAICompatibleChatLanguageModel(modelId, {
+    return new OpenAICompatibleChatLanguageModel(modelId, {
       ...llamaConfig,
       metadataExtractor: createProviderMetadataExtractor(streamThreadId),
-    })
-
-    // A model whose tool-call syntax the server could not parse otherwise
-    // leaves the call as text and no tool runs.
-    return wrapLanguageModel({
-      model: llamaModel,
-      middleware: textToolCallMiddleware(),
     })
   }
 
@@ -1031,14 +1043,10 @@ export class ModelFactory {
 
     return wrapLanguageModel({
       model: model,
-      middleware: [
-        // Outermost, so it sees text after reasoning has been split out.
-        textToolCallMiddleware(),
-        extractReasoningMiddleware({
-          tagName: getReasoningTagName(modelId),
-          separator: '\n',
-        }),
-      ],
+      middleware: extractReasoningMiddleware({
+        tagName: getReasoningTagName(modelId),
+        separator: '\n',
+      }),
     })
   }
 
@@ -1456,8 +1464,6 @@ export class ModelFactory {
     return wrapLanguageModel({
       model,
       middleware: [
-        // Outermost, so it sees text after reasoning has been split out.
-        textToolCallMiddleware(),
         marksThinkingThatGoesBack(thinking),
         keepsCallSignatures(server),
         extractReasoningMiddleware({

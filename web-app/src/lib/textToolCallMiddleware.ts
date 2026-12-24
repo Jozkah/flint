@@ -6,24 +6,30 @@ import type {
   LanguageModelV3StreamPart,
 } from '@ai-sdk/provider'
 import {
+  beginsAsCall,
   findMarker,
+  parseBareCalls,
   parseTextToolCalls,
   partialMarkerLength,
   type ArgTypes,
+  type Found,
   type TextToolCall,
 } from '@/lib/textToolCalls'
 
 /**
  * Turns tool calls a model wrote as text into real tool calls.
  *
- * Only acts when the request carries tools, only converts calls that name one
- * of them, and stands down for a response that already has a structured tool
- * call. Anything it cannot parse is passed through unchanged.
+ * Only acts when the request carries tools, and stands down for a response that
+ * already has a structured tool call. A call to a tool that is not offered, or
+ * with arguments nobody can read, is handed on as well: whoever runs the calls
+ * tells the model, while a reply left as text would end the work.
  */
 
 interface Context {
   names: Set<string>
   types: ArgTypes
+  /** The request asked for words: calls are dropped. */
+  mute: boolean
 }
 
 function contextFor(params: LanguageModelV3CallOptions): Context | null {
@@ -41,7 +47,7 @@ function contextFor(params: LanguageModelV3CallOptions): Context | null {
       if (typeof type === 'string') types[tool.name][key] = type
     }
   }
-  return names.size > 0 ? { names, types } : null
+  return names.size > 0 ? { names, types, mute: params.toolChoice?.type === 'none' } : null
 }
 
 let counter = 0
@@ -55,22 +61,31 @@ function toToolCallPart(call: TextToolCall) {
     type: 'tool-call' as const,
     toolCallId: callId(),
     toolName: call.name,
-    input: JSON.stringify(call.args),
+    input: typeof call.args === 'string' ? call.args : JSON.stringify(call.args),
   }
 }
 
+const runs = (call: TextToolCall, { names }: Context) =>
+  names.has(call.name) && typeof call.args !== 'string'
+
 /** Parse `text` from its first marker onward; null leaves the text alone. */
-function convert(
-  text: string,
-  context: Context
-): { before: string; calls: TextToolCall[]; rest: string } | null {
+function convert(text: string, context: Context): (Found & { before: string }) | null {
+  if (beginsAsCall(text, context.names)) {
+    const bare = parseBareCalls(text)
+    return bare && { before: '', ...bare }
+  }
   const at = findMarker(text)
   if (at === -1) return null
   const parsed = parseTextToolCalls(text.slice(at), context.types)
-  if (!parsed || !parsed.calls.every((c) => context.names.has(c.name))) {
-    return null
-  }
+  // An answer that shows what a call looks like goes on after it.
+  if (!parsed || (parsed.rest && !parsed.calls.every((call) => runs(call, context)))) return null
   return { before: text.slice(0, at), calls: parsed.calls, rest: parsed.rest }
+}
+
+/** The calls a reply without words ends its thoughts with. Some servers take them for a part of these. */
+function convertThought(thought: string, context: Context): TextToolCall[] {
+  const found = convert(thought, context)
+  return found && !found.rest && found.calls.every((call) => runs(call, context)) ? found.calls : []
 }
 
 function asToolCalls(reason: LanguageModelV3FinishReason): LanguageModelV3FinishReason {
@@ -78,6 +93,8 @@ function asToolCalls(reason: LanguageModelV3FinishReason): LanguageModelV3Finish
 }
 
 interface BlockState {
+  /** Nothing was passed on yet. */
+  fresh: boolean
   /** Text held back because it may be the start of a marker. */
   pending: string
   /** Everything from the marker onward, once one was seen. */
@@ -96,20 +113,31 @@ export function textToolCallMiddleware(): LanguageModelV3Middleware {
       }
       const content: LanguageModelV3Content[] = []
       let converted = false
+      const take = (calls: TextToolCall[]) => {
+        if (context.mute || calls.length === 0) return
+        converted = true
+        for (const call of calls) content.push(toToolCallPart(call))
+      }
+      let said = false
+      let thought = ''
       for (const part of result.content) {
+        if (part.type === 'reasoning') thought += part.text
+        if (part.type === 'text' && part.text.trim()) said = true
         const found = part.type === 'text' ? convert(part.text, context) : null
         if (!found) {
           content.push(part)
           continue
         }
-        converted = true
         const text = `${found.before}${found.before && found.rest ? '\n' : ''}${found.rest}`.trim()
         if (text) content.push({ type: 'text', text })
-        for (const call of found.calls) content.push(toToolCallPart(call))
+        take(found.calls)
       }
-      return converted
-        ? { ...result, content, finishReason: asToolCalls(result.finishReason) }
-        : result
+      if (!said) take(convertThought(thought, context))
+      return {
+        ...result,
+        content,
+        finishReason: converted ? asToolCalls(result.finishReason) : result.finishReason,
+      }
     },
 
     wrapStream: async ({ doStream, params }) => {
@@ -122,6 +150,8 @@ export function textToolCallMiddleware(): LanguageModelV3Middleware {
       // Held until the end: a structured call from the server wins over one
       // recovered from text, so the two can never both run.
       const deferred: TextToolCall[] = []
+      let said = false
+      let thought = ''
 
       const emitText = (
         controller: TransformStreamDefaultController<LanguageModelV3StreamPart>,
@@ -151,7 +181,7 @@ export function textToolCallMiddleware(): LanguageModelV3Middleware {
 
             switch (part.type) {
               case 'text-start':
-                blocks.set(part.id, { pending: '', captured: null })
+                blocks.set(part.id, { fresh: true, pending: '', captured: null })
                 controller.enqueue(part)
                 return
 
@@ -166,6 +196,14 @@ export function textToolCallMiddleware(): LanguageModelV3Middleware {
                   return
                 }
                 const text = block.pending + part.delta
+                said ||= text.trim() !== ''
+                const isCall = block.fresh ? beginsAsCall(text, context.names) : false
+                if (isCall !== false) {
+                  block.pending = isCall ? '' : text
+                  block.captured = isCall ? text : null
+                  return
+                }
+                block.fresh = false
                 const at = findMarker(text)
                 if (at !== -1) {
                   emitText(controller, part.id, text.slice(0, at))
@@ -199,8 +237,14 @@ export function textToolCallMiddleware(): LanguageModelV3Middleware {
                 return
               }
 
+              case 'reasoning-delta':
+                thought += part.delta
+                controller.enqueue(part)
+                return
+
               case 'finish': {
-                const recovered = nativeToolCall ? [] : deferred
+                if (!said) deferred.push(...convertThought(thought, context))
+                const recovered = nativeToolCall || context.mute ? [] : deferred
                 for (const call of recovered) {
                   controller.enqueue(toToolCallPart(call))
                 }

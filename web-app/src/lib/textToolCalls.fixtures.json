@@ -1,0 +1,621 @@
+{
+  "run": [
+    {
+      "name": "Hermes and Qwen",
+      "text": "<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"x\"}}\n</tool_call>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Qwen3-Coder",
+      "text": "<tool_call>\n<function=look>\n<parameter=q>\nx\n</parameter>\n</function>\n</tool_call>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Qwen3-Coder without the tag it opens with",
+      "text": "<function=look>\n<parameter=q>\nx\n</parameter>\n</function>\n</tool_call>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Llama, as a function tag",
+      "text": "<function=look>{\"q\": \"x\"}</function>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Llama, behind its token",
+      "text": "<|python_tag|>{\"name\": \"look\", \"parameters\": {\"q\": \"x\"}}",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "GLM",
+      "text": "<tool_call>look\n<arg_key>q</arg_key>\n<arg_value>x</arg_value>\n</tool_call>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "GLM, two at once",
+      "text": "<tool_call>look\n<arg_key>q</arg_key>\n<arg_value>x</arg_value>\n</tool_call><tool_call>look\n<arg_key>q</arg_key>\n<arg_value>y</arg_value>\n</tool_call>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        },
+        {
+          "name": "look",
+          "args": {
+            "q": "y"
+          }
+        }
+      ]
+    },
+    {
+      "name": "GLM, with nothing to pass",
+      "text": "<tool_call>look\n</tool_call>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "name": "Mistral, as a list",
+      "text": "[TOOL_CALLS][{\"name\": \"look\", \"arguments\": {\"q\": \"x\"}}]",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mistral, one after the other",
+      "text": "[TOOL_CALLS]look[ARGS]{\"q\": \"x\"}[TOOL_CALLS]look[ARGS]{\"q\": \"y\"}",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        },
+        {
+          "name": "look",
+          "args": {
+            "q": "y"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mistral, its tokens left out",
+      "text": "[TOOL_CALLS]look{\"q\": \"x\"}",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mistral, with an id",
+      "text": "[TOOL_CALLS]look[CALL_ID]a1b2c3d4e[ARGS]{\"q\": \"x\"}",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "MiniMax",
+      "text": "<minimax:tool_call>\n<invoke name=\"look\">\n<parameter name=\"q\">x</parameter>\n</invoke>\n</minimax:tool_call>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "DeepSeek V3",
+      "text": "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>look\n```json\n{\"q\": \"x\"}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "DeepSeek V3.1",
+      "text": "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>look<｜tool▁sep｜>{\"q\": \"x\"}<｜tool▁call▁end｜><｜tool▁call▁begin｜>look<｜tool▁sep｜>{\"q\": \"y\"}<｜tool▁call▁end｜><｜tool▁calls▁end｜>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        },
+        {
+          "name": "look",
+          "args": {
+            "q": "y"
+          }
+        }
+      ]
+    },
+    {
+      "name": "DeepSeek V3.2",
+      "text": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"look\">\n<｜DSML｜parameter name=\"q\" string=\"true\">x</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "DeepSeek V3.2, a text and a number",
+      "text": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"look\">\n<｜DSML｜parameter name=\"q\" string=\"true\">3</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"look\">\n<｜DSML｜parameter name=\"q\" string=\"false\">3</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "3"
+          }
+        },
+        {
+          "name": "look",
+          "args": {
+            "q": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "Kimi",
+      "text": "<|tool_calls_section_begin|><|tool_call_begin|>functions.look:0<|tool_call_argument_begin|>{\"q\": \"x\"}<|tool_call_end|><|tool_calls_section_end|>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "gpt-oss",
+      "text": "<|start|>assistant<|channel|>commentary to=functions.look <|constrain|>json<|message|>{\"q\": \"x\"}<|call|>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "gpt-oss, the tool named first",
+      "text": "<|start|>assistant to=functions.look<|channel|>commentary <|constrain|>json<|message|>{\"q\": \"x\"}<|call|>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "gpt-oss, the tool named first in what the server passes on",
+      "text": "to=functions.look<|channel|>commentary json<|message|>{\"q\": \"x\"}<|call|>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Gemma",
+      "text": "```tool_code\nprint(default_api.look(q=\"x\"))\n```",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Gemma, two lines",
+      "text": "```tool_code\nlook(q=\"x\")\nlook(q='y, (z)')\n```",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        },
+        {
+          "name": "look",
+          "args": {
+            "q": "y, (z)"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Gemma, every kind of value",
+      "text": "```tool_code\nlook(q='it\\'s\\nnew', n=3, all=True, names=[\"a\", 'b'], none=None)\n```",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "it's\nnew",
+            "n": 3,
+            "all": true,
+            "names": [
+              "a",
+              "b"
+            ],
+            "none": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a Windows path with its backslashes as they are",
+      "text": "<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"C:\\Users\\me\\new.txt\"}}\n</tool_call>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "C:\\Users\\me\\new.txt"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Qwen3-Coder without the tags it closes with",
+      "text": "<tool_call>\n<function=look>\n<parameter=q>\nx\n</parameter>\n</tool_call>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Qwen3-Coder with its last parameter left open",
+      "text": "<function=look>\n<parameter=q>\nx\n</function>\n</tool_call>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Hermes without the tag between two calls",
+      "text": "<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"x\"}}\n<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"y\"}}\n</tool_call>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        },
+        {
+          "name": "look",
+          "args": {
+            "q": "y"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Hermes with a brace too few",
+      "text": "<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"x\"}\n</tool_call>\n<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"y\"}}\n</tool_call>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        },
+        {
+          "name": "look",
+          "args": {
+            "q": "y"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Llama, two at once with braces in what they pass",
+      "text": "<|python_tag|>{\"name\": \"look\", \"parameters\": {\"q\": \"a; {b}\"}}; {\"name\": \"look\", \"parameters\": {\"q\": \"y\"}}",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "a; {b}"
+          }
+        },
+        {
+          "name": "look",
+          "args": {
+            "q": "y"
+          }
+        }
+      ]
+    },
+    {
+      "name": "gpt-oss with its thoughts",
+      "text": "<|channel|>analysis<|message|>I need to look.<|end|><|start|>assistant<|channel|>commentary to=functions.look <|constrain|>json<|message|>{\"q\": \"x\"}<|call|>",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "gpt-oss, its tokens left out",
+      "text": "commentary to=functions.look json{\"q\": \"x\"}",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "nothing but JSON",
+      "text": "{\"name\": \"look\", \"parameters\": {\"q\": \"x\"}}",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "nothing but JSON, with its type",
+      "text": "{\"type\": \"function\", \"name\": \"look\", \"parameters\": {\"q\": \"x\"}}",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "nothing but a list in JSON",
+      "text": "[{\"name\": \"look\", \"arguments\": {\"q\": \"x\"}}, {\"name\": \"look\", \"arguments\": {\"q\": \"y\"}}]",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        },
+        {
+          "name": "look",
+          "args": {
+            "q": "y"
+          }
+        }
+      ]
+    },
+    {
+      "name": "nothing but JSON in a fence",
+      "text": "```json\n{\"name\": \"look\", \"arguments\": {\"q\": \"x\"}}\n```",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    }
+  ],
+  "refuse": [
+    {
+      "name": "a tool that is not there",
+      "text": "[TOOL_CALLS]run_command[ARGS]{\"command\": \"dir\"}",
+      "calls": [
+        {
+          "name": "run_command",
+          "args": {
+            "command": "dir"
+          }
+        }
+      ]
+    },
+    {
+      "name": "two calls to a tool that is not there",
+      "text": "<tool_call>\n{\"name\": \"peek\", \"arguments\": {}}\n</tool_call>\n<tool_call>\n{\"name\": \"peek\", \"arguments\": {\"q\": \"x\"}}\n</tool_call>",
+      "calls": [
+        {
+          "name": "peek",
+          "args": {}
+        },
+        {
+          "name": "peek",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "quotes nobody escaped",
+      "text": "[TOOL_CALLS]look[ARGS]{\"q\": \"say \"hi\" twice\"}",
+      "calls": [
+        {
+          "name": "look",
+          "args": "{\"q\": \"say \"hi\" twice\"}"
+        }
+      ]
+    },
+    {
+      "name": "JSON cut short",
+      "text": "<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"half of",
+      "calls": [
+        {
+          "name": "look",
+          "args": "{\"q\": \"half of"
+        }
+      ]
+    },
+    {
+      "name": "a function tag cut short",
+      "text": "<tool_call>\n<function=look>\n<parameter=n>\n3\n</parameter>\n<parameter=q>\nhalf of",
+      "calls": [
+        {
+          "name": "look",
+          "args": "{\"n\":\"3\""
+        }
+      ]
+    },
+    {
+      "name": "GLM cut short",
+      "text": "<tool_call>look\n<arg_key>q</arg_key>\n<arg_value>half of",
+      "calls": [
+        {
+          "name": "look",
+          "args": "{"
+        }
+      ]
+    },
+    {
+      "name": "nothing but JSON, cut short",
+      "text": "{\"name\": \"look\", \"arguments\": {\"q\": \"half of",
+      "calls": [
+        {
+          "name": "look",
+          "args": "{\"q\": \"half of"
+        }
+      ]
+    }
+  ],
+  "leave": [
+    {
+      "name": "a tag of Qwen named in passing",
+      "text": "Qwen3-Coder opens a call with `<function=look>` and closes it with `</function>`."
+    },
+    {
+      "name": "a tag of Claude named in passing",
+      "text": "Write `<invoke name=\"look\">` to call it."
+    },
+    {
+      "name": "a tag of gpt-oss named in passing",
+      "text": "A call begins with <|channel|>commentary to=functions.NAME and ends with <|call|>."
+    },
+    {
+      "name": "a call in a fence, to a tool that is not there",
+      "text": "Like this:\n```\n<tool_call>\n{\"name\": \"peek\", \"arguments\": {}}\n</tool_call>\n```"
+    },
+    {
+      "name": "a call with words after it, to a tool that is not there",
+      "text": "[TOOL_CALLS][{\"name\": \"peek\", \"arguments\": {}}] is how Mistral writes it."
+    },
+    {
+      "name": "JSON about a person",
+      "text": "{\"name\": \"Ada\", \"parameters\": {\"age\": 36}}"
+    },
+    {
+      "name": "JSON about a tool",
+      "text": "[{\"name\": \"look\", \"description\": \"Looks something up.\", \"parameters\": {\"type\": \"object\"}}]"
+    },
+    {
+      "name": "JSON with words before it",
+      "text": "A call looks like this:\n{\"name\": \"look\", \"arguments\": {\"q\": \"x\"}}"
+    },
+    {
+      "name": "JSON with words after it",
+      "text": "{\"name\": \"look\", \"arguments\": {\"q\": \"x\"}}\n\nThat is what a call looks like."
+    },
+    {
+      "name": "code",
+      "text": "```\n<p>no call</p>\n```"
+    },
+    {
+      "name": "code in a fence of Gemma",
+      "text": "```tool_code\nx = 3\n```"
+    }
+  ]
+}

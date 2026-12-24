@@ -1,5 +1,11 @@
 import { vi } from 'vitest'
-import { jsonSchema, readUIMessageStream, tool, type UIMessage } from 'ai'
+import {
+  jsonSchema,
+  lastAssistantMessageIsCompleteWithToolCalls,
+  readUIMessageStream,
+  tool,
+  type UIMessage,
+} from 'ai'
 import { settled } from '@/test/scriptedServer'
 
 /**
@@ -54,6 +60,7 @@ vi.mock('@/lib/rooms/roomTools', async (orig) => ({
 import { CustomChatTransport } from '@/lib/custom-chat-transport'
 import { CoworkChatTransport } from '@/lib/coworkTransport'
 import { runTurn, type PendingToolCall } from '@/lib/coworkRunner'
+import { childCompaction } from '@/lib/cowork/run/childCompaction'
 import { createCompactRun, effectiveWindow } from '@/lib/cowork/run/compactRun'
 import { DEFAULT_COMPACTION_POLICY } from '@/lib/compactionPolicy'
 import { modelSummarizer } from '@/lib/compactionSummarizer'
@@ -251,14 +258,11 @@ export class Chat {
   private async finish(stopAt?: (reply: UIMessage) => boolean): Promise<string> {
     for (let round = 0; round < 100; round++) {
       const reply = await this.request(stopAt)
+      const said = (reply?.parts ?? []).map((p) => (p.type === 'text' ? p.text : '')).join('')
+      if (this.error || stopAt) return said
       const open = ((reply?.parts ?? []) as unknown as ToolPart[]).filter(
         (p) => p.state === 'input-available'
       )
-      if (this.error || stopAt || open.length === 0) {
-        return (reply?.parts ?? [])
-          .map((p) => (p.type === 'text' ? p.text : ''))
-          .join('')
-      }
       for (const call of open) {
         try {
           call.output = this.result(call)
@@ -268,6 +272,8 @@ export class Chat {
           call.state = 'output-error'
         }
       }
+      // A call the SDK refused has its answer as well.
+      if (!lastAssistantMessageIsCompleteWithToolCalls({ messages: this.messages })) return said
       this.ran()
     }
     throw new Error('the chat never came to an end')
@@ -381,16 +387,35 @@ export async function cowork(
 }
 
 /** A subagent sent off with one task, over `service`. */
-export async function subagent(service: Service) {
+export async function subagent(
+  service: Service,
+  opts: {
+    tools?: () => Record<string, ReturnType<typeof offers>>
+    /** The window it is known to run in; without one it does not shorten its conversation. */
+    window?: number
+    /** What a call comes back with. */
+    result?: string
+  } = {}
+) {
   const model = await createPatientModel(service.model, recordOf(service))
   return settled(
     runSubagent({
       resolved: { name: 'scout', systemPrompt: 'You look.', allowedTools: null, model: null },
       description: 'look for it',
       model,
-      parentTools: { look: offers() } as never,
+      parentTools: (opts.tools?.() ?? { look: offers() }) as never,
       system: { workspacePath: '/ws/s1', readOnlyFolder: null, bashAvailable: false },
-      dispatch: async () => ({ output: 'found' }),
+      dispatch: async () => ({ output: opts.result ?? 'found' }),
+      compact:
+        opts.window &&
+        childCompaction({
+          sessionId: 's1',
+          runId: 'r1',
+          providerId: service.provider,
+          modelId: service.model,
+          model,
+          window: opts.window,
+        }),
       signal: new AbortController().signal,
       events: { onQueued: () => {}, onStart: () => {}, onInner: () => {}, onEnd: () => {} },
     } as never)

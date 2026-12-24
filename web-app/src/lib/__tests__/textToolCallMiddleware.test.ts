@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type {
   LanguageModelV3CallOptions,
+  LanguageModelV3Content,
   LanguageModelV3StreamPart,
 } from '@ai-sdk/provider'
 import { textToolCallMiddleware } from '@/lib/textToolCallMiddleware'
+import cases from '@/lib/textToolCalls.fixtures.json'
 
 const tools = [
   {
@@ -15,6 +17,8 @@ const tools = [
 
 const params = (withTools = true) =>
   ({ prompt: [], tools: withTools ? tools : undefined }) as unknown as LanguageModelV3CallOptions
+/** The tool the shared cases call. */
+const look = { ...tools[0], name: 'look', inputSchema: { type: 'object' as const, properties: {} } }
 
 const stop = { unified: 'stop' as const, raw: 'stop' }
 const usage = {
@@ -43,7 +47,11 @@ function streamOf(deltas: string[], extra: LanguageModelV3StreamPart[] = []) {
 
 async function run(
   deltas: string[],
-  opts: { withTools?: boolean; extra?: LanguageModelV3StreamPart[] } = {}
+  opts: {
+    withTools?: boolean
+    extra?: LanguageModelV3StreamPart[]
+    asks?: Partial<LanguageModelV3CallOptions>
+  } = {}
 ) {
   const mw = textToolCallMiddleware()
   const result = await mw.wrapStream!({
@@ -51,7 +59,7 @@ async function run(
       throw new Error('unused')
     },
     doStream: async () => ({ stream: streamOf(deltas, opts.extra) }),
-    params: params(opts.withTools ?? true),
+    params: { ...params(opts.withTools ?? true), ...opts.asks },
     model: {} as never,
   })
   const parts: LanguageModelV3StreamPart[] = []
@@ -63,6 +71,17 @@ async function run(
   }
   return parts
 }
+
+/** A reply in one piece, once the middleware has read it. */
+const whole = (content: LanguageModelV3Content[], asks: Partial<LanguageModelV3CallOptions>) =>
+  textToolCallMiddleware().wrapGenerate!({
+    doGenerate: async () => ({ content, finishReason: stop, usage, warnings: [] }),
+    doStream: async () => {
+      throw new Error('unused')
+    },
+    params: { ...params(), ...asks },
+    model: {} as never,
+  })
 
 const textOf = (parts: LanguageModelV3StreamPart[]) =>
   parts.map((p) => (p.type === 'text-delta' ? p.delta : '')).join('')
@@ -91,13 +110,9 @@ describe('textToolCallMiddleware stream', () => {
     })
   })
 
-  it("runs a gemma tool_code call with single quotes, but not one naming a tool it lacks", async () => {
+  it('runs a gemma tool_code call with single quotes', async () => {
     const ok = await run(["```tool_code\nread_file(path='x.txt')\n```"])
     expect(ok.find((p) => p.type === 'tool-call')).toMatchObject({ input: '{"path":"x.txt"}' })
-    const unknown = "```tool_code\ndelete_everything(path='x')\n```"
-    const parts = await run([unknown])
-    expect(parts.some((p) => p.type === 'tool-call')).toBe(false)
-    expect(textOf(parts)).toBe(unknown)
   })
 
   it('passes ordinary text, including a lone "<", through untouched', async () => {
@@ -106,11 +121,61 @@ describe('textToolCallMiddleware stream', () => {
     expect(parts.some((p) => p.type === 'tool-call')).toBe(false)
   })
 
-  it('restores text that looked like a call but names an unknown tool', async () => {
-    const text = '<tool_call>{"name":"rm_rf","arguments":{}}</tool_call>'
-    const parts = await run([text])
-    expect(textOf(parts)).toBe(text)
+  const unknown = '<tool_call>{"name":"rm_rf","arguments":{}}</tool_call>'
+
+  it('hands on a call to an unknown tool, for the model to be told', async () => {
+    const parts = await run(['Wait. ', unknown])
+    expect(textOf(parts)).toBe('Wait. ')
+    expect(parts.find((p) => p.type === 'tool-call')).toMatchObject({ toolName: 'rm_rf' })
+  })
+
+  it('leaves an answer that shows what such a call looks like as it is', async () => {
+    for (const text of [`So:\n\`\`\`\n${unknown}\n\`\`\``, `${unknown} is how it is written.`]) {
+      const parts = await run([text])
+      expect(textOf(parts)).toBe(text)
+      expect(parts.some((p) => p.type === 'tool-call')).toBe(false)
+    }
+  })
+
+  it.each([...cases.run, ...cases.refuse, ...cases.leave])(
+    '$name: is read the same when it comes letter by letter',
+    async ({ text, ...rest }) => {
+      const parts = await run([...text], { asks: { tools: [look] } })
+      const calls = parts.flatMap((p) => (p.type === 'tool-call' ? [[p.toolName, p.input]] : []))
+      const expected = 'calls' in rest ? rest.calls : []
+      expect(calls).toEqual(
+        expected.map(({ name, args }) => [name, typeof args === 'string' ? args : JSON.stringify(args)])
+      )
+      expect(textOf(parts)).toBe(expected.length ? '' : text)
+    }
+  )
+
+  it.each([...cases.run, ...cases.refuse, ...cases.leave])(
+    '$name: is read the same when it comes in one piece',
+    async ({ text, ...rest }) => {
+      const { content } = await whole([{ type: 'text', text }], { tools: [look] })
+      const calls = content.flatMap((p) => (p.type === 'tool-call' ? [p.toolName] : []))
+      expect(calls).toEqual('calls' in rest ? rest.calls.map(({ name }) => name) : [])
+      expect(content.filter((p) => p.type === 'text')).toEqual(calls.length ? [] : [{ type: 'text', text }])
+    }
+  )
+
+  it('takes a call out of the thoughts of a reply in one piece without words', async () => {
+    const thought = { type: 'reasoning' as const, text: `Hm. ${unknown.replace('rm_rf', 'look')}` }
+    const asks = { tools: [look] }
+    const { content, finishReason } = await whole([thought], asks)
+    expect(content).toEqual([thought, expect.objectContaining({ toolName: 'look' })])
+    expect(finishReason.unified).toBe('tool-calls')
+    const said = [thought, { type: 'text' as const, text: 'Done.' }]
+    expect((await whole(said, asks)).content).toEqual(said)
+    expect((await whole([thought], { ...asks, toolChoice: { type: 'none' } })).content).toEqual([thought])
+  })
+
+  it('drops a call where the request asked for words', async () => {
+    const parts = await run(['Well. ', unknown], { asks: { toolChoice: { type: 'none' } } })
+    expect(textOf(parts)).toBe('Well. ')
     expect(parts.some((p) => p.type === 'tool-call')).toBe(false)
+    expect(parts.at(-1)).toMatchObject({ finishReason: { unified: 'stop' } })
   })
 
   it('restores an unparseable block as text', async () => {
