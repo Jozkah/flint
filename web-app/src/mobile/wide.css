@@ -1,0 +1,103 @@
+/* Tablets and laptops. The sidebar stays beside the page, on a laptop the side
+ * panel too, and text keeps to a width the eye can follow. state/layout.ts
+ * decides the size and the shell puts it on .app; phones match nothing here. */
+
+.app:is(.tablet, .laptop) {
+  --column: 760px;
+  /* From the edge of the page to the column, wherever it is used. */
+  --edge: calc((100% - var(--column)) / 2);
+  flex-direction: row;
+}
+
+.app:is(.tablet, .laptop) #views {
+  min-width: 0;
+}
+
+.app:is(.tablet, .laptop) .drawer.l,
+.app.laptop .drawer.r {
+  transition: none;
+}
+.app:is(.tablet, .laptop) .drawer.l {
+  width: 288px;
+  max-width: none;
+}
+.app.laptop .drawer.r {
+  width: 340px;
+  max-width: none;
+}
+.app:is(.tablet, .laptop) .drawer.l.open,
+.app.laptop .drawer.r.open {
+  position: relative;
+  z-index: auto;
+  flex: none;
+}
+.app:is(.tablet, .laptop) .dpad {
+  padding-top: calc(10px + var(--sat));
+}
+
+/* One column, centred. The page still scrolls from edge to edge. */
+.app:is(.tablet, .laptop) .scroll {
+  padding-inline: max(var(--mobile-gutter), var(--edge));
+}
+.app:is(.tablet, .laptop) .composer {
+  padding-inline: max(var(--mobile-gutter-tight), calc(var(--edge) - 14px));
+}
+.app:is(.tablet, .laptop) .runrow {
+  padding-inline: max(var(--mobile-gutter), var(--edge));
+}
+.app:is(.tablet, .laptop) :is(.plan, .queue) {
+  margin-inline: max(12px, calc(var(--edge) - 14px));
+}
+.app:is(.tablet, .laptop) .iset {
+  width: 100%;
+  max-width: var(--column);
+  margin-inline: auto;
+}
+
+/* As wide as the column it would be taller than most laptop screens. */
+.app:is(.tablet, .laptop) .spv {
+  width: min(100%, 56vh);
+  margin-inline: auto;
+}
+
+/* Rows a thumb would push sideways. A mouse cannot, so they wrap. */
+.app:is(.tablet, .laptop) :is(.rtabs, .subbar, .usage, .pills, .to, .ctabs, .attchips) {
+  flex-wrap: wrap;
+}
+
+/* Sheets open in the middle: there is no thumb to reach for them. */
+.app:is(.tablet, .laptop) .sheet {
+  inset: 50% auto auto 50%;
+  width: min(520px, calc(100% - 48px));
+  max-height: min(80%, 720px);
+  padding: 18px;
+  border-radius: 18px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, calc(-50% + 12px));
+  transition:
+    transform 0.2s var(--expo),
+    opacity 0.15s;
+}
+.app:is(.tablet, .laptop) .sheet.open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, -50%);
+}
+.app:is(.tablet, .laptop) .grab {
+  display: none;
+}
+
+.app:is(.tablet, .laptop) .push {
+  left: auto;
+  right: 16px;
+  width: 380px;
+}
+
+/* A mouse needs something to hold on to. */
+@media (hover: hover) and (pointer: fine) {
+  .app:is(.tablet, .laptop) :is(.scroll, .navs, .rbody, .sheet) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+}
