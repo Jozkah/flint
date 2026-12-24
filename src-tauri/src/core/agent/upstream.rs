@@ -2465,7 +2465,13 @@ impl<'a> NativeCall<'a> {
             .strip_suffix("/chat/completions")
             .unwrap_or(upstream_url)
             .trim_end_matches('/');
-        let url = format!("{base}{}", converter.upstream_path(body));
+        // Force streaming so the converter emits the SSE form and `upstream_path`
+        // (Google) selects the `?alt=sse` variant, matching the OpenAI path.
+        let mut body = body.clone();
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("stream".to_string(), serde_json::json!(true));
+        }
+        let url = format!("{base}{}", converter.upstream_path(&body));
         // Only for an endpoint the user switched "allow invalid certificates" on
         // for; everything else keeps the client it was given.
         let client = if crate::core::net::tls::allows_invalid_certs_for_url(&url) {
@@ -2473,12 +2479,6 @@ impl<'a> NativeCall<'a> {
         } else {
             client.clone()
         };
-        // Force streaming so the converter emits the SSE form and `upstream_path`
-        // (Google) selects the `?alt=sse` variant, matching the OpenAI path.
-        let mut body = body.clone();
-        if let Some(obj) = body.as_object_mut() {
-            obj.insert("stream".to_string(), serde_json::json!(true));
-        }
         Self {
             client,
             url,
