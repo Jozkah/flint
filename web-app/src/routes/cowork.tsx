@@ -104,6 +104,7 @@ import {
 import { useAutoSessionWorktree } from '@/hooks/useAutoSessionWorktree'
 import { type RunOutcome } from '@/lib/coworkRunner'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
+import { useMessageQueue } from '@/stores/message-queue-store'
 import {
   allowedRemoteModes,
   serverPageMode,
@@ -909,8 +910,22 @@ export function CoworkPage() {
       onRefused
     )
   }
-  // A paired phone's message to the session in view takes the same path.
-  useRemoteComposer('cowork', session?.id, handleSubmit)
+  // A paired phone's message to the session in view takes the same path. It has
+  // no composer to go back to when it is refused, so it waits in the queue: for
+  // the copy or the run that is in the way, else for the user.
+  const awaitsCopy = access === 'managed-worktree' && effective.destination !== 'managed'
+  useRemoteComposer('cowork', session?.id, (text, files) =>
+    handleSubmit(text, files, () => {
+      if (!session) return
+      useMessageQueue.getState().enqueue(session.id, {
+        id: crypto.randomUUID(),
+        text,
+        createdAt: Date.now(),
+        held: !awaitsCopy && !useCoworkRun.getState().runs[session.id],
+        ...(files?.length ? { attachments: { files, docs: [] } } : {}),
+      })
+    })
+  )
   // A widget's button sends its prompt as the user's next message, once the
   // run in view has ended.
   const widgetBusyRef = useRef(false)
@@ -982,7 +997,7 @@ export function CoworkPage() {
     phoneStrip,
   } = useCoworkViewState({
     running,
-    awaitsCopy: access === 'managed-worktree' && effective.destination !== 'managed',
+    awaitsCopy,
     session,
     runRequestRef,
     transcriptRef,

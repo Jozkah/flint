@@ -249,6 +249,7 @@ import { getSandboxStatus } from '@/lib/agentTools'
 import { useMessageQueue } from '@/stores/message-queue-store'
 import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
 import { useDirectEditGrants } from '@/hooks/useDirectEditGrants'
+import { composerFor } from '@/lib/remote/composer'
 
 const CoworkPage = (Route as any).component as () => React.ReactElement
 
@@ -645,13 +646,14 @@ describe('a message that waits in the queue', () => {
   it('is not used up before the session can write to its own copy', async () => {
     await inItsOwnCopy({ known: false, reason: 'loading' })
     await wait('C', 'your task')
+    await act(async () => composerFor('cowork', 'C')!.send('from the phone'))
     expect(h.runs).toHaveLength(0)
-    expect(queued('C')).toEqual([['your task', false]])
+    expect(queued('C')).toEqual([['your task', false], ['from the phone', false]])
 
     await act(() => useDirectEditGrants.setState({ capability: allowed }))
     await waitFor(() => expect(h.runs).toHaveLength(1))
     expect(JSON.stringify(h.runs[0].opts.messages)).toContain('your task')
-    expect(queued('C')).toEqual([])
+    expect(queued('C')).toEqual([['from the phone', false]])
   })
 
   it('goes behind a run that began in the same moment', async () => {
@@ -704,6 +706,12 @@ describe('a message that waits in the queue', () => {
       expect(h.runs).toHaveLength(0)
       expect(queued('C')).toEqual([['and the tests', true]])
       expect(screen.getByTestId('cowork-held-input')).toHaveTextContent('and the tests')
+      // The same for one a phone sends at once: there is no composer to give it back to.
+      const picture = { type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,AA==' }
+      await act(async () => composerFor('cowork', 'C')!.send('from the phone', [picture]))
+      await waitFor(() => expect(queued('C')).toHaveLength(2))
+      expect(queued('C')[1]).toEqual(['from the phone', true])
+      expect(useMessageQueue.getState().getQueue('C')[1].attachments?.files).toEqual([picture])
     } finally {
       h.models.providers[0].models.pop()
     }
