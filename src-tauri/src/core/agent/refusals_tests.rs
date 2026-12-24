@@ -513,6 +513,30 @@ async fn a_model_that_cannot_do_both_here_is_asked_where_it_can() {
     }
 }
 
+/// OpenAI's pro and codex models are not served over chat/completions at all.
+#[tokio::test]
+async fn a_model_that_is_only_served_elsewhere_is_asked_there() {
+    for (status, words) in [
+        (404, "This model is only supported in v1/responses and not in v1/chat/completions."),
+        (404, "This is not a chat model and thus not supported in the v1/chat/completions endpoint. Did you mean to use v1/completions?"),
+        (400, "The chatCompletion operation does not work with the specified model, house-model. Please choose different model and try again."),
+    ] {
+        let refuses = move |body: &Value| body.get("messages").map(|_| (status, openai(words)));
+        for body in [step(), without(&step(), "tools")] {
+            let server = Fussy::new(refuses).await;
+            server.answers(None, &body).await;
+            server.answers(None, &body).await;
+            assert_eq!(server.paths(), ["chat/completions", "responses", "responses"], "{words}");
+            assert_eq!(server.sent()[1].pointer("/reasoning/effort"), body.get("reasoning_effort"));
+        }
+        // Where there is no other place, it says so itself.
+        let server = Fussy::new(move |body| refuses(body).or(Some((404, json!({ "detail": "Not Found" }))))).await;
+        let error = server.asked(None, &step()).await.expect_err("refused");
+        assert!(error.contains(words), "{error}");
+        assert!(server.sent().len() <= 3, "{words}");
+    }
+}
+
 /// What it says there is about the request, not about the place.
 #[tokio::test]
 async fn it_stays_there_once_it_has_answered() {

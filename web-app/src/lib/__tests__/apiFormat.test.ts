@@ -120,6 +120,8 @@ describe('shouldSwitchApiFormat', () => {
     expect(
       shouldSwitchApiFormat(apiError(400, 'This is not a chat model and thus not supported in the v1/chat/completions endpoint.'), 'chat')
     ).toBe(true)
+    const azure = 'The chatCompletion operation does not work with the specified model, gpt-5.3-codex. Please choose different model and try again.'
+    expect(shouldSwitchApiFormat(apiError(400, azure), 'chat')).toBe(true)
   })
   it('finds the status on a wrapped cause', () => {
     const wrapped = new Error('Failed', { cause: apiError(404, 'Unknown endpoint', 'https://g/v1/responses') })

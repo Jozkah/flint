@@ -1,9 +1,9 @@
 //! Thinking and calling tools in the same request.
 //!
-//! OpenAI's models from GPT-5.4 on do both over the Responses API only. Where a
-//! model can be reached over chat/completions alone, it calls tools without
-//! thinking. One that cannot stop thinking calls none there, and its refusal is
-//! what the run ends with.
+//! OpenAI's models from GPT-5.4 on do both over the Responses API only, and its
+//! pro and codex models are served there alone. Where a model can be reached
+//! over chat/completions alone, it calls tools without thinking. One that cannot
+//! stop thinking calls none there, and its refusal is what the run ends with.
 
 use serde_json::{json, Value};
 
@@ -14,6 +14,10 @@ const OVER_RESPONSES: &str = "over_responses";
 
 static WITHOUT_THINKING: Pattern =
     Pattern::new(|| pattern(r#"set reasoning_effort to ['"`]?none"#));
+/// OpenAI's two wordings and Azure's.
+static ONLY_THERE: Pattern = Pattern::new(|| {
+    pattern(r"model is only supported in /?v1/responses|not a chat model|chatCompletion operation does not work")
+});
 static CANNOT_STOP: Pattern =
     Pattern::new(|| pattern(r#"(does not support|invalid value:?) ['"`]?none"#));
 
@@ -55,9 +59,9 @@ impl BesideTools {
         }
     }
 
-    /// Whether the refusal is about doing both.
+    /// Whether the refusal is about doing both, or about the place.
     pub(super) fn learn(&mut self, said: &str) -> bool {
-        if says(said, &WITHOUT_THINKING) {
+        if says(said, &WITHOUT_THINKING) || says(said, &ONLY_THERE) {
             if *self == Self::Here {
                 *self = Self::There { answered: false };
             }
