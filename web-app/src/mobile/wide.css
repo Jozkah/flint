@@ -88,14 +88,20 @@
   display: none;
 }
 
+/* Below the page's own buttons and beside a docked panel, so it covers neither. */
 .app:is(.tablet, .laptop) .push {
+  top: 92px;
   left: auto;
   right: 16px;
   width: 380px;
 }
+.app.laptop:has(> .drawer.r.open) .push {
+  right: 356px;
+}
 /* Parked above the page, its shadow would show along the top edge. */
 .app:is(.tablet, .laptop) .push:not(.on) {
   box-shadow: none;
+  transform: translateY(calc(-100% - 100px));
 }
 
 /* A short note, centred over the page rather than the window. */
