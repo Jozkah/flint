@@ -53,6 +53,7 @@ import { formatMessageTime } from '@/utils/formatMessageTime'
 import { ThreadStatusMark, useThreadStatus } from '@/containers/ThreadStatusMark'
 import { WidgetHostContext, type WidgetHost } from '@/lib/visualize/hostContext'
 import { chatFoldersOf } from '@/lib/chatFolders'
+import { endsAt } from '@/lib/chatCompaction'
 import { PathRootsContext } from '@/lib/codeOpen'
 import { ChatFoldersChip } from '@/containers/ChatFoldersChip'
 import { ContinueInCoworkButton } from '@/containers/ContinueInCoworkButton'
@@ -541,7 +542,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                   <Fragment key={message.id}>
                     {compactionInForce &&
                     !compactionShownOnReply &&
-                    compactionInForce.boundaryId === message.id ? (
+                    endsAt(compactionInForce, message) ? (
                       <CompactionDivider record={compactionInForce.record} />
                     ) : null}
                     <MessageItem

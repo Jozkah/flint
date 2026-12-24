@@ -1488,8 +1488,10 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     } catch {
       // Defaults: a compaction was asked for either way.
     }
+    // Step by step, as they are sent: the summary is found again by the id of
+    // the step it ends at, and a long reply can be cut within.
     const { history, stale } = applyChatCompaction(
-      messages,
+      splitAssistantToolWaves(messages),
       readChatCompaction(threadId)
     )
     if (stale) writeChatCompaction(threadId, null)

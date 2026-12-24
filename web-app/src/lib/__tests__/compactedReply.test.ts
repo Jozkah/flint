@@ -3,6 +3,7 @@
  * the way, more than once if need be, and has to know what it did all along.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { UIMessage } from 'ai'
 import { Chat, net, offers, says as asks, selects } from '@/test/surfaces'
 import {
   answers,
@@ -16,6 +17,7 @@ import {
   type Sent,
 } from '@/test/scriptedServer'
 import { writeChatCompaction } from '@/lib/chatCompaction'
+import { SUMMARY_HEADER } from '@/lib/compaction'
 import { cancelPrecompute, resetCompactionBreaker } from '@/lib/compactionGuard'
 import { forgetAllServerLimits, rememberServerLimit } from '@/lib/contextLimitRecovery'
 
@@ -34,6 +36,17 @@ const stepsIn = (said: string): number[] => {
 /** Step `n` of the reply: one call, unlike every other. */
 const looks = (n: number): Reply =>
   sends(calls(`c${n}`, 'look', JSON.stringify({ q: `part ${n}` })), delta({}, 'tool_calls'))
+
+/** A conversation of `count` questions, each with an answer `chars` long. */
+const answered = (count: number, chars: number): UIMessage[] =>
+  Array.from({ length: count }, (_, n) => [
+    asks(`Question ${n}?`),
+    {
+      id: `earlier-${n}`,
+      role: 'assistant' as const,
+      parts: [{ type: 'text' as const, text: 'a line of its answer. '.repeat(chars / 22) }],
+    },
+  ]).flat()
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -105,17 +118,38 @@ describe.each([
     expect(server.summaries).toBeGreaterThan(2)
   })
 
+  it('is summed up once, where a step of it is what was kept', async () => {
+    const server = serve(5)
+    const going = chat()
+    going.messages = answered(1, 55_000)
+    const results = ['what it found first. '.repeat(700)]
+    going.result = () => results.shift() ?? 'found'
+    expect(await going.say('Look everything up.')).toBe('done')
+    expect(going.error).toBeUndefined()
+    expect(server.requests).toHaveLength(6)
+    expect(server.summaries).toBe(1)
+  })
+
+  it('stays summed up when that was asked for', async () => {
+    const server = serve(3)
+    const going = chat()
+    await going.say('Look everything up, amber heron.')
+    await going.say('And then?')
+    // The next message is there already: it failed for want of room.
+    going.messages = [...going.messages, asks('Go on.')]
+    expect(await going.compact()).toMatchObject({ summarizedCount: expect.any(Number) })
+    const before = server.requests.length
+    await going.goOn()
+    expect(going.error).toBeUndefined()
+    const [sent] = server.requests.slice(before)
+    expect(text(sent)).toContain(SUMMARY_HEADER)
+    expect(sent.messages.length).toBeLessThan(8)
+  })
+
   it('goes on from its own calls when what was said before it was summed up', async () => {
     const server = serve(4)
     const going = chat()
-    going.messages = Array.from({ length: 10 }, (_, n) => [
-      asks(`Question ${n}?`),
-      {
-        id: `a-${n}`,
-        role: 'assistant' as const,
-        parts: [{ type: 'text' as const, text: 'a line of its answer. '.repeat(400) }],
-      },
-    ]).flat()
+    going.messages = answered(10, 8_800)
     expect(await going.say('Look everything up.')).toBe('done')
 
     expect(server.summaries).toBe(1)

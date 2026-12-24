@@ -70,7 +70,11 @@ export function applyChatCompaction(
   state: ChatCompactionState | null
 ): { history: UIMessage[]; stale: boolean } {
   if (!state) return { history: messages, stale: false }
-  const at = messages.findIndex((m) => m.id === state.boundaryId)
+  // A reply is sent step by step once it has several (`splitAssistantToolWaves`),
+  // and it may have got its second only since.
+  const at = messages.findIndex(
+    (m) => m.id === state.boundaryId || m.id === `${state.boundaryId}_w0`
+  )
   if (at < 0) return { history: messages, stale: true }
   if (at === 0) return { history: messages, stale: false }
   return {
@@ -81,6 +85,14 @@ export function applyChatCompaction(
     ],
     stale: false,
   }
+}
+
+/** Whether the summary ends in front of `message`, or of one of its steps. */
+export function endsAt(state: ChatCompactionState, message: UIMessage): boolean {
+  return (
+    state.boundaryId === message.id ||
+    state.boundaryId.startsWith(`${message.id}_w`)
+  )
 }
 
 /** The state to keep after a compaction produced `messages`. */
