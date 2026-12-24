@@ -12,12 +12,14 @@ import {
   withoutRepeats,
   type ContinuationStrategy,
 } from '@/lib/chat/transport/continuation'
+import { i18n } from '@/i18n/react-i18next-compat'
 import { isEngineGoneError } from '@/lib/chat/turnRecovery'
 import { isContextLengthError } from '@/lib/compaction'
 import {
   classifyFailure,
   failureFacts,
   inItsOwnWords,
+  isCrash,
   isOutage,
   isRetryable,
   isTimeout,
@@ -29,6 +31,7 @@ import {
   type FailureFacts,
 } from '@/lib/runRetry'
 import { isWholeObject, recoverToolArgs } from '@/lib/toolCallRepair'
+import { tellsOfAReply } from '@/lib/unreadableReply'
 
 /**
  * A model that does not give up on a server that falters.
@@ -47,7 +50,8 @@ import { isWholeObject, recoverToolArgs } from '@/lib/toolCallRepair'
  *   for the result, and goes on from that result as it would have anyway.
  *
  * The same is done about a reply the server ended itself, at a length nobody
- * asked for, only then the request says how long the rest may be.
+ * asked for, only then the request says how long the rest may be; and about one
+ * the server could not read, only then the model is told what was wrong with it.
  *
  * This is the one place that waits. A failure it lets through is marked
  * (`markRetried`), so no layer above starts the same wait again.
@@ -117,6 +121,10 @@ const FIRST_DELAY_MS = 1000
 const QUICK_TRIES = 3
 /** Replies picked up again per request. Each one costs the tokens it had used. */
 const MAX_DROPS = 3
+/** Replies written again because the server could not read them. */
+const MAX_SLIPS = 5
+/** How much of what the server says about such a reply is passed on: it may quote all of it. */
+const LONGEST_REASON = 300
 /** How often a server that shows nothing of its work is said to be at it. */
 const ALIVE_EVERY_MS = 5000
 /** What a reply may run to where the server would end it sooner by itself. */
@@ -138,6 +146,7 @@ export function forgetServers(): void {
 }
 
 const CUT_OFF = "the model's reply ended before it finished: the stream was cut off"
+const BROKEN_OFF = "the model's reply was broken off by the service that runs it"
 
 const NO_USAGE = {
   inputTokens: {
@@ -181,13 +190,15 @@ function patientDelay(attempt: number): number {
 /** How long to wait before trying again after failure number `attempt`, or null not to. */
 function nextDelay(
   facts: FailureFacts,
-  { patience, begun }: Request,
+  { patience, begun, slips }: Request,
   attempt: number,
   elapsedMs: number
 ): number | null {
+  // The server is well, so waiting longer each time would gain nothing.
+  if (facts.unreadable) return slips > MAX_SLIPS ? null : patientDelay(1)
   if (!isRetryable(classifyFailure(facts))) return null
   const outage = isOutage(facts)
-  if (patience.local && !outage && facts.status != null) return null
+  if (patience.local && !outage && !begun && facts.status != null && !isCrash(facts)) return null
   const stranger =
     facts.status == null &&
     patience.server !== undefined &&
@@ -217,7 +228,15 @@ type Request = {
   revived: boolean
   /** The server took it: from here on no other model can stand in. */
   begun: boolean
+  /** Replies to it that the server could not read, and what it said of the last. */
+  slips: number
+  slip?: string
 }
+
+/** A request that nothing has been heard of yet. */
+const fresh = (
+  of: Pick<Request, 'line' | 'patience' | 'hooks' | 'signal'>
+): Request => ({ ...of, revived: false, begun: false, slips: 0 })
 
 /**
  * Waits after a failure until it is worth trying again, or throws the failure
@@ -239,6 +258,10 @@ async function untilWorthTrying(
   const facts = failureFacts(failure)
   if (facts.status != null && patience.server) answered.add(patience.server)
   const reason = (facts.message ?? '').split('\n')[0]
+  if (facts.unreadable) {
+    request.slips++
+    request.slip = inShort(facts.message ?? '')
+  }
 
   if (patience.engine && isEngineGoneError(failure)) {
     // Another request on this line already brought it back.
@@ -256,7 +279,7 @@ async function untilWorthTrying(
   }
 
   const delay = nextDelay(facts, request, attempt, elapsedMs)
-  if (delay == null) throw markRetried(failure)
+  if (delay == null) throw markRetried(facts.unreadable ? unreadableFor(failure) : failure)
   console.warn(`[model] ${reason}; trying again in ${Math.round(delay / 1000)}s`)
   hooks.onWait?.({ reason, until: Date.now() + delay, attempt })
   if (!(await waitFor(delay, signal))) throw stopped(signal)
@@ -290,6 +313,49 @@ async function persevere<T>(
   } finally {
     if (failedAt !== undefined) request.hooks.onWait?.(null)
   }
+}
+
+/** Both ends of what the server says: the fault is named before or after the quote. */
+function inShort(message: string): string {
+  const said = message.replace(/\s+/g, ' ').trim()
+  const half = LONGEST_REASON / 2
+  return said.length <= LONGEST_REASON ? said : `${said.slice(0, half)} … ${said.slice(-half)}`
+}
+
+/** The failure that is left when the model never got a reply past its server. */
+function unreadableFor(failure: unknown): Error {
+  const said = inShort(failureFacts(failure).message ?? '')
+  return Object.assign(new Error(`${i18n.t('model-errors:unreadableReply')}\n\n${said}`), {
+    cause: failure,
+  })
+}
+
+/**
+ * The request with word of the reply its server could not read. Without it a
+ * model that is not left to chance writes the same thing again.
+ */
+function toldOf(options: CallOptions, slip: string | undefined, goingOn = false): CallOptions {
+  const last = options.prompt[options.prompt.length - 1]
+  // A prefill has to stay last.
+  if (!slip || !last || last.role === 'assistant') return options
+  const mayCall = !!options.tools?.length && options.toolChoice?.type !== 'none'
+  const text =
+    (goingOn
+      ? `What you wrote after them could not be read: ${slip}\n`
+      : `Your last reply could not be read: ${slip}\nWrite it again. `) +
+    (mayCall
+      ? 'If you call a tool, use its exact name and give its arguments as valid JSON that fits its schema.'
+      : 'Answer in words, without calling a tool.')
+  if (last.role !== 'user') {
+    return { ...options, prompt: [...options.prompt, { role: 'user', content: [{ type: 'text', text }] }] }
+  }
+  // In the text that is there already: not every server takes more than one part.
+  const content = [...last.content]
+  const end = content[content.length - 1]
+  if (end?.type === 'text') {
+    content[content.length - 1] = { ...end, text: `${end.text}\n\n${text}` }
+  } else content.push({ type: 'text', text })
+  return { ...options, prompt: [...options.prompt.slice(0, -1), { ...last, content }] }
 }
 
 /** What may come while a text is still being written. */
@@ -344,20 +410,13 @@ async function patientStream(
   else options.abortSignal?.addEventListener('abort', onStop, { once: true })
   const release = () => options.abortSignal?.removeEventListener('abort', onStop)
 
-  const request: Request = {
-    line,
-    patience,
-    hooks,
-    signal: halt.signal,
-    revived: false,
-    begun: false,
-  }
+  const request = fresh({ line, patience, hooks, signal: halt.signal })
   const finisher = `${patience.server ?? ''}|${line.model.modelId}`
   const send = async (ask: CallOptions) => {
     const upTo = (maxOutputTokens: number | undefined) =>
       persevere(request, (model) =>
         model.doStream({
-          ...ask,
+          ...toldOf(ask, request.slip, ask !== options),
           maxOutputTokens,
           includeRawChunks: true,
           abortSignal: halt.signal,
@@ -553,10 +612,11 @@ async function patientStream(
 
   /** Carries on after `failure`, or returns the failure to report instead. */
   const recover = async (failure: unknown): Promise<{ failure: unknown } | null> => {
+    const facts = failureFacts(failure)
     if (
       halt.signal.aborted ||
       isContextLengthError(failure) ||
-      !isRetryable(classifyFailure(failureFacts(failure)))
+      !isRetryable(classifyFailure(facts))
     ) {
       return { failure }
     }
@@ -582,12 +642,15 @@ async function patientStream(
       over = true
       return null
     }
-    if (ranItself || drops >= MAX_DROPS || (begun() && !how)) {
+    if (facts.unreadable) {
+      // It was not cut off inside a word, and has to be told what was wrong.
+      if (how) how = 'user-turn'
+    } else drops++
+    if (ranItself || drops > MAX_DROPS || (begun() && !how)) {
       return { failure: markRetried(failure) }
     }
     try {
-      drops++
-      await untilWorthTrying(request, failure, sentTo, drops, 0)
+      await untilWorthTrying(request, failure, sentTo, facts.unreadable ? 1 : drops, 0)
       await askOn()
     } catch (last) {
       return { failure: last }
@@ -747,7 +810,11 @@ async function patientStream(
 
         if (part.type === 'finish' && !failed) {
           const { unified, raw } = part.finishReason
-          if (raw !== undefined || (unified !== 'other' && unified !== 'error')) {
+          if (raw !== undefined && (raw === 'error' || tellsOfAReply(raw))) {
+            const lost = await recover(new Error(raw === 'error' ? BROKEN_OFF : raw))
+            if (!lost) continue
+            report(lost.failure)
+          } else if (raw !== undefined || (unified !== 'other' && unified !== 'error')) {
             finishers.add(finisher)
             if (garbled) console.warn('[model] skipped an unreadable event', garbled)
             if (unified === 'length' && (await goOnPast(part))) continue
@@ -804,18 +871,12 @@ export function withPatience(
             patientStream(line, patience, hooks, options)
         }
         if (prop === 'doGenerate') {
-          return (options: CallOptions) =>
-            persevere(
-              {
-                line,
-                patience,
-                hooks,
-                signal: options.abortSignal,
-                revived: false,
-                begun: false,
-              },
-              (current) => current.doGenerate(options)
+          return (options: CallOptions) => {
+            const request = fresh({ line, patience, hooks, signal: options.abortSignal })
+            return persevere(request, (current) =>
+              current.doGenerate(toldOf(options, request.slip))
             )
+          }
         }
         return Reflect.get(target, prop, receiver)
       },

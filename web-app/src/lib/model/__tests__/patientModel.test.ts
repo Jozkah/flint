@@ -848,6 +848,47 @@ describe("Flint's own engine", () => {
     expect(revive).toHaveBeenCalledTimes(1)
   })
 
+  it('writes a reply again that it could not read itself', async () => {
+    const peg = httpError(
+      500,
+      'The model produced output that does not match the expected peg-native format'
+    )
+    const own = { local: true, engine: true, resume: 'prefill-flag' as const }
+    const s = serverOf([peg, peg, answers('there')])
+    expect(await settled(read(patient(s.model, own)))).toMatchObject({
+      text: 'there',
+      error: undefined,
+    })
+    expect(said(s.sent[0])).toEqual(['user: go'])
+    expect(said(s.sent[2])).toEqual([
+      expect.stringMatching(/^user: go.*does not match the expected peg-native format/s),
+    ])
+
+    const whole = serverOf([peg, completes('there')])
+    const { text } = await settled(
+      generateText({ model: patient(whole.model, own), prompt: 'go', maxRetries: 0 })
+    )
+    expect(text).toBe('there')
+    expect(said(whole.sent[1])).toEqual([expect.stringMatching(/without calling a tool/)])
+  })
+
+  it('is told in words what was wrong after the text of such a reply', async () => {
+    const s = serverOf([
+      sends(says('I will look. '), {
+        error: { code: 500, message: 'got exception: The model produced output that does not match the expected peg-native format' },
+      }),
+      answers('Done.'),
+    ])
+    const out = await settled(
+      read(patient(s.model, { local: true, engine: true, resume: 'prefill-flag' }))
+    )
+    expect(out).toMatchObject({ text: 'I will look. Done.', error: undefined })
+    // Going on from the prefill it would write the same call once more.
+    const [last] = s.sent[1].messages.slice(-1)
+    expect(last.role).toBe('user')
+    expect(JSON.stringify(last.content)).toMatch(/I will look\..*could not be read/)
+  })
+
   it('is reported at once where nothing can load it again', async () => {
     const dead = serverOf([gone])
     const out = await settled(read(patient(dead.model, { local: true, engine: true })))

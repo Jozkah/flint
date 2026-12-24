@@ -7,6 +7,8 @@
  * app is closed, so the next request is right from the start.
  */
 
+import { refusesItsReply } from '@/lib/runRetry'
+
 export type Json = Record<string, unknown>
 
 export type Quirk = {
@@ -14,6 +16,8 @@ export type Quirk = {
   fit(body: Json): Json
   /** Reads a refusal of `sent`. True when it taught something new. */
   learn(refusal: string, sent: Json): boolean
+  /** Reads what a server says of a reply it could not read, too. */
+  readsReplies?: boolean
   /** The request is over: time to tell the user what was learned, once. */
   settled?(): void
 }
@@ -70,8 +74,10 @@ export function withQuirks(
         .clone()
         .text()
         .catch(() => '')
+      // Of what the model wrote, and quotes, there is nothing to learn about a request.
+      const readers = refusesItsReply(refusal) ? quirks.filter((q) => q.readsReplies) : quirks
       // Every quirk reads it: one refusal can name more than one thing.
-      const learned = quirks.filter((quirk) => quirk.learn(refusal, sent)).length > 0
+      const learned = readers.filter((quirk) => quirk.learn(refusal, sent)).length > 0
       if (!learned) break
       const next = fitted(body)
       if (JSON.stringify(next) === JSON.stringify(sent)) break

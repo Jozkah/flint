@@ -10,6 +10,7 @@
  * Nothing here retries by itself. It says whether an attempt is eligible and
  * how long to wait; the caller owns the loop and the cancellation.
  */
+import { isUnreadableReply, tellsOfAReply } from './unreadableReply'
 
 export type FailureClass =
   /** The endpoint or network faltered and may not next time. */
@@ -39,6 +40,8 @@ export type FailureFacts = {
   aborted?: boolean
   /** The layer that sent the request already waited this out (`markRetried`). */
   retried?: boolean
+  /** The server could not read what its model wrote. The next reply may be fine. */
+  unreadable?: boolean
 }
 
 const REFUSAL_MARKERS = [
@@ -67,6 +70,7 @@ const BAD_CERTIFICATE =
 /** What kind of failure this is. Never a guess dressed as a fact. */
 export function classifyFailure(facts: FailureFacts): FailureClass {
   if (facts.aborted) return 'cancelled'
+  if (facts.unreadable) return 'transient'
 
   const message = facts.message ?? ''
   const status = facts.status ?? null
@@ -120,11 +124,16 @@ const OUTAGE =
  * plain 500, which a few quick tries settle.
  */
 export function isOutage(facts: FailureFacts): boolean {
-  if (!isRetryable(classifyFailure(facts))) return false
+  if (facts.unreadable || !isRetryable(classifyFailure(facts))) return false
   const status = facts.status ?? null
   if (status != null && status !== 500) return true
   return OUTAGE.test(facts.message ?? '')
 }
+
+/** The program that runs the model fell over. The next request starts it anew. */
+const CRASHED =
+  /model (?:runner )?has (?:crashed|unexpectedly stopped)|runner process (?:has terminated|no longer running)/i
+export const isCrash = (facts: FailureFacts): boolean => CRASHED.test(facts.message ?? '')
 
 /**
  * A request the server took and did not finish in time. It will likely take as
@@ -233,6 +242,32 @@ export function wordsOf(body: unknown, depth = 0): string {
   }
   return ''
 }
+
+/** A server's own names for a failure, wherever in its record of it they are. */
+function codesOf(told: unknown, depth = 0): string {
+  let body = told
+  if (typeof told === 'string') {
+    try {
+      body = JSON.parse(told)
+    } catch {
+      return ''
+    }
+  }
+  const record = recordOf(body) as Record<string, unknown> | null
+  if (!record || depth > 2) return ''
+  return [
+    record.code,
+    record.type,
+    'failed_generation' in record ? 'failed_generation' : '',
+    codesOf(record.error, depth + 1),
+  ]
+    .filter((code) => typeof code === 'string' && code)
+    .join(' ')
+}
+
+/** Whether a refusal, word for word, is of what the model wrote and not of the request. */
+export const refusesItsReply = (body: string): boolean =>
+  tellsOfAReply(`${wordsOf(body)} ${codesOf(body)}`)
 
 /**
  * A failed request with what the server said of it for a message.
@@ -343,13 +378,16 @@ export function failureFacts(failure: unknown, aborted = false): FailureFacts {
   const inner = unwrapped(failure)
   const message = messageOf(inner)
   const body = recordOf(inner)?.responseBody
+  const status = statusOf(inner) ?? statusInText(message)
+  const said = `${message} ${codesOf(inner)} ${codesOf(body)}`
   return {
-    status: statusOf(inner) ?? statusInText(message),
+    status,
     retryAfter:
       retryAfterOf(inner) ??
       waitInText(message) ??
       (typeof body === 'string' ? waitInText(body) : null),
     message,
+    ...(isUnreadableReply(said, status) && !OUTAGE.test(message) ? { unreadable: true } : {}),
     ...(aborted ? { aborted } : {}),
     ...((failure as { [RETRIED]?: boolean } | null)?.[RETRIED] ||
     (inner as { [RETRIED]?: boolean } | null)?.[RETRIED]

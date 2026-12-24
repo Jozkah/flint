@@ -3,7 +3,7 @@ import { listening, type Waiting } from './patientModel'
 
 /** What a call that was never finished reads. The model is told the same. */
 export const ABANDONED_CALL =
-  'The connection dropped before this call was complete, so it did not run.'
+  'This call broke off before it was complete, so it did not run.'
 
 /** Nothing to show, but proof that the request is still being looked after. */
 const HEARTBEAT: UIMessageChunk = {

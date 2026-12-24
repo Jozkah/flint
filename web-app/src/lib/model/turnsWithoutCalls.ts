@@ -48,8 +48,16 @@ export function toolsStayInView(mute?: LanguageModelV3): LanguageModelV3Middlewa
 
 const WANTS_TOOLS =
   /must define tools|without .?tools=|toolConfig field must be defined/i
+/** Groq, which checks the calls of a conversation as it does those of a reply. */
+const WANTS_EACH = /attempted to call tool '([^']+)' which was not in request\.tools/i
 
 type Message = { content?: unknown; tool_calls?: { function?: { name?: string } }[] }
+
+/** The names of the tools a request offers, in either format. */
+const offeredIn = (body: Json): (string | undefined)[] =>
+  ((body.tools ?? []) as { name?: string; function?: { name?: string } }[]).map(
+    (tool) => tool.function?.name ?? tool.name
+  )
 
 /** The tools a conversation has calls of, in the format of the request. */
 function calledIn(body: Json): { names: string[]; claudes: boolean } {
@@ -66,22 +74,21 @@ function calledIn(body: Json): { names: string[]; claudes: boolean } {
   return { names: [...new Set(names)], claudes: blocks.length > 0 }
 }
 
-/** Tools of those names that are there to be named, not to be called. */
-function standIns({ names, claudes }: ReturnType<typeof calledIn>): Json {
+/** `body` with tools of those names that are there to be named, not to be called. */
+function withStandIns(body: Json, { names, claudes }: ReturnType<typeof calledIn>): Json {
   const description = 'Not available any more. Do not call it.'
   const schema = { type: 'object', properties: {} }
-  return claudes
-    ? {
-        tools: names.map((name) => ({ name, description, input_schema: schema })),
-        tool_choice: { type: 'none' },
-      }
-    : {
-        tools: names.map((name) => ({
-          type: 'function',
-          function: { name, description, parameters: schema },
-        })),
-        tool_choice: 'none',
-      }
+  const standIns = names.map((name) =>
+    claudes
+      ? { name, description, input_schema: schema }
+      : { type: 'function', function: { name, description, parameters: schema } }
+  )
+  const offered = (body.tools ?? []) as unknown[]
+  return {
+    ...body,
+    tools: [...offered, ...standIns],
+    ...(offered.length === 0 ? { tool_choice: claudes ? { type: 'none' } : 'none' } : {}),
+  }
 }
 
 const isOff = (choice: unknown) =>
@@ -89,24 +96,28 @@ const isOff = (choice: unknown) =>
 
 /**
  * Gateways that hand a request on to Bedrock take a conversation with calls in
- * it only while tools are offered, and know no choice that turns calls off.
+ * it only while tools are offered, and know no choice that turns calls off. Groq
+ * wants each tool that was ever called, those turned off since included.
  */
 export function pastCallsNeedTools(server: {
   baseUrl: string | undefined
   modelId: string
 }): Quirk {
-  const wants = memoryOf<{ tools?: boolean; noChoice?: boolean }>(
+  const wants = memoryOf<{ tools?: boolean; each?: boolean; noChoice?: boolean }>(
     'past calls',
     server.baseUrl,
     server.modelId
   )
   return {
+    readsReplies: true,
     fit(body) {
-      const { tools, noChoice } = wants.get() ?? {}
+      const { tools, each, noChoice } = wants.get() ?? {}
       let fitted = body
-      if (tools && !(body.tools as unknown[] | undefined)?.length) {
+      const offered = offeredIn(body)
+      if (each || (tools && offered.length === 0)) {
         const called = calledIn(body)
-        if (called.names.length > 0) fitted = { ...body, ...standIns(called) }
+        const names = called.names.filter((name) => !offered.includes(name))
+        if (names.length > 0) fitted = withStandIns(body, { ...called, names })
       }
       if (noChoice && isOff(fitted.tool_choice)) {
         fitted = { ...fitted }
@@ -117,10 +128,19 @@ export function pastCallsNeedTools(server: {
     learn(refusal, sent) {
       const before = wants.get() ?? {}
       const tools = before.tools || WANTS_TOOLS.test(refusal)
+      const missing = WANTS_EACH.exec(refusal)?.[1]
+      // One that is not in the conversation the model made up just now.
+      const each =
+        before.each ||
+        (missing !== undefined &&
+          calledIn(sent).names.includes(missing) &&
+          !offeredIn(sent).includes(missing))
       const noChoice =
         before.noChoice || (isOff(sent.tool_choice) && refusal.includes('tool_choice'))
-      wants.set({ tools, noChoice })
-      return tools !== !!before.tools || noChoice !== !!before.noChoice
+      wants.set({ tools, each, noChoice })
+      return (
+        tools !== !!before.tools || each !== !!before.each || noChoice !== !!before.noChoice
+      )
     },
   }
 }

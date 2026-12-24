@@ -25,6 +25,9 @@ export const says = (text: string): Part => ({ text })
 export const calls = (name: string, args: unknown = { q: 'x' }): Part => ({
   functionCall: { name, args },
 })
+/** A reply that ends for another reason than being done. */
+export const endsIn = (finishReason: string, ...parts: Part[]): Part[] =>
+  Object.assign(parts, { finishReason })
 
 const refusal = (message: string) =>
   new Response(
@@ -68,8 +71,10 @@ export function geminiServer(replies: Part[][], rule?: (sent: Sent) => string | 
       refused.push(complains)
       return refusal(complains)
     }
+    const reply = replies[Math.min(answered, replies.length - 1)]
+    const { finishReason = 'STOP' } = reply as { finishReason?: string }
     // Of calls made together only the first is signed.
-    const parts = replies[Math.min(answered, replies.length - 1)].map((part, i, all) => {
+    const parts = reply.map((part, i, all) => {
       if (!part.functionCall || all.slice(0, i).some((p) => p.functionCall)) return part
       const thoughtSignature = `sig-${signed.size + 1}`
       signed.add(thoughtSignature)
@@ -78,7 +83,7 @@ export function geminiServer(replies: Part[][], rule?: (sent: Sent) => string | 
     const events = [
       ...parts.map((part) => ({ candidates: [{ content: { role: 'model', parts: [part] } }] })),
       {
-        candidates: [{ content: { role: 'model', parts: [{ text: '' }] }, finishReason: 'STOP' }],
+        candidates: [{ content: { role: 'model', parts: [{ text: '' }] }, finishReason }],
         usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
       },
     ]

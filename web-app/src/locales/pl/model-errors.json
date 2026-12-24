@@ -43,6 +43,7 @@
   "serverStartModelFailed": "Nie udało się uruchomić modelu",
   "serverStartFailed": "Nie udało się uruchomić serwera",
   "azureEndpointMissing": "Nie skonfigurowano punktu końcowego dla {{provider}}. Ustaw bazowy adres URL w Ustawienia > Dostawcy modeli.",
+  "unreadableReply": "Model wielokrotnie pisał odpowiedzi, których jego serwer nie mógł odczytać. Spróbuj ponownie lub zmień model.",
   "emptyReply": "Model zakończył bez zwrócenia odpowiedzi. Spróbuj wygenerować ją ponownie lub sprawdź ustawienia dostawcy.",
   "gpuCrashCpuFallbackTitle": "Sterownik GPU uległ awarii",
   "gpuCrashCpuFallbackQuestion": "Sterownik GPU uległ awarii podczas ładowania tego modelu. Załadować go na CPU? Będzie działać wolniej.",
