@@ -10,6 +10,7 @@
  * offered from its next step on. When everything fits, nothing changes.
  */
 import { jsonSchema, type Tool } from 'ai'
+import { isAppNote } from '@/lib/appNotes'
 import { estimateToolTokens } from '@/lib/context-manager'
 import { mentionedServers, tokenize } from './intent-classifier'
 
@@ -286,7 +287,12 @@ export function runMcpFindTools(key: string, input: unknown): { output: string; 
   }
 }
 
-type RankMessage = { role: string; parts?: ReadonlyArray<unknown>; content?: unknown }
+type RankMessage = {
+  role: string
+  parts?: ReadonlyArray<unknown>
+  content?: unknown
+  metadata?: unknown
+}
 
 /** Recent user text and the servers of recently called tools, from a UI message list. */
 export function mcpRankContextFrom(
@@ -306,7 +312,7 @@ export function mcpRankContextFrom(
         : Array.isArray(m.content)
           ? m.content
           : []
-    if (m.role === 'user' && queries.length < 3) {
+    if (m.role === 'user' && !isAppNote(m) && queries.length < 3) {
       const text = parts
         .map((p) => {
           const q = p as { type?: string; text?: unknown }

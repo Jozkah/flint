@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { UIMessage } from 'ai'
+import { APP_NOTE } from '../appNotes'
 import {
   clipToolResultsToFit,
   compactHistory,
@@ -240,6 +241,29 @@ describe('compactHistory', () => {
     expect(out.latestRequest).toBe('refactor the parser, keep the API')
     const body = (out.messages[0].parts[0] as { text: string }).text
     expect(body).toContain('refactor the parser, keep the API')
+  })
+
+  // The app asks a run to go on in the user's place. That is not what the user
+  // asked for, and the task must not be lost to it.
+  it('carries the request on where only a note of the app is kept', async () => {
+    const run = [
+      text('u0', 'user', 'an essay on lighthouses, six headings'),
+      text('a0', 'assistant', 'half of it'),
+      { ...text('n0', 'user', 'Your previous reply was cut off.'), metadata: APP_NOTE },
+    ]
+    const opts = { summarize: async () => 'wrote half', keepRecent: 1, reason: 'threshold' as const }
+    const once = (await compactHistory(run, opts))!
+    expect(once.latestRequest).toBe('an essay on lighthouses, six headings')
+    // And once more, when the note itself is folded.
+    const twice = (await compactHistory(
+      [
+        ...once.messages,
+        text('a1', 'assistant', 'more'),
+        { ...text('n1', 'user', 'It was cut off again.'), metadata: APP_NOTE },
+      ],
+      opts
+    ))!
+    expect(twice.latestRequest).toBe('an essay on lighthouses, six headings')
   })
 
   it('describes tool calls and results for the summarizer', () => {

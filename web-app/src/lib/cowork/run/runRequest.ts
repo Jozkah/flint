@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { builtinToolCount } from '@/lib/cowork/builtinToolCount'
+import { APP_NOTE } from '@/lib/appNotes'
 import { closeBrowserSession } from '@/lib/browserTool'
 import { useBrowserVerify } from '@/hooks/useBrowserVerify'
 import { parseSlashMarker, slashDisplay } from '@/lib/slashCommands'
@@ -562,6 +563,7 @@ export async function runCoworkRequest(
               id: `${sid}-user-${prior.length}`,
               role: 'user',
               parts: [{ type: 'text', text }],
+              ...(hidden ? { metadata: APP_NOTE } : {}),
             } as any,
           ]
         : prior,
@@ -1094,6 +1096,7 @@ export async function runCoworkRequest(
           id: `${sid}-user-${baseMessages.length}`,
           role: 'user',
           parts: [{ type: 'text', text: modelText }, ...(attached?.parts ?? [])],
+          ...(hidden ? { metadata: APP_NOTE } : {}),
         } as any,
       ]
     : [...baseMessages]

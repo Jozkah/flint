@@ -1,3 +1,4 @@
+import { userRequests } from '@/lib/appNotes'
 import { projectScope, readSkill, storeScope } from '@/lib/skillStore'
 import { useAutomationSettings } from '@/hooks/useAutomationSettings'
 import { getCachedSkills, type CatalogSkill } from '@/lib/skillCatalog'
@@ -52,13 +53,11 @@ export type ActivatedSkill = {
   mode: 'body' | 'nudge'
 }
 
-/** The newest user message's text and id, or null when there is none. */
+/** The text and id of the user's newest request, or null when there is none. */
 export function latestUserText(
   messages: readonly { id: string; role: string; parts: readonly { type: string; text?: string }[] }[]
 ): { id: string; text: string } | null {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]
-    if (m.role !== 'user') continue
+  for (const m of userRequests(messages).reverse()) {
     const text = m.parts
       .map((p) => (p.type === 'text' ? (p.text ?? '') : ''))
       .filter(Boolean)

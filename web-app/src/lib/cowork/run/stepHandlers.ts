@@ -4,6 +4,7 @@ import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useFileActivity } from '@/hooks/useFileActivity'
 import { useToolCallRuntime } from '@/hooks/useToolCallRuntime'
+import { APP_NOTE } from '@/lib/appNotes'
 import {
   recordJobCollected,
   recordShellOutcome,
@@ -235,6 +236,7 @@ export function createStepHandlers(ctx: StepHandlersContext) {
             id: `${sid}-notice-${Date.now().toString(36)}`,
             role: 'user',
             parts: [{ type: 'text', text: renderNotices(notices) }],
+            metadata: APP_NOTE,
           } as UIMessage,
         ]
       : []

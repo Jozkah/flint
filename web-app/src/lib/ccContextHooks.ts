@@ -15,6 +15,7 @@
  * while its prompt hooks ran comes back `interrupted` and is refused.
  */
 import type { UIMessage } from 'ai'
+import { isAppNote } from '@/lib/appNotes'
 import { invokeCommand } from '@/lib/backend'
 
 export type CcContextHooks = {
@@ -41,9 +42,12 @@ const ASK_TIMEOUT_MS = 20_000
 const OPEN_TAG = '<SYSTEM>'
 const CLOSE_TAG = '</SYSTEM>'
 
-/** The text of a user message, the way a hook reads it as the prompt. */
+/**
+ * The text of a user message, the way a hook reads it as the prompt. A note the
+ * app wrote in the user's place is none.
+ */
 export function userMessageText(message: UIMessage | undefined): string {
-  if (!message || message.role !== 'user') return ''
+  if (!message || message.role !== 'user' || isAppNote(message)) return ''
   return message.parts
     .map((p) => (p.type === 'text' ? p.text : ''))
     .join('')

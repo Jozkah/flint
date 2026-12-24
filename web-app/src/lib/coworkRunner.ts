@@ -25,6 +25,7 @@ import { decideRetry, failureFacts, waitFor } from '@/lib/runRetry'
 import { isRefusal } from '@/lib/chatFinish'
 import { i18n } from '@/i18n/react-i18next-compat'
 import { WEB_TOOL_NAMES } from '@/lib/webSearchTool'
+import { APP_NOTE } from '@/lib/appNotes'
 import { estimateHistoryTokens, isContextLengthError } from '@/lib/compaction'
 import { withToolInputs } from '@/lib/coworkTurns'
 import type { ToolImage } from '@/lib/toolOutputImages'
@@ -467,6 +468,7 @@ function nudgeFor(deps: RunDeps, text: string): UIMessage {
     id: deps.nextMessageId(),
     role: 'user',
     parts: [{ type: 'text', text }],
+    metadata: APP_NOTE,
   }
 }
 

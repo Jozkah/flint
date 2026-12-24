@@ -1,5 +1,6 @@
 import type { UIMessage } from '@ai-sdk/react'
 import { type LanguageModel } from 'ai'
+import { isAppNote } from './appNotes'
 import { runUtilityAgent } from './utilityAgents'
 import {
   countOutputImages,
@@ -282,8 +283,9 @@ export function trimMessages(
  * small overflow, rather than send a conversation nobody asked for.
  */
 function keepLastUser(all: UIMessage[], kept: UIMessage[]): UIMessage[] {
-  if (kept.some((m) => m.role === 'user')) return kept
-  const lastUser = [...all].reverse().find((m) => m.role === 'user')
+  const asks = (m: UIMessage) => m.role === 'user' && !isAppNote(m)
+  if (kept.some(asks)) return kept
+  const lastUser = [...all].reverse().find(asks)
   return lastUser ? [lastUser, ...kept] : kept
 }
 

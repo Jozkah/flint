@@ -19,6 +19,7 @@
  * in, so every surface uses its own model call and the tests use none.
  */
 import type { UIMessage } from 'ai'
+import { userRequests } from '@/lib/appNotes'
 import {
   estimateMessageTokens,
   extractSummary,
@@ -364,7 +365,9 @@ export const SUMMARY_SYSTEM_PROMPT =
 export function summaryMessage(
   record: CompactionRecord,
   /** The user's latest request, when it was folded: kept word for word. */
-  latestRequest?: string | null
+  latestRequest?: string | null,
+  /** The message it was made in: it is that request still (`userRequests`). */
+  requestId?: string
 ): UIMessage {
   const request = latestRequest?.trim()
     ? `\n\nThe user's latest request, verbatim:\n${latestRequest.trim()}`
@@ -378,7 +381,9 @@ export function summaryMessage(
     metadata: {
       compaction: record,
       hidden: true,
-      ...(latestRequest?.trim() ? { latestRequest: latestRequest.trim() } : {}),
+      ...(latestRequest?.trim()
+        ? { latestRequest: latestRequest.trim(), ...(requestId ? { requestId } : {}) }
+        : {}),
     },
   } as UIMessage
 }
@@ -488,26 +493,15 @@ export async function compactHistory(
       .filter((p) => p.type === 'text')
       .map((p) => p.text ?? '')
       .join('\n')
-  const keptUser = plan.keep.some((m) => m.role === 'user' && !isSummaryMessage(m))
-  const folded = [...plan.summarize]
-    .reverse()
-    .find((m) => m.role === 'user' && !isSummaryMessage(m))
   // Folding an earlier summary that carried the request carries it on.
-  const carried = [...plan.summarize]
-    .reverse()
-    .map(
-      (m) =>
-        (m.metadata as { latestRequest?: string } | undefined)?.latestRequest ??
-        null
-    )
-    .find((r) => r != null)
-  const latestRequest = keptUser
-    ? null
-    : folded
-      ? userText(folded)
-      : (carried ?? null)
+  const request = userRequests(plan.keep).length ? null : userRequests(plan.summarize).at(-1)
+  const latestRequest = request ? userText(request) : null
   return {
-    messages: [...plan.pinned, summaryMessage(record, latestRequest), ...plan.keep],
+    messages: [
+      ...plan.pinned,
+      summaryMessage(record, latestRequest, request?.id),
+      ...plan.keep,
+    ],
     record,
     latestRequest,
   }

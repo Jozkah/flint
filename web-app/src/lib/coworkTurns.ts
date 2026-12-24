@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { UIMessage } from 'ai'
 import type { CoworkTurn } from '@/types/coworkSession'
+import { APP_NOTE } from '@/lib/appNotes'
 import { reasoningPartsFromText } from '@/lib/messages'
 import { SHOW_WIDGET_TOOL } from '@/lib/visualize/constants'
 import { partialWidgetArgs } from '@/lib/visualize/code'
@@ -146,7 +147,7 @@ export function coworkTurnsToUIMessages(
       if (turn.hidden && options.omitHiddenTurns) return
       const metadata: Record<string, unknown> = {}
       if (typeof turn.at === 'number') metadata.createdAt = turn.at
-      if (turn.hidden) metadata.hidden = true
+      if (turn.hidden) Object.assign(metadata, { hidden: true }, APP_NOTE)
       // janhq/jan#8864: marked where it entered a run as steering.
       if (turn.steered) metadata.steered = true
       // Mail from another session: attributed to its sender, not the user.

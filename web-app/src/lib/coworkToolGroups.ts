@@ -26,6 +26,7 @@
  * appends a group after the frozen tools, costs one re-prefill, and says so.
  */
 import { jsonSchema, type Tool } from 'ai'
+import { isAppNote } from '@/lib/appNotes'
 import { SESSION_MESSAGING_TOOL_NAMES } from '@/lib/sessionMessagingTools'
 
 export type ToolGroupId =
@@ -190,7 +191,7 @@ export function groupOf(name: string): ToolGroupId | undefined {
 }
 
 type PartLike = { type?: string; text?: string; toolName?: string }
-type MessageLike = { role?: string; parts?: PartLike[] }
+type MessageLike = { role: string; parts?: PartLike[]; metadata?: unknown }
 
 function calledToolNames(m: MessageLike): string[] {
   const out: string[] = []
@@ -248,7 +249,7 @@ export function groupsToOffer(input: OfferInput): ToolGroupId[] {
   const userText = [
     input.text,
     ...history
-      .filter((m) => m.role === 'user')
+      .filter((m) => m.role === 'user' && !isAppNote(m))
       .flatMap((m) => (m.parts ?? []).map((p) => (p.type === 'text' ? (p.text ?? '') : ''))),
     input.skillText ?? '',
   ].join('\n')

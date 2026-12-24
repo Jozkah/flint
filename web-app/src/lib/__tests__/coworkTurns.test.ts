@@ -7,6 +7,7 @@ import {
   workflowSegmentIndex,
 } from '@/lib/coworkTurns'
 import type { CoworkTurn } from '@/hooks/useCoworkSessions'
+import { APP_NOTE } from '@/lib/appNotes'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const partsOf = (messages: any[], index = 0) => messages[index]?.parts ?? []
@@ -408,7 +409,7 @@ describe("a request Flint wrote itself", () => {
     const stored = coworkTurnsToUIMessages(turns, 'c')
     const users = stored.filter((m) => m.role === 'user')
     expect(users).toHaveLength(2)
-    expect((users[1] as any).metadata).toEqual({ hidden: true })
+    expect((users[1] as any).metadata).toEqual({ hidden: true, ...APP_NOTE })
   })
 })
 
