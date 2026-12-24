@@ -230,6 +230,16 @@ const maskBracketMath = (input: string, store: string[]): string => {
   return out + input.slice(last)
 }
 
+/** The next `$` that is not escaped, as the one in \$5 is. */
+const nextDollar = (line: string, from: number): number => {
+  for (let at = line.indexOf('$', from); at !== -1; at = line.indexOf('$', at + 1)) {
+    let slashes = 0
+    while (line[at - 1 - slashes] === '\\') slashes++
+    if (slashes % 2 === 0) return at
+  }
+  return -1
+}
+
 // Mask genuine inline $…$ math; leave currency/identifiers ($5, a$b) in place.
 // Per-line so a stray $ can't swallow the rest.
 const maskInlineMath = (content: string, store: string[]): string => {
@@ -241,12 +251,12 @@ const maskInlineMath = (content: string, store: string[]): string => {
       let out = ''
       let pos = 0
       while (pos < line.length) {
-        const open = line.indexOf('$', pos)
+        const open = nextDollar(line, pos)
         if (open === -1) {
           out += line.slice(pos)
           break
         }
-        const close = line.indexOf('$', open + 1)
+        const close = nextDollar(line, open + 1)
         if (close === -1) {
           out += line.slice(pos)
           break
@@ -287,6 +297,78 @@ export const inlineFractions = (expr: string): string =>
     ? `\\displaystyle ${expr}`
     : expr
 
+/** Inline math as remark-math reads it. One dollar would end at a \$ within it. */
+const inlineMath = (expr: string): string => {
+  const formula = inlineFractions(expr.trim())
+  return formula.includes('$') ? `$$ ${formula} $$` : `$${formula}$`
+}
+
+/** The quotes and list items a line stands in, as written at its start. */
+const CONTAINERS = /^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))*[ \t]*/
+/** Brackets a text has escaped, as in \[Your name\] or \[1\]: no math in them. */
+const ESCAPED_WORDS = /^\\\[[^\\^_=+*/<>{}|]*\\\]$/
+
+/**
+ * Whether math is a block of its own, given what else is on its first and last
+ * line. Prices ("$$") a few lines apart are not even math.
+ */
+const isBlock = (expr: string, opensLine: boolean, closesLine: boolean): boolean => {
+  if (expr.startsWith('\\[')) return true
+  if (!expr.includes('\n')) return opensLine && closesLine
+  const closesAlone = /\n[ \t>]*\$\$$/.test(expr)
+  return opensLine
+    ? closesLine || closesAlone
+    : closesAlone && /^\$\$[ \t]*\r?\n/.test(expr)
+}
+
+/**
+ * Puts the math back into a line, with the delimiters remark-math knows. Every
+ * line of a block stays in the quote or list item the block stands in: a line
+ * outside ends that item, and the closing `$$` then opens a formula that takes in
+ * the rest of the answer.
+ */
+const restoreMath = (line: string, math: string[]): string => {
+  const [start] = CONTAINERS.exec(line) ?? ['']
+  const indent = start.replace(/[^\s>]/g, ' ')
+  const quotes = new RegExp(`^(?:[ \\t]*>){0,${indent.split('>').length - 1}}`)
+  const parts = line.slice(start.length).split(/\uE000L(\d+)\uE000/)
+  const inTable = parts.some((part, i) => i % 2 === 0 && part.includes('|'))
+  const isBare = (row: string) => !row.slice(indent.length).trim()
+
+  const rows = [start]
+  parts.forEach((part, i) => {
+    const row = rows[rows.length - 1]
+    const put = (text: string) => void (rows[rows.length - 1] = row + text)
+    if (i % 2 === 0) return put(part)
+
+    const expr = math[Number(part)]
+    const isDollars = expr.startsWith('$$')
+    if (expr.startsWith('\\(')) return put(inlineMath(expr.slice(2, -2)))
+    if (!isDollars && expr[0] === '$') return put(inlineMath(expr.slice(1, -1)))
+
+    const opensLine = isBare(row)
+    const closesLine = !parts.slice(i + 1).join('').trim()
+    const alone = opensLine && closesLine
+    if (ESCAPED_WORDS.test(expr) && (!alone || /[a-z]{3}/i.test(expr))) return put(expr)
+    if (inTable && !isDollars) return put(inlineMath(expr.slice(2, -2)))
+    if (!isBlock(expr, opensLine, closesLine))
+      return put(expr.includes('\n') ? expr.replace(/\$/g, '\\$') : expr)
+
+    if (opensLine) put('$$')
+    else {
+      rows[rows.length - 1] = row.trimEnd()
+      rows.push(`${indent}$$`)
+    }
+    expr.slice(2, -2).split('\n').forEach((text, n) => {
+      const formula = (n > 0 ? text.replace(quotes, '') : text).trim()
+      if (formula) rows.push(indent + formula)
+    })
+    rows.push(`${indent}$$`, indent)
+  })
+  if (rows.length > 1 && isBare(rows[rows.length - 1])) rows.pop()
+  return rows.join('\n')
+}
+
 // Cache for normalized LaTeX content
 const latexCache = new Map<string, string>()
 
@@ -299,26 +381,10 @@ export const normalizeLatex = (input: string): string => {
   let s = maskBracketMath(maskCode(input, code), math)
 
   s = maskInlineMath(s, math)
-  s = s.replace(/\$(?=\d)/g, '\\$') // leftover currency renders literally
+  s = s.replace(/\\?\$(?=\d)/g, '\\$') // leftover currency renders literally
   s = fixEmphasisFlanking(s)
 
-  // A `$$...$$` that is alone on its line is display math. Left on one line,
-  // remark-math reads it as inline math, which shrinks fractions and sums.
-  s = s.replace(/^([ \t]*)\uE000L(\d+)\uE000[ \t]*$/gm, (whole, indent, n) => {
-    const expr = math[Number(n)]
-    if (!expr.startsWith('$$') || expr.includes('\n')) return whole
-    return `${indent}$$\n${expr.slice(2, -2).trim()}\n${indent}$$`
-  })
-
-  // Restore math, converting bracket delimiters to $… / $$… for remark-math.
-  s = s.replace(/\uE000L(\d+)\uE000/g, (_, n) => {
-    const expr = math[Number(n)]
-    if (expr.startsWith('\\[')) return `$$\n${expr.slice(2, -2).trim()}\n$$`
-    if (expr.startsWith('\\(')) return `$${inlineFractions(expr.slice(2, -2).trim())}$`
-    if (!expr.startsWith('$$') && expr.length > 2)
-      return `$${inlineFractions(expr.slice(1, -1))}$`
-    return expr
-  })
+  s = s.replace(/^.*\uE000L\d+\uE000.*$/gm, (line) => restoreMath(line, math))
   s = s.replace(/\uE000C(\d+)\uE000/g, (_, n) => code[Number(n)])
 
   if (latexCache.size > 100) {
