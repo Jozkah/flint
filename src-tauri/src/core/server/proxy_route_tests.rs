@@ -10,12 +10,14 @@ use tokio::sync::Mutex;
 struct Server {
     port: u16,
     handle: Arc<Mutex<Option<crate::core::state::ServerHandle>>>,
+    providers: Arc<Mutex<HashMap<String, crate::core::state::ProviderConfig>>>,
     _data: tempfile::TempDir,
 }
 
 async fn start(api_key: &str) -> Server {
     let data = tempfile::tempdir().unwrap();
     let handle = Arc::new(Mutex::new(None));
+    let providers = Arc::new(Mutex::new(HashMap::new()));
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -31,7 +33,7 @@ async fn start(api_key: &str) -> Server {
         api_key.into(),
         vec![],
         30,
-        Arc::new(Mutex::new(HashMap::new())),
+        providers.clone(),
         Arc::new(Mutex::new(HashMap::new())),
         Arc::new(Mutex::new(HashMap::new())),
         Arc::new(Mutex::new(Default::default())),
@@ -44,6 +46,7 @@ async fn start(api_key: &str) -> Server {
     Server {
         port,
         handle,
+        providers,
         _data: data,
     }
 }
@@ -240,6 +243,47 @@ async fn a_loading_local_model_is_retryable_and_an_unknown_one_is_not() {
     assert_eq!(unknown.status().as_u16(), 404);
     assert!(unknown.headers().get("retry-after").is_none());
     assert!(unknown.text().await.unwrap().contains("model_not_found"));
+    stop_server(s.handle.clone()).await.ok();
+}
+
+/// OpenAI and others refuse a word on how to choose among tools where there
+/// are none, which is every orchestration without an MCP server.
+#[tokio::test]
+async fn an_orchestration_without_tools_says_nothing_of_choosing_one() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}/v1", upstream.local_addr().unwrap());
+    let asked = tokio::spawn(async move {
+        let (mut socket, _) = upstream.accept().await.unwrap();
+        let mut heard = Vec::new();
+        while !heard.ends_with(b"}") {
+            let mut some = [0; 4096];
+            let n = socket.read(&mut some).await.unwrap();
+            assert!(n > 0, "the request ended early");
+            heard.extend_from_slice(&some[..n]);
+        }
+        let reply = r#"{"choices":[{"message":{"role":"assistant","content":"fine"},"finish_reason":"stop"}]}"#;
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", reply.len());
+        socket.write_all((head + reply).as_bytes()).await.unwrap();
+        String::from_utf8(heard).unwrap()
+    });
+    let s = start("").await;
+    s.providers.lock().await.insert(
+        "one".to_string(),
+        crate::core::state::ProviderConfig {
+            provider: "one".to_string(),
+            base_url: Some(base_url),
+            models: vec!["one-model".to_string()],
+            ..Default::default()
+        },
+    );
+    let body = r#"{"model":"one-model","messages":[{"role":"user","content":"hi"}]}"#;
+    let (status, text, _) = call(&s, reqwest::Method::POST, "/v1/orchestrations", Some(body), None).await;
+    assert_eq!(status, 200, "{text}");
+    let asked = asked.await.unwrap();
+    let sent = asked.split_once("\r\n\r\n").expect("a body").1;
+    let sent: serde_json::Value = serde_json::from_str(sent).expect("json");
+    assert!(sent.get("tools").is_none() && sent.get("tool_choice").is_none(), "{sent}");
     stop_server(s.handle.clone()).await.ok();
 }
 

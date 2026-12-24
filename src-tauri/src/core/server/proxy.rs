@@ -2368,9 +2368,9 @@ async fn route_orchestrations(cx: &RouteCtx<'_>, body: Incoming) -> Result<Route
             serde_json::Value::Array(conversation_messages.clone()),
         );
         completion_map.insert("stream".to_string(), serde_json::json!(false));
-        completion_map.insert("tool_choice".to_string(), serde_json::json!("auto"));
 
         if !openai_tools.is_empty() {
+            completion_map.insert("tool_choice".to_string(), serde_json::json!("auto"));
             completion_map.insert(
                 "tools".to_string(),
                 serde_json::Value::Array(openai_tools.clone()),

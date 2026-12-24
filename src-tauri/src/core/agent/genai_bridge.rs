@@ -567,10 +567,8 @@ fn tool_call_from_json(tc: &serde_json::Value) -> ToolCall {
     }
 }
 
-/// Convert the agent's OpenAI `tools` array into `genai` tools. This is where
-/// every tool passes, a built-in, a host's or an MCP server's, so here their
-/// schemas lose what llama.cpp cannot turn into a grammar; the app does the same
-/// at its own send point (`normalizeToolSet` in `web-app`).
+/// Convert the agent's OpenAI `tools` array into `genai` tools. What not every
+/// service takes of them is gone by then (`refusals::fit`).
 fn tools_from_body(body: &serde_json::Value) -> Option<Vec<Tool>> {
     let raw = body.get("tools").and_then(|v| v.as_array())?;
     let tools: Vec<Tool> = raw

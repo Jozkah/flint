@@ -5871,6 +5871,13 @@ fn the_chain_only_moves_on_from_a_provider_that_never_answered() {
         ("429 Too Many Requests", ErrorKind::RateLimited, true),
         // A gateway that answered for a model that was not there.
         ("503 Service Unavailable", ErrorKind::Upstream, true),
+        // A model that is gone, however its provider put it.
+        (
+            "This service does not offer the model m (any more), or the key has no access to it. \
+             Pick another model.\n\nUpstream returned HTTP 404: Not found the model m or Permission denied",
+            ErrorKind::NotFound,
+            true,
+        ),
         // Authentication: the user's configuration, not an outage.
         ("401 Unauthorized: invalid api key", ErrorKind::Authentication, false),
         // A refusal.
