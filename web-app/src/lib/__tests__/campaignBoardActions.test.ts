@@ -57,6 +57,7 @@ function setup(
   }
   const runner = {
     kick: vi.fn(async () => ({})),
+    resume: vi.fn(async () => ({})),
     cancel: vi.fn(async () => c),
     integrate: vi.fn(async () => ({ campaign: c })),
     verifyTask: vi.fn(async () => ({ next: 'verified', verdict: 'PASS' })),
@@ -150,7 +151,12 @@ describe('board actions', () => {
     expect(api.transition).toHaveBeenLastCalledWith('c1', {
       campaign: 'running',
     })
-    expect(runner.kick).toHaveBeenCalled()
+    // Not only what never began: a task that was cut off while the campaign
+    // stood still goes on as well.
+    expect(runner.resume).toHaveBeenCalledWith('c1')
+    expect(runner.resume.mock.invocationCallOrder[0]).toBeGreaterThan(
+      api.transition.mock.invocationCallOrder[1]
+    )
     await actions.cancel('c1')
     expect(runner.cancel).toHaveBeenCalledWith('c1')
   })

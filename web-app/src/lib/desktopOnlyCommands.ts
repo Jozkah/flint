@@ -239,6 +239,7 @@ export const DESKTOP_ONLY_GROUPS: ReadonlyArray<{ reason: string; commands: read
       'agent_campaign_task_settle',
       'agent_campaign_verify_finish',
       'agent_campaign_verify_prepare',
+      'agent_campaign_window_loaded',
     ],
   },
   {

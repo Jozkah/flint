@@ -659,7 +659,19 @@ pub fn verify_prepare(
     run_checks: bool,
 ) -> Result<VerifyRequest, CampaignError> {
     campaign::check_id("task", task_id)?;
+    // The project's check can take minutes. When the window is loaded anew
+    // meanwhile, nobody is left to ask the verifier with this evidence, and the
+    // new page asks for a check of its own: that one waits, so the two never
+    // share the copy.
+    let window = campaign::window_loads(data_folder);
+    let lock = campaign_lock(data_folder, &format!("{id}/{task_id}"));
+    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
     let c = campaign::get(data_folder, id)?;
+    let wanted = || c.driver == campaign::DRIVER_SERVER || campaign::window_loads(data_folder) == window;
+    let given_up = || invalid("the window that asked for this check is gone");
+    if !wanted() {
+        return Err(given_up());
+    }
     let t = c
         .task(task_id)
         .ok_or_else(|| err(CampaignErrorKind::NotFound, format!("no task {task_id} in this campaign")))?
@@ -705,6 +717,9 @@ pub fn verify_prepare(
         if run_checks { "run" } else { "skipped" }
     );
     campaign::update(data_folder, id, |c| {
+        if !wanted() {
+            return Err(given_up());
+        }
         let task = c.task_mut(task_id)?;
         transition_task(task, TaskStatus::Verifying, None)?;
         task.evidence = Some(facts.clone());
@@ -3360,6 +3375,68 @@ two
         verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
         let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0).unwrap();
         assert_eq!((out.verdict.as_str(), out.next.clone()), ("PASS", VerifyNext::Verified));
+    }
+
+    /// The page that asked for a check is loaded anew while the check runs.
+    #[test]
+    fn a_check_nobody_waits_for_any_more_gives_way_to_the_next_one() {
+        let f = fixture("reload", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        let copy = finished(&f, "a", Some(("a.txt", "x\n")));
+        let wait = if cfg!(windows) { "ping -n 3 127.0.0.1" } else { "sleep 2" };
+        set_check(&f, &format!("echo in>>../checks.log && {wait} && echo out>>../checks.log"));
+        let log = Path::new(&copy.path).parent().unwrap().join("checks.log");
+        let check = || verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).map(|_| ());
+        let (first, second) = std::thread::scope(|s| {
+            let first = s.spawn(check);
+            while !log.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            campaign::window_loaded(&f.data);
+            (first.join().unwrap(), check())
+        });
+        assert!(first.is_err(), "nobody is there to ask the verifier");
+        second.unwrap();
+        assert_eq!(campaign::get(&f.data, &f.id).unwrap().task("a").unwrap().status, TaskStatus::Verifying);
+
+        // Asked for while the lost one still runs, the next one waits for its
+        // turn. One whose page is gone by then does not run at all.
+        campaign::window_loaded(&f.data);
+        std::fs::remove_file(&log).unwrap();
+        let (lost, last) = std::thread::scope(|s| {
+            let running = s.spawn(check);
+            while !log.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            campaign::window_loaded(&f.data);
+            let waiting = s.spawn(check);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            campaign::window_loaded(&f.data);
+            let last = check();
+            ([running.join().unwrap(), waiting.join().unwrap()], last)
+        });
+        assert!(lost.iter().all(|l| l.is_err()));
+        last.unwrap();
+        let ran = || std::fs::read_to_string(&log).unwrap().split_whitespace().map(String::from).collect::<Vec<_>>();
+        assert_eq!(ran(), ["in", "out", "in", "out"], "one at a time");
+
+        // The server that drives a campaign is no window's.
+        std::fs::remove_file(&log).unwrap();
+        campaign::update(&f.data, &f.id, |c| {
+            c.driver = campaign::DRIVER_SERVER.into();
+            c.tasks[0].status = TaskStatus::Completed;
+            Ok(((), vec![]))
+        })
+        .unwrap();
+        let of_the_server = std::thread::scope(|s| {
+            let running = s.spawn(check);
+            while !log.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            campaign::window_loaded(&f.data);
+            running.join().unwrap()
+        });
+        of_the_server.unwrap();
     }
 
     const NEEDS_TINY: &str = r#"{"dependencies":{"tiny":"1"}}"#;

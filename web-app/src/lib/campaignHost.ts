@@ -369,6 +369,19 @@ const sweepAll = () => {
 
 const SWEEP_EVERY_MS = 10_000
 
+let told: Promise<void> | undefined
+
+/**
+ * The runs of the page before this one ended with it, while the app, and with
+ * it their record as running, went on: a task that was waiting for an answer
+ * or was being checked would stand still for good. Said once by each page: the
+ * runs of a host that is only mounted again are still there.
+ */
+const tellPageIsNew = () =>
+  (told ??= campaignApi
+    .windowLoaded()
+    .catch((e) => console.warn('[campaign] page not told:', errorText(e))))
+
 /**
  * Start the loop: settle tasks whose runs end, re-kick when a pane frees or
  * the setting changes, and on startup resume what a restart interrupted and
@@ -397,6 +410,7 @@ export function startCampaignRunner(): () => void {
   const timer = setInterval(sweepAll, SWEEP_EVERY_MS)
   void (async () => {
     try {
+      await tellPageIsNew()
       for (const c of await campaignApi.list()) {
         if (
           c.status === 'done' ||

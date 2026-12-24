@@ -214,6 +214,11 @@ export const campaignApi = {
     invoke<Campaign>('agent_campaign_create', { input }),
   get: (id: string) => invoke<Campaign>('agent_campaign_get', { id }),
   list: () => invoke<Campaign[]>('agent_campaign_list'),
+  /**
+   * Tell the app that this page was just loaded (desktop app only): it puts
+   * back the work that ended with the page before it.
+   */
+  windowLoaded: () => invoke<void>('agent_campaign_window_loaded'),
   /** Campaign folders `list` skipped because their record is unreadable. */
   skipped: () => invoke<SkippedRecord[]>('agent_campaign_skipped'),
   /** `list` and `skipped` from one read of the records (desktop app only). */

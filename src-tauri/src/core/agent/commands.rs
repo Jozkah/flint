@@ -1734,6 +1734,25 @@ pub async fn agent_campaign_list(app: tauri::AppHandle) -> Vec<crate::core::agen
         .unwrap_or_default()
 }
 
+/// The main window's page was loaded: whatever the page before it was running
+/// for a campaign is gone. Another window runs nothing, so its word does not
+/// count (see [`crate::core::agent::campaign::window_loaded`]).
+#[tauri::command]
+pub async fn agent_campaign_window_loaded<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    window: tauri::Window<R>,
+) -> Result<(), ProposalFailure> {
+    if window.label() != "main" {
+        return Ok(());
+    }
+    let data_folder = get_jan_data_folder_path(app);
+    off_the_main_thread(move || {
+        crate::core::agent::campaign::window_loaded(&data_folder);
+        Ok(())
+    })
+    .await
+}
+
 /// The campaign folders `agent_campaign_list` skipped because their record is
 /// unreadable, with the reason. Nothing is moved or deleted.
 #[tauri::command]

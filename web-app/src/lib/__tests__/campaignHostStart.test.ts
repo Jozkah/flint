@@ -1,0 +1,66 @@
+/**
+ * What a new page does first about campaigns. The runs of a campaign's tasks
+ * live in the page: loading it again ends them, while the app, and with it the
+ * record that they are running, goes on.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const h = vi.hoisted(() => ({ calls: [] as string[], told: true }))
+vi.mock('../campaignApi', async (original) => ({
+  ...(await original<typeof import('../campaignApi')>()),
+  campaignApi: {
+    windowLoaded: vi.fn(async () => {
+      h.calls.push('told')
+      if (!h.told) throw new Error('no such command')
+    }),
+    list: vi.fn(async () => {
+      h.calls.push('listed')
+      return []
+    }),
+  },
+}))
+
+/** The host as a page that was just loaded has it. */
+const newPage = async () => {
+  vi.resetModules()
+  return (await import('../campaignHost')).startCampaignRunner
+}
+const settled = () => new Promise((r) => setTimeout(r, 0))
+const stops: (() => void)[] = []
+
+beforeEach(() => {
+  h.calls = []
+  h.told = true
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+})
+afterEach(() => {
+  for (const stop of stops.splice(0)) stop()
+  vi.restoreAllMocks()
+})
+
+describe('the campaigns of a page that was loaded anew', () => {
+  it('are told that their page is gone before anything looks at them', async () => {
+    const start = await newPage()
+    stops.push(start())
+    await vi.waitFor(() => expect(h.calls).toEqual(['told', 'listed']))
+  })
+
+  it('are told so by each page once, however often its host is mounted', async () => {
+    const start = await newPage()
+    start()()
+    stops.push(start())
+    await vi.waitFor(() => expect(h.calls.filter((c) => c === 'listed')).toHaveLength(2))
+    expect(h.calls.filter((c) => c === 'told')).toHaveLength(1)
+
+    stops.push((await newPage())())
+    await vi.waitFor(() => expect(h.calls.filter((c) => c === 'told')).toHaveLength(2))
+  })
+
+  it('are picked up all the same when that cannot be told', async () => {
+    h.told = false
+    const start = await newPage()
+    stops.push(start())
+    await vi.waitFor(() => expect(h.calls).toEqual(['told', 'listed']))
+    await settled()
+  })
+})

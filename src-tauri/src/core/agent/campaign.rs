@@ -1365,6 +1365,34 @@ pub fn list(data_folder: &Path) -> Vec<Campaign> {
     list_with_skipped(data_folder).0
 }
 
+/// How often the window that runs a data folder's campaigns was loaded. What
+/// one page asked for is nobody's once the next one is there.
+static WINDOW_LOADS: std::sync::Mutex<BTreeMap<PathBuf, u64>> = std::sync::Mutex::new(BTreeMap::new());
+
+pub(crate) fn window_loads(data_folder: &Path) -> u64 {
+    WINDOW_LOADS.lock().unwrap_or_else(|p| p.into_inner()).get(data_folder).copied().unwrap_or(0)
+}
+
+/// The window that runs the campaigns was loaded. After a reload (F5, "refresh
+/// this page") this process still owns the records, but the runs were in the
+/// page that is gone, so their tasks are put back as after a restart. A
+/// server's campaigns have their driver, and the final gate runs natively.
+pub fn window_loaded(data_folder: &Path) {
+    *WINDOW_LOADS.lock().unwrap_or_else(|p| p.into_inner()).entry(data_folder.to_path_buf()).or_default() += 1;
+    for c in list(data_folder) {
+        if c.driver == DRIVER_SERVER
+            || c.process_epoch != epoch()
+            || !c.tasks.iter().any(|t| cut_off(t.status).is_some())
+        {
+            continue;
+        }
+        let put = update(data_folder, &c.id, |c| Ok(((), put_back(c, "the window was loaded anew"))));
+        if let Err(e) = put {
+            log::warn!("campaign {} was not put back: {}", c.id, e.message);
+        }
+    }
+}
+
 /// Reconcile one campaign explicitly (what `get` and `list` do on the way).
 pub fn reconcile(data_folder: &Path, id: &str) -> Result<Campaign, CampaignError> {
     get(data_folder, id)
@@ -3204,6 +3232,9 @@ pub(crate) mod tests {
         assert_eq!(got.status, CampaignStatus::Running);
         assert_eq!(got.tasks[0].status, TaskStatus::Running);
         assert_eq!(got.process_epoch, theirs);
+        // Another app's runs go on when this one's window is loaded anew.
+        window_loaded(&d);
+        assert_eq!(read_raw(&d, "c").unwrap(), got);
 
         let _ = child.kill();
         let _ = child.wait();
@@ -3288,6 +3319,39 @@ pub(crate) mod tests {
         // Work that is still owed was interrupted.
         assert_eq!(after("owed", CampaignStatus::Running, &[Merged, Pending], None).0, CampaignStatus::Interrupted);
         assert_eq!(after("skipped", CampaignStatus::Running, &[Cancelled], None).0, CampaignStatus::Interrupted);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// F5, or the error screen's "refresh this page": the app goes on, but the
+    /// runs were in the page that is gone.
+    #[test]
+    fn work_the_window_did_is_put_back_when_the_window_is_loaded_anew() {
+        use TaskStatus::{AwaitingApproval, Completed, Interrupted, Merged, Resolving, Running, Verifying};
+        let d = data_dir("reload");
+        left_at(&d, "mine", DRIVER_RENDERER, CampaignStatus::Running, &[Running, AwaitingApproval, Verifying, Resolving]);
+        left_at(&d, "paused", DRIVER_RENDERER, CampaignStatus::Paused, &[Running, Merged]);
+        let others = [
+            // A server's driver runs in the process, not in the window.
+            left_at(&d, "servers", DRIVER_SERVER, CampaignStatus::Running, &[Running, Verifying]),
+            // The final gate runs natively and ends by itself.
+            left_at(&d, "gate", DRIVER_RENDERER, CampaignStatus::Merging, &[Merged]),
+        ];
+
+        // Reading a record says nothing about the window.
+        assert_eq!(get(&d, "mine").unwrap().tasks[0].status, Running);
+        window_loaded(&d);
+
+        let statuses = |id: &str| {
+            let c = get(&d, id).unwrap();
+            (c.status, c.tasks.iter().map(|t| t.status).collect::<Vec<_>>())
+        };
+        assert_eq!(statuses("mine"), (CampaignStatus::Running, vec![Interrupted, Interrupted, Completed, Interrupted]));
+        assert_eq!(statuses("paused"), (CampaignStatus::Paused, vec![Interrupted, Merged]));
+        for c in others {
+            assert_eq!(read_raw(&d, &c.id).unwrap(), c);
+        }
+        let told = events(&d, "mine").unwrap();
+        assert!(told.iter().any(|e| e["task"] == "b" && e["detail"] == "was AwaitingApproval when the window was loaded anew"), "{told:?}");
         std::fs::remove_dir_all(&d).ok();
     }
 

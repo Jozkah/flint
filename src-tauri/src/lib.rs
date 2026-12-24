@@ -308,6 +308,7 @@ macro_rules! invoke_commands_with_extras {
         core::agent::commands::agent_campaign_list,
         core::agent::commands::agent_campaign_skipped,
         core::agent::commands::agent_campaign_list_with_skipped,
+        core::agent::commands::agent_campaign_window_loaded,
         core::agent::commands::agent_campaign_transition,
         core::agent::commands::agent_campaign_task_settle,
         core::agent::commands::agent_campaign_cancel,

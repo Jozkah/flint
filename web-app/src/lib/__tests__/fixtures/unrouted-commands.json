@@ -237,6 +237,22 @@
     "web-app/src/lib/campaignRunner.ts (via campaignApi)",
     "web-app/src/lib/remote/appCampaigns.ts (via campaignApi)"
   ],
+  "agent_campaign_window_loaded": [
+    "web-app/src/components/campaign/Board.tsx (via campaignApi)",
+    "web-app/src/components/campaign/BoardDialogs.tsx (via campaignApi)",
+    "web-app/src/components/campaign/ProposalPanel.tsx (via campaignApi)",
+    "web-app/src/components/campaign/ServerPlanApproval.tsx (via campaignApi)",
+    "web-app/src/containers/CampaignRunHost.tsx (via campaignApi)",
+    "web-app/src/containers/RemoteRunnerCard.tsx (via campaignApi)",
+    "web-app/src/hooks/useCampaignTaskDiff.ts (via campaignApi)",
+    "web-app/src/hooks/useCampaigns.ts (via campaignApi)",
+    "web-app/src/lib/bulkConversationsDeps.ts (via campaignApi)",
+    "web-app/src/lib/campaignApi.ts",
+    "web-app/src/lib/campaignHost.ts (via campaignApi)",
+    "web-app/src/lib/campaignPlanEdit.ts (via campaignApi)",
+    "web-app/src/lib/campaignRunner.ts (via campaignApi)",
+    "web-app/src/lib/remote/appCampaigns.ts (via campaignApi)"
+  ],
   "agent_cc_import": [
     "web-app/src/containers/extensions/ImportFromClaudeCodeDialog.tsx (via ccImport)",
     "web-app/src/lib/extensionsStore.ts"

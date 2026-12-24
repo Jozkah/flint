@@ -67,6 +67,8 @@ export type BoardDeps = {
   server?: ServerBoardDeps
   runner: {
     kick: (id: string) => Promise<unknown>
+    /** Start what waits, the tasks that were cut off included. */
+    resume: (id: string) => Promise<unknown>
     cancel: (id: string, detail?: string) => Promise<Campaign>
     /** Start the conflict resolver for the named conflicted tasks. */
     resolve?: (
@@ -410,7 +412,9 @@ export function createBoardActions(deps: BoardDeps) {
 
   const resume = async (id: string) => {
     await deps.api.transition(id, { campaign: 'running' })
-    if (!(await onServer(id))) await deps.runner.kick(id)
+    // A task may have been cut off while the campaign stood still: the app was
+    // closed, or its page loaded again.
+    if (!(await onServer(id))) await deps.runner.resume(id)
   }
 
   const cancel = async (id: string) => {
