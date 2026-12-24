@@ -71,6 +71,7 @@ import { refusedSettings } from '@/lib/model/refusedSettings'
 import { selfContainedHistory } from '@/lib/model/selfContainedHistory'
 import { withQuirks } from '@/lib/model/serverQuirks'
 import { withoutSilentTurns } from '@/lib/model/silentTurns'
+import { boundToChat, thinkingBesideTools } from '@/lib/model/thinkingBesideTools'
 import { plainTools } from '@/lib/model/plainTools'
 import { endsWithoutAWord } from '@/lib/model/unendedReplies'
 import {
@@ -785,10 +786,15 @@ export class ModelFactory {
         : this.createOpenAICompatibleModel(modelId, provider, parameters)
     }
     const primary = build(decision.format)
-    if (decision.source === 'override' || (isAzure && !azureV1)) return primary
+    const server = { baseUrl: provider.base_url, modelId }
+    if (decision.source === 'override' || (isAzure && !azureV1)) {
+      if (decision.format === 'chat') boundToChat(server)
+      return primary
+    }
     return withApiFormatFallback(primary, {
       format: decision.format,
       buildAlternate: build,
+      onStuck: (refusal) => boundToChat(server, refusal),
       onSwitched: (format, from) =>
         rememberApiFormat(provider.provider, modelId, format, from),
     })
@@ -1102,6 +1108,7 @@ export class ModelFactory {
     // The shim sits under the parameter merge, so it sees the final body.
     const server = { baseUrl: provider.base_url, modelId }
     const sendFetch = withQuirks(getRuntimeFetch(), [
+      ...(mode === 'chat' ? [thinkingBesideTools(server)] : []),
       sealedThinking(server),
       plainCallIds(server),
       refusedDefinitions(server),
@@ -1359,6 +1366,7 @@ export class ModelFactory {
     const sendFetch = withReasoningRejectionRetry(
       withQuirks(getRuntimeFetch(), [
         thinking,
+        thinkingBesideTools(server),
         sealedThinking(server),
         callSignatures(server),
         pastCallsNeedTools(server),

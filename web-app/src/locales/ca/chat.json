@@ -344,6 +344,7 @@
   },
   "rawToolCallNotice": "La crida a l’eina s’ha emès com a text. No s’ha executat cap eina. Comprova la compatibilitat d’aquest model amb eines i torna-ho a provar.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} no pot raonar i fer servir eines alhora en aquest servidor, així que respon sense raonar mentre les eines estan activades.",
     "littleCredit": "El crèdit que queda amb aquest proveïdor cobreix respostes de fins a uns {{tokens}} tokens de {{model}}. Les més llargues quedaran tallades.",
     "noUserMessage": "Aquesta conversa no té cap missatge d’usuari al qual respondre. Afegeix un missatge o regenera des d’un torn que inclogui la teva pregunta.",
     "promptHooksStopped": "El torn s’ha aturat mentre s’executaven els seus hooks del prompt, de manera que el prompt no s’ha enviat.",

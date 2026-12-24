@@ -22,6 +22,13 @@ describe('defaultEffort', () => {
     expect(defaultEffort('openai', model('gpt-4.1-mini'))).toBeNull()
   })
 
+  it('knows the OpenAI models after GPT-5 too', () => {
+    for (const id of ['gpt-6-luna', 'gpt-6.2-sol', 'gpt-7', 'gpt-10.1-sol'])
+      expect(defaultEffort('openai', model(id)), id).toBe('medium')
+    // An older id with two digits is no newer model.
+    expect(defaultEffort('openai', model('gpt-35-turbo'))).toBeNull()
+  })
+
   it('uses the family default for Anthropic and Gemini, none when unknown', () => {
     expect(defaultEffort('anthropic', model('claude-opus-4-7'))).toBe('high')
     expect(defaultEffort('anthropic', model('claude-sonnet-4-5'))).toBe('medium')
@@ -87,6 +94,10 @@ describe('the default reaches each provider path', () => {
       openai: { reasoningEffort: 'medium', reasoningSummary: 'auto' },
     })
     expect(buildReasoningProviderOptions('openai', model('gpt-4o'))).toBeUndefined()
+    // Without the summary nothing shows while the model thinks.
+    expect(buildReasoningProviderOptions('openai', model('gpt-6.2-sol'))).toEqual({
+      openai: { reasoningEffort: 'medium', reasoningSummary: 'auto' },
+    })
   })
 
   it('Anthropic: adaptive thinking with the effort, a budget before 4.6', () => {

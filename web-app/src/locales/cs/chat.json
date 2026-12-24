@@ -359,6 +359,7 @@
   },
   "rawToolCallNotice": "Volání nástroje bylo vypsáno jako text. Žádný nástroj se nespustil. Zkontrolujte podporu nástrojů u tohoto modelu a zkuste to znovu.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} na tomto serveru neumí zároveň přemýšlet a používat nástroje, proto se zapnutými nástroji odpovídá bez přemýšlení.",
     "littleCredit": "Zbývající kredit u tohoto poskytovatele stačí na odpovědi modelu {{model}} do délky asi {{tokens}} tokenů. Delší budou přerušeny.",
     "noUserMessage": "Tato konverzace neobsahuje žádnou zprávu uživatele, na kterou by šlo odpovědět. Přidejte zprávu nebo vygenerujte znovu od tahu, který obsahuje váš dotaz.",
     "promptHooksStopped": "Tah byl zastaven během běhu jeho hooků promptu, proto nebyl prompt odeslán.",

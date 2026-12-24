@@ -315,6 +315,7 @@
   },
   "rawToolCallNotice": "Panggilan alat dikeluarkan sebagai teks. Tidak ada alat yang dijalankan. Periksa dukungan alat model ini lalu coba lagi.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} tidak dapat berpikir dan memakai alat secara bersamaan di server ini, jadi model menjawab tanpa berpikir selama alat aktif.",
     "littleCredit": "Sisa kredit di penyedia ini cukup untuk balasan {{model}} hingga sekitar {{tokens}} token. Balasan yang lebih panjang akan terputus.",
     "noUserMessage": "Percakapan ini tidak memiliki pesan pengguna untuk dijawab. Tambahkan pesan, atau buat ulang dari giliran yang menyertakan pertanyaan Anda.",
     "promptHooksStopped": "Giliran dihentikan saat hook prompt-nya berjalan, sehingga prompt tidak dikirim.",

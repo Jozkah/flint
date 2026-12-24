@@ -344,6 +344,7 @@
   },
   "rawToolCallNotice": "La llamada a la herramienta se emitió como texto. No se ejecutó ninguna herramienta. Comprueba la compatibilidad de este modelo con herramientas e inténtalo de nuevo.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} no puede razonar y usar herramientas a la vez en este servidor, así que responde sin razonar mientras las herramientas están activadas.",
     "littleCredit": "El crédito que queda con este proveedor cubre respuestas de {{model}} de hasta unos {{tokens}} tokens. Las más largas se cortarán.",
     "noUserMessage": "Esta conversación no tiene ningún mensaje de usuario al que responder. Añade un mensaje o regenera desde un turno que incluya tu pregunta.",
     "promptHooksStopped": "El turno se detuvo mientras se ejecutaban sus hooks de prompt, por lo que el prompt no se envió.",

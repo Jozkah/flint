@@ -324,6 +324,7 @@
   },
   "rawToolCallNotice": "工具调用被当作文本输出，没有运行任何工具。请检查该模型的工具支持后重试。",
   "transport": {
+    "toolsWithoutThinking": "{{model}} 在此服务器上无法同时思考和使用工具，因此在工具开启时会不经思考直接回答。",
     "littleCredit": "此提供商的剩余额度只够 {{model}} 生成约 {{tokens}} 个 token 的回复，更长的回复会中断。",
     "noUserMessage": "此对话中没有可回复的用户消息。请添加一条消息，或从包含你问题的轮次重新生成。",
     "promptHooksStopped": "提示钩子运行期间该轮被停止，因此提示未提交。",

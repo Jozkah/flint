@@ -344,6 +344,7 @@
   },
   "rawToolCallNotice": "La chiamata allo strumento è stata emessa come testo. Nessuno strumento è stato eseguito. Controlla il supporto strumenti di questo modello e riprova.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} non può ragionare e usare strumenti insieme su questo server, quindi risponde senza ragionare finché gli strumenti sono attivi.",
     "littleCredit": "Il credito rimasto presso questo provider copre risposte di {{model}} fino a circa {{tokens}} token. Quelle più lunghe verranno interrotte.",
     "noUserMessage": "Questa conversazione non ha alcun messaggio utente a cui rispondere. Aggiungi un messaggio o rigenera da un turno che includa la tua domanda.",
     "promptHooksStopped": "Il turno è stato interrotto mentre giravano i suoi hook del prompt, quindi il prompt non è stato inviato.",

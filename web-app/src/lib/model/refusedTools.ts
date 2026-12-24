@@ -17,6 +17,8 @@ const SAYS_SO = [
   /does not support parameters: \[[^\]]*['"]tools['"]/i,
   // OpenAI, Groq, Google, NVIDIA.
   new RegExp(String.raw`${TOOLS} (is|are|has|have) (currently )?not (been )?(supported|enabled|available|allowed)`, 'i'),
+  // OpenAI, of a model that always thinks.
+  /function tools with reasoning_effort are not supported/i,
   // OpenRouter.
   /no endpoints found that support tool use/i,
   // vLLM, SGLang, llama.cpp: the flag the server was started without.

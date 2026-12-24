@@ -329,6 +329,7 @@
   },
   "rawToolCallNotice": "Araç çağrısı metin olarak üretildi. Hiçbir araç çalışmadı. Bu modelin araç desteğini kontrol edip tekrar deneyin.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} bu sunucuda aynı anda hem düşünüp hem araç kullanamıyor, bu yüzden araçlar açıkken düşünmeden yanıt veriyor.",
     "littleCredit": "Bu sağlayıcıda kalan kredi, {{model}} modelinin yaklaşık {{tokens}} tokene kadar olan yanıtlarına yetiyor. Daha uzun yanıtlar yarıda kesilir.",
     "noUserMessage": "Bu sohbette yanıtlanacak bir kullanıcı mesajı yok. Bir mesaj ekleyin veya sorunuzu içeren bir turdan yeniden oluşturun.",
     "promptHooksStopped": "Tur, istem kancaları çalışırken durduruldu; bu yüzden istem gönderilmedi.",
