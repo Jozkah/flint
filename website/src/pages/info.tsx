@@ -193,7 +193,7 @@ export function GettingStarted() {
         <>
           <p>Chat answers questions. Cowork does tasks: it can read a folder, change files and run commands.</p>
           <Callout tone="warn" title="Practice on a copy">
-            Once you attach a folder, every change you allow is made to the real files in it. Use a copy of a folder until you know how it behaves.
+            Unless you change the settings, every change you allow is made to the real files in the folder you attach. Use a copy of a folder until you know how it behaves.
           </Callout>
           <ol>
             <li>
