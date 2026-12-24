@@ -16,6 +16,7 @@ import { jsonSchema, type Tool } from 'ai'
 import { isAppNote } from '@/lib/appNotes'
 import { estimateToolSchemaTokens, estimateToolTokens } from '@/lib/context-manager'
 import { replyReserveFor } from '@/lib/coworkBudget'
+import { KEPT_FOR } from '@/lib/toolRoom'
 import { mentionedServers, tokenize } from './intent-classifier'
 
 export const MCP_FIND_TOOLS_NAME = 'mcp_find_tools'
@@ -33,12 +34,6 @@ export const MCP_TOOL_BUDGET_UNKNOWN_WINDOW = 24_000
 export const MCP_TOOL_BUDGET_FLOOR = 2_000
 /** For the definition of `mcp_find_tools` itself. */
 const FINDER_TOKENS = 200
-/**
- * A tool offered before is not taken away for the lack of this few tokens: the
- * instructions change a little between requests, and a changed set has a local
- * model read the whole prompt again.
- */
-const KEPT_FOR = 256
 /** How many held tools one `mcp_find_tools` call offers at most. */
 export const MCP_FIND_LIMIT = 8
 /** Above any score a conversation can give a tool. */

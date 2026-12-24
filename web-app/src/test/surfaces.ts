@@ -137,7 +137,14 @@ export const says = (text: string, id = `u-${text}`): UIMessage => ({
   parts: [{ type: 'text', text }],
 })
 
-type ToolPart = { type: string; toolCallId: string; state: string; output?: unknown }
+type ToolPart = {
+  type: string
+  toolCallId: string
+  state: string
+  input?: unknown
+  output?: unknown
+  errorText?: string
+}
 
 /** A chat: every message is answered, and its tool calls are run, before the next. */
 export class Chat {
@@ -148,10 +155,12 @@ export class Chat {
   servers: Record<string, string> = {}
   /** What those servers say about using their tools, by name. */
   guides: Record<string, string> = {}
+  /** Whether tools are held back until the conversation needs them, as with Agent tools on. */
+  gated = false
   /** Called when the calls of a reply have been run. */
   ran: () => void = () => {}
-  /** What a call comes back with. */
-  result: () => string = () => 'found'
+  /** What a call comes back with; one that throws has failed. */
+  result: (call: ToolPart) => string = () => 'found'
   system: string
   private partial = ''
   private sender: ReturnType<Chat['connect']> | undefined
@@ -168,6 +177,7 @@ export class Chat {
 
   private connect() {
     const offered = () => ({ ...this.tools })
+    const gated = () => this.gated
     const servers = this.servers
     const guides = Object.entries(this.guides).map(([name, instructions]) => ({
       name,
@@ -182,7 +192,7 @@ export class Chat {
         this.tools = offered()
       }
       protected override appliesChatToolGating() {
-        return false
+        return gated()
       }
     })(this.system, 't')
   }
@@ -257,8 +267,13 @@ export class Chat {
           .join('')
       }
       for (const call of open) {
-        call.state = 'output-available'
-        call.output = this.result()
+        try {
+          call.output = this.result(call)
+          call.state = 'output-available'
+        } catch (e) {
+          call.errorText = (e as Error).message
+          call.state = 'output-error'
+        }
       }
       this.ran()
     }

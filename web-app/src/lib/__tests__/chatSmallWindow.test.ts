@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Chat, net, offers, selects } from '@/test/surfaces'
+import { EVERYTHING, OWN_TOOLS, textOf } from '@/test/ownTools'
 import {
   answers,
   calls,
@@ -20,6 +21,10 @@ import { SUMMARY_HEADER } from '@/lib/compaction'
 import { cancelPrecompute, resetCompactionBreaker } from '@/lib/compactionGuard'
 import { forgetAllServerLimits, rememberServerLimit } from '@/lib/contextLimitRecovery'
 import { MCP_FIND_TOOLS_NAME, resetMcpDeck } from '@/lib/mcp-orchestrator/tool-budget'
+import { useAgentToolsConfig } from '@/hooks/useAgentToolsConfig'
+import { AGENT_TOOL_NAMES } from '@/lib/agentTools'
+import { ENABLE_TOOLS_NAME, runChatEnableTools } from '@/lib/chatToolGroups'
+import { SESSION_MESSAGING_TOOLS } from '@/lib/sessionMessagingTools'
 
 const own = { provider: 'my-server', base_url: 'http://192.168.1.20:1234/v1', model: 'house-model' }
 const hosted = { provider: 'gateway', base_url: 'https://llm-host/v1', model: 'house-model' }
@@ -173,5 +178,81 @@ describe.each([
     for (let n = 0; n < 12; n++) await chat.say(`Question ${n}?`)
     expect(chat.error).toBeUndefined()
     expect(s.summaries).toEqual([])
+  })
+})
+
+describe('a chat in a small window with Agent tools on', () => {
+  /** The app's own tools, as they are offered. */
+  const ownTools = () =>
+    Object.fromEntries(
+      Object.entries(OWN_TOOLS)
+        .filter(([name]) => /^web_/.test(name) || AGENT_TOOL_NAMES.has(name))
+        .filter(([name]) => !SESSION_MESSAGING_TOOLS.has(name))
+        .map(([name, tokens]) => [name, offers(textOf(tokens))])
+    )
+  const names = (sent: Sent) =>
+    ((sent.tools ?? []) as { function: { name: string } }[]).map((t) => t.function.name)
+
+  beforeEach(() => {
+    selects(own)
+    useAgentToolsConfig.setState({ agentToolsEnabled: true })
+  })
+  afterEach(() => useAgentToolsConfig.setState({ agentToolsEnabled: false }))
+
+  const open = (window: number, replies: Reply[]) => {
+    knows(window)
+    const chat = new Chat('')
+    chat.gated = true
+    chat.tools = ownTools()
+    return { chat, s: serve(window, replies) }
+  }
+
+  // The tools of a plain question took 6,000 tokens, those of a request that
+  // names many subjects 15,000, and no message could be sent any more.
+  it.each([
+    [4_096, 'What does the readme say about errors?'],
+    [6_144, 'What does the readme say about errors?'],
+    [8_192, 'What does the readme say about errors?'],
+    [4_096, EVERYTHING],
+    [8_192, EVERYTHING],
+    [16_384, EVERYTHING],
+  ])('goes on in %i tokens after “%s”', async (window, first) => {
+    const { chat, s } = open(window, [answers(words(600))])
+    await chat.say(`The code word is amber heron. ${first}`)
+    for (let n = 0; n < 4; n++) await chat.say(`Question ${n}?`)
+    expect(chat.error).toBeUndefined()
+    expect(s.requests.filter((sent) => !text(sent).includes('amber heron'))).toEqual([])
+    expect(names(s.requests[0])).toEqual(expect.arrayContaining(['read', ENABLE_TOOLS_NAME]))
+    // The same ones every time: a change has the prompt read again from the top.
+    for (const sent of s.requests) expect(names(sent)).toEqual(names(s.requests[0]))
+  })
+
+  it('keeps them when the instructions grow by a little', async () => {
+    const { chat, s } = open(4_096, [answers('ok')])
+    chat.system = words(1_200)
+    await chat.say('What does the readme say about errors?')
+    chat.system = words(1_700)
+    await chat.say('And what else?')
+    expect(names(s.requests[0])).toContain('read')
+    expect(names(s.requests[1])).toEqual(names(s.requests[0]))
+  })
+
+  it('gives the model the tools it asks for in the place of others', async () => {
+    const asks = (id: string, group: string): Reply =>
+      sends(calls(id, ENABLE_TOOLS_NAME, JSON.stringify({ groups: [group] })), delta({}, 'tool_calls'))
+    const { chat, s } = open(4_096, [asks('c1', 'edit'), asks('c2', 'browser'), asks('c3', 'web'), answers('done')])
+    chat.result = (call) => {
+      const { content, error } = runChatEnableTools('t', call.input)
+      if (error) throw new Error(error)
+      return content!
+    }
+    expect(await chat.say('What does the readme say about errors?')).toBe('done')
+    const [first, second, third, last] = s.requests.map(names)
+    expect(first).toEqual(['read', 'ls', 'find', 'grep', ENABLE_TOOLS_NAME])
+    expect(second).toEqual(['write', 'edit', ENABLE_TOOLS_NAME])
+    // Larger than the window allows whatever gives way to it: it is told so.
+    expect(third).toEqual(second)
+    expect(text(s.requests[2])).toContain('Not loaded: browser')
+    expect(last).toEqual(['web_search', 'web_fetch', ENABLE_TOOLS_NAME])
   })
 })

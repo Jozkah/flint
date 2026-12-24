@@ -1,20 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UIMessage } from 'ai'
 
-/** Flint's own tools, each with as many tokens of text as the real one has. */
-const SIZES = {
-  read: 422, ls: 163, find: 182, grep: 361, write: 230, edit: 385, bash: 1253,
-  request_access: 554, web_search: 307, web_fetch: 388, open_in_browser: 218, open_path: 197,
-  clipboard: 157, screenshot: 243, computer: 601, browser: 1839, ocr: 290,
-  image_gen: 299, image_edit: 363, image_view: 90, studio_generate_image: 392,
-  studio_list_generations: 187, studio_open_in_editor: 124,
-  host_action: 328, host_build: 378, host_package: 265, host_powershell: 289, host_query: 518,
-  host_ssh: 243, host_wsl: 261, docker: 184, local_http: 199, windows_events: 320, notify_user: 148,
-  git: 884, git_clone: 259, git_inspect: 369,
-  memory_list: 86, memory_propose: 193, memory_read: 83, memory_write: 167,
-  skill_list: 148, skill_read: 267, skill_write: 142, list_plugins: 124,
-  list_sessions: 248, read_messages: 135, send_message: 707, stop_session: 245, wait_for_reply: 147,
-}
+import { EVERYTHING, OWN_TOOLS, textOf } from '@/test/ownTools'
 
 const h = vi.hoisted(() => ({ mcpTools: [] as unknown[], servers: [] as unknown[] }))
 vi.mock('@/hooks/useServiceHub', () => {
@@ -31,11 +18,11 @@ vi.mock('@/lib/agentTools', async (orig) => ({
   ...(await orig<typeof import('@/lib/agentTools')>()),
   sandboxEnforces: () => true,
   getAgentToolSchemas: async () =>
-    Object.entries(SIZES).map(([name, tokens]) => ({
+    Object.entries(OWN_TOOLS).map(([name, tokens]) => ({
       type: 'function',
       function: {
         name,
-        description: 'x'.repeat(tokens * 4 - 60),
+        description: textOf(tokens),
         parameters: { type: 'object', properties: {} },
       },
     })),
@@ -49,10 +36,6 @@ import { MCP_FIND_TOOLS_NAME, resetMcpDeck } from '../mcp-orchestrator/tool-budg
 import { bumpMcpGeneration } from '../mcpLiveTools'
 
 const PLAIN = 'Add a section on error handling to the readme.'
-const LONG =
-  'Build a small website with a REST API server and a login page. Install the packages you need, ' +
-  'write unit tests, add a logo image and a chart on the dashboard, keep notes of what you decide, ' +
-  'commit to git as you go, and send me a message when the build is done.'
 
 const user = (text: string): UIMessage => ({ id: 'u1', role: 'user', parts: [{ type: 'text', text }] })
 
@@ -89,7 +72,7 @@ describe('what a small window has left for the work itself', () => {
   })
 
   it.each([8192, 10_500, 12_288])('is enough to go on in at %i tokens', async (window) => {
-    for (const text of [PLAIN, LONG]) {
+    for (const text of [PLAIN, EVERYTHING]) {
       const { names, left } = await start(window, text)
       expect(names).toEqual(expect.arrayContaining(['read', 'write', 'edit', 'bash', 'ask', 'enable_tools']))
       expect(left).toBeGreaterThan(ROOM_TO_WORK)
@@ -98,7 +81,7 @@ describe('what a small window has left for the work itself', () => {
 
   // It named so many subjects that the tools for them took 17,000 tokens.
   it.each([16_384, 24_576, 32_768])('does not go into tools a request only mentions, at %i', async (window) => {
-    const { names, left } = await start(window, LONG)
+    const { names, left } = await start(window, EVERYTHING)
     expect(names).toEqual(expect.arrayContaining(['bash', 'web_search', 'todo', 'enable_tools']))
     expect(left).toBeGreaterThan(replyReserveFor(window) + window / 8)
   })
@@ -111,7 +94,7 @@ describe('what a small window has left for the work itself', () => {
       description: `Issue helper ${n} for the website and its tests. ${'x'.repeat(1_400)}`,
       inputSchema: { type: 'object', properties: {} },
     }))
-    for (const text of [PLAIN, LONG]) {
+    for (const text of [PLAIN, EVERYTHING]) {
       const { names, left } = await start(window, text)
       expect(names).toContain(MCP_FIND_TOOLS_NAME)
       expect(left).toBeGreaterThan(Math.max(ROOM_TO_WORK, replyReserveFor(window) + window / 16))
@@ -137,7 +120,7 @@ describe('what a small window has left for the work itself', () => {
   })
 
   it('has more of them the larger it is', async () => {
-    const at = async (window: number) => (await start(window, LONG)).names.length
+    const at = async (window: number) => (await start(window, EVERYTHING)).names.length
     expect(await at(8192)).toBeLessThan(await at(16_384))
     expect(await at(16_384)).toBeLessThan(await at(32_768))
     expect(await at(200_000)).toBeGreaterThan(45)

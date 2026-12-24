@@ -175,14 +175,16 @@ import {
 import { toolsForWindow } from '@/lib/leanTools'
 import {
   chatGroupsToOffer,
+  fitChatTools,
   recordChatHeldGroups,
   splitChatTools,
+  type ChatToolGroupId,
   type ChatToolSplit,
 } from '@/lib/chatToolGroups'
 import { formatMcpInstructions, mcpInstructionRoom } from '@/lib/mcpInstructions'
 import type { ServerSummary } from '@/services/mcp/types'
-import { SMALL_CONTEXT_MEMORY_CHARS, smallContextActive } from '@/lib/smallContext'
-import { ROOM_TO_WORK } from '@/lib/toolRoom'
+import { SMALL_CONTEXT_MEMORY_CHARS, smallContextActive, smallWindowOf } from '@/lib/smallContext'
+import { ROOM_TO_WORK, roomForTools } from '@/lib/toolRoom'
 import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
 import {
   chatAwaitsTools,
@@ -636,6 +638,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   protected delegationNames: string[] = []
   /** Tools held back from the request being built (`lib/chatToolGroups.ts`). */
   private heldChatTools: ChatToolSplit<Tool>['held'] = []
+  /** The tool groups the last request in a small window offered. */
+  private chatGroupsOffered: ReadonlySet<ChatToolGroupId> | undefined
   private toolsCacheKey: string | null = null
   /** Kept until the set changes again, so the prompt prefix stays stable. */
   private mcpChangeText: string | null = null
@@ -1033,6 +1037,26 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    */
   protected chatShellWithheld(): boolean {
     return this.appliesChatToolGating() && !useChatShell.getState().shellEnabled
+  }
+
+  /** Holds back what a small window has no room for of the app's own tools. */
+  private fitChatTools(windowTokens: number, messages: UIMessage[]): void {
+    const prompt = estimateTokens(this.buildSystemPrompt(messages) ?? '')
+    const fitted = fitChatTools(
+      { tools: this.tools, held: this.heldChatTools, heldGroups: [] },
+      messages,
+      {
+        tiny: smallWindowOf('always', windowTokens) === 'tiny',
+        room: roomForTools(Math.floor(windowTokens / this.estimateRatio()), prompt),
+        most: Math.floor((windowTokens - ROOM_TO_WORK) / this.seenRatio()) - prompt,
+        before: this.chatGroupsOffered,
+      },
+      (name) => this.toolServers.has(name)
+    )
+    this.tools = fitted.tools as Record<string, Tool>
+    this.heldChatTools = fitted.held
+    this.chatGroupsOffered = fitted.offered
+    recordChatHeldGroups(this.threadId, fitted.heldGroups, fitted.hasRoomFor)
   }
 
   /** Tools this surface holds back from the request, for the context popover. */
@@ -2240,13 +2264,14 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     // without them there is nothing worth a loader tool. Chat only: Cowork
     // has its own groups and must not get a second filter on top.
     this.heldChatTools = []
+    const holdsBack =
+      this.appliesChatToolGating() &&
+      useLeanToolsConfig.getState().leanSpecialist &&
+      useAgentToolsConfig.getState().agentToolsEnabled
     if (this.appliesChatToolGating()) {
       const split = splitChatTools(
         this.tools,
-        useLeanToolsConfig.getState().leanSpecialist &&
-          useAgentToolsConfig.getState().agentToolsEnabled
-          ? chatGroupsToOffer(messagesToConvert)
-          : undefined,
+        holdsBack ? chatGroupsToOffer(messagesToConvert) : undefined,
         (name) => this.toolServers.has(name)
       )
       this.tools = split.tools as Record<string, Tool>
@@ -2268,6 +2293,9 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         this.smallContext,
         isExternal
       )
+    }
+    if (holdsBack && this.smallContext && maxContextTokens > 0) {
+      this.fitChatTools(maxContextTokens, messagesToConvert)
     }
     this.tools = this.toolsThatFit(this.tools, maxContextTokens, messagesToConvert)
     const modelSupportsTools = this.offersTools()

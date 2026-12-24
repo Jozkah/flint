@@ -16,25 +16,30 @@ const CONVERSATION_SHARE = 1 / 6
  */
 export const ROOM_TO_WORK = 1600
 
+/**
+ * A tool offered before is not taken away for the lack of this few tokens: the
+ * instructions change a little between requests, and a changed set has a local
+ * model read the whole prompt again.
+ */
+export const KEPT_FOR = 256
+
 /** Tokens of `window` there are for tools beside instructions of `prompt` tokens. */
 export function roomForTools(window: number, prompt: number): number {
   return window - Math.floor(window * CONVERSATION_SHARE) - replyReserveFor(window) - prompt
 }
 
 /**
- * The groups that stay where there are `room` tokens for all of them. What is
- * in use goes last, and of the others the largest first, so that most of them stay.
+ * The groups that stay where there are `room` tokens for all of them. Those of
+ * the lowest `rank` go first, and of these the largest, so that most of them stay.
  */
 export function groupsThatFit<G>(
   sizes: ReadonlyMap<G, number>,
   room: number,
-  inUse: ReadonlySet<G>
+  rank: (id: G) => number
 ): Set<G> {
   const kept = new Set(sizes.keys())
   let taken = [...sizes.values()].reduce((sum, size) => sum + size, 0)
-  const order = [...sizes].sort(
-    ([a, sizeA], [b, sizeB]) => Number(inUse.has(a)) - Number(inUse.has(b)) || sizeB - sizeA
-  )
+  const order = [...sizes].sort(([a, sizeA], [b, sizeB]) => rank(a) - rank(b) || sizeB - sizeA)
   for (const [id, size] of order) {
     if (taken <= room) break
     kept.delete(id)

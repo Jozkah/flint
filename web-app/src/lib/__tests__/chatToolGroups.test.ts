@@ -8,6 +8,7 @@ import {
   ENABLE_TOOLS_NAME,
   chatGroupOf,
   chatGroupsToOffer,
+  fitChatTools,
   recordChatHeldGroups,
   runChatEnableTools,
   splitChatTools,
@@ -86,6 +87,62 @@ describe('splitChatTools', () => {
   it('adds no enable_tools when nothing is held', () => {
     const split = splitChatTools({ read: 1, web_search: 2 }, chatGroupsToOffer([user('test')]))
     expect(Object.keys(split.tools)).toEqual(['read', 'web_search'])
+  })
+})
+
+describe('fitChatTools', () => {
+  const sized = (tokens: number) => ({ description: 'x'.repeat(tokens * 3.5), inputSchema: {} })
+  const own = {
+    read: sized(1000),
+    edit: sized(700),
+    bash: sized(1400),
+    web_search: sized(800),
+    git: sized(1700),
+  }
+  const isExternal = (name: string) => name === 'issue'
+  const fit = (room: number, text = 'hi', over: object = {}) => {
+    const said = [user(text)]
+    const split = splitChatTools({ ...own, issue: sized(9000) }, chatGroupsToOffer(said), isExternal)
+    return fitChatTools(split, said, { tiny: true, room, most: room, ...over }, isExternal)
+  }
+  const names = (room: number, text?: string, over?: object) =>
+    Object.keys(fit(room, text, over).tools).filter((name) => name !== 'issue')
+
+  it('offers what matters most, and the rest as far as there is room', () => {
+    const text = 'commit it and search the web'
+    expect(names(8000, text)).toEqual(['read', 'edit', 'bash', 'web_search', 'git'])
+    expect(names(5000, text)).toEqual(['read', 'edit', 'bash', 'web_search', ENABLE_TOOLS_NAME])
+    expect(names(4000, text)).toEqual(['read', 'edit', 'web_search', ENABLE_TOOLS_NAME])
+    expect(names(2500, text)).toEqual(['read', 'edit', ENABLE_TOOLS_NAME])
+    expect(names(1600, text)).toEqual(['read', ENABLE_TOOLS_NAME])
+    expect(names(500, text)).toEqual([ENABLE_TOOLS_NAME])
+  })
+
+  it('has a tiny window wait with what nobody called for', () => {
+    expect(names(8000)).toEqual(['read', 'edit', 'bash', ENABLE_TOOLS_NAME])
+    expect(names(8000, 'hi', { tiny: false })).toEqual(['read', 'edit', 'bash', 'web_search', ENABLE_TOOLS_NAME])
+  })
+
+  it('leaves the tools of MCP servers alone', () => {
+    expect(fit(500).tools).toHaveProperty('issue')
+  })
+
+  // The instructions change a little between requests.
+  it('does not take a group away again for a few tokens', () => {
+    const { offered: before } = fit(2300)
+    expect([...before].sort()).toEqual(['edit', 'files'])
+    expect(names(2000)).toEqual(['read', ENABLE_TOOLS_NAME])
+    expect(names(2000, 'hi', { before })).toEqual(['read', 'edit', ENABLE_TOOLS_NAME])
+    expect(names(1800, 'hi', { before })).toEqual(['read', ENABLE_TOOLS_NAME])
+    // And does not add one there is no room for.
+    expect(names(2000, 'hi', { before: new Set(['files']) })).toEqual(['read', ENABLE_TOOLS_NAME])
+  })
+
+  it('knows which held groups would fit', () => {
+    const { hasRoomFor } = fit(1600, 'hi', { most: 2300 })
+    expect(hasRoomFor(['shell'])).toBe(true)
+    expect(hasRoomFor(['shell', 'edit'])).toBe(false)
+    expect(hasRoomFor(['repo'])).toBe(true)
   })
 })
 

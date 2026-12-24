@@ -367,7 +367,8 @@ export function splitToolGroups<T>(
       if (!id) room -= size
       else if (offer.has(id)) sizes.set(id, (sizes.get(id) ?? 0) + size)
     }
-    offered = groupsThatFit(sizes, room, new Set(small.inUse))
+    // What the session works with is the last to wait.
+    offered = groupsThatFit(sizes, room, (id) => Number(!!small.inUse?.includes(id)))
   }
   const lean: Record<string, T> = {}
   const held: Record<string, T> = {}
