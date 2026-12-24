@@ -33,6 +33,7 @@ import {
 import * as gemini from '@/test/geminiServer'
 import { withReasoningRejectionRetry } from '../reasoningRejection'
 import { classifyFailure, failureFacts } from '../runRetry'
+import wordings from '../unreadableReply.fixtures.json'
 
 const ollama: Service = {
   provider: 'my-ollama',
@@ -94,51 +95,13 @@ afterEach(() => {
 })
 
 describe('what it sounds like', () => {
-  it.each<[string, number | null]>([
-    [PEG, 500],
-    [`got exception: ${PEG.replace('peg-native', 'Content-only')}`, 500],
-    ['Failed to parse input at pos 1225: <tool_call>{"name": "look"', 500],
-    [`Engine protocol predict stream returned an error: {"code":500,"message":"${PEG}","type":"server_error"}`, null],
-    ['Failed to parse tool call: Expected one of "{", but got "<" at index 0.', null],
-    [RAW, 500],
-    ["invalid character ']' after object key:value pair", 500],
-    ['failed to parse JSON: unexpected end of JSON input', 500],
-    ['incomplete DeepSeek V4.1 tool call block', 500],
-    ['required argument "path" is missing for tool "write"', 500],
-    ['nemochonk: the response ended inside a tool call', null],
-    ['unexpected tokens remaining in message header: Some("to=functions.look")', 500],
-    ['Unexpected token 200002 while expecting start token 200006', 500],
-    ["Failed to call a function. Please adjust your prompt. See 'failed_generation' for more details.", 400],
-    [SCHEMA, 400],
-    ["tool call validation failed: attempted to call tool 'browser.search' which was not in request.tools", 400],
-    ['Parsing failed. The model generated output that could not be parsed. Please adjust your prompt.', 400],
-    ['Failed to generate tool_calls. Please adjust your prompt.', 400],
-    ['The model produced invalid content.', 500],
-  ])('%s (%s)', (message, status) => {
+  it.each<[string, number | null]>(wordings.reply as [string, number | null][])('%s (%s)', (message, status) => {
     const facts = failureFacts(Object.assign(new Error(message), status ? { status } : {}))
     expect(facts.unreadable).toBe(true)
     expect(classifyFailure(facts)).toBe('transient')
   })
 
-  it.each<[string, number | null]>([
-    ['Failed to parse tool call arguments as JSON: syntax error', 500],
-    ['Failed to parse tools: missing field; tools = []', 500],
-    // The template of the model, about the conversation.
-    ['While executing CallExpression at line 9, column 2 in source: … Error: Jinja Exception: Tool call IDs should be alphanumeric strings with length 9!', 500],
-    ['JSON schema conversion failed:\nJSON schema error at #/properties/x: expected a string', 500],
-    ['failed to parse grammar: number of repetitions exceeds sane defaults, unexpected', 500],
-    ['invalid tool call arguments', 400],
-    ["Invalid schema for function 'look': array schema missing items", 400],
-    ["Invalid 'tools': array too long. Expected an array with maximum length 128, but got an array with length 210 instead.", 400],
-    ['Tool call id was call_1 but must be a-z, A-Z, 0-9, with a length of 9.', 400],
-    ["An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'.", 400],
-    ['tools param requires --jinja flag', 500],
-    ['model requires more system memory (12.1 GiB) than is available (7.9 GiB)', 500],
-    ['Internal Server Error', 500],
-    ['The upstream returned an invalid JSON response', 502],
-    ['error decoding response body: unexpected EOF', null],
-    ['Function call `look` in the `3.` content block is missing a `thought_signature`.', 400],
-  ])('and not: %s (%s)', (message, status) => {
+  it.each<[string, number | null]>(wordings.other as [string, number | null][])('and not: %s (%s)', (message, status) => {
     const facts = failureFacts(Object.assign(new Error(message), status ? { status } : {}))
     expect(facts.unreadable).toBeUndefined()
   })

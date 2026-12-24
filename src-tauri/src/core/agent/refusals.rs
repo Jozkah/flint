@@ -12,6 +12,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use regex::Regex;
 use serde_json::Value;
 
+use super::unreadable;
 use crate::core::openai_schema::normalize_openai_tools_in_chat_body;
 
 mod beside_tools;
@@ -61,6 +62,11 @@ impl Known {
     }
 
     fn learn(&mut self, refused: &Refused<'_>, complaint: &str, words: &str) {
+        // Of a reply, but Groq reads the calls of a conversation like one.
+        if unreadable::is_one(complaint, refused.status) {
+            self.past_calls.learn(complaint, refused.sent);
+            return;
+        }
         // It names the effort as well, and there is nothing wrong with that.
         if self.beside_tools.learn(complaint) {
             return;
@@ -87,7 +93,7 @@ fn known() -> MutexGuard<'static, BTreeMap<(String, String), Known>> {
     KNOWN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn model_of(body: &Value) -> &str {
+pub(super) fn model_of(body: &Value) -> &str {
     body.get("model").and_then(Value::as_str).unwrap_or_default()
 }
 

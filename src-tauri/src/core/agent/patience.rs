@@ -6,8 +6,6 @@
 //! written. The app does the same for its own runs
 //! (`web-app/src/lib/model/patientModel.ts`).
 
-use std::borrow::Cow;
-
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
@@ -16,6 +14,7 @@ use super::events::StreamEvent;
 use super::genai_bridge::{next_delay, request, ChatPlan};
 use super::on_the_wire::OnTheWire;
 use super::refusals;
+use super::unreadable::{self, MAX_SLIPS};
 use super::verification::strip_reasoning;
 
 /// How many times one reply is picked up again. Each time costs the tokens it
@@ -34,9 +33,10 @@ pub(super) async fn see_through<'a>(
     let mut reply = Reply::default();
     let mut wire = OnTheWire::of(body);
     let mut drops = 0;
+    let mut slips = 0;
     let mut refused = 0;
     loop {
-        let mut asked = reply.asked_in(body).into_owned();
+        let mut asked = reply.asked_in(body);
         wire.send(&mut asked);
         let sent = refusals::fit(url, asked);
         let plan = plan(&sent)?;
@@ -62,23 +62,38 @@ pub(super) async fn see_through<'a>(
             refused += 1;
             continue;
         }
-        if drops >= ended.pick_ups {
+        if ended.affordable.is_some_and(|most| reply.shorten(most)) {
+            continue;
+        }
+        let (tried, most) = match ended.unreadable {
+            Some(_) => (&mut slips, MAX_SLIPS),
+            None => (&mut drops, ended.pick_ups),
+        };
+        if *tried >= most {
             // Held back as a possible repeat, it never showed that it was none.
             reply.rest = None;
             reply.let_go(events);
-            return Err(ended.error);
+            return Err(match ended.unreadable {
+                Some(fault) => format!(
+                    "The model kept writing replies that its server could not read; try again or pick another model.\n\n{fault}"
+                ),
+                None => ended.error,
+            });
         }
-        let delay = next_delay(drops, None, rand::random::<f64>());
-        drops += 1;
+        let wait = if ended.unreadable.is_some() { 0 } else { *tried };
+        let delay = next_delay(wait, None, rand::random::<f64>());
+        *tried += 1;
+        let tried = *tried;
         reply.broke_off(body);
         log::warn!(
-            "agent: a reply broke off ({}) -- picking it up in {}ms ({drops}/{MAX_DROPS})",
+            "agent: a reply broke off ({}) -- picking it up in {}ms ({tried}/{most})",
             ended.error,
             delay.as_millis()
         );
+        reply.fault = ended.unreadable;
         let _ = events.send(StreamEvent::Retry {
-            attempt: drops + 1,
-            max_attempts: MAX_DROPS + 1,
+            attempt: tried + 1,
+            max_attempts: most + 1,
             delay_ms: delay.as_millis() as u64,
             reason: ended.error.split_whitespace().collect::<Vec<_>>().join(" "),
         });
@@ -118,23 +133,48 @@ struct Reply {
     mid_word: bool,
     /// What of its text is new, when it goes on with an answer.
     rest: Option<Rest>,
+    /// Why the server could not read the one before.
+    fault: Option<String>,
+    /// The longest it may be for the credit there is.
+    most: Option<u64>,
+    /// Whether it goes without thinking for the same reason.
+    unthinking: bool,
 }
 
 impl Reply {
     /// The body that asks for what is still missing.
-    fn asked_in<'b>(&self, body: &'b Value) -> Cow<'b, Value> {
-        let messages = body.get("messages").and_then(Value::as_array);
-        let (false, Some(messages)) = (self.before.text.is_empty(), messages) else {
-            return Cow::Borrowed(body);
-        };
-        let mut messages = messages.clone();
-        let written = whole_words(&self.before.text);
-        messages.push(json!({ "role": "assistant", "content": written }));
-        let ask = ask_for_the_rest(&strip_reasoning(written));
-        messages.push(json!({ "role": "user", "content": ask }));
+    fn asked_in(&self, body: &Value) -> Value {
         let mut body = body.clone();
-        body["messages"] = Value::Array(messages);
-        Cow::Owned(body)
+        let goes_on = !self.before.text.is_empty();
+        let messages = body.get_mut("messages").and_then(Value::as_array_mut);
+        if let (true, Some(messages)) = (goes_on, messages) {
+            let written = whole_words(&self.before.text);
+            messages.push(json!({ "role": "assistant", "content": written }));
+            let ask = ask_for_the_rest(&strip_reasoning(written));
+            messages.push(json!({ "role": "user", "content": ask }));
+        }
+        if let Some(fault) = &self.fault {
+            unreadable::tell(&mut body, fault, goes_on);
+        }
+        if let (true, Some(body)) = (self.unthinking, body.as_object_mut()) {
+            body.remove("reasoning_effort");
+        }
+        if let Some(most) = self.most {
+            let key = ["max_completion_tokens", "max_tokens"].into_iter().find(|key| body.get(key).is_some());
+            let limit = &mut body[key.unwrap_or("max_tokens")];
+            *limit = json!(limit.as_u64().map_or(most, |limit| limit.min(most)));
+        }
+        body
+    }
+
+    /// Holds it to `most` tokens. False when that is known and did not do.
+    fn shorten(&mut self, most: u64) -> bool {
+        if self.most.is_some_and(|known| known <= most) {
+            // Claude's format may add a budget for thinking to the answer.
+            return !std::mem::replace(&mut self.unthinking, true);
+        }
+        self.most = Some(most);
+        true
     }
 
     /// Hand the request's events on, and keep what they said.

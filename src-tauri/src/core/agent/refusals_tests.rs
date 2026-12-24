@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 mod conversation;
 #[path = "refusals_tests/definitions.rs"]
 mod definitions;
+#[path = "refusals_tests/replies.rs"]
+mod replies;
 #[path = "refusals_tests/signatures.rs"]
 mod signatures;
 

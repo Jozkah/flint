@@ -32,6 +32,7 @@ use tokio_stream::StreamExt;
 use crate::core::agent::events::StreamEvent;
 use crate::core::agent::patience::{see_through, MAX_DROPS};
 use crate::core::agent::refusals::{self, Refused};
+use crate::core::agent::{missing_model, unreadable};
 use crate::core::agent::upstream::{converter_http_client, plan_native, NativeCall};
 use crate::core::server::converters::OpenAIResponsesConverter;
 
@@ -1020,8 +1021,40 @@ impl Failure {
         if self.said.is_empty() { &self.described } else { &self.said }
     }
 
+    /// How long a reply the account can pay for, where that is what a request
+    /// was turned down for. OpenRouter sets aside what a reply could cost at
+    /// most, and refuses one that would have cost a hundredth of what is left.
+    /// `limit` is what the request said itself, if it did.
+    fn affordable(&self, limit: Option<u64>) -> Option<u64> {
+        /// Below this a reply is no reply.
+        const LEAST: u64 = 512;
+        /// Tried first where no figure is named.
+        const GUESS: u64 = 8_192;
+        if self.cause != Cause::Status(402) || self.retry_after.is_some() {
+            return None;
+        }
+        let limit = limit.unwrap_or(u64::MAX);
+        let named = self.said.split_once("can only afford ").map(|(_, figure)| {
+            let figure = figure.chars().take_while(|c| c.is_ascii_digit() || *c == ',');
+            figure.filter(char::is_ascii_digit).collect::<String>().parse::<u64>().unwrap_or(0)
+        });
+        let most = match named {
+            // With something to spare: other requests are paid from the same credit.
+            Some(named) => named.saturating_mul(95) / 100,
+            None if self.said.contains("weight_exceeds_budget") => GUESS.min(limit / 2),
+            None => return None,
+        };
+        (most >= LEAST && most < limit).then_some(most)
+    }
+
     fn disposition(&self) -> Disposition {
         match self.cause {
+            // Held for requests that are still running.
+            Cause::Status(402) if self.retry_after.is_some() => Disposition::Retry,
+            Cause::Status(401..=403) => Disposition::NextKey,
+            Cause::Status(_) | Cause::Reported if missing_model::is_one(self.words()) => {
+                Disposition::Fatal
+            }
             // A quota that is used up reads as a rate limit, but no wait
             // refills it: like a 402, another key may still have some.
             Cause::Status(429) if self.retry_after.is_none() && is_out_of_credit(&self.said) => {
@@ -1205,11 +1238,15 @@ pub(super) struct Ended {
     /// Refused in words that say what to change: asked again, it goes out
     /// differently.
     pub(super) learned: bool,
+    /// What the server says of a reply that it could not read itself.
+    pub(super) unreadable: Option<String>,
+    /// The longest reply the credit that is left pays for.
+    pub(super) affordable: Option<u64>,
 }
 
 impl Ended {
     fn for_good(error: String) -> Self {
-        Self { error, pick_ups: 0, learned: false }
+        Self { error, pick_ups: 0, learned: false, unreadable: None, affordable: None }
     }
 }
 
@@ -1401,6 +1438,9 @@ async fn attempt_with_key(
         state.last_err = upstream_failure_message(failure.status(), &failure.described);
         let status = failure.status();
         let words = failure.words();
+        if missing_model::is_one(words) {
+            state.last_err = missing_model::explained(&state.last_err, refusals::model_of(sent));
+        }
         let refused = Refused { url, sent, status, reply_limit: plan.wire.reply_limit() };
         // A context overflow is not a transport problem: the caller
         // compacts and retries the turn itself, so mark it and stop.
@@ -1417,6 +1457,19 @@ async fn attempt_with_key(
         if learned {
             let error = state.last_err.clone();
             return KeyOutcome::Done(Err(Ended { learned: true, ..Ended::for_good(error) }));
+        }
+        if failure.is_an_answer() && unreadable::is_one(words, status) {
+            let fault = Some(unreadable::in_short(words));
+            let error = state.last_err.clone();
+            return KeyOutcome::Done(Err(Ended { unreadable: fault, ..Ended::for_good(error) }));
+        }
+        // Another key may have more to spend, and then the reply need not be short.
+        if !progressed && key_index + 1 == plan.keys.len() {
+            if let Some(most) = failure.affordable(plan.wire.reply_limit()) {
+                log::warn!("agent: {url} has credit for a reply of {most} tokens");
+                let error = state.last_err.clone();
+                return KeyOutcome::Done(Err(Ended { affordable: Some(most), ..Ended::for_good(error) }));
+            }
         }
 
         let disposition = failure.disposition();

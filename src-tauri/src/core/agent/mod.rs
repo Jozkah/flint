@@ -86,6 +86,7 @@ pub(crate) mod tool_name_cap;
 #[cfg(not(feature = "cli"))]
 pub mod memory_consolidation;
 pub mod notify;
+mod missing_model;
 mod on_the_wire;
 pub mod plan;
 pub mod plugin_commands;
@@ -133,6 +134,7 @@ pub mod todo;
 pub mod tool_rules;
 pub mod tooling;
 pub mod turn_limit;
+mod unreadable;
 #[cfg(not(feature = "cli"))]
 pub mod trust_commands;
 pub mod transcript;

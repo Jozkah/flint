@@ -863,6 +863,10 @@ fn mentions(text: &str, marker: &str) -> bool {
     })
 }
 
+/// How the upstream layer begins a failure over a model its provider does not
+/// have. The providers say it in many words, some of which read like a refusal.
+pub const MODEL_NOT_OFFERED: &str = "This service does not offer the model";
+
 /// Classify a provider failure from the text the upstream layer returns.
 ///
 /// One place decides what a provider failure means, because the decisions that
@@ -894,6 +898,9 @@ pub fn classify_upstream_at(error: &str, stage: Stage, stopped: bool) -> Harness
     // Marked by code that read the whole answer, which may name a rate limit too.
     if text.contains("context-overflow") {
         return made(ErrorKind::ContextOverflow);
+    }
+    if error.contains(MODEL_NOT_OFFERED) {
+        return made(ErrorKind::NotFound);
     }
     // A credential the provider rejected is the user's configuration, not the
     // gate refusing a call and not an outage. Told apart from a permission
@@ -983,8 +990,9 @@ fn retry_after(lowered: &str) -> Option<std::time::Duration> {
 /// Whether a failed request may be tried on a *different* provider (AH-193).
 ///
 /// Only a failure that says the request never reached a model and produced
-/// nothing: a transport fault, a deadline, a rate limit, or a gateway that
-/// answered for one. Everything else stays where it happened --
+/// nothing: a transport fault, a deadline, a rate limit, a gateway that
+/// answered for one, or a model that is gone. Everything else stays where it
+/// happened --
 ///
 /// * a rejected credential or a refusal is the configuration, and a second
 ///   provider would not make the first one right;
@@ -999,7 +1007,7 @@ pub fn may_try_another_provider(error: &str) -> bool {
 /// [`may_try_another_provider`], for a failure that is already classified.
 pub fn may_try_another(classified: &HarnessError) -> bool {
     match classified.kind() {
-        ErrorKind::Transport | ErrorKind::Timeout | ErrorKind::RateLimited => true,
+        ErrorKind::Transport | ErrorKind::Timeout | ErrorKind::RateLimited | ErrorKind::NotFound => true,
         ErrorKind::Upstream => classified.retry().is_allowed(),
         _ => false,
     }
