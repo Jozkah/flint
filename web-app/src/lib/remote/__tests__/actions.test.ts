@@ -31,6 +31,7 @@ function mockActions(over: Partial<RemoteActions> = {}): RemoteActions {
       rid === 'ap1' ? { toolCallId: 'tc1', scopes: ['once', 'thread', 'always'] as ('once' | 'thread' | 'always')[] } : null
     ),
     resolveApproval: vi.fn(),
+    chooseApproval: vi.fn(),
     permissions: vi.fn(async () => ({ approvals: true, alwaysAllow: false })),
     roomExists: vi.fn(async (id: string) => id === 'r1'),
     room: {
@@ -184,6 +185,13 @@ describe('approvals.respond', () => {
 
   it('says gone when it was answered elsewhere', async () => {
     expect(await call('approvals.respond', { requestId: 'old', decision: 'allow' })).toEqual({ result: { status: 'gone' } })
+    setup({ findApproval: vi.fn(() => ({ toolCallId: 'tc1', scopes: ['once' as const], choices: ['worktree', 'ask'] })) })
+    await call('approvals.respond', { requestId: 'ap1', decision: 'allow', choice: 'ask' })
+    expect(a.chooseApproval).toHaveBeenCalledWith('tc1', 'ap1', 'ask')
+    expect(await call('approvals.respond', { requestId: 'ap1', decision: 'allow', choice: 'root' })).toMatchObject({ error: { code: 'bad_params' } })
+    setup({ findApproval: vi.fn(() => ({ toolCallId: 'tc1', scopes: [] })) })
+    expect(await call('approvals.respond', { requestId: 'ap1', decision: 'allow' })).toMatchObject({ error: { code: 'bad_params' } })
+    expect(a.resolveApproval).not.toHaveBeenCalled()
     expect(a.resolveApproval).not.toHaveBeenCalled()
   })
 

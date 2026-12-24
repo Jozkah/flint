@@ -89,8 +89,10 @@ export type RemoteActions = {
   stopConversation?(kind: SessionKind, id: string): Promise<number>
 
   // -- Approvals -------------------------------------------------------------
-  /** A waiting prompt, with the scopes its card offers. */
-  findApproval(requestId: string): { toolCallId: string; scopes: ApprovalScopeWire[] } | null
+  /** A waiting prompt, with the scopes and the options its card offers. */
+  findApproval(requestId: string): { toolCallId: string; scopes: ApprovalScopeWire[]; choices?: string[] } | null
+  /** Picks an option of the prompt's own question, before it is allowed. */
+  chooseApproval(toolCallId: string, requestId: string, optionId: string): void
   resolveApproval(
     toolCallId: string,
     requestId: string,

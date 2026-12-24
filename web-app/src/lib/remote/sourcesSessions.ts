@@ -14,11 +14,11 @@ import type { CoworkActivity, CoworkChanges, RemoteMessage } from './protocol'
 import { useMessageQueue } from '@/stores/message-queue-store'
 import { sessionPrStatuses, usePrStatusStore } from '@/stores/pr-status-store'
 import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
-import { collectCodeFileDiffs } from '@/lib/coworkDiffs'
 import { formatChangeSummary } from '@/lib/coworkChangeSummary'
 import { coworkReplyOf, roomReplyOf } from './events'
 import { streamSnapshot } from './streams'
 import { coworkToolStep } from './live'
+import { coworkDiffsOf, t } from './appExtrasShared'
 import {
   coworkContextOf,
   MAX_HUNKS,
@@ -109,14 +109,20 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
         ? [
             {
               id: r.message.id,
-              role: r.message.author.kind === 'user' ? 'user' : 'assistant',
-              text: r.message.text,
+              role:
+                r.message.author.kind === 'user' ? 'user' : r.message.kind === 'system' ? 'system' : 'assistant',
+              text: r.message.note ? t(`rooms:notes.${r.message.note.key}`, r.message.note.values) : r.message.text,
               createdAt: r.message.createdAt,
               author:
                 'name' in r.message.author ? r.message.author.name : undefined,
               ...('participantId' in r.message.author
                 ? speakerOf(room, r.message.author.participantId)
                 : {}),
+              ...(r.message.error
+                ? { notes: [{ kind: 'error' as const, text: r.message.error.message }] }
+                : r.message.status === 'interrupted'
+                  ? { notes: [{ kind: 'stopped' as const, text: t('rooms:transcript.interrupted') }] }
+                  : {}),
             },
           ]
         : []
@@ -154,11 +160,11 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
         held: Boolean(m.held),
         ...(m.from ? { from: m.from.displayName } : {}),
       })),
-  coworkChanges: (id): CoworkChanges | null => {
+  coworkChanges: async (id): Promise<CoworkChanges | null> => {
     const found = coworkTurnsOf(id)
     if (!found) return null
-    const { session, turns, subagents, running } = found
-    const diffs = collectCodeFileDiffs(turns, subagents)
+    const { session, running } = found
+    const diffs = await coworkDiffsOf(found)
     const counts = {
       fileCount: diffs.length,
       additions: diffs.reduce((n, d) => n + d.additions, 0),

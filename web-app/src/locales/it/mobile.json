@@ -1345,7 +1345,8 @@
       "interrupted": "Interrotta: riprendi per continuare",
       "done": "Tutto fatto",
       "failed": "Interrotta: qualcosa è andato storto",
-      "cancelled": "Annullata"
+      "cancelled": "Annullata",
+      "gateFailed": "Controlli finali non riusciti: il lavoro è unito ma non verificato"
     },
     "group": {
       "needs-you": "Serve te",
@@ -1364,7 +1365,10 @@
       "waiting": "In attesa di {{names}}",
       "queued": "In coda",
       "merged": "Unita",
-      "skipped": "Saltata"
+      "skipped": "Saltata",
+      "verifyBlocked": "Terminata, ma il controllo non ha potuto decidere",
+      "resolving": "Risoluzione di un conflitto",
+      "waitingSkipped": "In attesa di {{names}}, che è stata saltata"
     },
     "files_one": "{{count}} file, +{{added}} -{{removed}}",
     "files_other": "{{count}} file, +{{added}} -{{removed}}",

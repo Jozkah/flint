@@ -1328,7 +1328,8 @@
       "interrupted": "Unterbrochen: Fortsetzen, um weiterzumachen",
       "done": "Alles erledigt",
       "failed": "Angehalten: Etwas ist fehlgeschlagen",
-      "cancelled": "Abgebrochen"
+      "cancelled": "Abgebrochen",
+      "gateFailed": "Abschließende Prüfungen fehlgeschlagen: Die Arbeit ist zusammengeführt, aber nicht verifiziert"
     },
     "group": {
       "needs-you": "Du bist gefragt",
@@ -1347,7 +1348,10 @@
       "waiting": "Wartet auf {{names}}",
       "queued": "In der Warteschlange",
       "merged": "Zusammengeführt",
-      "skipped": "Übersprungen"
+      "skipped": "Übersprungen",
+      "verifyBlocked": "Fertig, aber die Prüfung konnte keine Entscheidung treffen",
+      "resolving": "Löst einen Konflikt",
+      "waitingSkipped": "Wartet auf {{names}}, was übersprungen wurde"
     },
     "files_one": "{{count}} Datei, +{{added}} -{{removed}}",
     "files_other": "{{count}} Dateien, +{{added}} -{{removed}}",

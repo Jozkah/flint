@@ -1345,7 +1345,8 @@
       "interrupted": "Interrompue : reprenez pour continuer",
       "done": "Tout est terminé",
       "failed": "Arrêtée : quelque chose a échoué",
-      "cancelled": "Annulée"
+      "cancelled": "Annulée",
+      "gateFailed": "Les vérifications finales ont échoué : le travail est fusionné mais non vérifié"
     },
     "group": {
       "needs-you": "Besoin de vous",
@@ -1364,7 +1365,10 @@
       "waiting": "En attente de {{names}}",
       "queued": "En file d'attente",
       "merged": "Fusionnée",
-      "skipped": "Ignorée"
+      "skipped": "Ignorée",
+      "verifyBlocked": "Terminée, mais la vérification n'a pas pu trancher",
+      "resolving": "Résolution d'un conflit",
+      "waitingSkipped": "En attente de {{names}}, qui a été ignorée"
     },
     "files_one": "{{count}} fichier, +{{added}} -{{removed}}",
     "files_other": "{{count}} fichiers, +{{added}} -{{removed}}",

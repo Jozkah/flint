@@ -1345,7 +1345,8 @@
       "interrupted": "Interrompida: retome para continuar",
       "done": "Tudo concluído",
       "failed": "Parou: algo falhou",
-      "cancelled": "Cancelada"
+      "cancelled": "Cancelada",
+      "gateFailed": "As verificações finais falharam: o trabalho está mesclado, mas não verificado"
     },
     "group": {
       "needs-you": "Precisa de você",
@@ -1364,7 +1365,10 @@
       "waiting": "Aguardando {{names}}",
       "queued": "Na fila",
       "merged": "Mesclada",
-      "skipped": "Pulada"
+      "skipped": "Pulada",
+      "verifyBlocked": "Concluída, mas a verificação não conseguiu decidir",
+      "resolving": "Resolvendo um conflito",
+      "waitingSkipped": "Aguardando {{names}}, que foi pulada"
     },
     "files_one": "{{count}} arquivo, +{{added}} -{{removed}}",
     "files_other": "{{count}} arquivos, +{{added}} -{{removed}}",

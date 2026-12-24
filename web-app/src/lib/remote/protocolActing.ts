@@ -127,6 +127,8 @@ export type ApprovalRespondParams = {
    * remote operations in this conversation (#45), offered only when the
    * approval lists it. */
   scope?: 'once' | 'thread' | 'always' | 'temporary'
+  /** The picked option, when the approval carries a `choice`. */
+  choice?: string
 }
 /** `gone`: nothing waits under that id any more -- it was answered on the
  * computer (or another phone), or its run ended. */

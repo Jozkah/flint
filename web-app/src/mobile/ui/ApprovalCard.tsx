@@ -2,6 +2,7 @@
 // needed · bash", what Flint wants to do, the command, Why, What allowing it
 // means, Permission details, Deny / Allow once. Once answered -- here, on the
 // computer or on another phone -- it becomes one line saying so.
+import { useState } from 'react'
 import type { RemoteApproval } from '@/lib/remote/protocol'
 import { openSheet } from '../state/app'
 import { useLive } from '../state/live'
@@ -14,6 +15,7 @@ import { t } from '../i18n'
 export function ApprovalCard({ a }: { a: RemoteApproval }) {
   const resolved = useLive((s) => s.resolved[a.requestId])
   const perms = usePhonePermissions()
+  const [choice, setChoice] = useState(a.choice?.defaultId)
   if (resolved) return <ResolvedLine r={resolved} />
   return (
     <div className="ap2" data-testid="approval-card">
@@ -23,6 +25,15 @@ export function ApprovalCard({ a }: { a: RemoteApproval }) {
         {a.origin && <span className="apfrom">{t('common.from', { origin: a.origin })}</span>}
       </div>
       <div className="apt">{a.title}</div>
+      {a.found?.map((f, i) => (
+        <div key={i} className="apcmd" data-testid="approval-secret">
+          <small className="muted">
+            {f.where} · {f.rule}
+          </small>
+          {'\n'}
+          {f.snippet}
+        </div>
+      ))}
       {a.subject && <div className="apcmd">{a.subject}</div>}
       {a.preview && (
         <details className="apdiff" data-testid="approval-diff">
@@ -53,23 +64,47 @@ export function ApprovalCard({ a }: { a: RemoteApproval }) {
           )}
         </dl>
       )}
+      {a.choice && perms.approvals && (
+        <div className="askopts" role="radiogroup" aria-label={a.choice.question} style={{ padding: '4px 12px 0' }}>
+          <b style={{ fontSize: 13, padding: '4px 8px' }}>{a.choice.question}</b>
+          {a.choice.options.map((o) => (
+            <button
+              key={o.id}
+              type="button"
+              role="radio"
+              aria-checked={choice === o.id}
+              className={`askopt${choice === o.id ? ' on' : ''}`}
+              onClick={() => setChoice(o.id)}
+            >
+              <span className="askmark" aria-hidden />
+              <span className="tx">
+                <b>{o.label}</b>
+                {o.description && <small>{o.description}</small>}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="apf">
-        <button type="button" className="apdet" onClick={() => openSheet('permdetails', { approval: a })}>
+        <button type="button" className="apdet" onClick={() => openSheet('permdetails', { approval: a, choice })}>
           {t('approval.details')}
         </button>
         <span style={{ flex: 1 }} />
         {perms.approvals ? (
           <>
-            <button type="button" className="btn dan" onClick={() => void respond(a, 'deny')}>
-              {t('common.deny')}
+            {a.onComputer && <span className="apnote">{t('approval.answerOnComputer')}</span>}
+            <button type="button" className="btn dan" onClick={() => void respond(a, 'deny', undefined, a.denyLabel)}>
+              {a.denyLabel ?? t('common.deny')}
             </button>
-            <SlideCommit
-              label={t('common.allowOnce')}
-              errorLabel={t('common.didNotWorkRetry')}
-              doneLabel={t('common.allowed')}
-              testId="approval-allow"
-              onCommit={async () => (await respond(a, 'allow')) !== undefined}
-            />
+            {a.scopes.some((s) => s.scope === 'once') && (
+              <SlideCommit
+                label={a.allowLabel ?? t('common.allowOnce')}
+                errorLabel={t('common.didNotWorkRetry')}
+                doneLabel={t('common.allowed')}
+                testId="approval-allow"
+                onCommit={async () => (await respond(a, 'allow', 'once', a.allowLabel, choice)) !== undefined}
+              />
+            )}
           </>
         ) : (
           <span className="apnote">{t('approval.answerOnComputer')}</span>

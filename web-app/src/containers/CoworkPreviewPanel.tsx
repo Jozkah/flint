@@ -20,6 +20,7 @@ import {
   basenameOf,
   isAssetKind,
   previewKindFor,
+  readTextCapped,
   resolveInRoot,
   unresolvedRefs,
   type PreviewState,
@@ -29,33 +30,6 @@ import { errorText } from '@/lib/errorText'
 /** Held as a key, not a translated string: the loader must not depend on `t`,
  * whose identity changes on every render. */
 const TOO_LARGE = 'common:preview.tooLarge'
-
-/**
- * The response body as text, or null once it passes `max` bytes. Reads the
- * stream and cancels it at the cap, so a response without a content-length
- * header never lands in memory whole.
- */
-async function readTextCapped(res: Response, max: number): Promise<string | null> {
-  const reader = res.body?.getReader?.()
-  if (!reader) {
-    const text = await res.text()
-    return text.length > max ? null : text
-  }
-  const decoder = new TextDecoder()
-  let received = 0
-  let out = ''
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    received += value.byteLength
-    if (received > max) {
-      void reader.cancel().catch(() => undefined)
-      return null
-    }
-    out += decoder.decode(value, { stream: true })
-  }
-  return out + decoder.decode()
-}
 
 /**
  * Sandboxed HTML/SVG frame. In the desktop app the document is served from the

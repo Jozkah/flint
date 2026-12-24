@@ -1312,7 +1312,8 @@
       "interrupted": "Terhenti: lanjutkan untuk meneruskan",
       "done": "Selesai semua",
       "failed": "Berhenti: ada yang gagal",
-      "cancelled": "Dibatalkan"
+      "cancelled": "Dibatalkan",
+      "gateFailed": "Pemeriksaan akhir gagal: pekerjaan sudah digabung tetapi belum terverifikasi"
     },
     "group": {
       "needs-you": "Perlu Anda",
@@ -1331,7 +1332,10 @@
       "waiting": "Menunggu {{names}}",
       "queued": "Antre",
       "merged": "Digabung",
-      "skipped": "Dilewati"
+      "skipped": "Dilewati",
+      "verifyBlocked": "Selesai, tetapi pemeriksaan tidak bisa memutuskan",
+      "resolving": "Menyelesaikan bentrokan",
+      "waitingSkipped": "Menunggu {{names}}, yang dilewati"
     },
     "files_one": "{{count}} file, +{{added}} -{{removed}}",
     "files_other": "{{count}} file, +{{added}} -{{removed}}",
