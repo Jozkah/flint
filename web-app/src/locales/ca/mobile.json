@@ -321,21 +321,24 @@
   "pairing": {
     "who": "«{{computer}}»",
     "declined": "L'emparellament s'ha rebutjat a {{who}}.",
-    "expired": "El codi d'emparellament ha caducat. Mostra un codi QR nou a l'ordinador i escaneja'l de nou.",
-    "invalidCode": "Aquest codi d'emparellament és incorrecte, ha caducat o ja s'ha utilitzat. Mostra un codi QR nou a l'ordinador.",
+    "expired": "El codi d'emparellament ha caducat. Mostra'n un de nou a l'ordinador.",
+    "invalidCode": "Aquest codi és incorrecte, ha caducat o ja s'ha utilitzat. Revisa'l o mostra'n un de nou a l'ordinador.",
+    "codeLabel": "Codi d'emparellament",
+    "codeLocked": "S'han escrit massa codis incorrectes. Tria Codi nou a l'ordinador i escriu aquell.",
+    "tooMany": "Massa intents. Espera uns minuts i torna-ho a provar.",
     "unreachable": "No es pot arribar a l'ordinador.",
     "connect": "Connecta amb Flint",
     "title": "Vols emparellar amb {{who}}?",
     "checkNumber": "Comprova que aquest número coincideix amb el de l'ordinador i confirma-ho allà.",
-    "nameFirst": "Posa un nom a aquest mòbil i confirma-ho a l'ordinador.",
+    "nameFirst": "Posa un nom a aquest dispositiu i confirma-ho a l'ordinador.",
     "confirmationNumber": "Número de confirmació {{number}}",
-    "nameLabel": "Nom d'aquest mòbil",
+    "nameLabel": "Nom d'aquest dispositiu",
     "sending": "S'està enviant…",
     "pair": "Aparella",
     "waiting": "Esperant que ho confirmis a l'ordinador…",
-    "removeHint": "Pots eliminar aquest mòbil en qualsevol moment a Configuració › Accés remot de l'ordinador.",
-    "unpairedTitle": "Aquest mòbil no està emparellat",
-    "unpairedBody": "Potser s'ha eliminat a l'ordinador. Per connectar-te, obre Flint a l'ordinador, ves a Configuració › Accés remot, tria Aparella un mòbil i escaneja el codi QR amb la càmera d'aquest mòbil.",
+    "removeHint": "Pots eliminar aquest dispositiu en qualsevol moment a Configuració › Accés remot de l'ordinador.",
+    "unpairedTitle": "Aquest dispositiu no està emparellat",
+    "unpairedBody": "A l'ordinador, obre Flint, ves a Configuració › Accés remot i tria Vincula un dispositiu. Després escriu el codi que hi surt.",
     "checkAgain": "Torna a comprovar"
   },
   "push": {
@@ -457,7 +460,7 @@
   },
   "settings": {
     "groups": {
-      "phone": "Aquest mòbil",
+      "phone": "Aquest dispositiu",
       "general": "General",
       "models": "Models i eines",
       "advanced": "Avançat"
@@ -503,7 +506,7 @@
       "foot": "El que mostra la llista de notificacions mentre Flint és obert en aquest mòbil."
     },
     "managed": "{{what}} es gestionen a l'ordinador.",
-    "unpaired": "Aquest mòbil ja no està emparellat",
+    "unpaired": "Aquest dispositiu ja no està emparellat",
     "remote": {
       "foot": "L'escolta, la interfície de xarxa i la política d'aprovació des del mòbil són opcions de seguretat i es queden a l'ordinador.",
       "allowApprovals": "Permet aprovacions des de mòbils",
@@ -511,8 +514,8 @@
       "nameFoot": "El nom del dispositiu emparellat pertany al registre d'emparellament de l'ordinador; canviar-lo no està disponible en remot.",
       "paired": "Emparellat",
       "reachable": "Accessible mitjançant",
-      "unpairFoot": "L'ordinador oblida aquest mòbil. Torna a emparellar amb un codi QR nou.",
-      "unpair": "Desaparella aquest mòbil"
+      "unpairFoot": "L'ordinador oblida aquest dispositiu. Per tornar a usar Flint aquí, emparella'l de nou.",
+      "unpair": "Desaparella aquest dispositiu"
     },
     "name": "Nom",
     "readOnlyPhone": "Només lectura en aquest mòbil",

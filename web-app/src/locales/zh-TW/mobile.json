@@ -316,21 +316,24 @@
   "pairing": {
     "who": "「{{computer}}」",
     "declined": "配對在 {{who}} 上被拒絕。",
-    "expired": "配對碼已到期。請在電腦上顯示新的 QR 碼並重新掃描。",
-    "invalidCode": "此配對碼有誤、已到期或已被使用。請在電腦上顯示新的 QR 碼。",
+    "expired": "配對碼已到期。請在電腦上顯示新的配對碼。",
+    "invalidCode": "此配對碼有誤、已到期或已被使用。請檢查，或在電腦上顯示新的配對碼。",
+    "codeLabel": "配對碼",
+    "codeLocked": "輸入的錯誤配對碼過多。請在電腦上選擇「新代碼」，然後輸入新的配對碼。",
+    "tooMany": "嘗試次數過多。請等待幾分鐘後再試一次。",
     "unreachable": "無法連線到你的電腦。",
     "connect": "連線到 Flint",
     "title": "與 {{who}} 配對？",
     "checkNumber": "請檢查此數字是否與你電腦上的數字一致，然後在那裡確認。",
-    "nameFirst": "為這支手機命名，然後在你的電腦上確認。",
+    "nameFirst": "為此裝置命名，然後在你的電腦上確認。",
     "confirmationNumber": "確認數字 {{number}}",
-    "nameLabel": "為這支手機命名",
+    "nameLabel": "為此裝置命名",
     "sending": "正在傳送…",
     "pair": "配對",
     "waiting": "正在等待你在電腦上確認…",
-    "removeHint": "你可以隨時在電腦上的「設定」›「遠端存取」中移除這支手機。",
-    "unpairedTitle": "這支手機未配對",
-    "unpairedBody": "它可能已在電腦上被移除。若要連線，請在電腦上開啟 Flint，前往「設定」›「遠端存取」，選擇「配對手機」，然後用這支手機的相機掃描 QR 碼。",
+    "removeHint": "你可以隨時在電腦上的「設定」›「遠端存取」中移除此裝置。",
+    "unpairedTitle": "此裝置未配對",
+    "unpairedBody": "請在電腦上開啟 Flint，前往「設定」›「遠端存取」，選擇「配對裝置」，然後在此輸入顯示的配對碼。",
     "checkAgain": "再次檢查"
   },
   "push": {
@@ -452,7 +455,7 @@
   },
   "settings": {
     "groups": {
-      "phone": "這支手機",
+      "phone": "此裝置",
       "general": "一般",
       "models": "模型與工具",
       "advanced": "進階"
@@ -497,7 +500,7 @@
       "foot": "Flint 在這支手機上開啟時通知清單所顯示的內容。"
     },
     "managed": "{{what}}在電腦上管理。",
-    "unpaired": "這支手機已不再配對",
+    "unpaired": "此裝置已不再配對",
     "remote": {
       "foot": "監聽、網路介面和手機核准政策屬於安全設定，保留在電腦上。",
       "allowApprovals": "允許從手機核准",
@@ -505,8 +508,8 @@
       "nameFoot": "已配對裝置的名稱歸電腦的配對記錄所有；不提供遠端重新命名。",
       "paired": "已配對",
       "reachable": "可透過以下方式存取",
-      "unpairFoot": "電腦會忘記這支手機。請用新的 QR 碼重新配對。",
-      "unpair": "取消配對這支手機"
+      "unpairFoot": "電腦會忘記此裝置。若要在這裡再次使用 Flint，請重新配對。",
+      "unpair": "取消配對此裝置"
     },
     "name": "名稱",
     "readOnlyPhone": "在這支手機上唯讀",

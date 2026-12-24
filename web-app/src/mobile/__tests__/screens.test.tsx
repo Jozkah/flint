@@ -133,7 +133,7 @@ describe('phone screens (mocked RPC)', () => {
     [{ name: 'system' }, /Windows 11 · NVIDIA RTX 4070/],
     [{ name: 'notifications' }, 'Approval waiting'],
     [{ name: 'settings' }, 'Reasoning & thinking'],
-    [{ name: 'remote' }, 'Unpair this phone'],
+    [{ name: 'remote' }, 'Unpair this device'],
     [{ name: 'settings-sub', sub: 'jev' }, 'Jev decision support'],
     [{ name: 'settings-sub', sub: 'localapi' }, '1337'],
   ] as [Route, string | RegExp][])('%o renders', async (route, text) => {
@@ -167,11 +167,11 @@ describe('phone screens (mocked RPC)', () => {
 })
 
 describe('App gate', () => {
-  it('shows the unpaired screen', async () => {
+  it('asks for the code when nothing is paired', async () => {
     useFixtures()
     resetApp()
     app.set({ auth: 'unpaired' })
     render(<App client={useFixtures()} store={memoryPairingStore()} />)
-    expect(screen.getByTestId('unpaired')).toHaveTextContent("This phone isn't paired")
+    expect(screen.getByLabelText('Pairing code')).toBeInTheDocument()
   })
 })

@@ -316,21 +316,24 @@
   "pairing": {
     "who": "\"{{computer}}\"",
     "declined": "Eşleştirme {{who}} üzerinde reddedildi.",
-    "expired": "Eşleştirme kodunun süresi doldu. Bilgisayarda yeni bir QR kodu gösterin ve yeniden tarayın.",
-    "invalidCode": "Bu eşleştirme kodu yanlış, süresi dolmuş veya zaten kullanılmış. Bilgisayarda yeni bir QR kodu gösterin.",
+    "expired": "Eşleştirme kodunun süresi doldu. Bilgisayarda yeni bir kod gösterin.",
+    "invalidCode": "Bu kod yanlış, süresi dolmuş veya zaten kullanılmış. Kodu kontrol edin ya da bilgisayarda yeni bir kod gösterin.",
+    "codeLabel": "Eşleştirme kodu",
+    "codeLocked": "Çok fazla yanlış kod girildi. Bilgisayarda Yeni kod'u seçin ve o kodu girin.",
+    "tooMany": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip yeniden deneyin.",
     "unreachable": "Bilgisayarınıza ulaşılamıyor.",
     "connect": "Flint'e bağlan",
     "title": "{{who}} ile eşleştirilsin mi?",
     "checkNumber": "Bu numaranın bilgisayarınızdakiyle eşleştiğini kontrol edin, ardından orada onaylayın.",
-    "nameFirst": "Bu telefona bir ad verin, ardından bilgisayarınızda onaylayın.",
+    "nameFirst": "Bu cihaza bir ad verin, ardından bilgisayarınızda onaylayın.",
     "confirmationNumber": "Onay numarası {{number}}",
-    "nameLabel": "Bu telefona ad verin",
+    "nameLabel": "Bu cihaza ad verin",
     "sending": "Gönderiliyor…",
     "pair": "Eşleştir",
     "waiting": "Bilgisayarda onaylamanız bekleniyor…",
-    "removeHint": "Bu telefonu istediğiniz zaman bilgisayarınızda Ayarlar › Uzaktan erişim bölümünden kaldırabilirsiniz.",
-    "unpairedTitle": "Bu telefon eşleştirilmemiş",
-    "unpairedBody": "Bilgisayarda kaldırılmış olabilir. Bağlanmak için bilgisayarınızda Flint'i açın, Ayarlar › Uzaktan erişim bölümüne gidin, Telefon eşleştir'i seçin ve QR kodunu bu telefonun kamerasıyla tarayın.",
+    "removeHint": "Bu cihazı istediğiniz zaman bilgisayarınızda Ayarlar › Uzaktan erişim bölümünden kaldırabilirsiniz.",
+    "unpairedTitle": "Bu cihaz eşleştirilmemiş",
+    "unpairedBody": "Bilgisayarınızda Flint'i açın, Ayarlar › Uzaktan erişim bölümüne gidin ve Cihaz eşleştir'i seçin. Ardından gösterilen kodu girin.",
     "checkAgain": "Tekrar kontrol et"
   },
   "push": {
@@ -452,7 +455,7 @@
   },
   "settings": {
     "groups": {
-      "phone": "Bu telefon",
+      "phone": "Bu cihaz",
       "general": "Genel",
       "models": "Modeller ve araçlar",
       "advanced": "Gelişmiş"
@@ -497,7 +500,7 @@
       "foot": "Flint bu telefonda açıkken Bildirimler listesinin gösterdikleri."
     },
     "managed": "{{what}} bilgisayarda yönetilir.",
-    "unpaired": "Bu telefon artık eşleştirilmemiş",
+    "unpaired": "Bu cihaz artık eşleştirilmemiş",
     "remote": {
       "foot": "Dinleme, ağ arayüzü ve telefon onay ilkesi güvenlik ayarlarıdır ve bilgisayarda kalır.",
       "allowApprovals": "Telefonlardan onaylara izin ver",
@@ -505,8 +508,8 @@
       "nameFoot": "Eşleştirilmiş cihaz adı bilgisayarın eşleştirme kaydına aittir; yeniden adlandırma uzaktan sunulmaz.",
       "paired": "Eşleştirildi",
       "reachable": "Erişim yolu",
-      "unpairFoot": "Bilgisayar bu telefonu unutur. Yeni bir QR koduyla yeniden eşleştirin.",
-      "unpair": "Bu telefonun eşleştirmesini kaldır"
+      "unpairFoot": "Bilgisayar bu cihazı unutur. Flint'i burada yeniden kullanmak için cihazı tekrar eşleştirin.",
+      "unpair": "Bu cihazın eşleştirmesini kaldır"
     },
     "name": "Ad",
     "readOnlyPhone": "Bu telefonda salt okunur",

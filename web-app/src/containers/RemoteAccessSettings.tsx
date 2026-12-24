@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCopiedFlag } from '@/hooks/useCopiedFlag'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -366,7 +366,8 @@ export function RemoteAccessSettings({
 }
 
 /**
- * The QR code and number for pairing, with a live expiry. The confirmation
+ * The QR code for a phone, the address and code to type in any other browser,
+ * and a live expiry. The confirmation
  * itself is `RemotePairingConfirm`, mounted app-wide, so a phone that scans
  * while this dialog is closed is still asked about.
  */
@@ -385,6 +386,7 @@ export function PairPhoneDialog({
   const [copyError, setCopyError] = useState<string | null>(null)
   const [copied, setCopied] = useCopiedFlag(1800)
   const lastPaired = useRemoteAccess((s) => s.lastPaired)
+  const asking = useRemoteAccess((s) => s.pairingRequest !== null)
 
   const start = useCallback(async () => {
     setError(null)
@@ -404,6 +406,13 @@ export function PairPhoneDialog({
   useEffect(() => {
     void start()
   }, [start])
+
+  // A device that asked used the code up: once it is refused, show a new one.
+  const wasAsking = useRef(false)
+  useEffect(() => {
+    if (wasAsking.current && !asking && !useRemoteAccess.getState().lastPaired) void start()
+    wasAsking.current = asking
+  }, [asking, start])
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
@@ -435,7 +444,7 @@ export function PairPhoneDialog({
         <DialogHeader>
           <DialogTitle>{t('remote:pairTitle')}</DialogTitle>
           <DialogDescription>
-            {t('remote:pairScan')}
+            {t('remote:pairIntro')}
           </DialogDescription>
         </DialogHeader>
         {lastPaired ? (
@@ -449,7 +458,28 @@ export function PairPhoneDialog({
             {expired ? (
               <p className="text-sm text-muted-foreground">{t('remote:pairExpired')}</p>
             ) : (
-              <QrCode value={pairing.url} label={t('remote:pairTitle')} />
+              <div className="grid w-full gap-4 sm:grid-cols-2">
+                <div className="flex flex-col items-center gap-2 text-center text-sm">
+                  <span>{t('remote:pairScan')}</span>
+                  <QrCode value={pairing.url} label={t('remote:pairTitle')} />
+                </div>
+                <div className="flex flex-col items-center gap-3 text-center text-sm">
+                  <span>{t('remote:pairBrowser')}</span>
+                  <span
+                    data-testid="remote-pair-address"
+                    className="max-w-full select-all break-all rounded border border-border bg-card px-2 py-1 font-mono"
+                  >
+                    {new URL(pairing.url).origin}
+                  </span>
+                  <span>{t('remote:pairCode')}</span>
+                  <span
+                    data-testid="remote-pair-typed"
+                    className="select-all font-mono text-2xl font-semibold tabular-nums tracking-[0.12em]"
+                  >
+                    {pairing.typedCode.slice(0, 4)} {pairing.typedCode.slice(4)}
+                  </span>
+                </div>
+              </div>
             )}
             {!expired && (
               <div className="flex w-full flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
@@ -492,8 +522,8 @@ export function PairPhoneDialog({
           </div>
         ) : null}
         <DialogFooter>
-          {expired && !lastPaired && (
-            <Button variant="outline" onClick={() => void start()}>
+          {pairing && !lastPaired && (
+            <Button variant="outline" data-testid="remote-pair-new" onClick={() => void start()}>
               {t('remote:pairNew')}
             </Button>
           )}

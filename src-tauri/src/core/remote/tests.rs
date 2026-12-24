@@ -199,6 +199,112 @@ fn a_new_code_replaces_the_old_one() {
     assert_eq!(book.claim(&old.code, "p", t0), Err(PairError::InvalidCode));
 }
 
+/// A typed code that is not `code`.
+fn wrong(code: &str) -> String {
+    let first = if code.starts_with('0') { '1' } else { '0' };
+    format!("{first}{}", &code[1..])
+}
+
+#[test]
+fn a_typed_code_pairs_however_it_is_spaced() {
+    let t0 = Instant::now();
+    for write in [
+        |c: &str| c.to_string(),
+        |c: &str| format!(" {} {} ", &c[..4], &c[4..]),
+        |c: &str| format!("{}-{}", &c[..4], &c[4..]),
+    ] {
+        let mut book = PairingBook::default();
+        let start = book.start(t0);
+        assert_eq!(start.typed_code.len(), TYPED_CODE_DIGITS);
+        assert!(start.typed_code.chars().all(|c| c.is_ascii_digit()));
+        assert!(book.claim(&write(&start.typed_code), "Laptop", t0).is_ok());
+        // One pairing, two ways in: neither works a second time.
+        assert_eq!(
+            book.claim(&start.typed_code, "p", t0),
+            Err(PairError::InvalidCode)
+        );
+        assert_eq!(
+            book.claim(&start.code, "p", t0),
+            Err(PairError::InvalidCode)
+        );
+    }
+}
+
+#[test]
+fn a_typed_code_expires_and_dies_with_a_used_link() {
+    let mut book = PairingBook::default();
+    let t0 = Instant::now();
+    let late = book.start(t0);
+    assert_eq!(
+        book.claim(
+            &late.typed_code,
+            "p",
+            t0 + PAIRING_TTL + Duration::from_secs(1)
+        ),
+        Err(PairError::InvalidCode)
+    );
+    let used = book.start(t0);
+    assert!(book.claim(&used.code, "phone", t0).is_ok());
+    assert_eq!(
+        book.claim(&used.typed_code, "p", t0),
+        Err(PairError::InvalidCode)
+    );
+}
+
+#[test]
+fn wrong_typed_codes_lock_the_typed_code_only() {
+    let mut book = PairingBook::default();
+    let t0 = Instant::now();
+    let start = book.start(t0);
+    for _ in 1..TYPED_CODE_TRIES {
+        assert_eq!(
+            book.claim(&wrong(&start.typed_code), "p", t0),
+            Err(PairError::InvalidCode)
+        );
+    }
+    assert_eq!(
+        book.claim(&wrong(&start.typed_code), "p", t0),
+        Err(PairError::CodeLocked)
+    );
+    // The right one no longer helps either, but the link still does.
+    assert_eq!(
+        book.claim(&start.typed_code, "p", t0),
+        Err(PairError::CodeLocked)
+    );
+    assert!(book.claim(&start.code, "phone", t0).is_ok());
+    // A new code starts over.
+    let next = book.start(t0);
+    assert!(book.claim(&next.typed_code, "Laptop", t0).is_ok());
+}
+
+#[test]
+fn what_cannot_be_a_typed_code_uses_up_no_try() {
+    let mut book = PairingBook::default();
+    let t0 = Instant::now();
+    let start = book.start(t0);
+    for _ in 0..TYPED_CODE_TRIES * 2 {
+        for junk in ["", "1234567", "123456789", "1234567a", "guess"] {
+            assert_eq!(book.claim(junk, "p", t0), Err(PairError::InvalidCode));
+        }
+    }
+    assert!(book.claim(&start.typed_code, "Laptop", t0).is_ok());
+}
+
+#[test]
+fn many_addresses_share_one_limit_on_typed_codes() {
+    let (hub, rec) = hub();
+    let start = hub.start_pairing();
+    for n in 1..=TYPED_CODE_TRIES {
+        let ip = IpAddr::from([192, 168, 1, n as u8]);
+        let _ = hub.claim_pairing(ip, &wrong(&start.typed_code), "p");
+    }
+    assert_eq!(
+        hub.claim_pairing(IP, &start.typed_code, "p").unwrap_err(),
+        ClaimError::CodeLocked
+    );
+    assert!(rec.pairings.lock().unwrap().is_empty());
+}
+
 #[test]
 fn nothing_is_issued_until_the_desktop_confirms() {
     let mut book = PairingBook::default();
@@ -919,6 +1025,39 @@ async fn http_pairing_flow() {
         .await
         .unwrap();
     assert_eq!(again.status(), 401);
+    srv.stop();
+}
+
+#[tokio::test]
+async fn http_pairing_with_a_typed_code() {
+    let (hub, rec) = hub();
+    let (srv, addr) = serve(hub.clone()).await;
+    let base = format!("http://{addr}/remote/v1");
+    let c = client();
+    let post = |code: String| {
+        c.post(format!("{base}/pair"))
+            .json(&json!({ "code": code, "deviceName": "Laptop" }))
+            .send()
+    };
+    let start = hub.start_pairing();
+    for n in 1..=TYPED_CODE_TRIES {
+        let r = post(wrong(&start.typed_code)).await.unwrap();
+        assert_eq!(r.status(), 401);
+        let body: Value = r.json().await.unwrap();
+        let want = if n < TYPED_CODE_TRIES {
+            "invalid_code"
+        } else {
+            "code_locked"
+        };
+        assert_eq!(body["error"]["code"], want);
+        assert!(body.get("computerName").is_none());
+    }
+    let start = hub.start_pairing();
+    let r: Value = post(start.typed_code).await.unwrap().json().await.unwrap();
+    assert_eq!(r["status"], "pending");
+    // A typed code brings no name along, unlike the link.
+    assert_eq!(r["computerName"].as_str(), computer_name().as_deref());
+    assert_eq!(rec.pairings.lock().unwrap()[0].device_name, "Laptop");
     srv.stop();
 }
 

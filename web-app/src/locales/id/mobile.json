@@ -311,21 +311,24 @@
   "pairing": {
     "who": "“{{computer}}”",
     "declined": "Pemasangan ditolak di {{who}}.",
-    "expired": "Kode pemasangan kedaluwarsa. Tampilkan kode QR baru di komputer dan pindai lagi.",
-    "invalidCode": "Kode pemasangan ini salah, kedaluwarsa, atau sudah dipakai. Tampilkan kode QR baru di komputer.",
+    "expired": "Kode pemasangan kedaluwarsa. Tampilkan yang baru di komputer.",
+    "invalidCode": "Kode ini salah, kedaluwarsa, atau sudah dipakai. Periksa lagi, atau tampilkan yang baru di komputer.",
+    "codeLabel": "Kode pemasangan",
+    "codeLocked": "Terlalu banyak kode salah yang diketik. Pilih Kode baru di komputer, lalu ketik kode itu.",
+    "tooMany": "Terlalu banyak percobaan. Tunggu beberapa menit, lalu coba lagi.",
     "unreachable": "Tidak dapat menjangkau komputer Anda.",
     "connect": "Hubungkan ke Flint",
     "title": "Pasangkan dengan {{who}}?",
     "checkNumber": "Pastikan nomor ini cocok dengan yang ada di komputer Anda, lalu konfirmasi di sana.",
-    "nameFirst": "Beri nama ponsel ini, lalu konfirmasi di komputer Anda.",
+    "nameFirst": "Beri nama perangkat ini, lalu konfirmasi di komputer Anda.",
     "confirmationNumber": "Nomor konfirmasi {{number}}",
-    "nameLabel": "Beri nama ponsel ini",
+    "nameLabel": "Beri nama perangkat ini",
     "sending": "Mengirim…",
     "pair": "Pasangkan",
     "waiting": "Menunggu Anda mengonfirmasi di komputer…",
-    "removeHint": "Anda dapat menghapus ponsel ini kapan saja di Pengaturan › Akses jarak jauh di komputer Anda.",
-    "unpairedTitle": "Ponsel ini belum dipasangkan",
-    "unpairedBody": "Mungkin sudah dihapus di komputer. Untuk menghubungkan, buka Flint di komputer Anda, buka Pengaturan › Akses jarak jauh, pilih Pasangkan ponsel, lalu pindai kode QR dengan kamera ponsel ini.",
+    "removeHint": "Anda dapat menghapus perangkat ini kapan saja di Pengaturan › Akses jarak jauh di komputer Anda.",
+    "unpairedTitle": "Perangkat ini belum dipasangkan",
+    "unpairedBody": "Di komputer Anda, buka Flint, buka Pengaturan › Akses jarak jauh, lalu pilih Pasangkan perangkat. Setelah itu ketik kode yang ditampilkan.",
     "checkAgain": "Periksa lagi"
   },
   "push": {
@@ -447,7 +450,7 @@
   },
   "settings": {
     "groups": {
-      "phone": "Ponsel ini",
+      "phone": "Perangkat ini",
       "general": "Umum",
       "models": "Model & alat",
       "advanced": "Lanjutan"
@@ -491,7 +494,7 @@
       "foot": "Apa yang ditampilkan daftar Notifikasi selama Flint terbuka di ponsel ini."
     },
     "managed": "{{what}} dikelola di komputer.",
-    "unpaired": "Ponsel ini tidak lagi dipasangkan",
+    "unpaired": "Perangkat ini tidak lagi dipasangkan",
     "remote": {
       "foot": "Mendengarkan, antarmuka jaringan, dan kebijakan persetujuan ponsel adalah pengaturan keamanan dan tetap di komputer.",
       "allowApprovals": "Izinkan persetujuan dari ponsel",
@@ -499,8 +502,8 @@
       "nameFoot": "Nama perangkat terpasang dimiliki oleh catatan pemasangan komputer; penggantian namanya tidak diekspos dari jarak jauh.",
       "paired": "Dipasangkan",
       "reachable": "Dapat dijangkau melalui",
-      "unpairFoot": "Komputer melupakan ponsel ini. Pasangkan lagi dengan kode QR baru.",
-      "unpair": "Lepas pasangan ponsel ini"
+      "unpairFoot": "Komputer melupakan perangkat ini. Untuk memakai Flint di sini lagi, pasangkan ulang.",
+      "unpair": "Lepas pasangan perangkat ini"
     },
     "name": "Nama",
     "readOnlyPhone": "Hanya-baca di ponsel ini",
