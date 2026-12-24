@@ -866,14 +866,18 @@ fn campaign_edge(from: CampaignStatus, to: CampaignStatus) -> bool {
     )
 }
 
-/// A running campaign whose every task is merged or cancelled, with at least
-/// one merged, has nothing left to do but be reviewed. Moves it there and says
+/// Every task is merged or cancelled, with at least one merged: nothing is
+/// left to do but the review.
+fn is_all_merged(c: &Campaign) -> bool {
+    c.tasks.iter().all(|t| t.status.is_terminal()) && c.tasks.iter().any(|t| t.status == TaskStatus::Merged)
+}
+
+/// Moves a running campaign with nothing left to do to its review and says
 /// whether it did. Called after any task move, so a skipped or cancelled last
 /// task does not leave the campaign `running`.
 pub(crate) fn advance_to_review(c: &mut Campaign) -> bool {
     c.status == CampaignStatus::Running
-        && c.tasks.iter().all(|t| t.status.is_terminal())
-        && c.tasks.iter().any(|t| t.status == TaskStatus::Merged)
+        && is_all_merged(c)
         && transition_campaign(c, CampaignStatus::Reviewing).is_ok()
 }
 
@@ -1099,65 +1103,70 @@ fn read_raw(data_folder: &Path, id: &str) -> Result<Campaign, CampaignError> {
     Ok(c)
 }
 
+/// Where a task goes back to when whoever worked on it is gone.
+fn cut_off(status: TaskStatus) -> Option<TaskStatus> {
+    match status {
+        // The resolver's pane is gone with its runner.
+        s if s.is_live() || s == TaskStatus::Resolving => Some(TaskStatus::Interrupted),
+        // The worker finished; only the verifier was cut off.
+        TaskStatus::Verifying => Some(TaskStatus::Completed),
+        _ => None,
+    }
+}
+
+/// Put back every task somebody was working on. Returns the events to log.
+fn put_back(c: &mut Campaign, when: &str) -> Vec<(String, Option<String>, String)> {
+    let mut events = Vec::new();
+    for t in &mut c.tasks {
+        if let Some(to) = cut_off(t.status) {
+            events.push(("task-interrupted".into(), Some(t.id.clone()), format!("was {:?} when {when}", t.status)));
+            t.status = to;
+        }
+    }
+    events
+}
+
+/// What a campaign is once the app that ran it is gone. With all its work
+/// merged nothing but the final gate can have been cut off, so it waits for
+/// the person: with the proposal it has, or to be finalized.
+fn without_its_app(c: &Campaign) -> CampaignStatus {
+    if !matches!(c.status, CampaignStatus::Running | CampaignStatus::Merging | CampaignStatus::Interrupted) {
+        c.status
+    } else if !is_all_merged(c) {
+        CampaignStatus::Interrupted
+    } else if c.proposal_id.is_some() {
+        CampaignStatus::Merging
+    } else {
+        CampaignStatus::Reviewing
+    }
+}
+
 /// Load, and rewrite as interrupted anything another process left running.
 /// Caller holds the lock.
 pub(crate) fn load_reconciled(data_folder: &Path, id: &str) -> Result<Campaign, CampaignError> {
     let mut c = read_raw(data_folder, id)?;
-    let me = epoch();
-    // A finished campaign with no task left mid-flight has nothing to
-    // reconcile: skip the process probe and the rewrite. Without this the first
-    // `list` in every app run rewrote every historical campaign file.
-    let needs_reconcile = |t: &CampaignTask| {
-        t.status.is_live() || matches!(t.status, TaskStatus::Resolving | TaskStatus::Verifying)
-    };
-    if c.status.is_terminal() && !c.tasks.iter().any(needs_reconcile) {
+    let status = without_its_app(&c);
+    // A record with no live work (finished, paused, waiting for the person)
+    // has nothing to reconcile: skip the process probe and the rewrite. Without
+    // this the first `list` in every app run rewrote every campaign file.
+    if status == c.status && !c.tasks.iter().any(|t| cut_off(t.status).is_some()) {
         return Ok(c);
     }
     // Another live process (the desktop app and `flint serve` share a data
     // folder) is driving it: its running work is not interrupted.
-    // A record with no live work (finished, paused, pending) has nothing to
-    // reconcile: skip the process probe and the rewrite (F1a-008).
-    let has_live_work = matches!(c.status, CampaignStatus::Running | CampaignStatus::Merging)
-        || c.tasks.iter().any(|t| {
-            t.status.is_live() || matches!(t.status, TaskStatus::Resolving | TaskStatus::Verifying)
-        });
-    if !has_live_work {
+    if c.process_epoch == epoch() || epoch_alive(&c.process_epoch) {
         return Ok(c);
     }
-    if c.process_epoch == me || epoch_alive(&c.process_epoch) {
-        return Ok(c);
+    let mut events = put_back(&mut c, "the app stopped");
+    if status != c.status {
+        events.push(("campaign-interrupted".into(), None, format!("was {:?} when the app stopped", c.status)));
+        c.status = status;
     }
-    let mut changed = Vec::new();
-    for t in &mut c.tasks {
-        let to = match t.status {
-            s if s.is_live() => TaskStatus::Interrupted,
-            // The resolver's pane is gone with the process.
-            TaskStatus::Resolving => TaskStatus::Interrupted,
-            // The worker finished; only the verifier was cut off.
-            TaskStatus::Verifying => TaskStatus::Completed,
-            _ => continue,
-        };
-        changed.push((t.id.clone(), t.status));
-        t.status = to;
-    }
-    let project_cut = matches!(c.status, CampaignStatus::Running | CampaignStatus::Merging);
-    if project_cut {
-        c.status = CampaignStatus::Interrupted;
-    }
-    c.process_epoch = me;
-    if project_cut || !changed.is_empty() {
-        c.updated_at = now();
-    }
-    // Nothing was interrupted: only the owner would change, and that is
-    // recorded the next time the campaign is saved for a real reason.
-    if project_cut || !changed.is_empty() {
-        save(data_folder, &c)?;
-    }
-    for (task, from) in changed {
-        append_event(data_folder, id, "task-interrupted", Some(&task), &format!("was {from:?} when the app stopped"));
-    }
-    if project_cut {
-        append_event(data_folder, id, "campaign-interrupted", None, "the app stopped while the campaign ran");
+    c.process_epoch = epoch();
+    c.updated_at = now();
+    save(data_folder, &c)?;
+    for (kind, task, detail) in events {
+        append_event(data_folder, id, &kind, task.as_deref(), &detail);
     }
     Ok(c)
 }
@@ -3235,6 +3244,50 @@ pub(crate) mod tests {
         };
         let c = transition(&d, "c", mv).unwrap();
         assert_eq!((c.tasks[0].status, c.tasks[0].attempt), (TaskStatus::Queued, 0));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A campaign of one task per status in `tasks`, as `driver` left it.
+    fn left_at(d: &Path, id: &str, driver: &str, status: CampaignStatus, tasks: &[TaskStatus]) -> Campaign {
+        let names = ["a", "b", "v", "r"];
+        create(d, input(Some(id), names[..tasks.len()].iter().map(|n| plan(n, &[], &[])).collect())).unwrap();
+        let mut c = read_raw(d, id).unwrap();
+        c.driver = driver.into();
+        c.status = status;
+        for (t, s) in c.tasks.iter_mut().zip(tasks) {
+            t.status = *s;
+        }
+        c.process_epoch = epoch();
+        save(d, &c).unwrap();
+        c
+    }
+
+    #[test]
+    fn finished_work_waits_for_the_person_when_the_app_is_gone() {
+        use TaskStatus::{Cancelled, Merged, Pending};
+        let d = data_dir("waiting");
+        let after = |id: &str, status: CampaignStatus, tasks: &[TaskStatus], proposal: Option<&str>| {
+            let mut c = left_at(&d, id, DRIVER_RENDERER, status, tasks);
+            c.proposal_id = proposal.map(String::from);
+            c.process_epoch = "an-earlier-process".into();
+            save(&d, &c).unwrap();
+            let got = get(&d, id).unwrap();
+            assert_eq!(got, get(&d, id).unwrap(), "stable on the next read");
+            assert_eq!(got.proposal_id, c.proposal_id);
+            (got.status, got == c)
+        };
+        // The proposal is stored: nothing was cut off.
+        assert_eq!(after("proposed", CampaignStatus::Merging, &[Merged, Cancelled], Some("p1")), (CampaignStatus::Merging, true));
+        assert!(!events(&d, "proposed").unwrap().iter().any(|e| e["kind"] == "campaign-interrupted"));
+        // The final gate was cut off: it is started again from the review.
+        assert_eq!(after("gate", CampaignStatus::Merging, &[Merged], None).0, CampaignStatus::Reviewing);
+        // What a version that called both of these interrupted has left.
+        assert_eq!(after("lost", CampaignStatus::Running, &[Merged, Cancelled], Some("p1")).0, CampaignStatus::Merging);
+        assert_eq!(after("marked", CampaignStatus::Interrupted, &[Merged], Some("p1")).0, CampaignStatus::Merging);
+        assert_eq!(after("lost-gate", CampaignStatus::Running, &[Merged], None).0, CampaignStatus::Reviewing);
+        // Work that is still owed was interrupted.
+        assert_eq!(after("owed", CampaignStatus::Running, &[Merged, Pending], None).0, CampaignStatus::Interrupted);
+        assert_eq!(after("skipped", CampaignStatus::Running, &[Cancelled], None).0, CampaignStatus::Interrupted);
         std::fs::remove_dir_all(&d).ok();
     }
 

@@ -2563,6 +2563,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_proposal_that_waits_outlives_a_restart() {
+        let f = fx();
+        make(&f, "c1", vec![task("a", &[], "src/a")], 1);
+        approve(&f, "c1");
+        campaign::update(&f.data, "c1", |c| {
+            c.tasks[0].status = TaskStatus::Merged;
+            c.status = CampaignStatus::Merging;
+            c.proposal_id = Some("p1".into());
+            Ok(((), vec![]))
+        })
+        .unwrap();
+        let path = f.data.join("campaigns").join("c1").join("campaign.json");
+        let mut record: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        record["processEpoch"] = json!("an-earlier-life");
+        std::fs::write(&path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+
+        let driver = Driver::new(Fake::new(&f.data, &f.root, 1));
+        pass(&driver).await;
+        pass(&driver).await;
+        let c = campaign::get(&f.data, "c1").unwrap();
+        assert_eq!((c.status, c.proposal_id.as_deref()), (CampaignStatus::Merging, Some("p1")));
+    }
+
+    #[tokio::test]
     async fn a_campaign_outside_the_roots_is_never_driven() {
         let f = fx();
         let elsewhere = fx();
