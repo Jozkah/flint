@@ -26,6 +26,8 @@ import { useThreads } from '@/hooks/useThreads'
 import { useWebSearchChoice } from '@/hooks/useWebSearchChoice'
 import { useWebSearchConfig } from '@/hooks/useWebSearchConfig'
 import { VOICE_MODEL_ID } from '@/lib/voice/voiceModel'
+import { useChatSessions } from '@/stores/chat-session-store'
+import { useMessageErrors } from '@/stores/message-errors'
 import { chatExtras } from '../appExtrasChat'
 import { appSources } from '../sources'
 
@@ -55,6 +57,8 @@ beforeEach(() => {
   localStorage.clear()
   store.messages = []
   store.attachments = []
+  useChatSessions.setState({ sessions: {} })
+  useMessageErrors.setState({ errors: {} })
   useWebSearchChoice.setState({ byScope: {} })
   useGeneralSetting.setState({ reasoningDefault: 'model' })
   chat({}, {})
@@ -65,6 +69,25 @@ describe('a reply that failed', () => {
     store.messages = [msg('u', 'user', { error: 'The key was refused' })]
     const [u] = await appSources.chatMessages('t1')
     expect(u.notes).toEqual([{ kind: 'error', text: 'The reply failed: The key was refused' }])
+  })
+
+  it('says why when the reply failed before it was saved', async () => {
+    // The desktop puts the reason on the empty reply on its screen, which is never stored.
+    store.messages = [msg('u0', 'user'), msg('a0', 'assistant'), msg('u', 'user')]
+    useChatSessions.setState({
+      sessions: { t1: { chat: { messages: [{ id: 'u0', role: 'user' }, { id: 'a0', role: 'assistant' }, { id: 'u', role: 'user' }, { id: 'live', role: 'assistant' }] } } },
+    } as never)
+    useMessageErrors.setState({ errors: { live: 'Couldn’t reach the provider' } })
+    const [u0, a0, u] = await appSources.chatMessages('t1')
+    expect(u.notes).toEqual([{ kind: 'error', text: 'The reply failed: Couldn’t reach the provider' }])
+    expect(u0.notes ?? a0.notes).toBeUndefined()
+  })
+
+  it('says why before the reason is saved with the message', async () => {
+    store.messages = [msg('u', 'user')]
+    useMessageErrors.setState({ errors: { u: 'The key was refused' } })
+    const [u] = await appSources.chatMessages('t1')
+    expect(u.notes?.[0].text).toContain('The key was refused')
   })
 
   it('says so when the chat outgrew the model’s context', async () => {
