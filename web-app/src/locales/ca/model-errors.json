@@ -44,6 +44,7 @@
   "serverStartFailed": "No s'ha pogut iniciar el servidor",
   "azureEndpointMissing": "No hi ha cap punt final configurat per a {{provider}}. Defineix l'URL base a Configuració > Proveïdors de models.",
   "unreadableReply": "El model ha escrit una vegada i una altra respostes que el seu servidor no ha pogut llegir. Torna-ho a provar o canvia de model.",
+  "modelNotOffered": "Aquest servei no ofereix (o ja no ofereix) {{model}}, o la teva clau no hi té accés. Tria un altre model o actualitza la llista de models a Configuració > Proveïdors de models.",
   "emptyReply": "El model ha acabat sense retornar cap resposta. Prova de regenerar-la o revisa la configuració del proveïdor.",
   "gpuCrashCpuFallbackTitle": "El controlador de la GPU ha fallat",
   "gpuCrashCpuFallbackQuestion": "El controlador de la GPU ha fallat mentre carregava aquest model. Voleu carregar-lo a la CPU? Anirà més lent.",

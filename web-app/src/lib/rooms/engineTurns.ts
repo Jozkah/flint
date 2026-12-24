@@ -3,6 +3,7 @@ import { cleanReply } from './cleanReply'
 import { participantSampling } from './persona'
 import { estimateTokens } from '@/lib/context-manager'
 import { isAbortLike } from '@/lib/coworkRunner'
+import { explainMissingModel } from '@/lib/model/missingModel'
 import { noteToolsRefused, refusesTools } from '@/lib/model/refusedTools'
 import { decideRetry, isOutage, waitFor } from '@/lib/runRetry'
 import {
@@ -639,6 +640,7 @@ export class RoomRunTurns extends RoomRunBase {
       throw new RunAborted()
     }
     const err = toRoomCallError(e, this.signal)
+    err.message = explainMissingModel(err.message, args.model.id)
     if (err.facts.retried && isOutage(err.facts)) this.downProviders.add(args.model.provider)
 
     if (err.kind === 'overflow' && !st.shrink) {

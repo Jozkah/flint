@@ -81,6 +81,7 @@ import { ABANDONED_CALL, attend } from './model/attendModel'
 import { DEFAULT_PATIENCE_MS } from './model/patientModel'
 import { patientFor, reviving } from './model/patientFor'
 import { mostTools } from './model/refusedDefinitions'
+import { explainMissingModel } from './model/missingModel'
 import { explainRefusedTools, noteToolsRefused, toolsRefused } from './model/refusedTools'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useAssistant } from '@/hooks/useAssistant'
@@ -2941,7 +2942,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
             : unwrapped instanceof Error
               ? unwrapped.message
               : JSON.stringify(unwrapped)
-        const said = stripRetryErrorWrapper(rawMessage)
+        const said = explainMissingModel(stripRetryErrorWrapper(rawMessage), modelId)
         const baseMessage = this.goesOnWithoutTools ? said : explainRefusedTools(said, modelId)
         // Say why the turn failed, not only that it did.
         if (myRun) endChatRun(threadId, 'error', baseMessage, myRun)

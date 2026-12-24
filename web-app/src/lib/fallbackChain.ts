@@ -1,4 +1,5 @@
 import { isContextOverflowMessage } from '@/utils/error'
+import { isMissingModel } from '@/lib/model/missingModel'
 
 /** A fallback entry is stored as `provider::modelId`, like the router's cache key. */
 const SEP = '::'
@@ -67,8 +68,8 @@ function statusOf(error: unknown, message: string): number | null {
 
 /**
  * Whether a failed request is worth retrying on another model: the model or
- * server is overloaded, unreachable or not loaded. A stop, an oversized
- * prompt, or a 4xx the next model would reject too is not. A credentials
+ * server is overloaded, unreachable, not loaded or gone for good. A stop, an
+ * oversized prompt, or a 4xx the next model would reject too is not. A credentials
  * failure only moves on to a model of a different provider.
  */
 export function shouldFallback(
@@ -84,6 +85,7 @@ export function shouldFallback(
     cause instanceof Error ? cause.message : '',
   ].join(' ')
   if (isContextOverflowMessage(message)) return false
+  if (isMissingModel(message)) return true
   const status = statusOf(error, message)
   if (status === 401 || status === 403 || CREDENTIALS.test(message)) {
     return otherProvider

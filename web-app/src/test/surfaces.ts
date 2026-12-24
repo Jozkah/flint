@@ -343,5 +343,5 @@ export async function room(service: Service, turns = 4) {
   )
   return messagesOf(p)
     .filter((m) => m.kind === 'speech')
-    .map((m) => [m.status, m.text])
+    .map((m) => [m.status, m.text || (m.error?.message ?? '')])
 }
