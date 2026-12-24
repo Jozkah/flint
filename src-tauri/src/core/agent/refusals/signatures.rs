@@ -53,7 +53,7 @@ impl Signatures {
             return;
         };
         if !self.required && !self.given && !says(&server, &SERVES_GEMINI) {
-            let calls = messages.iter_mut().flat_map(|message| calls_of(message));
+            let calls = messages.iter_mut().flat_map(calls_of);
             for call in calls.filter_map(Value::as_object_mut) {
                 call.remove(ADDED);
             }

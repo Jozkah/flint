@@ -40,12 +40,15 @@ pub(super) struct Turns {
     apart: bool,
 }
 
+/// One way to put the turns of a conversation right.
+type Step = fn(Vec<Value>) -> Vec<Value>;
+
 impl Turns {
     pub(super) fn fit(&self, body: &mut Value) {
         let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
             return;
         };
-        let steps: [(bool, fn(Vec<Value>) -> Vec<Value>); 6] = [
+        let steps: [(bool, Step); 6] = [
             (self.no_calls, told_by_the_user),
             (self.one_call, one_by_one),
             (self.no_system, said_by_the_user),

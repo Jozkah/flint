@@ -306,17 +306,14 @@ fn mend(node: &mut Schema, references: &mut References) {
     if !described {
         node.insert("properties".to_string(), json!({}));
     }
-    match node.remove("required") {
-        Some(Value::Array(required)) => {
-            let required = match node.get("properties") {
-                Some(properties) => unique(required.into_iter().filter(|name| {
-                    name.as_str().is_some_and(|name| properties.get(name).is_some())
-                })),
-                None => required,
-            };
-            node.insert("required".to_string(), required.into());
-        }
-        Some(_) | None => {}
+    if let Some(Value::Array(required)) = node.remove("required") {
+        let required = match node.get("properties") {
+            Some(properties) => unique(required.into_iter().filter(|name| {
+                name.as_str().is_some_and(|name| properties.get(name).is_some())
+            })),
+            None => required,
+        };
+        node.insert("required".to_string(), required.into());
     }
     if !node.get("additionalProperties").is_some_and(|more| more.is_boolean() || more.is_object()) {
         node.remove("additionalProperties");
