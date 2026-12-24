@@ -130,6 +130,7 @@ pub mod state_schema;
 pub mod subagent;
 pub mod subagent_memory;
 pub mod team_children;
+mod text_calls;
 pub mod test_triage;
 pub mod todo;
 pub mod tool_rules;

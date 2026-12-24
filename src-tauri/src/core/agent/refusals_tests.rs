@@ -17,6 +17,8 @@ mod lengths;
 mod replies;
 #[path = "refusals_tests/signatures.rs"]
 mod signatures;
+#[path = "refusals_tests/written_calls.rs"]
+mod written_calls;
 
 /// A server that turns down each request `objects` has something to say about,
 /// and answers any other.

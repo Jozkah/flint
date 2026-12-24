@@ -18,6 +18,7 @@ use super::genai_bridge::{next_delay, request, ChatPlan};
 use super::r#loop::ModelInvoker;
 use super::on_the_wire::OnTheWire;
 use super::refusals;
+use super::text_calls::Reader;
 use super::unreadable::{self, MAX_SLIPS};
 use super::verification::strip_reasoning;
 
@@ -45,6 +46,7 @@ pub(super) async fn see_through<'a>(
         length.say(&mut asked);
         wire.send(&mut asked);
         let sent = refusals::fit(url, asked);
+        reply.reader.offer(url, &sent);
         let plan = plan(&sent)?;
         let (sink, heard) = mpsc::unbounded_channel();
         let asking = async {
@@ -56,9 +58,8 @@ pub(super) async fn see_through<'a>(
         // In this one task, so a run that is stopped takes both with it.
         let (ended, ()) = tokio::join!(asking, reply.pass_on(heard, events, &mut wire));
         let ended = match ended {
-            Ok(mut completion) => {
+            Ok(completion) => {
                 refusals::answered(url, &sent, &completion);
-                wire.receive(&mut completion);
                 if let Some(wrote) = length.is_cut_short(&completion, plan.wire.reply_limit(), reply.is_begun(body)) {
                     reply.broke_off(body);
                     reply.fault = None;
@@ -71,7 +72,10 @@ pub(super) async fn see_through<'a>(
                     continue;
                 }
                 reply.let_go(events);
+                let mut reader = std::mem::take(&mut reply.reader);
                 let mut completion = reply.complete(completion);
+                show(reader.make_calls(&mut completion), events);
+                wire.receive(&mut completion);
                 length.add_up(&mut completion);
                 return Ok(completion);
             }
@@ -95,6 +99,7 @@ pub(super) async fn see_through<'a>(
             // Held back as a possible repeat, it never showed that it was none.
             reply.rest = None;
             reply.let_go(events);
+            show(reply.reader.give_up(), events);
             return Err(match ended.unreadable {
                 Some(fault) => format!(
                     "The model kept writing replies that its server could not read; try again or pick another model.\n\n{fault}"
@@ -195,6 +200,8 @@ struct Reply {
     most: Option<u64>,
     /// Whether it goes without thinking for the same reason.
     unthinking: bool,
+    /// Finds the calls a model wrote out as text.
+    reader: Reader,
 }
 
 impl Reply {
@@ -249,14 +256,17 @@ impl Reply {
                     }
                     let half = self.loose.split_off(whole_len(&self.loose));
                     *text = std::mem::replace(&mut self.loose, half);
+                    self.now.text.push_str(text);
+                    *text = self.reader.show(text);
                     if text.is_empty() {
                         continue;
                     }
-                    self.now.text.push_str(text);
                 }
                 StreamEvent::Reasoning { text } => self.now.reasoning.push_str(text),
                 StreamEvent::ToolCallStarted { id, name } => {
                     self.let_go(events);
+                    // The server reads the calls itself: what looks like one is text.
+                    show(self.reader.give_up(), events);
                     wire.own_id(id);
                     wire.own_name(name);
                 }
@@ -274,10 +284,8 @@ impl Reply {
     fn let_go(&mut self, events: &mpsc::UnboundedSender<StreamEvent>) {
         let mut text = std::mem::take(&mut self.loose);
         text.push_str(&self.rest.as_mut().map(Rest::end).unwrap_or_default());
-        if !text.is_empty() {
-            self.now.text.push_str(&text);
-            let _ = events.send(StreamEvent::Token { text });
-        }
+        self.now.text.push_str(&text);
+        show(self.reader.show(&text), events);
     }
 
     /// Whether there is an answer to go on with by now.
@@ -293,6 +301,7 @@ impl Reply {
         if !is_begun(body, &self.before.text) {
             self.before = Written::default();
             self.rest = None;
+            self.reader = Reader::default();
             return;
         }
         self.before.reasoning = both(&self.before.reasoning, &now.reasoning);
@@ -316,6 +325,12 @@ impl Reply {
             }
         }
         completion
+    }
+}
+
+fn show(text: String, events: &mpsc::UnboundedSender<StreamEvent>) {
+    if !text.is_empty() {
+        let _ = events.send(StreamEvent::Token { text });
     }
 }
 

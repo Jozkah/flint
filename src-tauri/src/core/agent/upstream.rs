@@ -288,7 +288,7 @@ fn sanitize_invalid_json_escapes(s: &str) -> String {
 /// `dirty` is false only when the text already parsed as an object untouched.
 /// Tries the text as-is, then with lone backslashes re-escaped; each pass also
 /// accepts a leading object followed only by unmatched trailing `}`.
-fn recover_args_str(t: &str) -> Option<(Value, bool)> {
+pub(super) fn recover_args_str(t: &str) -> Option<(Value, bool)> {
     if let Ok(v @ Value::Object(_)) = serde_json::from_str::<Value>(t) {
         return Some((v, false));
     }
@@ -348,7 +348,7 @@ fn strip_code_fence(t: &str) -> Option<&str> {
 
 /// Outside JSON strings: drop a comma that directly precedes `}` or `]`, and
 /// spell Python's `True`/`False`/`None` as JSON. `None` when nothing changed.
-fn loosen_json_literals(t: &str) -> Option<String> {
+pub(super) fn loosen_json_literals(t: &str) -> Option<String> {
     let chars: Vec<char> = t.chars().collect();
     let mut out = String::with_capacity(t.len());
     let (mut i, mut in_str, mut esc, mut changed) = (0, false, false, false);
@@ -403,7 +403,7 @@ fn loosen_json_literals(t: &str) -> Option<String> {
 /// The first brace-balanced `{...}` substring of `s`, quote- and
 /// escape-aware, or None when the braces never balance. Braces inside string
 /// values (a path, a code snippet in a `content` field) do not end it.
-fn first_json_object(s: &str) -> Option<&str> {
+pub(super) fn first_json_object(s: &str) -> Option<&str> {
     let start = s.find('{')?;
     let mut depth = 0i32;
     let mut in_str = false;
