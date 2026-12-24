@@ -1,4 +1,5 @@
 import { Callout, DocPage, Ext, Table, type Sec } from '../components/Doc'
+import { Frame, Shot } from '../components/Shot'
 import { ExternalLink, Icon } from '../components/ui'
 import { LINKS, mb, OS_LABEL, pageHref, RELEASE, asset, type OS } from '../lib/site'
 import changelog from '../generated/changelog.json'
@@ -41,6 +42,9 @@ export function Docs() {
       <div className="wrap-wide prose-wide">
         <h2 className="sr-only">Start</h2>
         <div className="dgrid">
+          <Card href={pageHref('getting-started')} title="Getting started" external={false}>
+            New to Flint? Your first model, chat and Cowork task, step by step.
+          </Card>
           <Card href={pageHref('install')} title="Install guide" external={false}>
             Download, open an unsigned installer, bring your first model.
           </Card>
@@ -117,6 +121,141 @@ export function Docs() {
   )
 }
 
+export function GettingStarted() {
+  const sections: Sec[] = [
+    {
+      id: 'set-up',
+      title: '1. Install and set up',
+      body: (
+        <>
+          <p>
+            Download Flint and open it. Your system warns you the first time because the installer is not signed; the <a href={pageHref('install')}>install guide</a> shows how to get past that.
+          </p>
+          <ol>
+            <li>
+              On the first screen, pick what you want to do and click <b>Let’s start</b>. Flint prepares the engine that runs models on your computer.
+            </li>
+            <li>
+              When it is ready, click <b>Continue</b>.
+            </li>
+            <li>
+              On the last screen, click <b>Finish without a model</b>. You add one in the next step.
+            </li>
+          </ol>
+        </>
+      ),
+    },
+    {
+      id: 'model',
+      title: '2. Get a model',
+      body: (
+        <>
+          <p>A model is the file that writes the answers. Flint does not come with one, so you choose it.</p>
+          <ol>
+            <li>
+              Click <b>Models</b> in the sidebar, then <b>Browse Hugging Face</b>. Hugging Face is a public library of free models.
+            </li>
+            <li>
+              Under <b>Recommended to start</b>, find the model marked <b>Best start here</b> and click <b>Download</b>. These are between about 1 and 4 GB.
+            </li>
+            <li>
+              When it says <b>Installed</b>, click <b>New Chat</b> next to it.
+            </li>
+          </ol>
+          <Callout title="No “Recommended to start” list?">
+            Flint 1.1 and older do not have it. Search for <code>unsloth/Qwen3-1.7B-GGUF</code> instead and download that. Flint has already picked the version that suits your computer.
+          </Callout>
+          <p>
+            If you already pay for a service such as OpenAI, you can use that instead: open it on the <b>Models</b> page and paste your API key. Your messages then go to that company. With a downloaded model they stay on your computer.
+          </p>
+        </>
+      ),
+    },
+    {
+      id: 'chat',
+      title: '3. Have your first chat',
+      body: (
+        <>
+          <p>
+            Type a question and press Enter. The first answer takes longer because the model has to load. The model’s name is under the message box; click it to switch to another one.
+          </p>
+          <p>
+            To ask about a short document, click <b>+</b> in the message box and choose <b>Add documents or files</b>. If Flint asks how to add it, pick <b>Inject into chat</b>. To see what the model was given, click <b>Details</b> at the top and look under <b>What Flint is using</b>.
+          </p>
+          <p>Models can be wrong and still sound sure. Check anything important.</p>
+        </>
+      ),
+    },
+    {
+      id: 'cowork',
+      title: '4. Let Flint work on your files',
+      body: (
+        <>
+          <p>Chat answers questions. Cowork does tasks: it can read a folder, change files and run commands.</p>
+          <Callout tone="warn" title="Practice on a copy">
+            Once you attach a folder, every change you allow is made to the real files in it. Use a copy of a folder until you know how it behaves.
+          </Callout>
+          <ol>
+            <li>
+              Click the <b>Cowork</b> tab at the top of the sidebar, then <b>New session</b>.
+            </li>
+            <li>
+              Click the folder icon at the top of the page and choose <b>Attach a folder</b>.
+            </li>
+            <li>
+              Check that it says <b>Ask</b> under the message box. That means Flint waits for your answer before it changes a file or runs a command. If it says anything else, click it and choose <b>Ask before changes</b>.
+            </li>
+            <li>
+              Start with a question, such as “List the files in this folder and suggest clearer names. Don’t change anything yet.”
+            </li>
+            <li>
+              Read the suggestions, then ask for one small change: “Rename the first one.”
+            </li>
+            <li>
+              Flint shows a card like the one below before it acts. Read it, then click <b>Allow once</b> or <b>Deny</b>.
+            </li>
+          </ol>
+          <div className="gs-shot">
+            <Frame flat>
+              <Shot
+                id="03-cowork-tools"
+                region={{ x: 336, y: 306, w: 732, h: 227 }}
+                alt="An approval card: Flint wants to run a command. It shows the command, why, and what allowing it means, with Deny and Allow once buttons."
+                sizes={[680, 92]}
+              />
+            </Frame>
+          </div>
+          <p>
+            To see what changed, open <b>Output</b> at the top and choose <b>Changes</b>. <b>Undo</b> there puts files back the way they were before a turn, as long as nobody has edited them since. It cannot undo a command that already ran.
+          </p>
+          <p>Small models often lose track of longer tasks. If Cowork struggles, try a bigger model.</p>
+        </>
+      ),
+    },
+    {
+      id: 'help',
+      title: 'If you get stuck',
+      body: (
+        <ul>
+          <li>
+            <b>Answers are very slow.</b> The model is probably too big for your computer. Download a smaller one that is marked <b>Fits in memory</b>.
+          </li>
+          <li>
+            <b>You cannot find a page.</b> A new install starts with a short sidebar. Click <b>Search anything</b> at the top of it, or add pages under Settings → Appearance.
+          </li>
+          <li>
+            <b>You want the first-run guide back.</b> Open it from Settings → General.
+          </li>
+          <li>
+            <b>Something is broken.</b> Look in the <a href={pageHref('faq')}>FAQ</a>, or <Ext href={LINKS.issues}>report it</Ext>. Screenshots help.
+          </li>
+        </ul>
+      ),
+    },
+  ]
+  return <DocPage eyebrow="Getting started" title="Getting started with Flint" lede="From a fresh install to your first chat and your first task. You do not need to know anything about AI models." sections={sections} />
+}
+
 const OSES: OS[] = ['windows', 'macos', 'linux']
 
 export function Install() {
@@ -175,7 +314,7 @@ export function Install() {
       title: 'Bring your models',
       body: (
         <>
-          <p>Open Discover to search Hugging Face and choose the exact GGUF quantization, or the MLX repository on Apple silicon, that you want. Downloads start only when you click Download, and they support pause and resume. You can still import a GGUF file you already have (Models → llama.cpp → Import), or add a cloud provider with your own key.</p>
+          <p>On the Models page, click Browse Hugging Face to open Discover, then search and choose the exact GGUF quantization, or the MLX repository on Apple silicon, that you want. Downloads start only when you click Download, and they support pause and resume. You can still import a GGUF file you already have (Models → llama.cpp → Import), or add a cloud provider with your own key.</p>
           <p>The Models page separates what was measured on your device from what is only estimated. An estimate never stops you from trying a model.</p>
         </>
       ),
@@ -264,7 +403,7 @@ export function Faq() {
       body: (
         <>
           {q('Which models can I use?', <p>GGUF models through the bundled llama.cpp engine, MLX models on Apple silicon, and any OpenAI-compatible or Anthropic-compatible provider with your own key, including a server on your network.</p>)}
-          {q('Does Flint download models for me?', <p>Only when you ask. Open Discover to search Hugging Face and pick a GGUF quantization or an MLX repository, and the download starts when you click Download. Flint does not discover or download models in the background. You can also import files you already have, or connect a provider.</p>)}
+          {q('Does Flint download models for me?', <p>Only when you ask. On the Models page, click Browse Hugging Face to open Discover, then pick a GGUF quantization or an MLX repository, and the download starts when you click Download. Flint does not discover or download models in the background. You can also import files you already have, or connect a provider.</p>)}
           {q('Do local models work on Intel Macs?', <p>No. Local models on macOS need Apple silicon (M1 or later). Intel Macs can still use cloud providers.</p>)}
         </>
       ),
@@ -274,8 +413,8 @@ export function Faq() {
       title: 'Cowork and permissions',
       body: (
         <>
-          {q('What is the difference between Chat and Cowork?', <p>Chat is for questions, writing and documents. Cowork is for tasks that touch files: an agent reads, writes and runs commands in a sandbox or a managed copy of your project, asks before anything you have not allowed, and ends each run with a plain summary.</p>)}
-          {q('Can the agent change my files without asking?', <p>Only in ways you have allowed. Run modes are Auto, Ask before changes and Review, and a repository starts in Review. Flint shows a diff before writes and can work in a managed Git worktree, so nothing reaches your folder until you apply it.</p>)}
+          {q('What is the difference between Chat and Cowork?', <p>Chat is for questions, writing and documents. Cowork is for tasks that touch files: an agent reads, writes and runs commands in a sandbox, in the folder you attach, or in a separate Git worktree of it, asks before anything you have not allowed, and ends each run with a plain summary.</p>)}
+          {q('Can the agent change my files without asking?', <p>Not unless you choose that. When you attach a folder, Cowork starts in Ask before changes: each change waits for you, and the ones you allow are made to the real files in that folder. Review first changes nothing, while Auto mode and Bypass permissions do not ask. For a Git project you can choose Managed worktree instead, so your folder only changes when you merge.</p>)}
           {q('What do the approval options mean?', <p>“Allow once” covers only that request and is never saved. “Allow in this conversation” covers that tool in that conversation until you revoke it. “Always allow” applies in every conversation until you revoke it. Every standing grant is listed on the Permissions page.</p>)}
           {q('Does the run summary just repeat what the model said?', <p>No. It is recorded by Flint. Only real test, build and lint commands count as checks, and anything the model merely claims is labelled as not verified by Flint.</p>)}
           {q('Can I use Flint from my phone?', <p>There is a remote access preview. You pair a phone over Tailscale, your LAN or loopback and use Chat, Cowork and Rooms, while models, keys and files stay on the desktop.</p>)}
