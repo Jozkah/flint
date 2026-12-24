@@ -137,3 +137,77 @@ async fn job_actions_without_a_command_answer_as_before() {
     let status = bash(&json!({"action": "status", "job_id": "nope"}), &ctx).await;
     assert!(status.contains("unknown or already-collected job_id 'nope'"), "{status}");
 }
+
+/// A repository with one commit, or nothing where git is not installed.
+fn repo_with_a_commit(at: &Path) -> Option<()> {
+    let git = crate::tools::git_native::discover_git()?;
+    std::fs::create_dir_all(at).unwrap();
+    std::fs::write(at.join("a.txt"), "one\n").unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["add", "a.txt"],
+        &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first commit"],
+    ] {
+        let run = std::process::Command::new(&git).args(args).current_dir(at).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    }
+    Some(())
+}
+
+fn split(command: &str) -> Vec<crate::tools::nul_programs::Piece> {
+    crate::tools::nul_programs::split_for_host_git(command, &[]).unwrap()
+}
+
+/// `git -C <dir>` reads in the folder it names, relative to where the shell
+/// starts or absolute, and a folder outside the run's own keeps the approval.
+#[tokio::test]
+async fn a_git_read_in_a_named_folder_runs_there_when_the_run_may_read_it() {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("workspace");
+    let outside = base.path().join("outside");
+    if repo_with_a_commit(&root.join("my repo")).is_none() {
+        return;
+    }
+    repo_with_a_commit(&outside).unwrap();
+    let ctx = ToolContext::new(&root, &root, &[]);
+
+    let absolute = root.join("my repo");
+    let command = format!(
+        "git -C 'my repo' log -1 --format=%s; git -C \"{}\" status --short --branch",
+        absolute.display()
+    );
+    let pieces = split(&command);
+    assert!(split_folders_allowed(&ctx, &root, &pieces));
+    let out = run_split_read_only(&json!({}), &ctx, &root, pieces).await;
+    assert!(out.contains("first commit"), "{out}");
+    assert!(out.contains("## "), "{out}");
+    assert!(!out.contains("ERROR"), "{out}");
+
+    for dir in [outside.display().to_string(), "../outside".into(), "missing".into()] {
+        let pieces = split(&format!("git -C \"{dir}\" status"));
+        assert!(!split_folders_allowed(&ctx, &root, &pieces), "{dir}");
+        let out = run_split_read_only(&json!({}), &ctx, &root, pieces).await;
+        assert!(out.starts_with("ERROR: git:"), "{dir}: {out}");
+    }
+}
+
+/// The whole call, where the machine's null device refuses the sandbox: a
+/// plain read no longer raises the question, a write still does.
+#[tokio::test]
+async fn a_git_read_in_a_named_folder_does_not_ask_to_leave_the_sandbox() {
+    if !crate::tools::jail::null_device_refuses_sandbox() {
+        return;
+    }
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().to_path_buf();
+    if repo_with_a_commit(&root.join("repo")).is_none() {
+        return;
+    }
+    let ctx = ToolContext::new(&root, &root, &[]);
+    let out = bash(&json!({"command": "git -C repo log -1 --format=%s"}), &ctx).await;
+    assert!(out.contains("first commit"), "{out}");
+    assert!(!ctx.null_refusal.is_set(), "{out}");
+
+    let out = bash(&json!({"command": "git -C repo commit --allow-empty -m x"}), &ctx).await;
+    assert!(ctx.null_refusal.is_set(), "{out}");
+}
