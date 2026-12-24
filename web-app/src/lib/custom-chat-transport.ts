@@ -80,6 +80,7 @@ import { DISPATCH_PARAM_KEY, ModelFactory } from './model-factory'
 import { ABANDONED_CALL, attend } from './model/attendModel'
 import { DEFAULT_PATIENCE_MS } from './model/patientModel'
 import { patientFor, reviving } from './model/patientFor'
+import { explainRefusedTools, noteToolsRefused, toolsRefused } from './model/refusedTools'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useAssistant } from '@/hooks/useAssistant'
 import { useThreads } from '@/hooks/useThreads'
@@ -481,6 +482,15 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    * this off so a request is never compacted twice.
    */
   protected compactsAtThreshold = true
+
+  /**
+   * Whether a request goes without tools where the server refuses them. Cowork
+   * turns this off: an agent without tools only tells of work it never did.
+   */
+  protected goesOnWithoutTools = true
+
+  /** The server and model the last request offered tools to, if it did. */
+  private toolsWentTo: { baseUrl: string | undefined; modelId: string } | null = null
 
   /**
    * The window the engine or server said it runs the model in, when the last
@@ -1234,7 +1244,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       get lastUserMessage() { return self.lastUserMessage },
       get hasDocuments() { return self.hasDocuments },
       get ragFeatureAvailable() { return self.ragFeatureAvailable },
-      get modelSupportsTools() { return self.modelSupportsTools },
       get model() { return self.model },
       get routerModel() { return self.routerModel },
       set routerModel(v) { self.routerModel = v },
@@ -1261,6 +1270,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       get mcpChangeText() { return self.mcpChangeText },
       set mcpChangeText(v) { self.mcpChangeText = v },
       getModelSelection: () => self.getModelSelection(),
+      offersTools: () => self.offersTools(),
       chatShellWithheld: () => self.chatShellWithheld(),
       recordMcpSet: (advertised, listed) => self.recordMcpSet(advertised, listed),
     }
@@ -1654,11 +1664,33 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         get compactsAtThreshold() { return self.compactsAtThreshold },
         get overflowRetry() { return self.overflowRetry },
         set overflowRetry(v) { self.overflowRetry = v },
+        leaveToolsOut: () => self.leaveToolsOut(),
         sendWithFallback: (o) => self.sendWithFallback(o),
         getActiveInferenceParams: () => self.getActiveInferenceParams(),
       },
       options
     )
+  }
+
+  /** Whether the model of the next request may be offered tools. */
+  private offersTools(): boolean {
+    const { selectedModel, selectedProvider } = this.getModelSelection()
+    const able =
+      (selectedModel?.capabilities?.includes('tools') ?? this.modelSupportsTools) ||
+      threadToolsGranted(this.threadId)
+    if (!able || !this.goesOnWithoutTools) return able
+    const baseUrl = useModelProvider.getState().getProviderByName(selectedProvider)?.base_url
+    return !toolsRefused({ baseUrl, modelId: selectedModel?.id ?? '' })
+  }
+
+  /** See `OverflowRecoveryHost.leaveToolsOut`. The user is told once. */
+  private leaveToolsOut(): boolean {
+    const server = this.toolsWentTo
+    if (!server) return false
+    if (noteToolsRefused(server)) {
+      toast.info(i18n.t('chat:transport.toolsLeftOut', { model: server.modelId }))
+    }
+    return true
   }
 
   private async sendWithFallback(
@@ -2171,9 +2203,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       )
     }
     this.tools = this.toolsThatFit(this.tools, maxContextTokens, messagesToConvert)
-    const modelSupportsTools =
-      (selectedModel?.capabilities?.includes('tools') ?? this.modelSupportsTools) ||
-      threadToolsGranted(this.threadId)
+    const modelSupportsTools = this.offersTools()
     const documents = await listChatDocuments(this.threadId)
     this.searchableDocuments =
       documents?.scope === 'project' &&
@@ -2219,8 +2249,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     const estimateRatio = this.contextEstimate.ratio(estimateKey)
     const estimatedWindow = Math.floor(maxContextTokens / estimateRatio)
     const toolSchemaTokens =
-      Object.keys(this.tools).length > 0 &&
-      (selectedModel?.capabilities?.includes('tools') ?? this.modelSupportsTools)
+      Object.keys(this.tools).length > 0 && modelSupportsTools
         ? estimateToolSchemaTokens(this.tools)
         : 0
     if (maxContextTokens > 0) {
@@ -2487,6 +2516,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     // Include tools only if we have tools loaded AND model supports them
     const hasTools = Object.keys(this.tools).length > 0
     const shouldEnableTools = hasTools && modelSupportsTools
+    this.toolsWentTo = shouldEnableTools ? { baseUrl: provider?.base_url, modelId } : null
 
     // Cloud providers take reasoning via the AI SDK's per-request
     // providerOptions (native thinking config), not the raw body.
@@ -2890,7 +2920,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
             : unwrapped instanceof Error
               ? unwrapped.message
               : JSON.stringify(unwrapped)
-        const baseMessage = stripRetryErrorWrapper(rawMessage)
+        const said = stripRetryErrorWrapper(rawMessage)
+        const baseMessage = this.goesOnWithoutTools ? said : explainRefusedTools(said, modelId)
         // Say why the turn failed, not only that it did.
         if (myRun) endChatRun(threadId, 'error', baseMessage, myRun)
 

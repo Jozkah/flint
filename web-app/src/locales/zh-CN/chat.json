@@ -329,7 +329,8 @@
     "reasoningLoop": "因重复相同文本，推理已停止。请尝试其他模型或降低思考预算。",
     "serviceUnavailable": "模型服务尚未就绪，或未选择模型或提供商。",
     "contextUsed": "（已使用 {{used}} / {{total}} 个上下文 token。）",
-    "imageOmitted": "(已省略图片:该模型不支持视觉)"
+    "imageOmitted": "(已省略图片:该模型不支持视觉)",
+    "toolsLeftOut": "{{model}} 在此服务器上不接受工具，因此将不使用工具作答。"
   },
   "chainOfThought": {
     "fallbackTool": "tool"

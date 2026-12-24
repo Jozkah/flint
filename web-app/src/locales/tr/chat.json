@@ -334,7 +334,8 @@
     "reasoningLoop": "Aynı metin tekrarlandığı için akıl yürütme durduruldu. Farklı bir model veya daha düşük bir düşünme bütçesi deneyin.",
     "serviceUnavailable": "Model hizmeti hazır değil veya hiçbir model ya da sağlayıcı seçilmedi.",
     "contextUsed": "({{total}} bağlam jetonunun {{used}} tanesi kullanıldı.)",
-    "imageOmitted": "(görsel atlandı: modelin görme yeteneği yok)"
+    "imageOmitted": "(görsel atlandı: modelin görme yeteneği yok)",
+    "toolsLeftOut": "{{model}} bu sunucuda araç kabul etmediğinden araçsız yanıt veriyor."
   },
   "chainOfThought": {
     "fallbackTool": "tool"

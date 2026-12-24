@@ -349,7 +349,8 @@
     "reasoningLoop": "El razonamiento se detuvo tras repetir el mismo texto. Prueba con otro modelo o con un presupuesto de razonamiento menor.",
     "serviceUnavailable": "El servicio de modelos no está listo, o no hay ningún modelo o proveedor seleccionado.",
     "contextUsed": "(Se usaron {{used}} de {{total}} tokens de contexto.)",
-    "imageOmitted": "(imagen omitida: el modelo no tiene visión)"
+    "imageOmitted": "(imagen omitida: el modelo no tiene visión)",
+    "toolsLeftOut": "{{model}} no acepta herramientas en este servidor, así que responde sin ellas."
   },
   "chainOfThought": {
     "fallbackTool": "tool"

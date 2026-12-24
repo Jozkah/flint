@@ -349,7 +349,8 @@
     "reasoningLoop": "Quá trình suy luận đã dừng vì lặp lại cùng một đoạn văn bản. Hãy thử mô hình khác hoặc ngân sách suy nghĩ thấp hơn.",
     "serviceUnavailable": "Dịch vụ mô hình chưa sẵn sàng, hoặc chưa chọn mô hình hay nhà cung cấp.",
     "contextUsed": "(Đã dùng {{used}} trên {{total}} token ngữ cảnh.)",
-    "imageOmitted": "(đã bỏ qua hình ảnh: mô hình không có khả năng nhìn)"
+    "imageOmitted": "(đã bỏ qua hình ảnh: mô hình không có khả năng nhìn)",
+    "toolsLeftOut": "{{model}} không nhận công cụ trên máy chủ này, nên trả lời mà không dùng công cụ."
   },
   "chainOfThought": {
     "fallbackTool": "tool"

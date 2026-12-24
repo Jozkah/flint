@@ -22,7 +22,6 @@ import { chatReadWanted } from '@/lib/chatMentionSources'
 import { SESSION_MESSAGING_TOOLS } from '@/lib/sessionMessagingTools'
 import { useAppState } from '@/hooks/useAppState'
 import { ExtensionManager } from '@/lib/extension'
-import { threadToolsGranted } from '@/hooks/useThreadToolGrants'
 import { ExtensionTypeEnum, VectorDBExtension, type MCPTool } from '@janhq/core'
 import { mcpOrchestrator } from '@/lib/mcp-orchestrator'
 import { isRouterModelSelectable } from '@/lib/mcp-router-model-filter'
@@ -44,7 +43,6 @@ export interface ToolRefreshHost {
   lastUserMessage: string
   hasDocuments: boolean
   ragFeatureAvailable: boolean
-  modelSupportsTools: boolean
   model: LanguageModel | null
   routerModel: LanguageModel | null
   routerModelKey: string
@@ -62,6 +60,8 @@ export interface ToolRefreshHost {
   getModelSelection(): {
     selectedModel?: { id?: string; capabilities?: string[] } | null
   }
+  /** Whether the model of the next request may be offered tools. */
+  offersTools(): boolean
   chatShellWithheld(): boolean
   /** Overridable by subclasses: Cowork records its own set. */
   recordMcpSet(
@@ -96,9 +96,7 @@ export async function refreshTools(
   }
 
   const selectedModel = host.getModelSelection().selectedModel
-  const modelSupportsTools =
-    (selectedModel?.capabilities?.includes('tools') ?? host.modelSupportsTools) ||
-    threadToolsGranted(host.threadId)
+  const modelSupportsTools = host.offersTools()
   // Whether there are documents is read live, before the cache check: a
   // file attached to the thread's project mid-thread changes nothing else
   // in the key, and `host.hasDocuments` is only refreshed by the thread

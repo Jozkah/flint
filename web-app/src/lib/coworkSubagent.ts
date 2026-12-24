@@ -46,6 +46,7 @@ import {
 import { streamCutOff } from '@/lib/streamFinish'
 import { ABANDONED_CALL, attend } from '@/lib/model/attendModel'
 import type { Waiting } from '@/lib/model/patientModel'
+import { explainRefusedTools } from '@/lib/model/refusedTools'
 import { droppedCall } from '@/lib/cowork/run/runStepStream'
 import type { ChildCompaction } from '@/lib/cowork/run/childCompaction'
 import { prepareToolResultImagesForModel } from '@/lib/toolResultImages'
@@ -712,7 +713,9 @@ function childStep(opts: {
         },
         onError: (error) => {
           opts.onFailure(error)
-          return error instanceof Error ? error.message : String(error)
+          const said = error instanceof Error ? error.message : String(error)
+          const { model } = opts
+          return explainRefusedTools(said, typeof model === 'string' ? model : model.modelId)
         },
       })
     )

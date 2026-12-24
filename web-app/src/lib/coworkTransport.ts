@@ -67,6 +67,7 @@ export class CoworkChatTransport extends CustomChatTransport {
   protected override checksProviderBinding = false
   // The run loop compacts, and persists the summary; see `runTurn`'s `compact`.
   protected override compactsAtThreshold = false
+  protected override goesOnWithoutTools = false
   /** Nobody is waiting on the next word of a run, and a restart takes minutes. */
   protected override patienceMs = RUN_PATIENCE_MS
   protected override abandonedCall(toolCallId: string): UIMessageChunk[] {

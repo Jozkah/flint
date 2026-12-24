@@ -3,6 +3,7 @@ import { cleanReply } from './cleanReply'
 import { participantSampling } from './persona'
 import { estimateTokens } from '@/lib/context-manager'
 import { isAbortLike } from '@/lib/coworkRunner'
+import { noteToolsRefused, refusesTools } from '@/lib/model/refusedTools'
 import { decideRetry, isOutage, waitFor } from '@/lib/runRetry'
 import {
   CONSECUTIVE_ERRORS_TO_SUSPEND,
@@ -277,10 +278,31 @@ export class RoomRunTurns extends RoomRunBase {
   }
 
   /**
+   * The turn as the participant's model takes it. Where that is without tools
+   * its prompt tells of none, and the room is told why, once.
+   */
+  private async withToolsItTakes(args: ModelTurnArgs): Promise<ModelTurnArgs> {
+    const { participant, speaker } = args
+    const note = participant && effectiveToolAccess(participant, this.lookup).note
+    if (!participant || !note) return args
+    if (!this.toolNoted.has(participant.id)) {
+      this.toolNoted.add(participant.id)
+      await this.system(note)
+    }
+    const without = { ...participant, toolAccess: 'none' as const }
+    return {
+      ...args,
+      participant: without,
+      speaker: speaker.kind === 'participant' ? { ...speaker, participant: without } : speaker,
+    }
+  }
+
+  /**
    * One model turn: turn-start record, streamed call with retries, then
    * exactly one message closing the turn.
    */
-  async modelTurn(args: ModelTurnArgs): Promise<TurnOutcome> {
+  async modelTurn(turn: ModelTurnArgs): Promise<TurnOutcome> {
+    let args = turn
     const turnId = this.deps.newId()
     const round = this.room.round
     await this.append({ type: 'turn-start', turnId, speaker: args.author, round, at: this.deps.now() })
@@ -299,22 +321,14 @@ export class RoomRunTurns extends RoomRunBase {
     const base = { turnId, author: args.author, kind: args.kind, round }
 
     try {
-      if (args.participant) {
-        const tools = effectiveToolAccess(args.participant, this.lookup)
-        if (tools.note && !this.toolNoted.has(args.participant.id)) {
-          this.toolNoted.add(args.participant.id)
-          await this.system(tools.note)
-        }
-      }
+      args = await this.withToolsItTakes(args)
 
       // Read-only tools for this turn, when the participant has tool access.
       // File tools need the room's folder; web tools do not, so a participant
       // can research even with no folder attached. With no access the context
       // is absent and the turn behaves exactly as before.
       const workspace =
-        args.participant &&
-        args.participant.toolAccess !== 'none' &&
-        modelSupportsTools(args.participant.model, this.lookup)
+        args.participant && args.participant.toolAccess !== 'none'
           ? await this.workspaceFor(args.participant)
           : null
       // The turn's starting point, so its change card shows this turn alone.
@@ -325,8 +339,8 @@ export class RoomRunTurns extends RoomRunBase {
           // The card then shows everything since the workspace was made.
         }
       }
-      const toolContext = this.buildToolContext(args.participant, workspace)
-      const toolsInfo =
+      let toolContext = this.buildToolContext(args.participant, workspace)
+      let toolsInfo =
         toolContext && args.participant
           ? { id: args.participant.id, access: toolContext.access }
           : null
@@ -412,6 +426,18 @@ export class RoomRunTurns extends RoomRunBase {
           // error, never a provider error to classify or retry.
           completed = { raw, message }
         } catch (e) {
+          // The server refused the tools, not the turn.
+          if (toolContext && !live.text && refusesTools(e)) {
+            noteToolsRefused({
+              baseUrl: this.lookup(args.model.provider)?.base_url,
+              modelId: args.model.id,
+            })
+            args = await this.withToolsItTakes(args)
+            toolContext = undefined
+            toolsInfo = null
+            st.built = await this.prompt(args.speaker, args.model, st.instruction, st.shrink, null, live)
+            continue
+          }
           const next = await this.handleTurnError(e, { args, base, live, pricing, toolsInfo, st })
           if (next === 'retry') continue
           return next
