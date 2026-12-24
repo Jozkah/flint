@@ -218,6 +218,51 @@ async fn a_model_that_cannot_think_is_not_asked_to_in_any_format() {
 }
 
 /// Blamed on a guess, the effort is cleared when the request fails without it.
+/// The first request of a run used to be refused by every model from 4.7 on,
+/// and the rest of it went without thinking.
+#[tokio::test]
+async fn the_newest_claude_thinks_from_the_first_request() {
+    let server = Fussy::new(|body| {
+        let refusal = if body["thinking"]["type"] == "enabled" {
+            r#""thinking.type.enabled" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior."#
+        } else if body["tool_choice"]["type"] != "auto" {
+            r#"tool_choice: type "tool" and "any" are not supported for this model."#
+        } else if body.get("temperature").is_some() {
+            "`temperature` is deprecated for this model."
+        } else {
+            return None;
+        };
+        Some((400, claudes(refusal)))
+    })
+    .await;
+    let mut body = step();
+    body["model"] = json!("claude-opus-5-6");
+    body["temperature"] = json!(0.2);
+    body["tool_choice"] = json!({ "type": "function", "function": { "name": "read" } });
+    server.answers(Some("anthropic"), &body).await;
+    let sent = server.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["output_config"]["effort"], "medium");
+}
+
+/// Its thinking is asked for in fields that a service in between may not know.
+#[tokio::test]
+async fn a_service_that_does_not_know_how_claude_is_asked_to_think_still_answers() {
+    for (what, said) in [
+        ("thinking", "thinking.adaptive.display: Extra inputs are not permitted"),
+        ("thinking", "thinking: Input tag 'adaptive' found using 'type' does not match any of the expected tags: 'disabled', 'enabled'"),
+        ("output_config", "output_config: Extra inputs are not permitted"),
+        ("output_config", "output_config.effort: Input should be 'low', 'medium' or 'high'"),
+    ] {
+        let server = Fussy::new(move |body| body.get(what).map(|_| (400, claudes(said)))).await;
+        let mut body = step();
+        body["model"] = json!("claude-opus-5-6");
+        server.answers(Some("anthropic"), &body).await;
+        server.answers(Some("anthropic"), &body).await;
+        assert_eq!(server.sent().len(), 3, "{said}");
+    }
+}
+
 #[tokio::test]
 async fn an_effort_that_was_not_to_blame_is_asked_for_again() {
     let server = Fussy::new(|body| {

@@ -21,6 +21,55 @@ fn version(model: &str) -> Option<Version> {
     Some((part(1)?, part(2).unwrap_or(0)))
 }
 
+/// How a model is asked to think.
+#[derive(Debug, PartialEq)]
+pub(super) enum Thinking {
+    /// It decides how much, and `effort` says how hard to try. Models that keep
+    /// their thoughts to themselves have to be asked to show them.
+    Adaptive { effort: &'static str, ask_to_show: bool },
+    /// At most this many tokens.
+    Budget(i64),
+}
+
+/// How `model` is asked to think with an effort in OpenAI's words. None where
+/// it does not think, or nobody asked it to.
+pub(super) fn thinking(model: &str, effort: &str) -> Option<Thinking> {
+    let version = version(model);
+    if let Some(version) = version.filter(|version| *version >= (4, 6)) {
+        let effort = match effort {
+            "minimal" | "low" => "low",
+            "medium" => "medium",
+            "xhigh" if version >= (4, 7) => "xhigh",
+            "high" | "xhigh" => "high",
+            "max" => "max",
+            _ => return None,
+        };
+        return Some(Thinking::Adaptive { effort, ask_to_show: version >= (4, 7) });
+    }
+    if version.is_some_and(|version| version < (3, 7)) {
+        return None;
+    }
+    match effort {
+        "minimal" | "low" => Some(Thinking::Budget(1024)),
+        "medium" => Some(Thinking::Budget(4096)),
+        "high" => Some(Thinking::Budget(8192)),
+        "xhigh" | "max" => Some(Thinking::Budget(16_384)),
+        _ => None,
+    }
+}
+
+/// Whether `model` takes a temperature and its kin. Newer ones refuse them.
+pub(super) fn takes_sampling(model: &str) -> bool {
+    version(model).is_none_or(|version| version < (4, 7))
+}
+
+/// Whether `model` can be made to call a tool. The newest refuse to be, all but
+/// the smallest.
+pub(super) fn can_be_made_to_call(model: &str) -> bool {
+    version(model).is_none_or(|version| version < (5, 1))
+        || model.to_ascii_lowercase().contains("haiku")
+}
+
 /// How long a reply may get when nobody said. The protocol wants a number, and
 /// one below what the model writes cuts long answers and files short.
 pub(super) fn reply_limit(model: &str) -> i64 {
