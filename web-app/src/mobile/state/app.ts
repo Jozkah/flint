@@ -73,8 +73,9 @@ export type AppState = {
   code: Record<string, { open: string[]; active: string | null }>
   composer: {
     model: ComposerModel | null
-    web: boolean
-    reason: 'auto' | 'on' | 'off'
+    /** Choices for the next chat; undefined follows the computer. */
+    web?: boolean
+    reason?: 'auto' | 'on' | 'off'
     budget: string
     cwMode: 'review' | 'ask' | 'auto' | 'bypass'
     access: 'review-only' | 'managed-worktree' | 'edit-folder'
@@ -111,8 +112,6 @@ export const initialState = (): AppState => ({
   code: {},
   composer: {
     model: null,
-    web: true,
-    reason: 'auto',
     budget: 'Unlimited',
     cwMode: 'ask',
     // Other destinations need the computer's consent dialog.

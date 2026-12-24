@@ -1177,6 +1177,7 @@
     "commandsSkills": "Lệnh và kỹ năng",
     "effort": "Mức độ",
     "effortOwn": "Mô hình này tự quyết định lượng suy nghĩ.",
+    "effortDefault": "Mặc định",
     "effortReset": "Đã đặt lại mức độ",
     "reset": "Đặt lại",
     "faster": "Nhanh hơn",

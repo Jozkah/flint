@@ -1,7 +1,8 @@
 // `RemoteExtras` for chats: what the composer's effort and assistant
 // controls, the context card and WhatJanIsUsing read, and what they do.
 
-import type { ThreadMessage } from '@janhq/core'
+import { ExtensionTypeEnum, type ThreadMessage, type VectorDBExtension } from '@janhq/core'
+import { memoryRecordGet, type MemoryScope, type MemoryView } from '@janhq/tauri-plugin-agent-tools-api'
 import { useThreads } from '@/hooks/useThreads'
 import { getActiveMessages } from '@/hooks/useActiveMessages'
 import { useModelProvider } from '@/hooks/useModelProvider'
@@ -13,7 +14,12 @@ import { useChatAttachments } from '@/hooks/useChatAttachments'
 import { useAppState } from '@/hooks/useAppState'
 import { useToolAvailable } from '@/hooks/useToolAvailable'
 import { useMCPServers } from '@/hooks/useMCPServers'
-import { EFFORT_SETTING_KEY, effortOf, effortProfile, isThinkingOff } from '@/lib/modelEffort'
+import { useGeneralSetting } from '@/hooks/useGeneralSetting'
+import { getServiceHub } from '@/hooks/useServiceHub'
+import { webSearchOnFor } from '@/hooks/useWebSearchChoice'
+import { ExtensionManager } from '@/lib/extension'
+import { defaultEffort, EFFORT_SETTING_KEY, effortOf, effortProfile, isThinkingOff } from '@/lib/modelEffort'
+import { withReasoningDefault } from '@/lib/reasoningDefault'
 import { isOverridden, resolveModel } from '@/lib/modelOverrides'
 import { estimateUnmeasuredTokens } from '@/hooks/useTokensCount'
 import { fixedPromptTokens, reconcileBreakdown } from '@/lib/contextBreakdown'
@@ -31,9 +37,9 @@ import { speedStats, type SpeedSource } from '@/lib/tokenSpeed'
 import { summarizeChatContext } from '@/lib/contextSummary'
 import { extractFilesFromPrompt } from '@/lib/fileMetadata'
 import { attributionOf, requestAttributions } from '@/lib/requestAttribution'
-import type { ScopedMemoryRetrieved } from '@/lib/memoryBinding'
+import { janProjectIdOf, memoryLocation, type ScopedMemoryRetrieved } from '@/lib/memoryBinding'
 import { classifyModelLocation } from '@/lib/modelLocation'
-import { isLocalProvider } from '@/lib/utils'
+import { getModelDisplayName, getProviderTitle, isLocalProvider } from '@/lib/utils'
 import { forkThread } from '@/lib/forkThread'
 import { BRANCH_CHANGED_EVENT, selectVersion as selectBranchVersion } from '@/lib/branchSelect'
 import { regenerateTitle } from '@/lib/regenerateTitle'
@@ -85,6 +91,42 @@ function memoryFrom(messages: ThreadMessage[], threadId: string): ScopedMemoryRe
   }
 }
 
+/** Files indexed for the chat, as WhatJanIsUsing lists them; null when they
+ * could not be read. */
+async function indexedFilesOf(threadId: string) {
+  try {
+    const ext = ExtensionManager.getInstance().get<VectorDBExtension>(ExtensionTypeEnum.VectorDB)
+    return ext?.listAttachments ? await ext.listAttachments(threadId) : []
+  } catch {
+    return null
+  }
+}
+
+const MEMORY_SCOPES: MemoryScope[] = ['chat', 'project', 'user']
+const MAX_MEMORY_LOOKUPS = 12
+
+/** The records behind the memory ids a request used, so the card can say what
+ * they hold. */
+async function memoryViewsOf(threadId: string, memory: ScopedMemoryRetrieved | null): Promise<MemoryView[]> {
+  const ids = [...new Set([...(memory?.injectedIds ?? []), ...(memory?.candidateIds ?? [])])].slice(0, MAX_MEMORY_LOOKUPS)
+  if (!ids.length) return []
+  const dataFolder = await getServiceHub().app().getJanDataFolder().catch(() => undefined)
+  if (!dataFolder) return []
+  const location = memoryLocation(dataFolder, { janProjectId: janProjectIdOf(memory?.projectId) }, threadId)
+  const views: MemoryView[] = []
+  for (const id of ids) {
+    // The id names no scope; the record lives in exactly one of them.
+    for (const scope of MEMORY_SCOPES) {
+      const view = await memoryRecordGet(location, scope, id).catch(() => null)
+      if (view) {
+        views.push(view)
+        break
+      }
+    }
+  }
+  return views
+}
+
 /** What a chat holds and the window it is measured against, resolved as the
  * desktop's counter resolves them (`useTokensCount`), minus a local engine's
  * live answer, which only the mounted chat asks for. */
@@ -122,13 +164,18 @@ export const chatExtras: Pick<RemoteExtras, 'chatDetails' | 'setChatEffort' | 's
     // Effort: ChatInput's `effortProfile` and the chat's own override.
     const profile = effortProfile(ref?.provider, model)
     const overrides = useModelOverrides.getState().byThread[id]
-    const resolved = model ? resolveModel(model, overrides) : undefined
+    const resolved = model
+      ? resolveModel(
+          model,
+          withReasoningDefault(overrides, ref?.provider, model, useGeneralSetting.getState().reasoningDefault)
+        )
+      : undefined
     const effort: ChatDetails['effort'] = profile.levels.length
       ? {
           levels: profile.levels as EffortLevelWire[],
           recommended: (profile.recommended ?? null) as EffortLevelWire | null,
           canDisable: profile.canDisable,
-          value: profile.canDisable && isThinkingOff(resolved) ? 'off' : effortOf(resolved),
+          value: profile.canDisable && isThinkingOff(resolved) ? 'off' : (effortOf(resolved) ?? defaultEffort(ref?.provider, resolved)),
           overridden: isOverridden(overrides, EFFORT_SETTING_KEY) || isOverridden(overrides, 'reasoning'),
         }
       : null
@@ -171,10 +218,12 @@ export const chatExtras: Pick<RemoteExtras, 'chatDetails' | 'setChatEffort' | 's
       .flatMap((m) => (m.content ?? []).flatMap((c) => (c.type === 'text' && c.text?.value ? extractFilesFromPrompt(c.text.value).files : [])))
     const assistant = thread.assistants?.[0]
     const tools = useAppState.getState().tools ?? []
+    const memory = memoryFrom(messages, id)
+    const [indexedFiles, memoryViews] = await Promise.all([indexedFilesOf(id), memoryViewsOf(id, memory)])
     const sections = summarizeChatContext({
       model: {
         id: ref?.id,
-        provider: ref?.provider,
+        provider: ref?.provider ? getProviderTitle(ref.provider) : undefined,
         location: provider
           ? classifyModelLocation({ baseUrl: provider.base_url, builtInEngine: Boolean(isLocalProvider(provider.provider)) })
           : 'unknown',
@@ -182,10 +231,10 @@ export const chatExtras: Pick<RemoteExtras, 'chatDetails' | 'setChatEffort' | 's
       assistant: { name: assistant?.name, hasInstructions: Boolean(assistant?.instructions?.trim()) },
       sentFiles,
       pendingFiles: useChatAttachments.getState().getAttachments(id) ?? [],
-      indexedFiles: null,
+      indexedFiles,
       temporary: Boolean(thread.metadata?.isTemporary),
-      memory: memoryFrom(messages, id),
-      memoryViews: [],
+      memory,
+      memoryViews,
       tools: {
         modelSupportsTools: model?.capabilities?.includes('tools') ?? false,
         known: tools.map((tool) => `${tool.server}::${tool.name}`),
@@ -213,7 +262,7 @@ export const chatExtras: Pick<RemoteExtras, 'chatDetails' | 'setChatEffort' | 's
     )
     const servers = useMCPServers.getState().mcpServers
     const serversOff = Object.entries(servers)
-      .filter(([name, cfg]) => cfg.active === false && mentioned.has(name))
+      .filter(([name, cfg]) => !cfg.active && mentioned.has(name))
       .map(([name]) => name)
 
     const routedId = thread.metadata?.jevRoutedAssistantId
@@ -221,8 +270,9 @@ export const chatExtras: Pick<RemoteExtras, 'chatDetails' | 'setChatEffort' | 's
     const lastUsage = last ? readTokenUsage((last.metadata as { usage?: unknown } | undefined)?.usage) : undefined
     return {
       id,
-      model: ref?.id && ref.provider ? { id: ref.id, provider: ref.provider, name: model?.name || ref.id } : null,
+      model: ref?.id && ref.provider ? { id: ref.id, provider: ref.provider, name: model ? getModelDisplayName(model) : ref.id } : null,
       modelMissing: Boolean(ref?.id && !model),
+      webSearch: webSearchOnFor(id),
       assistant: {
         id: assistant?.id ?? 'none',
         name: assistant?.name ?? 'None',

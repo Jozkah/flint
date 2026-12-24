@@ -1147,6 +1147,7 @@
     "commandsSkills": "명령 및 스킬",
     "effort": "강도",
     "effortOwn": "이 모델은 스스로 사고량을 조절합니다.",
+    "effortDefault": "기본값",
     "effortReset": "강도를 초기화했습니다",
     "reset": "초기화",
     "faster": "더 빠르게",

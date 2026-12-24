@@ -82,7 +82,7 @@ function ReasonSheet({ props }: { props: Props }) {
   const id = str(props.id)
   const participant = participantId(props)
   const composer = useApp((s) => s.composer)
-  const current = str(props.reason) ?? (target === 'home' ? composer.reason : undefined)
+  const current = str(props.reason) ?? (target === 'home' ? (composer.reason ?? 'auto') : undefined)
   const setReason = (reason: 'auto' | 'on' | 'off', label: string) => {
     if (target === 'home') { app.set((s) => ({ composer: { ...s.composer, reason } })); closeSheet(); toast(label); return }
     if (target === 'chat' && id) { closeSheet(); void act('settings.set', { scope: 'chat', id, reasoning: reason }, label); return }
@@ -265,11 +265,13 @@ function PlusSheet({ props }: { props: Props }) {
   const tools = useRpc('tools.list', {})
   const details = useRpc('chat.details', { id: id ?? '' }, target === 'chat' && Boolean(id))
   const homeWeb = useApp((s) => s.composer.web)
-  const web = target === 'home' ? homeWeb : (settings.data?.webSearch.enabled ?? false)
+  const session = useRpc('cowork.get', { id: id ?? '' }, cowork && Boolean(id))
+  // This conversation's own choice, else the one made for the next, else Settings.
+  const web = (id ? (cowork ? session.data?.webSearch : details.data?.webSearch) : homeWeb) ?? settings.data?.webSearch.enabled ?? false
   const provider = settings.data?.webSearchProviders?.find((p) => p.id === settings.data?.webSearch.provider)?.name ?? settings.data?.webSearch.provider ?? t('sheets.web')
   const toggleWeb = () => {
-    if (target === 'home') { app.set((s) => ({ composer: { ...s.composer, web: !s.composer.web } })); return }
-    void act('settings.set', { key: 'webSearch', value: !web }, !web ? t('settings.web.on') : t('settings.web.off')).then(() => invalidate(['settings.get']))
+    if (!id) { app.set((s) => ({ composer: { ...s.composer, web: !web } })); return }
+    void act('settings.set', { scope: cowork ? 'cowork' : 'chat', id, webSearch: !web }, !web ? t('settings.web.on') : t('settings.web.off')).then(() => invalidate([cowork ? 'cowork.get' : 'chat.details']))
   }
   const active = (tools.data?.servers ?? []).filter((x) => x.active).length
   const d = details.data
@@ -304,15 +306,15 @@ function EffortSheet({ props }: { props: Props }) {
   const e = data?.effort
   if (!e) return <><Title>{t('sheets.effort')}</Title><p className="sh">{t('sheets.effortOwn')}</p></>
   const { stops, shown } = effortStops(e)
-  const i = Math.max(0, stops.indexOf(shown))
-  const at = stops.length > 1 ? i / (stops.length - 1) : 0
+  const i = shown ? stops.indexOf(shown) : -1
+  const at = stops.length > 1 ? Math.max(0, i) / (stops.length - 1) : 0
   const choose = (choice: EffortChoiceWire | null, label: string) => void act('chat.effort', { id, choice }, label).then(() => invalidate(['chat.details']))
   return <><Grab />
     <div className="kv" style={{ background: 'none', border: 0, padding: 0 }}><h3>{t('sheets.effort')}</h3>{e.overridden && <button type="button" className="btn sm ghost" onClick={() => choose(null, t('sheets.effortReset'))}>{t('sheets.reset')}</button>}</div>
     <div className="kv" style={{ background: 'none', border: 0, padding: 0, fontSize: 12 }}><span>{t('sheets.faster')}</span><span>{t('sheets.smarter')}</span></div>
     <div className="etrack" role="radiogroup" aria-label={t('sheets.effort')}>
       {stops.map((x, j) => <button key={x} type="button" role="radio" aria-checked={j === i} className="estop" aria-label={stopLabel(x)} onClick={() => choose(x, t('sheets.effortChosen', { label: stopLabel(x) }))}><i /></button>)}
-      <span className="ethumb" style={{ left: `calc(${at * 100}% - ${at * 28}px)` }} />
+      {i >= 0 && <span className="ethumb" style={{ left: `calc(${at * 100}% - ${at * 28}px)` }} />}
     </div>
     <div className="elabels">{stops.map((x) => <span key={x}>{stopLabel(x)}{x === e.recommended && <small>{t('ask.recommended')}</small>}</span>)}</div>
     <p className="sh">{e.canDisable ? `${t('sheets.canTurnOff', { name: data?.model?.name ?? t('sheets.thisModel') })} ` : ''}{t('sheets.appliesToChat')}</p></>

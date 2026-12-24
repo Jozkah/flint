@@ -56,7 +56,8 @@ export type ChatSendParams = {
   new?: boolean
   /** New chats only: the model to start with. */
   model?: ModelRef
-  /** The composer's toggles, applied as the desktop composer applies them. */
+  /** The composer's toggles, applied as the desktop composer applies them.
+   * Absent, the chat follows the computer's settings. */
   webSearch?: boolean
   reasoning?: ReasoningMode
   /** While a run is going: hand it to the run at its next safe point
@@ -77,6 +78,8 @@ export type CoworkSendParams = {
    * desktop's own consent dialog. */
   access?: CoworkAccessId
   model?: ModelRef
+  /** This session's web search; absent, it follows Settings. */
+  webSearch?: boolean
   steer?: boolean
   /** Carry on a run that stopped (the desktop's "Keep going"); an
    * interrupted turn's finished steps are kept first. */
@@ -194,13 +197,14 @@ export type NotificationPrefs = {
 export type SettingsSetParams =
   | { key: 'webSearch'; value: boolean }
   | { key: 'notifications'; value: NotificationPrefs }
-  | { scope: 'chat'; id: string; reasoning?: ReasoningMode; model?: ModelRef }
+  | { scope: 'chat'; id: string; reasoning?: ReasoningMode; model?: ModelRef; webSearch?: boolean }
   | {
       scope: 'cowork'
       id: string
       mode?: CoworkModeId
       access?: CoworkAccessId
       model?: ModelRef
+      webSearch?: boolean
     }
 
 /** The reply being written in a conversation right now, for a phone that

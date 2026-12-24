@@ -86,7 +86,7 @@ export function coworkTurnsOf(id: string) {
 
 /** Why a chat reply failed, in the provider's words when it gave any. */
 export function chatErrorText(m: ThreadMessage): string {
-  const meta = (m.metadata ?? {}) as { error?: unknown; errorMessage?: unknown }
+  const meta = (m.metadata ?? {}) as { error?: unknown; errorMessage?: unknown; contextError?: unknown }
   const said =
     typeof meta.error === 'string'
       ? meta.error
@@ -94,7 +94,9 @@ export function chatErrorText(m: ThreadMessage): string {
         ? meta.errorMessage
         : typeof (meta.error as { message?: unknown } | undefined)?.message === 'string'
           ? ((meta.error as { message: string }).message)
-          : ''
+          : typeof meta.contextError === 'string'
+            ? meta.contextError
+            : ''
   const code = m.error_code ? String(m.error_code) : ''
   const text = said || code
   return text ? `The reply failed: ${text.slice(0, 300)}` : 'The reply failed'
@@ -138,7 +140,9 @@ export async function chatActivePath(id: string) {
     const ui = convertThreadMessageToUIMessage(m)
     const tools = m.role === 'assistant' ? toolStepsOf(ui) : []
     const extras = messageExtrasOf(ui)
-    const failed = String(m.status) === 'error'
+    // The desktop marks the message a failed reply answers, which is mostly
+    // the user's own; the status alone never says so.
+    const failed = String(m.status) === 'error' || Boolean(m.metadata?.error || m.metadata?.contextError)
     const notes = [...(extras.notes ?? []), ...(failed ? [{ kind: 'error' as const, text: chatErrorText(m) }] : [])]
     return {
       id: m.id,

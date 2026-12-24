@@ -251,6 +251,8 @@ export type CoworkDetail = {
   access: 'review-only' | 'managed-worktree' | 'edit-folder'
   model: { id: string; provider: string } | null
   todos: CoworkTodo[]
+  /** Web search in this session: its own choice, else Settings. */
+  webSearch?: boolean
   usage: { inputTokens: number; outputTokens: number } | null
   /** The last request against the session's context window (the ring). */
   context?: { usedTokens: number; windowTokens: number | null }

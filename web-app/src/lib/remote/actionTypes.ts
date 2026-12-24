@@ -36,10 +36,15 @@ export type RemoteActions = {
     model?: ModelRef
     /** Applied to the model the chat ends up with, once that is resolved. */
     reasoning?: ReasoningMode
+    /** A choice made for this chat; absent, it follows Settings. */
+    webSearch?: boolean
     files?: SubmittedFile[]
     docs?: Attachment[]
   }): Promise<string>
+  /** Settings > Web Search, for every conversation without its own choice. */
   setWebSearch(on: boolean): void
+  /** The composer's switch: this conversation only. */
+  setSessionWebSearch(kind: 'chat' | 'cowork', id: string, on: boolean): void
   /** The composer's Reasoning Auto/On/Off, for the chat's model. */
   setChatReasoning(chatId: string | null, mode: ReasoningMode, model?: ModelRef): void
   setChatModel(chatId: string, model: ModelRef): void

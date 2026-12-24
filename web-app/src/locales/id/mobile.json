@@ -1147,6 +1147,7 @@
     "commandsSkills": "Perintah & skill",
     "effort": "Upaya",
     "effortOwn": "Model ini menentukan sendiri kadar berpikirnya.",
+    "effortDefault": "Default",
     "effortReset": "Upaya direset",
     "reset": "Reset",
     "faster": "Lebih cepat",

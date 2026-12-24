@@ -1176,6 +1176,7 @@
     "commandsSkills": "Commandes et compétences",
     "effort": "Effort",
     "effortOwn": "Ce modèle dimensionne lui-même sa réflexion.",
+    "effortDefault": "Par défaut",
     "effortReset": "Effort réinitialisé",
     "reset": "Réinitialiser",
     "faster": "Plus rapide",

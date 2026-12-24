@@ -1162,6 +1162,7 @@
     "commandsSkills": "कमांड और स्किल",
     "effort": "प्रयास",
     "effortOwn": "यह मॉडल अपनी सोच का आकार खुद तय करता है।",
+    "effortDefault": "डिफ़ॉल्ट",
     "effortReset": "प्रयास रीसेट हुआ",
     "reset": "रीसेट करें",
     "faster": "तेज़",

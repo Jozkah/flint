@@ -1177,6 +1177,7 @@
     "commandsSkills": "Ordres i habilitats",
     "effort": "Esforç",
     "effortOwn": "Aquest model dimensiona el seu propi pensament.",
+    "effortDefault": "Per defecte",
     "effortReset": "Esforç restablert",
     "reset": "Restableix",
     "faster": "Més ràpid",
