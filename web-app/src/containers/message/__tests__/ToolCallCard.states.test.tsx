@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import '@testing-library/jest-dom'
 
 vi.mock('@/i18n/react-i18next-compat', () => ({
@@ -29,6 +29,7 @@ vi.mock('@/hooks/useToolOrigin', () => ({
 }))
 
 import { ToolCallCard } from '../ToolCallCard'
+import { useToolCallRuntime } from '@/hooks/useToolCallRuntime'
 import { StepRow, TIMELINE_RAIL } from '@/components/ai-elements/reasoning-timeline'
 import type { MessagePartLike } from '../types'
 
@@ -50,9 +51,37 @@ const onTimeline = (part: MessagePartLike) =>
   )
 
 beforeEach(() => {
+  useToolCallRuntime.getState().reset()
   originOf.current = { kind: 'agent' }
   approvalState.pending = {}
   resolveApproval.mockClear()
+})
+
+describe('a folded row whose call is waiting', () => {
+  it('says so and names the command, then reads as a sentence once it runs', () => {
+    useToolCallRuntime.getState().enqueue(['a', 'tc1'])
+    render(
+      <ToolCallCard
+        part={
+          {
+            type: 'tool-git',
+            toolCallId: 'tc1',
+            state: 'input-available',
+            input: { args: ['status', '--short'] },
+          } as MessagePartLike
+        }
+        messageId="m1"
+        expanded={false}
+        sentence
+      />
+    )
+    expect(screen.getByText('tools:toolCall.queued:git')).toBeInTheDocument()
+    expect(screen.getByText('git status --short')).toBeInTheDocument()
+    expect(screen.queryByText(/Used/)).not.toBeInTheDocument()
+    act(() => useToolCallRuntime.getState().markRunning('tc1'))
+    expect(screen.queryByText('tools:toolCall.queued:git')).not.toBeInTheDocument()
+    expect(screen.getByText(/Used/)).toBeInTheDocument()
+  })
 })
 
 describe('ToolCallCard on the timeline (Style B)', () => {

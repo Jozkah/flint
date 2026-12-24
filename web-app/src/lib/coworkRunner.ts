@@ -333,6 +333,12 @@ export type RunDeps = {
   /** Monotonic ids for the assistant messages this run appends. */
   nextMessageId: () => string
   /**
+   * A step's calls, before the first of them runs. They run one at a time, so
+   * the others wait. The returned function is called once none will run any
+   * more, whatever ended the step.
+   */
+  onCallsQueued?: (callIds: string[]) => () => void
+  /**
    * Input the user typed while this run was working, handed over at a safe
    * boundary: before a model call, after every tool result of the previous
    * step, and when the model is about to hand back its answer. Returns the
@@ -1100,7 +1106,18 @@ export async function runTurn(opts: RunTurnOptions): Promise<RunOutcome> {
     if (duplicate) return duplicate
     for (const call of result.toolCalls) opts.seenCallIds?.add(call.toolCallId)
 
-    const { outcomes, steeringPending } = await runToolCalls(st, deps, signal, result)
+    // A refused call never runs, so it never waits either.
+    const waiting = result.toolCalls.filter((c) => c.invalid === undefined)
+    const release =
+      waiting.length > 0
+        ? deps.onCallsQueued?.(waiting.map((c) => c.toolCallId))
+        : undefined
+    const { outcomes, steeringPending } = await runToolCalls(
+      st,
+      deps,
+      signal,
+      result
+    ).finally(() => release?.())
     withAgentOutcomes(result, outcomes)
     if (result.toolCalls.length > 0 && !signal.aborted) {
       try {
