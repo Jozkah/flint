@@ -840,8 +840,22 @@ mod tests {
         drop(held);
     }
 
+    /// It stops everything, the calls of tests running beside it included, so
+    /// it has a process of its own.
     #[test]
     fn the_application_scope_stops_everything_and_nothing_else_exists_to_miss() {
+        const ALONE: &str = "FLINT_TEST_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let name = "lifecycle::tests::the_application_scope_stops_everything_and_nothing_else_exists_to_miss";
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
         let a = register(Token::new(scope("app-a", "r1", "c1")));
         let b = register(Token::new(scope("app-b", "r9", "c9")));
         let report = emergency_stop(&Scope::default());
