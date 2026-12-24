@@ -582,6 +582,8 @@ pub(crate) struct MalformedCall {
     /// argument text. Two turns with equal fingerprints repeated the same
     /// broken call.
     pub signature: String,
+    /// Whether the reply ended in the middle of it, because of its length.
+    pub cut_off: bool,
 }
 
 /// Makes the current turn's malformed tool calls safe to keep in the live
@@ -604,43 +606,65 @@ pub(crate) fn neutralize_malformed_tool_calls(
 ) -> Vec<MalformedCall> {
     let mut out = Vec::new();
     for (index, call) in calls.iter_mut().enumerate() {
-        let Some(reason) = malformed_arguments_reason(call) else {
-            continue;
-        };
-        let name = call
-            .get("function")
-            .and_then(|f| f.get("name"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let raw = match call.get("function").and_then(|f| f.get("arguments")) {
-            Some(serde_json::Value::String(s)) => s.clone(),
-            Some(other) => other.to_string(),
-            None => String::new(),
-        };
-        let id = match call
-            .get("id")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-        {
-            Some(id) => id.to_string(),
-            None => format!("call_invalid_{turn}_{index}"),
-        };
-        if let Some(obj) = call.as_object_mut() {
-            obj.insert("id".to_string(), serde_json::json!(id));
-            if let Some(func) = obj.get_mut("function").and_then(|f| f.as_object_mut()) {
-                func.insert("arguments".to_string(), serde_json::json!("{}"));
-            }
+        if let Some(reason) = malformed_arguments_reason(call) {
+            out.push(neutralize(call, index, turn, reason));
         }
-        out.push(MalformedCall {
-            signature: format!("{name}\u{0}{raw}"),
-            id,
-            name,
-            raw,
-            reason,
-        });
     }
     out
+}
+
+/// The same for the last call of a reply that ended because of its length. That
+/// call was cut off, however whole it looks: a server may close the brackets of
+/// what there is. The calls before it are whole.
+pub(crate) fn neutralize_cut_off_call(
+    calls: &mut [serde_json::Value],
+    turn: usize,
+) -> Option<MalformedCall> {
+    let index = calls.len().checked_sub(1)?;
+    let reason = "the reply reached its length limit before the call was complete".to_string();
+    let call = neutralize(&mut calls[index], index, turn, reason);
+    Some(MalformedCall { cut_off: true, ..call })
+}
+
+fn neutralize(
+    call: &mut serde_json::Value,
+    index: usize,
+    turn: usize,
+    reason: String,
+) -> MalformedCall {
+    let name = call
+        .get("function")
+        .and_then(|f| f.get("name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let raw = match call.get("function").and_then(|f| f.get("arguments")) {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+        None => String::new(),
+    };
+    let id = match call
+        .get("id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        Some(id) => id.to_string(),
+        None => format!("call_invalid_{turn}_{index}"),
+    };
+    if let Some(obj) = call.as_object_mut() {
+        obj.insert("id".to_string(), serde_json::json!(id));
+        if let Some(func) = obj.get_mut("function").and_then(|f| f.as_object_mut()) {
+            func.insert("arguments".to_string(), serde_json::json!("{}"));
+        }
+    }
+    MalformedCall {
+        signature: format!("{name}\u{0}{raw}"),
+        id,
+        name,
+        raw,
+        reason,
+        cut_off: false,
+    }
 }
 
 /// Drops "poisoned" tool calls: an assistant `tool_calls` entry whose

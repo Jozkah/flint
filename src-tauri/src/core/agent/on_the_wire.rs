@@ -48,6 +48,7 @@ fn plain(name: &str) -> String {
 }
 
 /// The names and ids of one reply's requests.
+#[derive(Default)]
 pub(super) struct OnTheWire {
     /// By a tool's own name, the plain one it goes by.
     plain: HashMap<String, String>,

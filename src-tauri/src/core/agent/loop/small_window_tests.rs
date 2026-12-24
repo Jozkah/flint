@@ -10,6 +10,7 @@
 use super::tests::MockTool;
 use super::*;
 use crate::core::agent::compaction_policy::{estimate_message_tokens, estimate_tokens, estimate_tokens_str};
+use crate::core::agent::learned_window;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::sync::Mutex as StdMutex;
@@ -22,6 +23,8 @@ struct Seen {
     /// The requests that were answered, summaries left out.
     sent: Vec<Value>,
     refused: usize,
+    /// Replies that ended where the window did.
+    cut: usize,
     summed_up: usize,
 }
 
@@ -34,12 +37,28 @@ struct Writer {
     tells: bool,
     /// How many tokens the server counts for each of this app's.
     counts: f64,
+    /// How many tokens it thinks for before each step.
+    thinks: u64,
+    /// Whether it thinks less when told to be brief.
+    heeds: bool,
+    /// What it says once the files are there.
+    last_words: String,
     seen: StdMutex<Seen>,
 }
 
 impl Writer {
     fn new(room: u64, steps: usize) -> Self {
-        Self { room, steps, chars: 2_000, tells: true, counts: 1.0, seen: StdMutex::default() }
+        Self {
+            room,
+            steps,
+            chars: 2_000,
+            tells: true,
+            counts: 1.0,
+            thinks: 0,
+            heeds: true,
+            last_words: "done".into(),
+            seen: StdMutex::default(),
+        }
     }
 
     fn seen(&self) -> std::sync::MutexGuard<'_, Seen> {
@@ -63,7 +82,7 @@ impl ModelInvoker for Writer {
     async fn invoke(
         &self,
         request: &Value,
-        _events: &mpsc::UnboundedSender<StreamEvent>,
+        events: &mpsc::UnboundedSender<StreamEvent>,
     ) -> Result<Value, HarnessError> {
         let size = (weigh(request) as f64 * self.counts) as u64;
         let mut seen = self.seen();
@@ -78,30 +97,58 @@ impl ModelInvoker for Writer {
                 "context_length_exceeded".to_string()
             }));
         }
-        let usage = json!({ "prompt_tokens": size, "completion_tokens": 50, "total_tokens": size + 50 });
+        let usage = |wrote: u64| json!({ "prompt_tokens": size, "completion_tokens": wrote, "total_tokens": size + wrote });
         let summary = request["tool_choice"] == "none" || request["tools"].as_array().is_none_or(Vec::is_empty);
         if summary {
             seen.summed_up += 1;
             let text = format!("SUMMARY {}", "of what was written so far. ".repeat(12));
-            return Ok(json!({ "choices": [{ "message": { "content": text }, "finish_reason": "stop" }], "usage": usage }));
+            return Ok(json!({ "choices": [{ "message": { "content": text }, "finish_reason": "stop" }], "usage": usage(50) }));
         }
         let step = seen.sent.len();
-        seen.sent.push(request.clone());
-        if step == self.steps {
-            return Ok(json!({ "choices": [{ "message": { "content": "done" }, "finish_reason": "stop" }], "usage": usage }));
+        let left = self.room - size;
+        let writes = (step < self.steps).then(|| {
+            json!({ "path": format!("{step}.txt"), "content": "line of text\n".repeat(self.chars / 13) }).to_string()
+        });
+        // Asked for the rest of what it was saying, it goes on from there.
+        let (said, asked) = match request["messages"].as_array().map(Vec::as_slice) {
+            Some([.., said, asked]) => (said, asked),
+            _ => (&Value::Null, &Value::Null),
+        };
+        let gone_on = asked["content"].as_str().is_some_and(|ask| ask.starts_with("Your last message was cut off"));
+        let said = said["content"].as_str().filter(|_| gone_on).unwrap_or_default();
+        let whole = writes.as_deref().unwrap_or_else(|| self.last_words.strip_prefix(said).expect("its own words"));
+        let takes = estimate_tokens_str(whole);
+        let told = request["messages"].as_array().and_then(|m| m.last()).is_some_and(|m| m.to_string().contains("Think only briefly"));
+        let thinks = if told && self.heeds { self.thinks.min(100) } else { self.thinks };
+        // It ends where the window does, whatever it was in the middle of.
+        let cut = thinks + takes > left;
+        let kept = if cut { left.saturating_sub(thinks) as usize * 4 } else { whole.len() };
+        let kept = &whole[..kept.min(whole.len())];
+        let call = json!([{ "id": format!("c{step}"), "type": "function", "function": { "name": "write", "arguments": kept } }]);
+        let mut message = json!({ "content": "" });
+        if writes.is_none() {
+            message["content"] = json!(kept);
+            for piece in kept.split_inclusive(' ') {
+                let _ = events.send(StreamEvent::Token { text: piece.into() });
+            }
+        } else if !kept.is_empty() {
+            message["tool_calls"] = call;
         }
-        let write = json!({ "path": format!("{step}.txt"), "content": "line of text\n".repeat(self.chars / 13) });
-        Ok(json!({
-            "choices": [{
-                "message": { "content": "", "tool_calls": [{
-                    "id": format!("c{step}"),
-                    "type": "function",
-                    "function": { "name": "write", "arguments": write.to_string() },
-                }] },
-                "finish_reason": "tool_calls",
-            }],
-            "usage": usage,
-        }))
+        if self.thinks > 0 {
+            message["reasoning_content"] = json!("Hm. ");
+        }
+        let finish = match cut {
+            true => "length",
+            false if writes.is_some() => "tool_calls",
+            false => "stop",
+        };
+        let wrote = if cut { left } else { thinks + takes };
+        if cut {
+            seen.cut += 1;
+        } else {
+            seen.sent.push(request.clone());
+        }
+        Ok(json!({ "choices": [{ "message": message, "finish_reason": finish }], "usage": usage(wrote) }))
     }
 }
 
@@ -146,6 +193,11 @@ async fn run(model: &Writer, body: Value, tools: &[Value], conversation: Vec<Val
     )
     .await;
     (result, std::iter::from_fn(|| rx.try_recv().ok()).collect())
+}
+
+/// The text a person read along.
+fn read_along(events: &[StreamEvent]) -> String {
+    events.iter().filter_map(|ev| if let StreamEvent::Token { text } = ev { Some(text.as_str()) } else { None }).collect()
 }
 
 fn text_of(request: &Value) -> String {
@@ -290,7 +342,7 @@ async fn a_window_too_small_for_the_instructions_says_so() {
 }
 
 /// Somebody who switched automatic compaction off is not summed up until a
-/// request was refused.
+/// request was refused, or a reply cut off, for want of room.
 #[tokio::test]
 async fn automatic_compaction_can_be_switched_off() {
     let tools = [tool("write", 1_400), tool("read", 1_400)];
@@ -302,8 +354,140 @@ async fn automatic_compaction_can_be_switched_off() {
         assert_eq!(result.unwrap()["choices"][0]["message"]["content"], "done", "{window:?}");
         let seen = model.seen();
         assert_told(&seen.sent);
-        assert!(seen.refused > 0, "{window:?} {learned:?}");
-        assert_eq!(seen.summed_up, seen.refused, "{window:?} {learned:?}: only what was refused is summed up");
+        let full = seen.refused + seen.cut;
+        assert!(full > 0, "{window:?} {learned:?}");
+        assert_eq!(seen.summed_up, full, "{window:?} {learned:?}: only a full window is summed up");
+    }
+}
+
+/// A model that thinks before each step ran out of window in the middle of a
+/// thought, was told that it had said nothing, thought as long again, and the
+/// run ended half-way as if it were finished.
+#[tokio::test]
+async fn a_reply_the_full_window_cut_off_is_asked_for_again_with_room_for_it() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    for (room, window) in [(12_000, None), (12_000, Some(12_000)), (9_000, Some(9_000)), (16_384, None), (14_321, None)] {
+        let model = Writer { thinks: 1_200, ..Writer::new(room, 24) };
+        let (result, events) = run(&model, body("m-thinks", window), &tools, opening(2_700)).await;
+        let result = result.unwrap_or_else(|e| panic!("{room} {window:?}: {e}"));
+        assert_eq!(result["choices"][0]["message"]["content"], "done", "{room} {window:?}");
+        let seen = model.seen();
+        assert_told(&seen.sent);
+        assert_eq!(seen.sent.len(), 25, "{room} {window:?}");
+        assert!(seen.cut + seen.refused <= 12, "{room} {window:?}: cut {} times, refused {}", seen.cut, seen.refused);
+        // Whoever is watching hears that a call it was in the middle of is void.
+        // A window of an odd size is not known for one until it cuts off a second.
+        let told = |ev: &StreamEvent| matches!(ev, StreamEvent::Retry { reason, .. } if reason.contains("window was full"));
+        let unknown = usize::from(room == 14_321);
+        assert_eq!(events.iter().filter(|ev| told(ev)).count(), seen.cut - unknown, "{room} {window:?}");
+    }
+}
+
+/// Every tool of a run fits a 24K window, and then nothing else does.
+#[tokio::test]
+async fn tools_that_leave_no_room_for_a_reply_are_left_out() {
+    let mut tools: Vec<_> = (0..40).map(|i| tool(&format!("extra_{i}"), 420)).collect();
+    tools.extend([tool("write", 1_400), tool("read", 1_400)]);
+    let model = Writer { thinks: 1_200, ..Writer::new(24_576, 6) };
+    let (result, events) = run(&model, body("m-crowded-reply", None), &tools, opening(2_700)).await;
+    assert_eq!(result.unwrap()["choices"][0]["message"]["content"], "done");
+    let seen = model.seen();
+    assert_eq!((seen.cut, seen.refused, seen.summed_up), (1, 0, 0));
+    assert!(seen.sent.iter().all(|request| names(request) == ["write", "read"]));
+    let told = |ev: &StreamEvent| matches!(ev, StreamEvent::Retry { reason, .. } if reason.contains("core tools"));
+    assert_eq!(events.iter().filter(|ev| told(ev)).count(), 1);
+}
+
+/// An answer the window has no room for is written in two parts, and there is
+/// one answer.
+#[tokio::test]
+async fn an_answer_the_full_window_cut_off_is_gone_on_with() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    let words: String = (0..1_100).map(|i| format!("word{i} ")).collect();
+    for window in [None, Some(9_216)] {
+        let mut cut = 0;
+        // However full the window is when the answer begins.
+        for steps in 0..8 {
+            let model = Writer { last_words: words.trim_end().into(), ..Writer::new(9_216, steps) };
+            let (result, events) = run(&model, body("m-answer", window), &tools, opening(2_700)).await;
+            let result = result.unwrap_or_else(|e| panic!("{window:?}, {steps} steps: {e}"));
+            assert_eq!(result["choices"][0]["message"]["content"], words.trim_end(), "{window:?}, {steps} steps");
+            assert_eq!(result["choices"][0]["finish_reason"], "stop", "{window:?}, {steps} steps");
+            assert_eq!(read_along(&events), words.trim_end(), "{window:?}, {steps} steps");
+            cut += model.seen().cut;
+        }
+        assert!(cut > 0, "{window:?}: it always fitted");
+    }
+}
+
+/// One that is longer than its whole window is given as far as it goes. It is
+/// paid for once, like any other.
+#[tokio::test]
+async fn an_answer_longer_than_the_window_is_not_lost() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    let words: String = (0..4_000).map(|i| format!("word{i} ")).collect();
+    for window in [None, Some(9_216)] {
+        let model = Writer { last_words: words.clone(), ..Writer::new(9_216, 3) };
+        let (result, events) = run(&model, body("m-endless", window), &tools, opening(2_700)).await;
+        let result = result.unwrap_or_else(|e| panic!("{window:?}: {e}"));
+        let answer = result["choices"][0]["message"]["content"].as_str().unwrap();
+        assert!(answer.len() > 6_000 && words.starts_with(answer), "{window:?}: {answer}");
+        assert_eq!(result["choices"][0]["finish_reason"], "length", "{window:?}");
+        assert_eq!(read_along(&events), answer, "{window:?}");
+        let seen = model.seen();
+        let paid = events.iter().filter(|ev| matches!(ev, StreamEvent::TurnUsage { .. })).count();
+        assert_eq!(paid, seen.sent.len() + seen.cut, "{window:?}");
+    }
+}
+
+/// A model that thinks for as long as there is room to is not helped by more of
+/// it.
+#[tokio::test]
+async fn a_model_that_fills_any_window_with_its_thoughts_is_told_to_be_brief() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    for window in [None, Some(12_000)] {
+        let model = Writer { thinks: 50_000, ..Writer::new(12_000, 6) };
+        let (result, _) = run(&model, body("m-muses", window), &tools, opening(2_700)).await;
+        let result = result.unwrap_or_else(|e| panic!("{window:?}: {e}"));
+        assert_eq!(result["choices"][0]["message"]["content"], "done", "{window:?}");
+        assert_told(&model.seen().sent);
+    }
+}
+
+/// What a cut-off reply shows of a window is a guess, and not held against the
+/// runs after this one. What a refusal says of it is not.
+#[tokio::test]
+async fn only_a_window_that_a_refusal_names_is_remembered() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    // What was said before the task: nothing, or more than there is room for.
+    for (name, before, refused) in [("m-guessed", 0, false), ("m-told", 24, true)] {
+        let mut conversation = opening(2_700);
+        let earlier = (0..before).flat_map(|i| {
+            [json!({ "role": "user", "content": format!("{i}? ").repeat(300) }), json!({ "role": "assistant", "content": "Yes." })]
+        });
+        conversation.splice(1..1, earlier);
+        let model = Writer { thinks: 1_200, ..Writer::new(12_000, 16) };
+        run(&model, body(name, None), &tools, conversation).await.0.unwrap();
+        let seen = model.seen();
+        assert!(if refused { seen.refused > 0 } else { seen.cut > 0 && seen.refused == 0 }, "{name}");
+        assert_eq!(learned_window::lookup(name).is_some(), refused, "{name}");
+    }
+}
+
+/// Beside its instructions and tools the window has room for a question, and
+/// none for the reply.
+#[tokio::test]
+async fn a_window_too_small_for_a_reply_says_so() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    for window in [None, Some(6_600)] {
+        let model = Writer { thinks: 1_200, heeds: false, ..Writer::new(6_600, 1) };
+        let (result, _) = run(&model, body("m-no-reply", window), &tools, opening(2_700)).await;
+        let error = result.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ContextOverflow);
+        let words = error.message();
+        assert!(words.contains("6600") && words.contains("larger context"), "{words}");
+        let seen = model.seen();
+        assert!(seen.cut <= 3, "{window:?}: cut {} times", seen.cut);
     }
 }
 

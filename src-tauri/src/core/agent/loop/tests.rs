@@ -272,7 +272,7 @@ impl ModelInvoker for MockModel {
 
 #[derive(Default)]
 pub(super) struct MockTool {
-    calls: StdMutex<Vec<Vec<serde_json::Value>>>,
+    pub(super) calls: StdMutex<Vec<Vec<serde_json::Value>>>,
 }
 #[async_trait]
 impl ToolInvoker for MockTool {

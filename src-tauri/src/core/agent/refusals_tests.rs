@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 mod conversation;
 #[path = "refusals_tests/definitions.rs"]
 mod definitions;
+#[path = "refusals_tests/lengths.rs"]
+mod lengths;
 #[path = "refusals_tests/replies.rs"]
 mod replies;
 #[path = "refusals_tests/signatures.rs"]
@@ -149,6 +151,15 @@ fn claudes(message: &str) -> Value {
 
 fn forbidden(key: &str) -> Value {
     json!({ "detail": [{ "type": "extra_forbidden", "loc": ["body", key], "msg": "Extra inputs are not permitted", "input": "medium" }] })
+}
+
+fn thinks(text: &str) -> Value {
+    json!({ "choices": [{ "index": 0, "delta": { "reasoning_content": text } }] })
+}
+
+/// What a request said the reply may run to, in whichever format.
+fn limit(body: &Value) -> Option<u64> {
+    super::super::reply_limit_in(body)
 }
 
 fn without(body: &Value, key: &str) -> Value {

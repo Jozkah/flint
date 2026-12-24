@@ -3,15 +3,19 @@
 //! A long reply is a long time to hold a connection open. One that breaks off
 //! part-way is gone on with from where it stopped, so a Wi-Fi hiccup or a
 //! provider that restarts costs a pause, not the run and everything it had
-//! written. The app does the same for its own runs
+//! written. So is one that the server ends early (see [`super::brief`]). The
+//! app does the same for its own runs
 //! (`web-app/src/lib/model/patientModel.ts`).
 
 use serde_json::{json, Value};
+use tauri_plugin_agent_tools::harness_error::HarnessError;
 use tokio::sync::mpsc;
 
+use super::brief::{Length, MAX_PIECES};
 use super::continuation::{ask_for_the_rest, whole_len, whole_words, Rest};
 use super::events::StreamEvent;
 use super::genai_bridge::{next_delay, request, ChatPlan};
+use super::r#loop::ModelInvoker;
 use super::on_the_wire::OnTheWire;
 use super::refusals;
 use super::unreadable::{self, MAX_SLIPS};
@@ -32,11 +36,13 @@ pub(super) async fn see_through<'a>(
 ) -> Result<Value, String> {
     let mut reply = Reply::default();
     let mut wire = OnTheWire::of(body);
+    let mut length = Length::of(url, body);
     let mut drops = 0;
     let mut slips = 0;
     let mut refused = 0;
     loop {
         let mut asked = reply.asked_in(body);
+        length.say(&mut asked);
         wire.send(&mut asked);
         let sent = refusals::fit(url, asked);
         let plan = plan(&sent)?;
@@ -53,13 +59,29 @@ pub(super) async fn see_through<'a>(
             Ok(mut completion) => {
                 refusals::answered(url, &sent, &completion);
                 wire.receive(&mut completion);
+                if let Some(wrote) = length.is_cut_short(&completion, plan.wire.reply_limit(), reply.is_begun(body)) {
+                    reply.broke_off(body);
+                    reply.fault = None;
+                    let _ = events.send(StreamEvent::Retry {
+                        attempt: length.next(),
+                        max_attempts: MAX_PIECES,
+                        delay_ms: 0,
+                        reason: format!("the server ended the reply after {wrote} tokens: asking for more"),
+                    });
+                    continue;
+                }
                 reply.let_go(events);
-                return Ok(reply.complete(completion));
+                let mut completion = reply.complete(completion);
+                length.add_up(&mut completion);
+                return Ok(completion);
             }
             Err(ended) => ended,
         };
         if ended.learned && refused < refusals::MAX_ROUNDS {
             refused += 1;
+            continue;
+        }
+        if ended.refused && length.gives_way() {
             continue;
         }
         if ended.affordable.is_some_and(|most| reply.shorten(most)) {
@@ -107,6 +129,40 @@ pub(super) async fn see_through<'a>(
             ));
         }
     }
+}
+
+/// Goes on with a reply to `body` that was cut off after it had `said` this
+/// much. The completion is that of the whole reply.
+pub(super) async fn go_on(
+    model: &dyn ModelInvoker,
+    body: &Value,
+    said: &str,
+    events: &mpsc::UnboundedSender<StreamEvent>,
+) -> Result<Value, HarnessError> {
+    let mut reply = Reply {
+        before: Written { text: said.into(), ..Default::default() },
+        rest: Some(Rest::of(said, false)),
+        ..Default::default()
+    };
+    let asked = reply.asked_in(body);
+    let mut wire = OnTheWire::default();
+    let (sink, heard) = mpsc::unbounded_channel();
+    let asking = async {
+        let answer = model.invoke(&asked, &sink).await;
+        drop(sink);
+        answer
+    };
+    let (answer, ()) = tokio::join!(asking, reply.pass_on(heard, events, &mut wire));
+    reply.let_go(events);
+    answer.map(|completion| reply.complete(completion))
+}
+
+/// Whether `text` is an answer to `body` that can be gone on with. A thought,
+/// or a tool call that was half written, is asked for again. So is an answer in
+/// a set format, whose two halves would not parse as one.
+pub(super) fn is_begun(body: &Value, text: &str) -> bool {
+    let set_format = body.pointer("/response_format/type").is_some_and(|kind| kind != "text");
+    !set_format && !strip_reasoning(text).trim().is_empty()
 }
 
 /// What has been written, as whoever is reading along has it.
@@ -224,15 +280,17 @@ impl Reply {
         }
     }
 
-    /// The request under way broke off. Only an answer is gone on with: a
-    /// thought, or a tool call that was half written, is asked for again. So is
-    /// an answer in a set format, whose two halves would not parse as one.
+    /// Whether there is an answer to go on with by now.
+    fn is_begun(&self, body: &Value) -> bool {
+        is_begun(body, &[self.before.text.as_str(), &self.now.text].concat())
+    }
+
+    /// The request under way broke off.
     fn broke_off(&mut self, body: &Value) {
         let now = std::mem::take(&mut self.now);
         self.mid_word = !std::mem::take(&mut self.loose).is_empty();
         self.before.text.push_str(&now.text);
-        let set_format = body.pointer("/response_format/type").is_some_and(|kind| kind != "text");
-        if set_format || strip_reasoning(&self.before.text).trim().is_empty() {
+        if !is_begun(body, &self.before.text) {
             self.before = Written::default();
             self.rest = None;
             return;

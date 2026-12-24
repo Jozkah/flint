@@ -29,10 +29,6 @@ fn last_word(body: &Value) -> String {
     messages.last().expect("a message")["content"].as_str().unwrap_or_default().to_string()
 }
 
-fn thinks(text: &str) -> Value {
-    json!({ "choices": [{ "index": 0, "delta": { "reasoning_content": text } }] })
-}
-
 /// One bracket missing in a tool call, and the run ended there.
 #[tokio::test]
 async fn a_reply_its_server_could_not_read_is_asked_for_again() {
@@ -99,11 +95,6 @@ async fn a_model_that_never_gets_a_reply_through_ends_the_run_in_plain_words() {
         assert!(error.contains(words), "{words}: {error}");
     }
     assert!(error.chars().count() < 1_000, "{error}");
-}
-
-/// What a request said the reply may run to, in whichever format.
-fn limit(body: &Value) -> Option<u64> {
-    super::super::super::reply_limit_in(body)
 }
 
 /// OpenRouter sets aside what a reply could cost at most.

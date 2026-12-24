@@ -8,13 +8,16 @@
 use serde_json::Value;
 
 use super::{
-    apply_child_compact_window, child_compact_window_applied, thresholds_for, tool_tokens,
-    BODY_CHILD_COMPACT_WINDOW, BODY_COMPACT_AT, BODY_EFFECTIVE_WINDOW, BODY_POLICY, BODY_WINDOW,
+    apply_child_compact_window, child_compact_window_applied, stop_reason_of, thresholds_for,
+    tool_tokens, ErrorKind, HarnessError, Usage, BODY_CHILD_COMPACT_WINDOW, BODY_COMPACT_AT,
+    BODY_EFFECTIVE_WINDOW, BODY_POLICY, BODY_WINDOW,
 };
 use crate::core::agent::compaction::{is_compaction_summary, CompactOptions};
 use crate::core::agent::compaction_policy::{
     calibrated_tokens, estimate_message_tokens, estimate_tokens, Thresholds, UsageAnchor,
 };
+use crate::core::agent::brief::is_by_default;
+use crate::core::agent::genai_bridge::reply_limit_in;
 use crate::core::agent::upstream::CONTEXT_OVERFLOW_MARKER;
 use tauri_plugin_agent_tools::compaction_policy::Policy;
 
@@ -47,6 +50,17 @@ pub(super) fn weigh(messages: &[Value], tools: &[Value], anchor: Option<&UsageAn
     Weight { all, fixed: instructions + all.saturating_sub(estimate) }
 }
 
+/// What helps where the window is too small for the work.
+fn advice(window: u64) -> &'static str {
+    /// Room for the instructions, the core tools and some work.
+    const ENOUGH: u64 = 16_384;
+    if window < ENOUGH {
+        "Load the model with a larger context, 16384 tokens or more, or choose another model."
+    } else {
+        "Load the model with a larger context, or choose another model."
+    }
+}
+
 /// The window a run plans for. Read off its body once, and corrected by what a
 /// refusal says of it.
 pub(super) struct Room {
@@ -59,6 +73,11 @@ pub(super) struct Room {
     thresholds: Option<Thresholds>,
     /// The part of the window a request may take.
     effective: Option<u64>,
+    /// How long a reply may be, where somebody has said so.
+    reply_limit: Option<u64>,
+    /// How many tokens were read, and read and written, when a reply was last
+    /// cut off.
+    ended_at: Option<(u64, u64)>,
 }
 
 impl Room {
@@ -89,6 +108,8 @@ impl Room {
             window,
             thresholds,
             effective,
+            reply_limit: reply_limit_in(body),
+            ended_at: None,
         }
     }
 
@@ -121,14 +142,60 @@ impl Room {
         }
     }
 
+    /// Whether `reply` ended because the window was full, and not at a limit on
+    /// its length. A window that nobody knows the size of, or that is smaller
+    /// than was thought, shows there how large it is: by a round number, or by
+    /// the same one twice.
+    pub(super) fn is_filled_by(&mut self, reply: &Value) -> bool {
+        if stop_reason_of(reply) != "length" {
+            return false;
+        }
+        let usage = Usage::from_completion(reply);
+        let Some((read, wrote)) = usage.and_then(|u| u.prompt_tokens.zip(u.completion_tokens)) else {
+            return false;
+        };
+        if self.reply_limit.is_some_and(|limit| wrote >= limit) {
+            return false;
+        }
+        let total = read + wrote;
+        let before = self.ended_at.replace((read, total));
+        if self.window.is_some_and(|window| total >= window / 10 * 9) {
+            return true;
+        }
+        // Some servers stop a token short of it.
+        let round = [1_000, 1_024].iter().any(|unit| (total + 1) % unit <= 2);
+        let again = before.is_some_and(|(earlier, end)| earlier != read && end.abs_diff(total) <= 1);
+        let shows = again || (round && !is_by_default(Some(read), wrote));
+        if shows {
+            self.refused_at(total);
+        }
+        shows
+    }
+
+    /// The failure of a run whose window is full before a reply is done.
+    pub(super) fn too_full(&self, weight: Weight) -> HarnessError {
+        let window = self.window.unwrap_or_default();
+        HarnessError::new(
+            ErrorKind::ContextOverflow,
+            format!(
+                "[{CONTEXT_OVERFLOW_MARKER}] The model's context window of {window} tokens was full \
+                 before its reply was done: the conversation takes about {} of them, and {} of those \
+                 are the instructions and tools of a run. {}",
+                weight.all,
+                weight.fixed,
+                advice(window)
+            ),
+        )
+    }
+
     /// What to tell a person whose window has no room for a conversation beside
     /// what every request carries.
     pub(super) fn too_small_for(&self, fixed: u64) -> Option<String> {
         let window = self.window.filter(|window| fixed + MIN_REPLY_TOKENS > *window)?;
         Some(format!(
             "[{CONTEXT_OVERFLOW_MARKER}] The model's context window holds {window} tokens, and the \
-             instructions and tools of a run alone take about {fixed}. Load the model with a larger \
-             context, 16384 tokens or more, or choose another model."
+             instructions and tools of a run alone take about {fixed}. {}",
+            advice(window)
         ))
     }
 

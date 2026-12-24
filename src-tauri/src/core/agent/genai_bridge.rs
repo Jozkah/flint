@@ -1240,11 +1240,13 @@ pub(super) struct Ended {
     pub(super) unreadable: Option<String>,
     /// The longest reply the credit that is left pays for.
     pub(super) affordable: Option<u64>,
+    /// Turned down as a request: too long for the window, or not in order.
+    pub(super) refused: bool,
 }
 
 impl Ended {
     fn for_good(error: String) -> Self {
-        Self { error, pick_ups: 0, learned: false, unreadable: None, affordable: None }
+        Self { error, pick_ups: 0, learned: false, unreadable: None, affordable: None, refused: false }
     }
 }
 
@@ -1300,7 +1302,7 @@ impl Wire<'_> {
     }
 
     /// The most the reply may run to, if the request says.
-    fn reply_limit(&self) -> Option<u64> {
+    pub(super) fn reply_limit(&self) -> Option<u64> {
         match self {
             Wire::Chat(call) => call.reply_limit,
             Wire::Native(call) => call.reply_limit,
@@ -1444,11 +1446,8 @@ async fn attempt_with_key(
         // compacts and retries the turn itself, so mark it and stop.
         let overflow = status == Some(413) || super::upstream::is_context_overflow_body(words);
         if overflow && (progressed || !refusals::make_room(&refused, words)) {
-            return KeyOutcome::gave_up(format!(
-                "[{}] {}",
-                super::upstream::CONTEXT_OVERFLOW_MARKER,
-                state.last_err
-            ));
+            let error = format!("[{}] {}", super::upstream::CONTEXT_OVERFLOW_MARKER, state.last_err);
+            return KeyOutcome::Done(Err(Ended { refused: !progressed, ..Ended::for_good(error) }));
         }
         let learned = overflow
             || (!progressed && failure.objection().is_some_and(|said| refusals::learn(&refused, said)));
@@ -1485,7 +1484,10 @@ async fn attempt_with_key(
         }
 
         match disposition {
-            Disposition::Fatal => return KeyOutcome::gave_up(state.last_err.clone()),
+            Disposition::Fatal => {
+                let error = state.last_err.clone();
+                return KeyOutcome::Done(Err(Ended { refused: true, ..Ended::for_good(error) }));
+            }
             Disposition::NextKey => {
                 if key_index + 1 < plan.keys.len() {
                     log::warn!(

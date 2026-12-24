@@ -300,6 +300,8 @@ pub(crate) fn map_event(session_id: &str, event: &StreamEvent, tracker: &mut Too
                 }),
             )]
         }
+        // What the request before it had begun is void.
+        StreamEvent::Retry { .. } => close_open_calls(session_id, tracker),
         StreamEvent::Done { stop_reason, .. } => {
             tracker.done_stop_reason = Some(stop_reason.clone());
             Vec::new()
@@ -1087,6 +1089,17 @@ mod tests {
         let closed = close_open_calls("s", &mut tracker);
         assert_eq!(closed.len(), 1);
         assert_eq!(closed[0]["params"]["update"], json!({"sessionUpdate":"tool_call_update","toolCallId":"c9","status":"failed"}));
+    }
+
+    #[test]
+    fn a_call_that_a_retry_begins_anew_is_not_left_pending() {
+        let mut tracker = ToolTracker::default();
+        map_event("s", &StreamEvent::ToolCallStarted { id: "c1".into(), name: "write".into() }, &mut tracker);
+        let retry = StreamEvent::Retry { attempt: 2, max_attempts: 8, delay_ms: 0, reason: "dropped".into() };
+        let closed = map_event("s", &retry, &mut tracker);
+        assert_eq!(closed.len(), 1);
+        assert_eq!(closed[0]["params"]["update"], json!({"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"failed"}));
+        assert!(map_event("s", &retry, &mut tracker).is_empty());
     }
 
     #[test]

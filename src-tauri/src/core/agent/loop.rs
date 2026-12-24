@@ -29,9 +29,9 @@ use crate::core::agent::upstream::{
     arguments_are_executable, collect_mcp_openai_tools_noted,
     converter_http_client, copy_optional_chat_params,
     drop_malformed_tool_calls, execute_mcp_tool_calls_spilling, extract_choice_message, extract_tool_calls,
-    load_assistant_config, neutralize_malformed_tool_calls, normalize_tool_call_args,
+    load_assistant_config, neutralize_cut_off_call, neutralize_malformed_tool_calls, normalize_tool_call_args,
     parse_openai_messages, parse_tool_args, resolve_api_type_for_model, resolve_upstream_for_model,
-    set_system_prompt, stream_openai_chat_completions, MalformedCall,
+    set_system_prompt, stream_openai_chat_completions,
 };
 use crate::core::server::converters::{converter_for, UpstreamConverter};
 
@@ -450,6 +450,22 @@ impl ToolOutcome {
             refusal: Some(HarnessRefusal::InvalidArgs),
         }
     }
+
+    /// A call that its reply ended in the middle of. Sent again as it was, it
+    /// would be cut off again.
+    fn refused_cut_off(id: String, name: &str) -> Self {
+        Self {
+            refusal: Some(HarnessRefusal::InvalidArgs),
+            ..Self::plain(
+                id,
+                format!(
+                    "ERROR: tool '{name}' was not run: the reply reached its length limit before \
+                     the call was complete. Do the work in several smaller calls, for example by \
+                     writing a long file in parts, and think only briefly before each."
+                ),
+            )
+        }
+    }
 }
 
 /// What a host tool call produced: the text summary, the content parts that
@@ -645,8 +661,13 @@ fn scripted_bash_completion(command: &str) -> serde_json::Value {
 
 /// How many times `run-end` hooks may send a run back to work.
 const MAX_RUN_END_BLOCKS: usize = 8;
-/// Times a model is asked for an answer after a reply with no text and no tool call.
+/// Times in a row a model is asked for an answer after a reply with no text and no tool call.
 const MAX_EMPTY_REPLY_RETRIES: u8 = 2;
+/// What it is told where such a reply ended because of its length: asked for its
+/// answer alone, it would think for as long again.
+const THOUGHT_TOO_LONG_NOTE: &str = "Your last reply reached its length limit before it said \
+     anything: all of it was thinking. Think only briefly, then answer or call a tool, and do long \
+     work in several smaller calls.";
 
 /// The answer to a spend pause (`[budget] pause_at_usd`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4477,6 +4498,23 @@ fn build_completion_request(
     serde_json::Value::Object(completion_map)
 }
 
+/// Counts what a completion took, and says so.
+fn charge(
+    events: &mpsc::UnboundedSender<StreamEvent>,
+    budget: &mut SessionBudget,
+    completion: &serde_json::Value,
+) -> Option<Usage> {
+    let usage = Usage::from_completion(completion);
+    if let Some(usage) = usage.clone() {
+        let _ = events.send(StreamEvent::TurnUsage {
+            usage,
+            execution_id: crate::core::agent::correlation::execution_id_of(completion),
+        });
+    }
+    budget.record(&usage);
+    usage
+}
+
 /// Tell a consumer an in-run compaction is starting or has ended. The TUI runs
 /// with logging off, so without this a compaction -- a summarizer round trip and
 /// a cache break -- is indistinguishable from a stall.
@@ -5411,12 +5449,18 @@ async fn run_turn_cycle(
         // On a context-overflow error, compact the conversation and retry.
         // Compaction runs progressively (a smaller kept tail each attempt) and
         // the loop gives up if a pass fails to shrink the message list.
-        let mut completion = if let Some(scripted) = scripted_first_call.take() {
-            scripted
+        let (mut completion, charged) = if let Some(scripted) = scripted_first_call.take() {
+            (scripted, false)
         } else {
             let mut keep_recent =
                 crate::core::agent::compaction::CompactOptions::from_body(json_body).keep_recent;
             let mut attempts = 0usize;
+            // The last reply that the full window ended, and what of an answer
+            // there was by then.
+            let mut cut_off: Option<serde_json::Value> = None;
+            let mut said = String::new();
+            let mut thoughts = 0usize;
+            let mut told_to_be_brief = false;
             loop {
                 let turn_tools = offered_tools(tools, kept_tools.as_deref().unwrap_or(openai_tools));
                 // A route already known to reject resent reasoning gets none,
@@ -5434,20 +5478,54 @@ async fn run_turn_cycle(
                     json_body,
                     (turn == 0 && kept_tools.is_none()).then_some(force_first_tool).flatten(),
                 );
-                match model.invoke(&request_value, events).await {
-                    Ok(c) => break c,
+                let answer = if said.is_empty() {
+                    model.invoke(&request_value, events).await
+                } else {
+                    crate::core::agent::patience::go_on(model, &request_value, &said, events).await
+                };
+                let mut is_full = false;
+                let answer = match answer {
+                    // Like a refused request, it takes more room than there is.
+                    // The tool calls before the one cut off need no second try.
+                    Ok(reply) if room.is_filled_by(&reply) && extract_tool_calls(&reply).len() < 2 => {
+                        let text = crate::core::agent::subagent::final_assistant_text(&reply);
+                        let begun = crate::core::agent::patience::is_begun(&request_value, &text);
+                        if begun && attempts == MAX_COMPACTION_ATTEMPTS {
+                            break (reply, false);
+                        }
+                        charge(events, budget, &reply);
+                        if attempts < MAX_COMPACTION_ATTEMPTS {
+                            let _ = events.send(StreamEvent::Retry {
+                                attempt: attempts as u32 + 2,
+                                max_attempts: MAX_COMPACTION_ATTEMPTS as u32 + 1,
+                                delay_ms: 0,
+                                reason: "the model's context window was full before its reply was done".into(),
+                            });
+                        }
+                        said = if begun { text } else { String::new() };
+                        thoughts += usize::from(!begun);
+                        cut_off = Some(reply);
+                        is_full = true;
+                        Err(room.too_full(room::weigh(&conversation_messages, &turn_tools, None)))
+                    }
+                    answer => answer,
+                };
+                match answer {
+                    Ok(c) => break (c, false),
                     // AH-009: what the failure *is*, not how it was worded.
                     Err(e)
                         if e.kind() == ErrorKind::ContextOverflow
                             && attempts < MAX_COMPACTION_ATTEMPTS =>
                     {
-                        // The error often says what the limit is: keep it, so the
-                        // next run compacts before it instead of after.
+                        // A refusal often says what the limit is: keep it, so the
+                        // next run compacts before it instead of after. What a
+                        // reply that was cut off shows of it is a guess.
                         let limit =
                             crate::core::agent::learned_window::parse_context_limit(&e.to_string());
-                        if let (Some(limit), Some(requested)) =
-                            (limit, json_body.get("model").and_then(|m| m.as_str()))
-                        {
+                        if let (Some(limit), Some(requested)) = (
+                            limit.filter(|_| !is_full),
+                            json_body.get("model").and_then(|m| m.as_str()),
+                        ) {
                             crate::core::agent::learned_window::record(requested, limit);
                         }
                         // And the rest of this one, which is as long as it is.
@@ -5473,6 +5551,9 @@ async fn run_turn_cycle(
                         }
                         // No summary makes room beside what every request carries.
                         if let Some(reason) = too_small {
+                            if let Some(reply) = cut_off.take().filter(|_| !said.is_empty()) {
+                                break (reply, true);
+                            }
                             return Err(HarnessError::new(ErrorKind::ContextOverflow, reason)
                                 .caused_by(e));
                         }
@@ -5544,6 +5625,21 @@ async fn run_turn_cycle(
                                 attempts += 1;
                                 continue;
                             }
+                            // What a reply has said is worth more than an error,
+                            // and one that has said nothing may think less.
+                            if let Some(reply) = cut_off.take() {
+                                if !said.is_empty() {
+                                    break (reply, true);
+                                }
+                                if !std::mem::replace(&mut told_to_be_brief, true) {
+                                    crate::core::agent::reminder::attach(
+                                        &mut conversation_messages,
+                                        THOUGHT_TOO_LONG_NOTE,
+                                    );
+                                    attempts += 1;
+                                    continue;
+                                }
+                            }
                             // Nothing left to drop: the request is too large
                             // for this model and saying so is the honest end.
                             if let Some(record) = record {
@@ -5575,7 +5671,11 @@ async fn run_turn_cycle(
                             CompactionReason::ContextOverflow,
                             folded.then(|| conversation_messages.len() - compacted.len()),
                         );
-                        let compacted = clipped.unwrap_or(compacted);
+                        let mut compacted = clipped.unwrap_or(compacted);
+                        // Room alone did not do.
+                        if thoughts > 1 && !std::mem::replace(&mut told_to_be_brief, true) {
+                            crate::core::agent::reminder::attach(&mut compacted, THOUGHT_TOO_LONG_NOTE);
+                        }
                         tools.observe_compaction(HookEvent::PostCompact);
                         log::info!(
                             "agent: context overflow, compacted {} -> {} messages (attempt {})",
@@ -5623,16 +5723,9 @@ async fn run_turn_cycle(
             }
         };
 
-        let turn_usage = Usage::from_completion(&completion);
         // Publish before the tool calls run: the numbers describe the request
         // that just landed, and a long tool phase shouldn't sit on them.
-        if let Some(usage) = turn_usage.clone() {
-            let _ = events.send(StreamEvent::TurnUsage {
-                usage,
-                execution_id: crate::core::agent::correlation::execution_id_of(&completion),
-            });
-        }
-        budget.record(&turn_usage);
+        let turn_usage = if charged { None } else { charge(events, budget, &completion) };
         // Right now the conversation is exactly what that request carried.
         usage_anchor = turn_usage
             .as_ref()
@@ -5672,12 +5765,14 @@ async fn run_turn_cycle(
             let declined = stop_reason_of(&completion) == "content_filter";
             if final_text.trim().is_empty() && !declined && empty_retries < MAX_EMPTY_REPLY_RETRIES {
                 empty_retries += 1;
-                crate::core::agent::reminder::attach(
-                    &mut conversation_messages,
+                let note = if stop_reason_of(&completion) == "length" {
+                    THOUGHT_TOO_LONG_NOTE
+                } else {
                     "Your last reply had no answer text and no tool call, so the user saw \
                      no answer. Reply now with your answer to the user, or call a tool if \
-                     work remains.",
-                );
+                     work remains."
+                };
+                crate::core::agent::reminder::attach(&mut conversation_messages, note);
                 turn += 1;
                 continue;
             }
@@ -6001,17 +6096,18 @@ Address it and continue."
         //    model can correct itself instead of being handed the same request
         //    again. Its provider-visible arguments become `{}` so a strict
         //    upstream accepts the history; it is never executed.
-        // A length-truncated turn keeps its own handling below.
-        let malformed: Vec<MalformedCall> = if stop_reason_of(&completion) == "length" {
-            Vec::new()
-        } else {
-            for tc in tool_calls.iter_mut() {
-                if let Some(healed) = normalize_tool_call_args(tc) {
-                    *tc = healed;
-                }
+        // 3. So does the one a reply was cut off in, and the model is told that
+        //    it was too long.
+        let cut_off = (stop_reason_of(&completion) == "length")
+            .then(|| neutralize_cut_off_call(&mut tool_calls, turn))
+            .flatten();
+        for tc in tool_calls.iter_mut() {
+            if let Some(healed) = normalize_tool_call_args(tc) {
+                *tc = healed;
             }
-            neutralize_malformed_tool_calls(&mut tool_calls, turn)
-        };
+        }
+        let mut malformed = neutralize_malformed_tool_calls(&mut tool_calls, turn);
+        malformed.extend(cut_off);
 
         for tc in &tool_calls {
             let _ = events.send(StreamEvent::ToolCall {
@@ -6072,42 +6168,6 @@ Address it and continue."
             }));
         }
 
-        // A `length` finish means the model was cut off mid-emission, so the
-        // streamed tool-call arguments may be silently truncated. Executing them
-        // would run with partial/empty args; instead fail every call so the model
-        // sees the error and retries with a shorter response next turn.
-        if stop_reason_of(&completion) == "length" {
-            for tc in &tool_calls {
-                let id = tc
-                    .get("id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let content =
-                    "ERROR: response truncated (finish_reason=length); tool-call arguments are \
-                     incomplete and were not executed. Retry with a shorter response."
-                        .to_string();
-                let _ = events.send(StreamEvent::ToolResult {
-                    id: id.clone(),
-                    content: content.clone(),
-                    is_error: true,
-                    diff: None,
-                });
-                conversation_messages.push(serde_json::json!({
-                    "role": "tool",
-                    "tool_call_id": id,
-                    "content": content
-                }));
-            }
-            // AH-026: published as soon as the step's results are in, like a
-            // completed step below.
-            let _ = events.send(StreamEvent::MessagesUpdated {
-                messages: conversation_messages.clone(),
-            });
-            turn += 1;
-            continue;
-        }
-
         // Invariant: a tool call whose arguments do not decode to a plain
         // JSON object is never executed. A truncated stream or a confused
         // model would otherwise run a tool with invented or empty arguments.
@@ -6128,6 +6188,9 @@ Address it and continue."
         let mut error_outcomes: Vec<ToolOutcome> = malformed
             .iter()
             .map(|m| {
+                if m.cut_off {
+                    return ToolOutcome::refused_cut_off(m.id.clone(), &m.name);
+                }
                 ToolOutcome::refused_invalid_args_because(m.id.clone(), &m.name, &m.raw, &m.reason)
             })
             .collect();
@@ -6152,10 +6215,15 @@ Address it and continue."
             if repeated_broken_turns >= MAX_REPEATED_BROKEN_TOOL_TURNS
                 || consecutive_broken_turns >= MAX_CONSECUTIVE_BROKEN_TOOL_TURNS
             {
+                let why = if malformed.iter().any(|m| m.cut_off) {
+                    ": its replies reach their length limit in the middle of a call"
+                } else {
+                    ""
+                };
                 return Err(HarnessError::new(
                     tauri_plugin_agent_tools::harness_error::ErrorKind::InvalidResponse,
                     format!(
-                        "the model kept emitting tool calls that could not be executed \
+                        "the model kept emitting tool calls that could not be executed{why} \
                          ({consecutive_broken_turns} turns in a row, {repeated_broken_turns} \
                          identical repeats after being told the error); the run was stopped \
                          rather than repeating the same request indefinitely"
@@ -6167,6 +6235,8 @@ Address it and continue."
             repeated_broken_turns = 0;
             consecutive_broken_turns = 0;
             last_broken_signatures = None;
+            // The run has moved on: a long one has more than two of them.
+            empty_retries = 0;
         }
         let tool_names: HashMap<&str, &str> = tool_calls
             .iter()
@@ -6482,3 +6552,6 @@ mod scenario_tests;
 
 #[cfg(test)]
 mod small_window_tests;
+
+#[cfg(test)]
+mod cut_off_tests;
