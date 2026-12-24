@@ -99,17 +99,16 @@ export function createCompactRun(ctx: CompactRunContext) {
     const known = effectiveWindow(runWindow, ctx.getLearnedWindow())
     const now = ctx.transport.measureContext(msgs, known)
     const { fixedTokens, size } = sizeOf(now, msgs)
-    const { window, ceiling, trigger } = limitsFor(
+    const { ceiling, trigger } = limitsFor(
       compactionWindow(now.budget.known === false ? null : now.budget.tokens),
       fixedTokens,
       ctx
     )
-    // What the next step is expected to add, never more than a quarter of
-    // the window, so one big result cannot make every step compact.
-    const expected = Math.min(
-      Math.max(0, headroom ?? 0),
-      Math.floor(window * 0.25)
-    )
+    // What the next step is expected to add, never more than a quarter of what
+    // the conversation may take, so one big result cannot make every step
+    // compact. Of a small window that is far less than of a large one.
+    const room = Math.max(0, trigger - fixedTokens)
+    const expected = Math.min(Math.max(0, headroom ?? 0), Math.floor(room / 4))
     if (!refused && size + expected < trigger) return null
     // Where the fixed part alone passes the trigger of a small window, every
     // step would be folded: a conversation no longer than its own summary
@@ -121,10 +120,11 @@ export function createCompactRun(ctx: CompactRunContext) {
     // what is large instead of sending a summary request and the same prompt.
     if (refused && known != null) assertConversationCanHelp(ctx, msgs, known)
     // A request that was refused did not fit, whatever its estimate says: aim
-    // well under what it measured. Otherwise leave room for the next step.
+    // well under what it measured. Otherwise leave room for more than the next
+    // step, or that one would call for another summary.
     const target = refused
       ? Math.min(trigger, Math.floor(size * 0.6))
-      : Math.max(Math.floor(window * 0.1), trigger - expected)
+      : Math.min(trigger - expected, fixedTokens + Math.floor(room / 2))
     ctx.setCompacting(true)
     let result: Awaited<ReturnType<typeof compactHistory>>
     try {
@@ -215,16 +215,20 @@ function sizeOf(now: ContextAccounting, msgs: UIMessage[]) {
 function limitsFor(actual: number, fixedTokens: number, ctx: CompactRunContext) {
   const ratio = ctx.transport.estimateRatio?.() ?? 1
   const window = Math.floor(actual / ratio)
+  const cap = ctx.transport.replyCap?.()
+  const left = actual - contextSafetyMargin(actual, ratio) - Math.ceil(fixedTokens * ratio)
   const reply = replyReserve(
     actual,
-    ctx.transport.replyCap?.(),
+    cap,
     ctx.compactionPolicy,
     isLocalChatServer(ctx.selectedProvider, baseUrlOf(ctx.selectedProvider)),
-    actual - contextSafetyMargin(actual, ratio) - Math.ceil(fixedTokens * ratio)
+    // Most steps are a short call. Where a reply has to give way, it does so to
+    // a quarter of what is left: at half of it a run was summed up at every
+    // step, with a third of its window unused.
+    cap && cap <= left / 2 ? left : left / 2
   )
   const reserve = Math.ceil(reply / ratio) + contextSafetyMargin(window, ratio)
   return {
-    window,
     ceiling: Math.floor((window - reserve) * TRIM_HEADROOM_SHARE),
     trigger: compactionTriggerTokens(
       window,

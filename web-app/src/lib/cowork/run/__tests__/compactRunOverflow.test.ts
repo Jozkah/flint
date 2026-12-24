@@ -41,7 +41,8 @@ function setup(
   conversation: number,
   afterCompaction = conversation,
   window = 200000,
-  selectedProvider = 'vllm'
+  selectedProvider = 'vllm',
+  replyCap?: number
 ) {
   let learned: number | null = null
   let calls = 0
@@ -72,6 +73,7 @@ function setup(
         }) as never,
       toolsFor: () =>
         Object.fromEntries(Array.from({ length: 502 }, (_, i) => [`t${i}`, {}])) as never,
+      replyCap: () => replyCap,
     },
     summarize,
     getLearnedWindow: () => learned,
@@ -265,5 +267,41 @@ describe('a window that the fixed part nearly fills', () => {
     const { out, summarize } = step(msgs.slice(0, 12), 1300)
     expect(await out).not.toBeNull()
     expect(summarize).toHaveBeenCalled()
+  })
+
+  // Instructions and tools of 9,490 tokens in a window of 16,384.
+  const boundary = (conversation: number, headroom?: number, replyCap?: number) => {
+    const { run, summarize } = setup(5_490, conversation, 500, 16_384, 'vllm', replyCap)
+    const history = Array.from({ length: 14 }, (_, i) => ({
+      id: `m${i}`,
+      role: i ? 'assistant' : 'user',
+      parts: [{ type: 'text', text: `${i} said `.repeat(110) }],
+    })) as UIMessage[]
+    const messages = conversation > 3_000 ? history : history.slice(0, 3)
+    return { summarize, out: run(messages, 'threshold', new AbortController().signal, undefined, headroom) }
+  }
+
+  it('does not fold it for one step that brought back a lot', async () => {
+    const { out, summarize } = boundary(2_400, 1_500)
+    expect(await out).toBeNull()
+    expect(summarize).not.toHaveBeenCalled()
+  })
+
+  it('folds it far enough for more than the step to come', async () => {
+    const out = await boundary(3_700).out
+    // Eight would have fit as well, and one more step would not have.
+    expect(out?.slice(-4).map((m) => m.id)).toEqual(['m10', 'm11', 'm12', 'm13'])
+    expect(out?.some((m) => m.id === 'm9')).toBe(false)
+  })
+
+  it.each([
+    ['nobody has limited', undefined, false],
+    // The server counts all of it with the request.
+    ['may be this long', 2_500, true],
+    ['would not have fit to its limit anyway', 4_000, false],
+  ])('leaves it the room of a reply that %s', async (_reply, replyCap, folded) => {
+    const { out, summarize } = boundary(2_900, undefined, replyCap)
+    expect(!!(await out)).toBe(folded)
+    expect(summarize.mock.calls.length > 0).toBe(folded)
   })
 })

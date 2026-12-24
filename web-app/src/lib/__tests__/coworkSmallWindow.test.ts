@@ -90,6 +90,7 @@ async function run({
   counts = 1,
   cap,
   autoCompact = true,
+  base_url = SERVICE.base_url,
 }: {
   room: number
   steps: number
@@ -101,11 +102,12 @@ async function run({
   /** The most the model may write in one reply. */
   cap?: number
   autoCompact?: boolean
+  base_url?: string
 }) {
   const window = Math.ceil((await fixedTokens()) * counts) + room
-  selects({ ...SERVICE, cap })
+  selects({ ...SERVICE, base_url, cap })
   rememberServerLimit(
-    { provider: SERVICE.provider, baseUrl: SERVICE.base_url, model: SERVICE.model },
+    { provider: SERVICE.provider, baseUrl: base_url, model: SERVICE.model },
     { contextTokens: window } as never
   )
   const server = scripted(
@@ -191,6 +193,32 @@ describe('a Cowork run in a window its tools almost fill', () => {
     expect(forgetful).toEqual([])
     expect(Math.min(...requests.map((sent) => sent.limit ?? 0))).toBeGreaterThanOrEqual(512)
     expect(summaries).toBeLessThan(5)
+  })
+
+  // Each step was allowed for once more on top of a long reply, and what was
+  // folded made room for one step: a run was summed up before every one.
+  describe.each([
+    ['a hosted service', SERVICE.base_url],
+    ['a server of one\u2019s own', 'http://127.0.0.1:8000/v1'],
+  ])('at %s', (_whose, base_url) => {
+    it.each([
+      ['a little', 5_000, 1_400, 4],
+      ['a lot', 7_000, 3_400, 8],
+    ])('is seldom summed up where a step brings back %s', async (_much, room, chars, most) => {
+      const result = 'a line of what it found. '.repeat(chars / 25)
+      const { outcome, ran, refused, forgetful, summaries } = await run({
+        room,
+        steps: 16,
+        result,
+        base_url,
+      })
+      expect(outcome.stoppedBy).toBe('done')
+      expect(ran).toHaveLength(16)
+      expect(refused).toBe(0)
+      expect(forgetful).toEqual([])
+      expect(summaries).toBeGreaterThan(0)
+      expect(summaries).toBeLessThanOrEqual(most)
+    })
   })
 
   it('goes by what the server counts, not only by its own estimate', async () => {
