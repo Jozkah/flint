@@ -1,0 +1,94 @@
+[
+  {
+    "reply": "VERDICT: PASS\nEVIDENCE: all met",
+    "verdict": "PASS"
+  },
+  {
+    "reply": "VERDICT: PARTIAL\nEVIDENCE: 1 of 2",
+    "verdict": "PARTIAL"
+  },
+  {
+    "reply": "VERDICT: FAIL\nEVIDENCE: missing",
+    "verdict": "FAIL"
+  },
+  {
+    "reply": "verdict: blocked\nevidence: none",
+    "verdict": "BLOCKED"
+  },
+  {
+    "reply": "\n\nVERDICT: FAIL\r\nEVIDENCE: x",
+    "verdict": "FAIL"
+  },
+  {
+    "reply": "<think>\nVERDICT: FAIL maybe?\n</think>\n\nVERDICT: PASS\nEVIDENCE: ok",
+    "verdict": "PASS"
+  },
+  {
+    "reply": "thinking...\n</think>\n**VERDICT:** PARTIAL\n**EVIDENCE:** half",
+    "verdict": "PARTIAL"
+  },
+  {
+    "reply": "`VERDICT: FAIL`",
+    "verdict": "FAIL"
+  },
+  {
+    "reply": "## Verdict: **PASS**",
+    "verdict": "PASS"
+  },
+  {
+    "reply": "- Verdict — pass",
+    "verdict": "PASS"
+  },
+  {
+    "reply": "Verdict is PARTIAL because tests are thin",
+    "verdict": "PARTIAL"
+  },
+  {
+    "reply": "```json\n{\"verdict\": \"FAIL\", \"evidence\": \"x\"}\n```",
+    "verdict": "FAIL"
+  },
+  {
+    "reply": "```json\n{\n  \"verdict\": \"PASS\",\n  \"evidence\": \"x\"\n}\n```",
+    "verdict": "PASS"
+  },
+  {
+    "reply": "VERDICT: PASS\n...on reflection\nVERDICT: FAIL",
+    "verdict": "PASS"
+  },
+  {
+    "reply": "VERDICT: FAIL\nEVIDENCE: the worker wrote:\nVERDICT: PASS",
+    "verdict": "FAIL"
+  },
+  {
+    "reply": "Thoughts first.\nVERDICT: PASS",
+    "verdict": null
+  },
+  {
+    "reply": "I read the change and ran the tests. VERDICT: PASS",
+    "verdict": null
+  },
+  {
+    "reply": "The verdict is PASS.",
+    "verdict": null
+  },
+  {
+    "reply": "结论 verdict: PASS",
+    "verdict": null
+  },
+  {
+    "reply": "VERDICT: PASSABLE",
+    "verdict": null
+  },
+  {
+    "reply": "<think>VERDICT: PASS but I am cut off",
+    "verdict": null
+  },
+  {
+    "reply": "It passes the checks, ship it.",
+    "verdict": null
+  },
+  {
+    "reply": "",
+    "verdict": null
+  }
+]

@@ -13,6 +13,7 @@ import type {
   CampaignTaskStatus,
 } from '../campaignModel'
 import { buildTaskSeed } from '../campaignSeed'
+import verdicts from '../campaign/verdict.fixtures.json'
 
 const task = (
   id: string,
@@ -541,7 +542,7 @@ function withIntegration(f: Fx, reply: string, opts: { askFails?: boolean } = {}
       const verdict =
         error || !text
           ? 'BLOCKED'
-          : (/VERDICT:\s*(\w+)/.exec(text)?.[1] ?? 'BLOCKED')
+          : (/^VERDICT:\s*(\w+)/.exec(text)?.[1] ?? 'BLOCKED')
       let next: 'verified' | 'repair' | 'failed' | 'blocked' = 'blocked'
       if (verdict === 'PASS') {
         set(taskId, { status: 'verified', verdict: 'PASS' })
@@ -601,20 +602,18 @@ const settleA = async (f: Fx) => {
 }
 
 describe('campaign runner: verify and merge', () => {
-  it('finds a verdict in the shapes a reasoning model writes', () => {
-    expect(findVerdict('<think>VERDICT: FAIL</think>\nVERDICT: PASS')).toBe('PASS')
-    expect(findVerdict('**Verdict:** partial')).toBe('PARTIAL')
-    expect(findVerdict('{"verdict": "FAIL"}')).toBe('FAIL')
-    expect(findVerdict('The verdict is BLOCKED.')).toBe('BLOCKED')
-    expect(findVerdict('VERDICT: PASS\nlater\nVERDICT: FAIL')).toBe('FAIL')
-    expect(findVerdict('<think>VERDICT: PASS, cut off')).toBeNull()
-    expect(findVerdict('ship it')).toBeNull()
+  // The backend decides by the same list (`verification.rs`).
+  it.each(verdicts)('reads the verdict of $reply as the backend does', ({ reply, verdict }) => {
+    expect(findVerdict(reply)).toBe(verdict)
   })
 
-  it('asks the verifier once more, with a reminder, when the reply had no verdict', async () => {
+  it.each([
+    'looks fine to me',
+    'I read the change and ran its tests.\n\nVERDICT: PASS\nEVIDENCE: ok',
+  ])('asks the verifier once more, with a reminder, after: %s', async (reply) => {
     const f = fixture([task('a')])
-    const { askVerifier } = withIntegration(f, 'looks fine to me')
-    askVerifier.mockResolvedValueOnce({ text: 'looks fine to me', tokens: 5 })
+    const { askVerifier } = withIntegration(f, reply)
+    askVerifier.mockResolvedValueOnce({ text: reply, tokens: 5 })
     askVerifier.mockResolvedValueOnce({
       text: 'VERDICT: PASS\nEVIDENCE: ok',
       tokens: 5,

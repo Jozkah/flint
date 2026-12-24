@@ -15,14 +15,22 @@ export function stripReasoning(text: string): string {
   return out
 }
 
-/** The verdict a reply carries, anywhere in it; the last occurrence wins. */
+/**
+ * The verdict on the first line of a reply. The backend takes no other: one
+ * further down may be quoted from the work it judges. A reply that has none
+ * there has to be asked for again, or the task waits for a person.
+ */
 export function findVerdict(text: string): string | null {
-  const flat = stripReasoning(text).replace(/[*`#]/g, '')
-  const re =
-    /verdict["']?\s*(?:(?:[:=\-–—]|\bis\b)\s*)?["'[(]?\s*(pass|partial|fail|blocked)\b/gi
-  let found: string | null = null
-  for (const m of flat.matchAll(re)) found = m[1].toUpperCase()
-  return found
+  const first = stripReasoning(text)
+    .replace(/[*`#]/g, '')
+    .split('\n')
+    .map((line) => line.trim())
+    // The opening lines of an answer in JSON.
+    .find((line) => line && line !== '{' && line.toLowerCase() !== 'json')
+  const found = first?.match(
+    /^[^\p{L}\p{N}_]*verdict["']?\s*(?:(?:[:=\-–—]|\bis\b)\s*)?["'[(]?\s*(pass|partial|fail|blocked)\b/iu
+  )
+  return found ? found[1].toUpperCase() : null
 }
 
 /** At most 300 characters of what the model said. */
