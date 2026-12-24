@@ -496,6 +496,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   protected goesOnWithoutTools = true
 
   /**
+   * Whether a reply with nothing in it is asked for again. Cowork turns this
+   * off: its run sees to that itself, with a word that stays in the history.
+   */
+  protected asksForWords = true
+
+  /**
    * Whether a message of the user's that was never answered still goes with the
    * next one. Cowork turns this on, where it is the task.
    */
@@ -2583,6 +2589,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       onWait: (wait) =>
         useAppState.getState().updateThreadConnectionWait(threadId, wait),
       abandoned: (id, name) => this.abandonedCall(id, name),
+      // The rest of a reply may be nothing: it was at its end.
+      wantsWords: this.asksForWords && !continueContent?.text,
     })
     const result = streamText({
       model: attended.model,

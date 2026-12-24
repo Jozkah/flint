@@ -268,7 +268,7 @@ export async function streamParticipantReply(
   )
   try {
     const result = stream({
-      model: listening(languageModel, { onWait: input.onWait }),
+      model: listening(languageModel, { onWait: input.onWait, wantsWords: true }),
       // The model waits for its server itself.
       maxRetries: 0,
       system: input.system,

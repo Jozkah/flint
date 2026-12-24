@@ -51,7 +51,8 @@ import { tellsOfAReply } from '@/lib/unreadableReply'
  *
  * The same is done about a reply the server ended itself, at a length nobody
  * asked for, only then the request says how long the rest may be; and about one
- * the server could not read, only then the model is told what was wrong with it.
+ * the server could not read, or that has nothing in it, only then the model is
+ * told what was wrong with it.
  *
  * This is the one place that waits. A failure it lets through is marked
  * (`markRetried`), so no layer above starts the same wait again.
@@ -110,6 +111,11 @@ export type PatienceHooks = {
    * reply goes on without it. Whoever showed it has to settle it.
    */
   onAbandoned?: (toolCallId: string) => void
+  /**
+   * Someone waits for an answer: a reply with neither a word nor a call in it is
+   * asked for again. Absent, that is up to whoever sent the request.
+   */
+  wantsWords?: boolean
 }
 
 /** How long a person watching a reply is kept waiting. */
@@ -123,6 +129,8 @@ const QUICK_TRIES = 3
 const MAX_DROPS = 3
 /** Replies written again because the server could not read them. */
 const MAX_SLIPS = 5
+/** Replies written again because there was nothing in them. */
+const MAX_SILENCES = 2
 /** How much of what the server says about such a reply is passed on: it may quote all of it. */
 const LONGEST_REASON = 300
 /** How often a server that shows nothing of its work is said to be at it. */
@@ -228,9 +236,10 @@ type Request = {
   revived: boolean
   /** The server took it: from here on no other model can stand in. */
   begun: boolean
-  /** Replies to it that the server could not read, and what it said of the last. */
+  /** Replies to it that the server could not read. */
   slips: number
-  slip?: string
+  /** What was wrong with the last reply: it was empty, or what the server said of it. */
+  fault?: 'empty' | { unreadable: string }
 }
 
 /** A request that nothing has been heard of yet. */
@@ -260,7 +269,7 @@ async function untilWorthTrying(
   const reason = (facts.message ?? '').split('\n')[0]
   if (facts.unreadable) {
     request.slips++
-    request.slip = inShort(facts.message ?? '')
+    request.fault = { unreadable: inShort(facts.message ?? '') }
   }
 
   if (patience.engine && isEngineGoneError(failure)) {
@@ -330,22 +339,41 @@ function unreadableFor(failure: unknown): Error {
   })
 }
 
-/**
- * The request with word of the reply its server could not read. Without it a
- * model that is not left to chance writes the same thing again.
- */
-function toldOf(options: CallOptions, slip: string | undefined, goingOn = false): CallOptions {
-  const last = options.prompt[options.prompt.length - 1]
-  // A prefill has to stay last.
-  if (!slip || !last || last.role === 'assistant') return options
-  const mayCall = !!options.tools?.length && options.toolChoice?.type !== 'none'
-  const text =
+/** What the model is told of the reply it has to write again. */
+function wordsFor(
+  fault: NonNullable<Request['fault']>,
+  { tools, toolChoice }: CallOptions,
+  goingOn: boolean
+): string {
+  const mayCall = !!tools?.length && toolChoice?.type !== 'none'
+  const wordsOnly = 'Answer in words, without calling a tool.'
+  if (fault === 'empty') {
+    return (
+      'Your last reply had no text and no tool call. ' +
+      (mayCall
+        ? 'If a tool call was denied or failed, say what you could not do. Answer with what you have, or call a tool to go on.'
+        : wordsOnly)
+    )
+  }
+  return (
     (goingOn
-      ? `What you wrote after them could not be read: ${slip}\n`
-      : `Your last reply could not be read: ${slip}\nWrite it again. `) +
+      ? `What you wrote after them could not be read: ${fault.unreadable}\n`
+      : `Your last reply could not be read: ${fault.unreadable}\nWrite it again. `) +
     (mayCall
       ? 'If you call a tool, use its exact name and give its arguments as valid JSON that fits its schema.'
-      : 'Answer in words, without calling a tool.')
+      : wordsOnly)
+  )
+}
+
+/**
+ * The request with word of what was wrong with the last reply to it. Without it
+ * a model that is not left to chance writes the same thing again.
+ */
+function toldOf(options: CallOptions, fault: Request['fault'], goingOn = false): CallOptions {
+  const last = options.prompt[options.prompt.length - 1]
+  // A prefill has to stay last.
+  if (!fault || !last || last.role === 'assistant') return options
+  const text = wordsFor(fault, options, goingOn)
   if (last.role !== 'user') {
     return { ...options, prompt: [...options.prompt, { role: 'user', content: [{ type: 'text', text }] }] }
   }
@@ -416,7 +444,7 @@ async function patientStream(
     const upTo = (maxOutputTokens: number | undefined) =>
       persevere(request, (model) =>
         model.doStream({
-          ...toldOf(ask, request.slip, ask !== options),
+          ...toldOf(ask, request.fault, ask !== options),
           maxOutputTokens,
           includeRawChunks: true,
           abortSignal: halt.signal,
@@ -455,6 +483,8 @@ async function patientStream(
   /** Requests ended by the server's own limit, and what they came to. */
   let pieces = 0
   let wrote = 0
+  /** Replies so far that had nothing in them. */
+  let silences = 0
 
   // What the reader has been given so far.
   let text = ''
@@ -470,6 +500,8 @@ async function patientStream(
   let wholeCalls = 0
   /** The provider ran a tool of its own: asking again could run it twice. */
   let ranItself = false
+  /** A picture, a source: something other than words and calls. */
+  let gave = false
   const thinking = new Set<string>()
   const writing = new Set<string>()
   /** Tool calls still on their way, and what there is of them. */
@@ -533,6 +565,7 @@ async function patientStream(
 
   /** Asks for the rest of the reply, or for all of it while none of it can stand. */
   const askOn = async () => {
+    if (halt.signal.aborted) throw stopped(halt.signal)
     const ask = () => (how && begun() ? resuming(options, partial(), thought, how) : options)
     let next: LanguageModelV3StreamResult
     try {
@@ -601,6 +634,30 @@ async function patientStream(
     // Thinking is not picked up but begun anew, and would come to as much again.
     const enough = begun() ? !how || pieces >= MAX_PIECES || wrote >= ROOM : hadRoom
     if (enough) return false
+    try {
+      await askOn()
+    } catch {
+      return false
+    }
+    rejoin()
+    return true
+  }
+
+  /** Asks again for a reply in which the model said and did nothing. */
+  const askForWords = async (): Promise<boolean> => {
+    if (
+      !hooks.wantsWords ||
+      silences >= MAX_SILENCES ||
+      (text + loose).trim() !== '' ||
+      wholeCalls > 0 ||
+      halves.length > 0 ||
+      ranItself ||
+      gave
+    ) {
+      return false
+    }
+    silences++
+    request.fault = 'empty'
     try {
       await askOn()
     } catch {
@@ -717,6 +774,12 @@ async function patientStream(
         if (part.providerExecuted) ranItself = true
         else wholeCalls++
         return part
+      case 'file':
+      case 'source':
+      case 'tool-result':
+      case 'tool-approval-request':
+        gave = true
+        return part
       default:
         return part
     }
@@ -818,6 +881,7 @@ async function patientStream(
             finishers.add(finisher)
             if (garbled) console.warn('[model] skipped an unreadable event', garbled)
             if (unified === 'length' && (await goOnPast(part))) continue
+            if ((unified === 'stop' || unified === 'tool-calls') && (await askForWords())) continue
           } else if (
             // It just stopped. A model that never says it is done may well have
             // been: only one known to say so was cut off part-way.
@@ -874,7 +938,7 @@ export function withPatience(
           return (options: CallOptions) => {
             const request = fresh({ line, patience, hooks, signal: options.abortSignal })
             return persevere(request, (current) =>
-              current.doGenerate(toldOf(options, request.slip))
+              current.doGenerate(toldOf(options, request.fault))
             )
           }
         }

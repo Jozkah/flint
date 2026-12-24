@@ -138,6 +138,7 @@ export class Chat {
   /** Called when the calls of a reply have been run. */
   ran: () => void = () => {}
   system: string
+  private partial = ''
 
   constructor(system = 'Be brief.') {
     this.system = system
@@ -162,7 +163,10 @@ export class Chat {
     const stop = new AbortController()
     const last = this.messages.at(-1)
     const going = last?.role === 'assistant' ? last : undefined
-    const stream = await this.transport().sendMessages({
+    const transport = this.transport()
+    if (this.partial) transport.setContinueFromContent(this.partial)
+    this.partial = ''
+    const stream = await transport.sendMessages({
       chatId: 't',
       messages: this.messages,
       abortSignal: stop.signal,
@@ -192,6 +196,12 @@ export class Chat {
   async say(text: string, stopAt?: (reply: UIMessage) => boolean): Promise<string> {
     this.messages = [...this.messages, says(text)]
     return this.goOn(stopAt)
+  }
+
+  /** The reply once Continue was pressed on it, when it had got as far as `partial`. */
+  async resume(partial: string): Promise<string> {
+    this.partial = partial
+    return this.goOn()
   }
 
   /** What the model says to the messages as they are. */

@@ -1,5 +1,5 @@
 import type { LanguageModel, UIMessageChunk } from 'ai'
-import { listening, type Waiting } from './patientModel'
+import { listening, type PatienceHooks, type Waiting } from './patientModel'
 
 /** What a call that was never finished reads. The model is told the same. */
 export const ABANDONED_CALL =
@@ -23,8 +23,8 @@ export function attend(
   {
     onWait,
     abandoned,
-  }: {
-    onWait?: (wait: Waiting | null) => void
+    wantsWords,
+  }: Pick<PatienceHooks, 'onWait' | 'wantsWords'> & {
     abandoned: (toolCallId: string, toolName: string) => UIMessageChunk[]
   }
 ): {
@@ -47,12 +47,13 @@ export function attend(
 
   return {
     model: listening(model, {
-      onWait: (wait) => {
+      onWait: (wait: Waiting | null) => {
         beat()
         onWait?.(wait)
       },
       onAlive: () => beat(),
       onAbandoned: (id) => dropped.add(id),
+      wantsWords,
     }),
     through: (stream) =>
       stream.pipeThrough(

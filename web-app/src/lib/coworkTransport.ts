@@ -68,6 +68,7 @@ export class CoworkChatTransport extends CustomChatTransport {
   // The run loop compacts, and persists the summary; see `runTurn`'s `compact`.
   protected override compactsAtThreshold = false
   protected override goesOnWithoutTools = false
+  protected override asksForWords = false
   protected override keepsUnanswered = true
   /** Nobody is waiting on the next word of a run, and a restart takes minutes. */
   protected override patienceMs = RUN_PATIENCE_MS
