@@ -63,6 +63,7 @@ import {
   marksThinkingThatGoesBack,
   sealedThinking,
 } from '@/lib/model/earlierThinking'
+import { selfContainedHistory } from '@/lib/model/selfContainedHistory'
 import { withQuirks } from '@/lib/model/serverQuirks'
 import { requestUrlOf } from '@/lib/model/transportErrors'
 import { rememberApiFormat } from '@/lib/apiFormatMemory'
@@ -1049,10 +1050,11 @@ export class ModelFactory {
 
     const keyChain = providerRemoteApiKeyChain(provider)
     // The shim sits under the parameter merge, so it sees the final body.
+    const sendFetch = withQuirks(getRuntimeFetch(), [
+      sealedThinking({ baseUrl: provider.base_url, modelId }),
+    ])
     const baseFetch = withReasoningRejectionRetry(
-      mode === 'responses'
-        ? withResponsesBodyShim(getRuntimeFetch())
-        : getRuntimeFetch(),
+      mode === 'responses' ? withResponsesBodyShim(sendFetch) : sendFetch,
       () => rememberReasoningRejected(provider.provider, modelId)
     )
     const fetchImpl =
@@ -1077,7 +1079,12 @@ export class ModelFactory {
     // that returns reasoning summaries. Custom OpenAI-compatible providers route
     // through createOpenAICompatibleModel, not here, so this cannot hit a proxy
     // that only implements /chat/completions.
-    return mode === 'chat' ? openai.chat(modelId) : openai.responses(modelId)
+    return mode === 'chat'
+      ? openai.chat(modelId)
+      : wrapLanguageModel({
+          model: openai.responses(modelId),
+          middleware: selfContainedHistory(),
+        })
   }
 
   /**

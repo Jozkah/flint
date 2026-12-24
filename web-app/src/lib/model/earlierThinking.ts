@@ -179,8 +179,18 @@ function withThinkingBlocks(body: Json): Json {
   return changed ? { ...body, messages } : body
 }
 
-const SEAL_BROKEN =
-  /bound to a different conversation|invalid .?signature.? in .?(redacted_)?thinking|thinking.{0,99}cannot be modified|encrypted.content.{0,99}(could not be|cannot be|failed to be|not) (verified|decrypted|parsed)|invalid_encrypted_content/i
+/** In the words of Claude, of OpenAI, and of servers that speak OpenAI's protocol. */
+const SEAL_BROKEN = new RegExp(
+  [
+    'bound to a different conversation',
+    'invalid .?signature.? in .?(redacted_)?thinking',
+    'thinking.{0,99}cannot be modified',
+    'encrypted.content.{0,99}not (be |yet )?(verified|decrypted|parsed|supported)',
+    'invalid_encrypted_content',
+    "type .?reasoning.? was provided without",
+  ].join('|'),
+  'i'
+)
 const BLOCKS_MISSED = /thinking.{0,60}must be passed back|(thinking|reasoning_content).{0,20}is missing/i
 
 /**
