@@ -122,6 +122,24 @@ describe('a room participant answered by an external agent', () => {
     )
   })
 
+  it('starts a paragraph for what the agent writes after a tool', async () => {
+    const reads = (id: string) => [
+      { type: 'tool_call', id, title: 'Read a.ts', kind: 'read', status: 'pending', input: {} },
+      { type: 'tool_call_update', id, status: 'completed', output: 'code' },
+    ]
+    const backend = backendPlaying([
+      { type: 'text', text: 'Let me ' },
+      { type: 'text', text: 'look.' },
+      ...reads('t1'),
+      ...reads('t2'),
+      { type: 'text', text: 'It is ' },
+      { type: 'text', text: 'blue.' },
+    ] as AcpEvent[])
+    let live = ''
+    const res = await streamAgentReply(input({ onText: (d) => (live += d) }), { lookup, backend })
+    expect([res.text, live]).toEqual(Array(2).fill('Let me look.\n\nIt is blue.'))
+  })
+
   it('asks on the room card and answers the agent with the choice', async () => {
     const backend = backendPlaying([
       {

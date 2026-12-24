@@ -19,6 +19,7 @@ import { optionForAnswer } from '@/lib/acp/acpChatRun'
 import { defaultProviderLookup, type ProviderLookup } from './availability'
 import { RoomCallError, toRoomCallError, type StreamReplyInput, type StreamReplyResult } from './callError'
 import type { PromptMessage } from './context'
+import { SteppedText } from './steppedText'
 import type { RoomToolActivity } from './types'
 
 type PermissionEvent = Extract<AcpEvent, { type: 'permission' }>
@@ -135,7 +136,7 @@ export async function streamAgentReply(
     backend
   )
 
-  let reply = ''
+  const said = new SteppedText(input.onText)
   let reasoning = ''
   let errorText: string | undefined
   let finishReason = 'stop'
@@ -165,14 +166,14 @@ export async function streamAgentReply(
       input.onStreamActivity?.()
       switch (chunk.type) {
         case 'text-delta':
-          reply += String(chunk.delta ?? '')
-          input.onText(String(chunk.delta ?? ''))
+          said.add(String(chunk.delta ?? ''))
           break
         case 'reasoning-delta':
           reasoning += String(chunk.delta ?? '')
           break
         case 'tool-input-available': {
           const name = String(chunk.toolName)
+          said.nextStep()
           running.set(String(chunk.toolCallId), { name, args: chunk.input, at: Date.now() })
           input.onToolActivity?.({ name, ok: true, args: chunk.input, running: true })
           break
@@ -200,7 +201,7 @@ export async function streamAgentReply(
   if (input.signal.aborted) throw toRoomCallError(new DOMException('aborted', 'AbortError'), input.signal)
   if (errorText !== undefined) throw new RoomCallError('provider', 'provider', errorText || 'The agent failed.')
   return {
-    text: reply,
+    text: said.text,
     finishReason,
     ...(reasoning ? { reasoning } : {}),
     ...(toolActivity.length > 0 ? { toolActivity } : {}),

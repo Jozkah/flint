@@ -31,6 +31,7 @@ import { applyToolBudget, dropDisabledTools, resolveToolBudget } from './toolBud
 import type { RoomBudgetHit } from './types'
 import { buildParticipantReasoningRequest } from './participantReasoning'
 import { NO_ROOM_NOTICE, estimateToolTokens, guardStepMessages } from './stepContext'
+import { SteppedText } from './steppedText'
 import {
   NO_TOOL_ROOM,
   RoomCallError,
@@ -175,7 +176,7 @@ export async function streamParticipantReply(
     throw new RoomCallError('load-failed', 'load-failed', cleanErrorMessage(e))
   }
 
-  let text = ''
+  const said = new SteppedText(input.onText)
   let reasoningText = ''
   let streamError: unknown = null
   // What the subagents this turn started used; charged to the room below.
@@ -345,9 +346,9 @@ ${outOfSteps ? OUT_OF_STEPS_NOTICE : NO_ROOM_NOTICE}`,
         input.onStreamActivity?.()
       }
       if (part.type === 'text-delta') {
-        if (!part.text) continue
-        text += part.text
-        input.onText(part.text)
+        said.add(part.text)
+      } else if (part.type === 'start-step') {
+        said.nextStep()
       } else if (part.type === 'error') {
         throw part.error
       } else if (part.type === 'abort') {
@@ -401,7 +402,7 @@ ${outOfSteps ? OUT_OF_STEPS_NOTICE : NO_ROOM_NOTICE}`,
       // keep the default
     }
     return {
-      text,
+      text: said.text,
       usage,
       finishReason,
       ...(reasoningText.trim() ? { reasoning: reasoningText } : {}),

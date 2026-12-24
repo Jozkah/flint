@@ -49,6 +49,32 @@ describe('streamParticipantReply', () => {
     expect(createModel).toHaveBeenCalledWith('model-1', expect.objectContaining({ provider: 'provider-a' }), {})
   })
 
+  /** What a participant wrote in each step of its turn, as `text` and as it was streamed. */
+  async function stepped(...steps: string[][]) {
+    const parts = steps.flatMap((deltas) => [
+      { type: 'start-step' },
+      ...deltas.map((text) => ({ type: 'text-delta', id: 't', text })),
+      { type: 'tool-call', toolCallId: 'c', toolName: 'read', input: {} },
+      { type: 'finish-step' },
+    ])
+    let live = ''
+    const { text } = await streamParticipantReply(input({ onText: (d) => (live += d) }), {
+      lookup,
+      createModel: async () => ({}) as LanguageModel,
+      streamText: fakeStream(parts) as never,
+    })
+    expect(live).toBe(text)
+    return text
+  }
+
+  it('starts a paragraph for what a later step wrote', async () => {
+    expect(await stepped(['Let me ', 'look.'], ['It is ', 'blue.'])).toBe('Let me look.\n\nIt is blue.')
+    expect(await stepped(['Let me look.\n'], ['\n\n', '  It is blue.'], [], ['Done.'])).toBe(
+      'Let me look.\n\nIt is blue.\n\nDone.'
+    )
+    expect(await stepped([], ['It is blue.\n\n'], ['Done.'])).toBe('It is blue.\n\nDone.')
+  })
+
   it("sends the assistant's sampling with the model, under the participant's own reasoning setting", async () => {
     const createModel = vi.fn(async () => ({}) as LanguageModel)
     const stream = fakeStream([{ type: 'text-delta', id: 't', text: 'ok' }])

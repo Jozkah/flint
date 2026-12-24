@@ -3,7 +3,7 @@
 // turns, a room's live turn) and the diff that turns two snapshots into
 // `stream.*` events. Stateless, so it is tested with plain data.
 
-import type { UIMessage } from 'ai'
+import { isToolUIPart, type UIMessage } from 'ai'
 import { toolKind } from '@/lib/toolKind'
 import { mainArgOf } from '@/lib/activityDetail'
 import type { CoworkTurn } from '@/types/coworkSession'
@@ -26,9 +26,14 @@ export function chatLiveReply(messages: UIMessage[], status: string): LiveReply 
   if (!last || last.role !== 'assistant') return null
   let text = ''
   let reasoning = ''
+  let toolRan = false
   for (const part of last.parts ?? []) {
-    if (part.type === 'text') text += part.text
-    else if (part.type === 'reasoning') reasoning += part.text
+    if (part.type === 'text') {
+      if (!part.text) continue
+      text += (toolRan && text ? '\n\n' : '') + part.text
+      toolRan = false
+    } else if (part.type === 'reasoning') reasoning += part.text
+    else if (isToolUIPart(part)) toolRan = true
   }
   return { messageId: last.id, text, reasoning, tools: toolStepsOf(last) }
 }
