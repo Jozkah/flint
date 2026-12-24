@@ -123,6 +123,8 @@
 .term .term-c, .term-c { color: #39c5cf; }
 .term .term-d, .term-d { color: #8b949e; }
 .term .term-w, .term-w { color: #f0f6fc; font-weight: 600; }
+.dark.warm .term-d { color: #96938C; }
+.dark.warm .term-w { color: #F5F3EF; }
 .term .term-pr, .term-pr { color: #7ee787; }
 
 /* ---- Diff highlight (components/ChangeDiff.tsx) ---- */

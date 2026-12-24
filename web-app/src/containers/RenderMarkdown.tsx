@@ -545,9 +545,10 @@ function StreamdownViewComponent({
   isUser,
 }: StreamdownViewProps) {
   const isDark = useTheme((s) => s.isDark)
+  const isWarm = useTheme((s) => s.darkPalette === 'warm')
   const mermaidOptions = useMemo(
     () => ({
-      config: mermaidConfigFor(isDark),
+      config: mermaidConfigFor(isDark, isWarm),
       ...(messageId
         ? {
             errorComponent: (props: MermaidErrorComponentProps) => (
@@ -556,7 +557,7 @@ function StreamdownViewComponent({
           }
         : {}),
     }),
-    [messageId, isDark]
+    [messageId, isDark, isWarm]
   )
 
   const mergedClassName = useMemo(
@@ -586,7 +587,7 @@ function StreamdownViewComponent({
       // A diagram already drawn keeps the colours it was drawn with: toggling
       // light/dark left dark boxes with pale arrows on a light card until the
       // app was reloaded. A new key draws them again with the new theme.
-      key={isDark ? 'dark' : 'light'}
+      key={!isDark ? 'light' : isWarm ? 'dark-warm' : 'dark'}
       mode={isStreaming ? 'streaming' : 'static'}
       parseIncompleteMarkdown={isStreaming ?? false}
       animate={animate}

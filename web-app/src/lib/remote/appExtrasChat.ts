@@ -47,7 +47,7 @@ const SWATCH: Record<string, string> = {
   'bg-emerald-500': '#10b981',
   'bg-amber-500': '#f59e0b',
   'bg-violet-500': '#8b5cf6',
-  'bg-slate-400': '#94a3b8',
+  'bg-slate-400': 'var(--color-slate-400, #94a3b8)',
   'bg-fuchsia-400': '#e879f9',
 }
 
@@ -126,7 +126,7 @@ export const chatExtras: Pick<RemoteExtras, 'chatDetails' | 'setChatEffort' | 's
               id: s.id,
               label: s.label,
               tokens: s.tokens,
-              color: SWATCH[s.color] ?? '#71717a',
+              color: SWATCH[s.color] ?? 'var(--color-zinc-500, #71717a)',
             })),
           }
         : null

@@ -75,6 +75,10 @@
   --sk2: #D6DAE1;
   --mark: #FEF3C7;
   --code-bg: #FBFBFB;
+  /* Slate identity tones, the same in light and dark; warm softens them. */
+  --slate: #64748B;
+  --slate-deep: #4B5563;
+  --slate-ink: #1E293B;
   --term-bg: #0D1117;
   --term-fg: #C9D1D9;
   --term-border: #1F2937;
@@ -253,6 +257,34 @@
   --lite-a: #45433F;
   --lite-b: #383633;
   --chart-1: #ECEAE5;
+  --chart-2: #75726C;
+  --term-fg: #D0CDC6;
+  /* Greys that are fixed in every other theme and read blue on charcoal: the
+     context card's segments, the grey identity tones (a moderator, a server, a
+     model with no logo), and plain text and comments in highlighted code. */
+  --color-slate-400: #A6A39D;
+  --color-zinc-500: #75726C;
+  --color-zinc-700: #45433F;
+  --slate: #938F86;
+  --slate-deep: #57544E;
+  --slate-ink: #2C2B28;
+  --code-comment: #8C8880;
+  --code-plain: #C9C6BF;
+}
+.dark.warm select option,
+.dark.warm select optgroup {
+  background-color: var(--popover);
+  color: var(--popover-foreground);
+}
+/* Shiki writes its colours inline (a string of HTML keeps the hex, a React
+   style becomes rgb()). */
+.dark.warm [style*='#7F848E' i],
+.dark.warm [style*='rgb(127, 132, 142)'] {
+  color: var(--code-comment) !important;
+}
+.dark.warm [style*='#ABB2BF' i],
+.dark.warm [style*='rgb(171, 178, 191)'] {
+  color: var(--code-plain) !important;
 }
 
 /* The duotone icons (components/ui/icon, and `.ic` on the phone) carry their

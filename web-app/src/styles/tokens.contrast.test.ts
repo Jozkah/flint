@@ -39,3 +39,24 @@ describe('warm dark duotone icons', () => {
     }
   })
 })
+
+describe('warm dark palette', () => {
+  const tokens = (selector: string) => {
+    const start = css.indexOf(`\n${selector} {`)
+    const block = css.slice(start, css.indexOf('\n}', start))
+    return new Map([...block.matchAll(/--([\w-]+):\s*(#[0-9A-Fa-f]{6})\b/g)].map((m) => [m[1], m[2]]))
+  }
+  /** A bluish grey: cooler than neutral, but not a real colour. */
+  const isCool = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+    return b > r && b >= g && b - r <= 45
+  }
+
+  it('replaces every bluish grey it would inherit from light and dark', () => {
+    const warm = tokens('.dark.warm')
+    const inherited = new Map([...tokens(':root'), ...tokens('.dark')])
+    expect(warm.size).toBeGreaterThan(40)
+    expect([...inherited].filter(([name, hex]) => isCool(hex) && !warm.has(name))).toEqual([])
+    expect([...warm].filter(([, hex]) => isCool(hex))).toEqual([])
+  })
+})

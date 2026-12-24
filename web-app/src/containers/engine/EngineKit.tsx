@@ -192,7 +192,7 @@ const CAP_STYLE: Record<string, { cls: string; icon: ReactNode }> = {
     icon: <Headphones />,
   },
   embeddings: {
-    cls: 'bg-[rgba(100,116,139,.14)] text-secondary-foreground',
+    cls: 'bg-[color-mix(in_oklab,var(--slate)_14%,transparent)] text-secondary-foreground',
     icon: <Binary />,
   },
   web_search: {
