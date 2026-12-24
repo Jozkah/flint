@@ -49,6 +49,8 @@ interface TokenCounterProps {
   messages?: ThreadMessage[]
   className?: string
   compact?: boolean
+  /** Shows itself only once the window is filling up (a phone's composer). */
+  onlyWhenFilling?: boolean
   additionalTokens?: number
   /** Usage reported directly, for a surface that keeps no thread messages. */
   source?: TokenUsageSource
@@ -66,6 +68,7 @@ export const TokenCounter = memo(function TokenCounter({
   messages = [],
   className,
   additionalTokens = 0,
+  onlyWhenFilling = false,
   source,
   speed: speedProp,
   onCompact,
@@ -242,6 +245,7 @@ export const TokenCounter = memo(function TokenCounter({
   // No window is known for this model: the dashed ring, and the popover says
   // what there is (nothing yet, or the usage without a fraction).
   if (!tokenData.maxTokens) {
+    if (onlyWhenFilling) return null
     return (
       <TokenCountOnly
         totalTokens={totalTokens}
@@ -267,6 +271,8 @@ export const TokenCounter = memo(function TokenCounter({
       />
     )
   }
+
+  if (onlyWhenFilling && tier !== 'warn' && tier !== 'over') return null
 
   const textCls =
     tier === 'over'

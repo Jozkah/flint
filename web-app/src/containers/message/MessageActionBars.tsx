@@ -1,5 +1,5 @@
 import type { ChatStatus } from 'ai'
-import { GitFork, Play, RefreshCw } from 'lucide-react'
+import { GitFork, MoreHorizontal, Play, RefreshCw } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -27,6 +27,29 @@ const ACTION_BUTTON =
 
 type TranslateFn = ReturnType<typeof useTranslation>['t']
 
+/** A phone's way to everything else a message offers. */
+function MoreButton({
+  onClick,
+  t,
+}: {
+  onClick: (e: React.MouseEvent) => void
+  t: TranslateFn
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      className={ACTION_BUTTON}
+      onClick={onClick}
+      aria-label={t('common:more')}
+      aria-haspopup="menu"
+      data-testid="message-more"
+    >
+      <MoreHorizontal className="size-4" />
+    </Button>
+  )
+}
+
 /** The row of actions under a user message. */
 export function UserMessageActions({
   createdAt,
@@ -42,6 +65,7 @@ export function UserMessageActions({
   onRegenerate,
   isLastMessage,
   handleRegenerate,
+  onMore,
   t,
 }: {
   createdAt: number | undefined
@@ -57,8 +81,17 @@ export function UserMessageActions({
   onRegenerate?: (messageId: string) => void
   isLastMessage: boolean
   handleRegenerate: () => void
+  /** Set on a phone: one button opens the message's menu instead. */
+  onMore?: (e: React.MouseEvent) => void
   t: TranslateFn
 }) {
+  if (onMore)
+    return (
+      <div className="-mr-2 flex h-9 items-center justify-end text-xs text-muted-foreground">
+        {versionNav}
+        <MoreButton onClick={onMore} t={t} />
+      </div>
+    )
   return (
     <div
       className={cn(
@@ -143,6 +176,7 @@ export function AssistantMessageActions({
   midReply,
   metadata,
   usedSkills,
+  onMore,
   t,
 }: {
   isStreaming: boolean
@@ -165,8 +199,39 @@ export function AssistantMessageActions({
   midReply: boolean | undefined
   metadata: Record<string, unknown> | undefined
   usedSkills: string[]
+  /** Set on a phone: copy, read aloud and regenerate stay; the rest is in the
+   * message's menu. */
+  onMore?: (e: React.MouseEvent) => void
   t: TranslateFn
 }) {
+  if (onMore) {
+    if (isStreaming || hideActions) return null
+    return (
+      <div
+        data-testid="reply-actions"
+        className="-ml-3.5 flex h-11 items-center text-xs text-muted-foreground"
+      >
+        <span className="inline-flex pointer-coarse:[&_button]:size-11">
+          <CopyButton text={getFullTextContent()} />
+        </span>
+        <ReadAloudButton messageId={messageId} text={getFullTextContent()} />
+        {selectedModel && onRegenerate && isLastMessage && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className={ACTION_BUTTON}
+            onClick={handleRegenerate}
+            aria-label={t('chat:actions.regenerate')}
+          >
+            <RefreshCw className="size-3.5" />
+          </Button>
+        )}
+        <MoreButton onClick={onMore} t={t} />
+        {versionNav}
+        {usedSkills.length > 0 && <SkillsUsedPopover skills={usedSkills} />}
+      </div>
+    )
+  }
   return (
     <div
       data-testid="reply-actions"

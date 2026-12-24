@@ -214,7 +214,7 @@ export function LogsDashboard({
           <div className="max-w-full min-w-0 overflow-x-auto max-sm:w-full pointer-coarse:-my-2 pointer-coarse:py-2">
             <Segmented<LogLevelFilter>
               size="sm"
-              className="w-full min-w-[26rem] sm:w-[440px]"
+              className="w-full sm:w-[440px] sm:min-w-[26rem]"
               aria-label={t('logs:filterLabel')}
               value={level}
               onValueChange={setLevel}

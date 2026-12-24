@@ -1,4 +1,11 @@
-import { Copy, Play, RefreshCw, Trash2 } from 'lucide-react'
+import {
+  Copy,
+  GitFork,
+  Pencil,
+  Play,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,6 +31,8 @@ export function MessageContextMenu({
   onRegenerate,
   onContinue,
   onDelete,
+  onEdit,
+  onFork,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -33,6 +42,9 @@ export function MessageContextMenu({
   onRegenerate?: () => void
   onContinue?: () => void
   onDelete?: () => void
+  /** A phone's message rows leave these two to the menu. */
+  onEdit?: () => void
+  onFork?: () => void
 }) {
   const { t } = useTranslation()
   return (
@@ -50,6 +62,20 @@ export function MessageContextMenu({
           <Copy className="size-4" />
           {t('chat:actions.copy')}
         </DropdownMenuItem>
+
+        {onEdit && (
+          <DropdownMenuItem onClick={onEdit}>
+            <Pencil className="size-4" />
+            {t('common:editMessage')}
+          </DropdownMenuItem>
+        )}
+
+        {onFork && (
+          <DropdownMenuItem onClick={onFork}>
+            <GitFork className="size-4" />
+            {t('chat:actions.fork')}
+          </DropdownMenuItem>
+        )}
 
         <ExportSubmenu build={buildExport} />
 

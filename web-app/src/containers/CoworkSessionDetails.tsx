@@ -50,7 +50,8 @@ export function CoworkSessionDetails({
         <header className="flex flex-col gap-1">
           <h2
             id="cowork-session-details-heading"
-            className="text-[length:calc(var(--ui-font-base)*0.9375)] font-semibold text-foreground"
+            // On a phone the page header says it.
+            className="text-[length:calc(var(--ui-font-base)*0.9375)] font-semibold text-foreground max-sm:sr-only"
           >
             {t('common:sessionDetails.title')}
           </h2>

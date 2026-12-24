@@ -19,6 +19,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { useServiceHub } from '@/hooks/useServiceHub'
+import { usePhoneLayout } from '@/hooks/usePhoneLayout'
 import { basenameOf } from '@/lib/coworkPreview'
 import { truncateMiddle } from '@/lib/utils'
 import { useComposerCollapsed } from '@/containers/ComposerDensity'
@@ -122,6 +123,7 @@ export function CoworkWorkspacePill({
   onCancelPending,
 }: Props) {
   const quiet = variant === 'quiet'
+  const phone = usePhoneLayout()
   const { t } = useTranslation()
   const shortName = useComposerCollapsed('folderName')
   const chipText = useComposerCollapsed('chipText')
@@ -229,7 +231,7 @@ export function CoworkWorkspacePill({
               )}
             </>
           ) : (
-            <span className="relative">
+            <span className="relative inline-flex items-center">
               <FolderPlus className="size-[18px] shrink-0" />
               {pendingFolder ? (
                 <span
@@ -238,6 +240,12 @@ export function CoworkWorkspacePill({
                   className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-amber-500"
                 />
               ) : null}
+              {/* On a phone the chip says what it is for: there is no hover. */}
+              {phone && variant === 'pill' && (
+                <span className="ml-1.5 text-secondary-foreground">
+                  {t('common:workspace.attach')}
+                </span>
+              )}
             </span>
           )}
         </Button>

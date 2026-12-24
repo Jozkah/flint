@@ -115,7 +115,7 @@ export function CardItem({
             )}
           >
             {title && (
-              <div id={titleId} className="text-[length:calc(var(--ui-font-base)*0.8125)] leading-tight font-medium text-foreground">
+              <div id={titleId} className="text-[length:calc(var(--ui-font-base)*0.8125)] max-sm:text-[length:calc(var(--ui-font-base)*0.9375)] leading-tight font-medium text-foreground">
                 {title}
               </div>
             )}
@@ -130,8 +130,11 @@ export function CardItem({
                   typeof description === 'string' && !wrapDescription ? description : undefined
                 }
                 className={cn(
-                  'text-xs leading-[1.4] text-muted-foreground',
-                  typeof description === 'string' && !wrapDescription && 'line-clamp-2 text-pretty'
+                  'text-xs leading-[1.4] text-muted-foreground max-sm:text-[length:calc(var(--ui-font-base)*0.8125)]',
+                  // Touch has no hover to read the rest with, so a phone shows it all.
+                  typeof description === 'string' &&
+                    !wrapDescription &&
+                    'line-clamp-2 text-pretty max-sm:line-clamp-none'
                 )}
               >
                 {description}
@@ -143,6 +146,8 @@ export function CardItem({
           <div
             data-slot="setting-control"
             className={cn(
+              // A switch stays beside its name, at any width.
+              'has-[>[role=switch]:only-child]:w-auto has-[>*:only-child>[role=switch]:only-child]:w-auto',
               'flex w-full min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2 text-[length:calc(var(--ui-font-base)*0.8125)] text-fg-2 sm:w-auto sm:max-w-[58%] sm:justify-end',
               classNameWrapperAction,
               column && 'w-full sm:max-w-none sm:justify-start'

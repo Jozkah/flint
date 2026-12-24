@@ -21,6 +21,8 @@ import { cn } from '@/lib/utils'
 import { approvalPreviewText } from '@/lib/approvalPreview'
 import { Button } from '@/components/ui/button'
 import { ChangeDiff } from '@/components/ChangeDiff'
+import { describePermissionRequest } from '@/lib/permissionRequest'
+import { formatPermissionMessage } from '@/containers/PermissionRequestDetails'
 import { SecretWriteDetails } from '@/containers/SecretWriteDetails'
 import {
   allApprovalRequests,
@@ -42,6 +44,7 @@ function isTyping(element: Element | null): boolean {
 export function CoworkChildApprovals({
   sessionId,
   compact = false,
+  docked = false,
 }: {
   sessionId: string | null | undefined
   /**
@@ -50,6 +53,11 @@ export function CoworkChildApprovals({
    * banner. Used where the prompt shares a small dock with the composer.
    */
   compact?: boolean
+  /**
+   * Over a phone's message box: what is asked, the change itself, and two
+   * wide answers. What answering means sits behind Details.
+   */
+  docked?: boolean
 }) {
   const { t } = useTranslation()
   const pending = useToolApprovalRequests((s) => s.pending)
@@ -81,6 +89,38 @@ export function CoworkChildApprovals({
   }, [firstId, armed])
 
   if (!sessionId || mine.length === 0) return null
+  if (docked) {
+    // One at a time: the next takes its place, and the buttons pause first.
+    const entry = mine[0]
+    const answer = (value: 'deny' | 'allow-once', reason?: string) =>
+      resolveApproval(entry.toolCallId, value, entry.requestId, reason)
+    return (
+      <section
+        aria-label={t('permissions:childApprovals.label')}
+        data-testid="child-approvals"
+        data-docked="true"
+      >
+        {entry.toolName === ATTACH_FOLDER_TOOL ? (
+          <AttachFolderApproval
+            key={entry.requestId}
+            entry={entry}
+            armed={armed}
+            denyRef={firstDeny}
+            onAnswer={answer}
+          />
+        ) : (
+          <DockedApproval
+            key={entry.requestId}
+            entry={entry}
+            waiting={mine.length}
+            armed={armed}
+            denyRef={firstDeny}
+            onAnswer={answer}
+          />
+        )}
+      </section>
+    )
+  }
   if (compact) {
     return (
       <section
@@ -333,6 +373,146 @@ function AttachFolderApproval({
 }
 
 type Entry = ReturnType<typeof allApprovalRequests>[number]
+
+function DockedApproval({
+  entry,
+  waiting,
+  armed,
+  denyRef,
+  onAnswer,
+}: {
+  entry: Entry
+  waiting: number
+  armed: boolean
+  denyRef?: React.Ref<HTMLButtonElement>
+  onAnswer: (answer: 'deny' | 'allow-once', reason?: string) => void
+}) {
+  const { t } = useTranslation()
+  const [details, setDetails] = useState(false)
+  // `null` while the field is closed. Only a server's run gets the reason.
+  const [reason, setReason] = useState<string | null>(null)
+  const command = approvalPreviewText(entry.shownInput ?? entry.input)
+  const action = describePermissionRequest({
+    toolName: entry.toolName,
+    input: entry.shownInput ?? entry.input,
+    serverName: entry.serverName,
+  }).action
+  const link =
+    'min-h-11 rounded-sm px-1 text-sm text-muted-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40'
+  return (
+    <div
+      data-testid="child-approval"
+      data-approval-request={entry.requestId}
+      data-origin={entry.origin}
+      data-tool={entry.toolName}
+      className="flex max-h-[60dvh] flex-col gap-3 rounded-3xl border-[0.8px] border-border bg-card p-4 shadow-lift motion-safe:animate-rise-in dark:bg-secondary"
+    >
+      <div className="flex items-start gap-2.5">
+        <ShieldAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <h3 className="text-base leading-snug font-medium text-foreground">
+            {formatPermissionMessage(t, action)}
+          </h3>
+          {/* Where it runs, and on which file. */}
+          {entry.taskContext && (
+            <p className="mt-0.5 text-sm [overflow-wrap:anywhere] text-muted-foreground">
+              {entry.taskContext}
+            </p>
+          )}
+        </div>
+        {waiting > 1 && (
+          <span className="shrink-0 text-sm text-muted-foreground tabular-nums">
+            1/{waiting}
+          </span>
+        )}
+      </div>
+      <div className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
+        {entry.held && (
+          <p className="text-sm text-muted-foreground" data-testid="approval-held-hint">
+            {t('rooms:approvals.heldHint')}
+          </p>
+        )}
+        {entry.secret && <SecretWriteDetails findings={entry.secret} />}
+        {entry.preview ? (
+          <ChangeDiff
+            diff={entry.preview}
+            label={t('tools:toolApproval.proposedChange')}
+            testId="approval-preview"
+            className="max-h-none shrink-0 rounded-xl"
+          />
+        ) : (
+          command && (
+            <pre className="shrink-0 rounded-xl bg-muted p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {command}
+            </pre>
+          )
+        )}
+        {details && (
+          <dl
+            className="flex flex-col gap-1 text-sm text-foreground"
+            data-testid="approval-details"
+          >
+            {entry.serverName && <dd className="font-mono break-all">{entry.serverName}</dd>}
+            <dd>{t('tools:toolApproval.childScope')}</dd>
+            <dd>{t('tools:toolApproval.childDeny')}</dd>
+          </dl>
+        )}
+        {reason !== null && (
+          <textarea
+            data-testid="approval-deny-reason"
+            aria-label={t('tools:toolApproval.denyReasonLabel')}
+            placeholder={t('tools:toolApproval.denyReasonPlaceholder')}
+            className="min-h-20 w-full shrink-0 rounded-xl border-[0.8px] border-input bg-transparent px-3 py-2 text-base"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        )}
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Button
+          ref={denyRef}
+          variant="outline"
+          className="h-12 rounded-full text-sm"
+          disabled={!armed}
+          onClick={() => onAnswer('deny', reason?.trim() || undefined)}
+        >
+          {entry.held ? t('rooms:approvals.dismiss') : t('tools:toolApproval.deny')}
+        </Button>
+        <Button
+          className="h-12 rounded-full text-sm"
+          disabled={!armed || Boolean(entry.held)}
+          onClick={() => onAnswer('allow-once')}
+        >
+          {entry.secret
+            ? t('permissions:secretWrite.writeAnyway')
+            : t('tools:toolApproval.allowOnce')}
+        </Button>
+      </div>
+      <div className="-my-2 flex items-center justify-center gap-6">
+        <button
+          type="button"
+          className={link}
+          aria-expanded={details}
+          data-testid="approval-details-toggle"
+          onClick={() => setDetails((v) => !v)}
+        >
+          {t('rooms:approvals.details')}
+        </button>
+        {!entry.held && entry.origin === 'server' && (
+          <button
+            type="button"
+            className={link}
+            aria-expanded={reason !== null}
+            data-testid="approval-deny-reason-toggle"
+            onClick={() => setReason((r) => (r === null ? '' : null))}
+          >
+            {t('tools:toolApproval.denyWithReason')}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
 
 function CompactApproval({
   entry,

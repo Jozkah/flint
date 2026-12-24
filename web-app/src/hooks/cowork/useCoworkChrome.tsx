@@ -483,6 +483,20 @@ export function useCoworkChrome({
     runControls('quiet')
   )
 
+  // Over a phone's message box while a session has not begun: where it works
+  // and what it may do. Afterwards both are in the box's + sheet.
+  const startChips = (
+    <>
+      {workspacePillOf('pill')}
+      <CoworkRunChip
+        accessLabel={t(accessShortLabelKey(effective.access))}
+        access={effective.access}
+      >
+        {runControls('quiet')}
+      </CoworkRunChip>
+    </>
+  )
+
   // Everything about the session that is reference material rather than
   // conversation: behind a dialog on wide screens, a view of its own on phones.
   const detailsBody = (
@@ -617,6 +631,7 @@ export function useCoworkChrome({
     projectInitRoot,
     projectInitOffered,
     belowComposerControls,
+    startChips,
     quietModelSelector,
     railToolbar,
     inspectorVisible,

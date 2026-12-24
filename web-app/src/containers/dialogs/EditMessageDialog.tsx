@@ -29,6 +29,9 @@ interface EditMessageDialogProps {
   imageUrls?: string[]
   onSave: (message: string) => void
   triggerElement?: React.ReactNode
+  /** Opened from elsewhere (a menu entry): no trigger of its own. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 export function EditMessageDialog({
@@ -36,9 +39,13 @@ export function EditMessageDialog({
   imageUrls,
   onSave,
   triggerElement,
+  open,
+  onOpenChange,
 }: EditMessageDialogProps) {
   const { t } = useTranslation()
-  const [isOpen, setIsOpen] = useState(false)
+  const [ownOpen, setOwnOpen] = useState(false)
+  const isOpen = open ?? ownOpen
+  const setIsOpen = onOpenChange ?? setOwnOpen
   const { files: initialFiles, cleanPrompt: initialCleanPrompt } = useMemo(
     () => extractFilesFromPrompt(message),
     [message]
@@ -107,14 +114,16 @@ export function EditMessageDialog({
 
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <DialogTrigger asChild>
-            {triggerElement || defaultTrigger}
-          </DialogTrigger>
-        </TooltipTrigger>
-        <TooltipContent>{t('common:editMessage')}</TooltipContent>
-      </Tooltip>
+      {open === undefined && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DialogTrigger asChild>
+              {triggerElement || defaultTrigger}
+            </DialogTrigger>
+          </TooltipTrigger>
+          <TooltipContent>{t('common:editMessage')}</TooltipContent>
+        </Tooltip>
+      )}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t('common:dialogs.editMessage.title')}</DialogTitle>

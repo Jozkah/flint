@@ -174,7 +174,11 @@ export function MarkdownTable({
       </div>
       <div className="overflow-x-auto">
         <table
-          className={cn('w-full border-collapse border border-border', className)}
+          // The table scrolls itself (markdown.css), so the fade sits on it.
+          className={cn(
+            'w-full border-collapse border border-border max-sm:scroll-fade-x',
+            className
+          )}
           data-streamdown="table"
           {...props}
         >

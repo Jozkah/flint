@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
-import { Menu } from 'lucide-react'
+import { ArrowLeft, Menu } from 'lucide-react'
 import { Icon, type IconName } from '@/components/ui/icon'
 import {
   DropdownMenu,
@@ -16,6 +16,7 @@ import { useHeaderSlot } from '@/components/shell/HeaderSlot'
 import { HeaderLiveChips } from '@/components/shell/HeaderLiveChips'
 import { useLeaveGuard } from '@/hooks/useLeaveGuard'
 import { crumbForPath } from '@/lib/breadcrumb'
+import { leaveSettings } from '@/lib/settingsReturn'
 import { route } from '@/constants/routes'
 import { useTheme } from '@/hooks/useTheme'
 import { switchTheme } from '@/lib/themeTransition'
@@ -41,6 +42,13 @@ import {
 
 const iconBtn =
   'hit-box relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-secondary-foreground transition-[background-color,color,transform] duration-150 ease-expo outline-hidden hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 active:scale-[.96] data-[state=open]:bg-accent [&>svg]:size-4'
+
+/** Pages under Settings that show no section list on a phone. */
+const SECTIONLESS = [route.settings.model_providers, route.settings.mcp_servers]
+
+/** On a phone the header's buttons are round and 44px, one at each side. */
+const phoneBtn =
+  'max-sm:size-11 max-sm:rounded-full max-sm:bg-secondary max-sm:text-foreground max-sm:shadow-[inset_0_0_0_0.8px_var(--border)] max-sm:[&>svg]:size-[18px]'
 
 function useCurrentName(crumb: ReturnType<typeof crumbForPath>) {
   const thread = useThreads((s) =>
@@ -104,6 +112,29 @@ function NotifRow({
 }
 
 /**
+ * What a phone's one header menu always offers: the theme and Settings, which
+ * have buttons of their own on wider windows.
+ */
+export function HeaderMenuItems() {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const isDark = useTheme((s) => s.isDark)
+  const setTheme = useTheme((s) => s.setTheme)
+  return (
+    <>
+      <DropdownMenuItem onSelect={() => void setTheme(isDark ? 'light' : 'dark')}>
+        <Icon name={isDark ? 'x-sun' : 'x-moon'} />
+        <span>{isDark ? t('common:shell.lightMode') : t('common:shell.darkMode')}</span>
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => navigate({ to: route.settings.general })}>
+        <Icon name="hd-settings" />
+        <span>{t('common:settings')}</span>
+      </DropdownMenuItem>
+    </>
+  )
+}
+
+/**
  * The 52px header above every page: sidebar toggle, "Section / Page", the
  * page's own controls (portalled in by HeaderPage), live-work chips and the
  * theme, activity and settings buttons. Where Flint draws its own window
@@ -116,6 +147,7 @@ export function TopHeader() {
   const { pathname } = useLocation()
   const { open, toggle, isMobile, setOpenMobile } = useShellNav()
   const headerSlot = useHeaderSlot()
+  const menuOwners = headerSlot?.menuOwners ?? 0
   const crumb = crumbForPath(pathname)
   const routeName = useCurrentName(crumb)
   // In split view every pane has its own header with its title, so the
@@ -144,6 +176,20 @@ export function TopHeader() {
   // Mail from other sessions that waits for the user (wake-ups off, chain
   // limit): announced here as well as on the session's row.
   const heldMail = useHeldMailSummary()
+  // What a phone's first button goes back from, if anything.
+  const subview =
+    headerSlot?.subview ??
+    (pathname.startsWith('/settings')
+      ? {
+          // Settings pages name themselves in the section list under the
+          // header; Models and Tools have no list there.
+          title: SECTIONLESS.some((p) => pathname.startsWith(p))
+            ? current
+            : t('common:settings'),
+          onBack: leaveSettings,
+        }
+      : null)
+  const attention = approvals > 0 || heldMail.length > 0 || runs > 0
   const navigate = useNavigate()
   const activity = useUsageStats((s) => s.activity)
   const recent = activity.slice(0, 4)
@@ -167,7 +213,7 @@ export function TopHeader() {
       {...dragRegion}
       data-testid="context-bar"
       className={cn(
-        '@container/bar flex h-[52px] w-full shrink-0 items-center gap-3 px-3',
+        '@container/bar flex h-[52px] w-full shrink-0 items-center gap-3 px-3 max-sm:h-15 max-sm:gap-2 max-sm:px-0',
         inset.macLeftPad && 'pl-24'
       )}
       style={{
@@ -175,10 +221,21 @@ export function TopHeader() {
         ...(inset.rightPx ? { paddingRight: inset.rightPx } : {}),
       }}
     >
+      {subview && (
+        <button
+          type="button"
+          className={cn(iconBtn, phoneBtn, 'sm:hidden')}
+          onClick={subview.onBack}
+          aria-label={t('common:back')}
+          data-testid="header-back"
+        >
+          <ArrowLeft />
+        </button>
+      )}
       {isMobile ? (
         <button
           type="button"
-          className={cn(iconBtn, 'pointer-coarse:size-11')}
+          className={cn(iconBtn, 'pointer-coarse:size-11', phoneBtn, subview && 'max-sm:hidden')}
           onClick={() => setOpenMobile(true)}
           aria-label={t('common:shell.openNavigation')}
           data-testid="open-navigation"
@@ -202,23 +259,31 @@ export function TopHeader() {
       {/* The title takes what the page's own controls leave, and truncates. */}
       <nav
         aria-label={t('common:shell.breadcrumb')}
-        className="flex min-w-0 flex-[0_1_auto] items-center gap-2 text-sm leading-none"
+        className="flex min-w-0 flex-[0_1_auto] items-center gap-2 text-sm leading-none max-sm:flex-1 max-sm:justify-center"
         {...dragRegion}
       >
         <Link
           to={crumb.parentTo}
-          className="group/bc touch-target relative flex shrink-0 items-center gap-2 rounded-md text-muted-foreground transition-colors outline-hidden hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40"
+          className="group/bc touch-target relative flex shrink-0 items-center gap-2 rounded-md max-sm:hidden text-muted-foreground transition-colors outline-hidden hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40"
         >
           <Icon name="hd-dashboard" />
           <span className="hidden sm:inline">{t(crumb.parentKey)}</span>
         </Link>
+        {subview && (
+          <span className="min-w-0 truncate text-base leading-tight font-medium text-foreground sm:hidden">
+            {subview.title}
+          </span>
+        )}
         {!hideCurrent && (
           <>
-            <span aria-hidden className="text-subtle-foreground">/</span>
+            <span aria-hidden className="text-subtle-foreground max-sm:hidden">/</span>
             <span
               aria-current="page"
               data-testid="breadcrumb-current"
-              className="min-w-0 truncate font-medium text-foreground"
+              className={cn(
+                'min-w-0 truncate font-medium text-foreground max-sm:text-base max-sm:leading-tight',
+                subview && 'max-sm:hidden'
+              )}
               title={current}
             >
               {current}
@@ -236,10 +301,13 @@ export function TopHeader() {
         // buttons (U06). It must not be a size container itself: that would
         // make its contents count for nothing here. Controls that compact
         // themselves ask the header (`@container/bar`).
-        className="flex h-full min-w-min flex-[1_1_0%] flex-wrap items-center gap-x-2 overflow-hidden pl-0.5 [align-content:safe_center]"
+        className="flex h-full min-w-min flex-[1_1_0%] flex-wrap items-center gap-x-2 overflow-hidden pl-0.5 [align-content:safe_center] max-sm:flex-none max-sm:pl-0 max-sm:empty:hidden"
+        // A page's menu is the last thing in a phone's header, like the
+        // header's own.
+        style={menuOwners > 0 ? { order: 1 } : undefined}
       />
 
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1.5 max-sm:gap-2">
         <HeaderLiveChips />
         <Tooltip>
           <TooltipTrigger asChild>
@@ -263,19 +331,25 @@ export function TopHeader() {
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className={cn(iconBtn, 'group/bell relative')}
+                  className={cn(
+                    iconBtn,
+                    'group/bell relative',
+                    phoneBtn,
+                    // On a phone the bell shows up when something waits or runs.
+                    !attention && 'max-sm:hidden'
+                  )}
                   aria-label={t('common:shell.notifications')}
                   data-testid="header-activity"
                 >
                   <span className="inline-flex origin-top group-hover/bell:[animation:ring_.6s_ease]">
                     <Icon name="bell" />
                   </span>
-                  {(approvals > 0 || heldMail.length > 0 || runs > 0) && (
+                  {attention && (
                     <span
                       aria-hidden
                       data-testid="header-activity-dot"
                       className={cn(
-                        'absolute top-1 right-1 size-1.5 rounded-full',
+                        'absolute top-1 right-1 size-1.5 rounded-full max-sm:top-2.5 max-sm:right-2.5 max-sm:size-2',
                         approvals > 0 || heldMail.length > 0 ? 'bg-warning' : 'bg-info'
                       )}
                     />
@@ -338,12 +412,13 @@ export function TopHeader() {
           </TooltipTrigger>
           <TooltipContent>{t('common:settings')}</TooltipContent>
         </Tooltip>
-        {/* Phones: theme and settings share one overflow menu. */}
-        <DropdownMenu>
+        {/* Phones: theme and settings share one overflow menu, or the page's
+            own when it has one. */}
+        {menuOwners === 0 && <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className={cn(iconBtn, 'sm:hidden pointer-coarse:size-10')}
+              className={cn(iconBtn, phoneBtn, 'sm:hidden')}
               aria-label={t('common:more')}
               data-testid="header-more"
             >
@@ -351,16 +426,9 @@ export function TopHeader() {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52">
-            <DropdownMenuItem onSelect={() => void setTheme(isDark ? 'light' : 'dark')}>
-              <Icon name={isDark ? 'x-sun' : 'x-moon'} />
-              <span>{isDark ? t('common:shell.lightMode') : t('common:shell.darkMode')}</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => navigate({ to: route.settings.general })}>
-              <Icon name="hd-settings" />
-              <span>{t('common:settings')}</span>
-            </DropdownMenuItem>
+            <HeaderMenuItems />
           </DropdownMenuContent>
-        </DropdownMenu>
+        </DropdownMenu>}
       </div>
     </header>
   )
