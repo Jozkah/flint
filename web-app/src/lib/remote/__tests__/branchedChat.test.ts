@@ -6,7 +6,11 @@ vi.mock('@/hooks/useServiceHub', () => ({
   getServiceHub: () => ({
     messages: () => ({
       fetchMessages: async () => store.messages,
-      createMessage: async (m: ThreadMessage) => m,
+      createMessage: async (m: ThreadMessage) => {
+        await new Promise((r) => setTimeout(r, 5))
+        store.messages = [...store.messages, m]
+        return m
+      },
       modifyMessage: async (m: ThreadMessage) => {
         store.messages = store.messages.map((x) => (x.id === m.id ? m : x))
         return m
@@ -125,6 +129,14 @@ describe('chat and Cowork messages on the phone', () => {
     useMessages.getState().updateMessage(whole)
     const [reply] = await appSources.chatMessages('c1')
     expect(reply.text).toBe('All of it.')
+  })
+
+  it('sends a reply so short that its first save is still being written', async () => {
+    const question = msg('u', 'user', null)
+    store.messages = [question]
+    useMessages.setState({ messages: { c1: [question] } })
+    void useMessages.getState().addMessage(msg('quick', 'assistant', 'u'))
+    expect((await appSources.chatMessages('c1')).map((m) => m.text)).toEqual(['u', 'quick'])
   })
 
   it('converts one page of a chat, the same as paging the whole chat', async () => {

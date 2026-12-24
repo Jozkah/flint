@@ -24,21 +24,26 @@ const writeKey = (threadId: string, messageId: string) =>
 /** Writes handed to the backend and not yet confirmed, with their thread. */
 const inFlight = new Map<Promise<void>, string>()
 
-const persistUpdate = (message: ThreadMessage): Promise<void> => {
-  const write = new Promise<unknown>((resolve) =>
-    resolve(getServiceHub().messages().modifyMessage(message))
-  )
-    .then(
+/** Has `flushPendingMessageWrites` wait for this write, which never rejects. */
+export const trackMessageWrite = (threadId: string, write: Promise<void>): Promise<void> => {
+  const tracked = write.finally(() => inFlight.delete(tracked))
+  inFlight.set(tracked, threadId)
+  return tracked
+}
+
+const persistUpdate = (message: ThreadMessage): Promise<void> =>
+  trackMessageWrite(
+    message.thread_id,
+    new Promise<unknown>((resolve) =>
+      resolve(getServiceHub().messages().modifyMessage(message))
+    ).then(
       () => undefined,
       (error) => {
         console.error('Failed to persist message update:', error)
         toast.error(i18n.t('common:messageSaveFailed'))
       }
     )
-    .finally(() => inFlight.delete(write))
-  inFlight.set(write, message.thread_id)
-  return write
-}
+  )
 
 const takePending = (
   match: (message: ThreadMessage) => boolean
