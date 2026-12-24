@@ -117,6 +117,26 @@ describe('continuationJoin', () => {
       expect(continuationJoin(before, 'next'), before).toBe(' ')
     }
   })
+  it('adds nothing in the middle of a name or a number', () => {
+    const inside: [string, string][] = [
+      ['The bug is in hv.', 'cpp, line 40.'],
+      ['call `fs.', 'readFile`'],
+      ['about 3.', '14 of them'],
+      ['open src/index.', 'test.ts'],
+    ]
+    for (const [before, next] of inside) expect(continuationJoin(before, next), before).toBe('')
+    // The end of a sentence, a number in a list, an abbreviation.
+    const over: [string, string][] = [
+      ['It is done.', 'The rest follows.'],
+      ['It took until 2024.', 'Then it was over.'],
+      ['Steps:\n1.', 'install it'],
+      ['2.', 'run it'],
+      ['a mark, e.g.', 'the first'],
+      ['z.B.', 'das erste'],
+      ['bolts, nuts etc.', 'are there'],
+    ]
+    for (const [before, next] of over) expect(continuationJoin(before, next), before).toBe(' ')
+  })
   it('adds nothing in a script that is written without spaces', () => {
     expect(continuationJoin('灯塔在十九世', '纪很重要')).toBe('')
     expect(continuationJoin('the lamp', '，很亮')).toBe('')

@@ -160,18 +160,24 @@ export function buildContinuationMessages<M extends ModelMessage>(
 
 /** What the next word follows at once: a bracket or a mark that opens, a hyphen. */
 const OPENS = /(?:[([{]|(?:^|[\s([{])["'“‘*_~`$]+|[\p{L}\p{N}][-/])$/u
+/** A dot that may stand inside a name or a number: `hv.cpp`, `fs.readFile`, 3.14. */
+const DOT = /[\p{L}\p{N}_)\]]\.$/u
+/** One that ends something all the same: a number in a list, "e.g.", "etc.". */
+const LAST_DOT = /(?:(?:^|\n)[ \t]*\d+|\p{L}\.\s?\p{L}|\b(?:etc|vs|usw|bzw))\.$/iu
 
 /**
  * The text to put between a partial reply and what resumes it. A prefill
  * resumes mid-word, so nothing is added. A user-turn resume starts fresh: a
  * space unless one side already has whitespace or is in a script that has none,
- * or the new text belongs to the last mark, or starts with punctuation that
- * closes the sentence.
+ * or the new text belongs to the last mark, goes on inside a name or a number,
+ * or starts with punctuation that closes the sentence.
  */
 export function continuationJoin(partial: string, next: string): string {
   if (!partial || !next) return ''
   if (/\s$/.test(partial) || /^\s/.test(next)) return ''
   if (OPENS.test(partial.slice(-8))) return ''
+  const end = partial.slice(-40)
+  if (/^[\p{Ll}\p{N}_]/u.test(next) && DOT.test(end) && !LAST_DOT.test(end)) return ''
   if (unspaced.test(partial.slice(-1)) || unspaced.test(next[0])) return ''
   if (/^[.,;:!?)\]}%]/.test(next)) return ''
   return ' '
