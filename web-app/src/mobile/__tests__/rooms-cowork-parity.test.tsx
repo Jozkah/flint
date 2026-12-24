@@ -1,11 +1,12 @@
 // Rooms, approvals and campaigns on the phone, next to the desktop.
 import { beforeEach, describe, expect, it } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Shell } from '../shell/Shell'
 import { ApprovalCard } from '../ui/ApprovalCard'
 import type { Route } from '../state/router'
 import type { RemoteApproval } from '@/lib/remote/protocol'
 import { openDrawer } from '../state/app'
+import { live } from '../state/live'
 import { headlineText, headlineOf, modelOf, needsYou } from '../state/campaigns'
 import { resetApp, useFixtures } from './helpers'
 import fx from './fixtures.json'
@@ -57,6 +58,21 @@ describe('a room', () => {
     const note = await screen.findByText('Stopped by user', {}, T)
     expect(note.closest('.rm')).toBeNull()
     expect(screen.getByText('No key')).toBeInTheDocument()
+  })
+})
+
+describe('a Cowork session', () => {
+  it('shows a request after the reply it stopped, not under an older one', async () => {
+    const messages = [{ id: 'u1', role: 'user', text: 'First', createdAt: 1 }, { id: 'a1', role: 'assistant', text: 'Old reply', createdAt: 2 }]
+    client = useFixtures({
+      'thread.messages': { w1: { start: 0, total: 2, messages } },
+      'approvals.list': { approvals: [approval({ threadId: 'w1' })] },
+    })
+    show({ name: 'cowork', id: 'w1' })
+    await screen.findByText('Old reply', {}, T)
+    act(() => live.set({ streams: { w1: { kind: 'cowork', messageId: 'a2', text: 'Working on it', reasoning: '', tools: [] } as never } }))
+    const card = await screen.findByTestId('approval-card', {}, T)
+    expect(screen.getByText('Working on it').compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })
 
