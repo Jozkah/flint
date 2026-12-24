@@ -13,7 +13,14 @@ const WANTS_TEXT =
   /content.{0,80}(must|should) be a (valid )?string|invalid type: sequence, expected a string/i
 const WANTS_NO_SYSTEM =
   /(system|developer) ?(role|messages?|prompts?|instructions?)?.{0,20}not (supported|enabled|allowed)/i
-const WANTS_TURNS = /roles must alternate|only user and assistant roles/i
+const WANTS_TURNS =
+  /roles must alternate|only user and assistant roles|successive user or assistant messages/i
+// Three of Mistral's, on its own service and wherever its models are served.
+const WANTS_AN_ANSWER = /unexpected role .?user.? after role .?tool/i
+const WANTS_THEM_APART = /either content or tool_calls, but not both/i
+const thinks = (message: Message): boolean =>
+  Array.isArray(message.content) &&
+  message.content.some((part: TextPart) => part?.type === 'thinking')
 
 const onlyText = (content: unknown): content is TextPart[] =>
   Array.isArray(content) &&
@@ -65,13 +72,19 @@ function toldByTheUser(messages: Message[]): Message[] {
   return out
 }
 
-/** Messages of one speaker in a row, as one. */
+/** Messages of one speaker in a row, as one. A call and its result stay as they are. */
 function inTurns(messages: Message[]): Message[] {
   const out: Message[] = []
   for (const message of messages) {
-    const before = out.at(-1)
-    if (before?.role !== message.role) out.push(message)
-    else {
+    const before = out[out.length - 1]
+    if (
+      before?.role !== message.role ||
+      message.role === 'tool' ||
+      before.tool_calls ||
+      message.tool_calls
+    ) {
+      out.push(message)
+    } else {
       const contents = [before?.content, message.content]
       const content = contents.every((c) => typeof c === 'string')
         ? contents.join('\n\n')
@@ -82,12 +95,42 @@ function inTurns(messages: Message[]): Message[] {
   return out
 }
 
-type Plain = { text?: boolean; noSystem?: boolean; turns?: boolean; noCalls?: boolean }
+const withoutThinking = (message: Message): Message =>
+  thinks(message)
+    ? {
+        ...message,
+        content: asText((message.content as TextPart[]).filter((part) => part.type !== 'thinking')),
+      }
+    : message
+
+/** What a message says, and what it calls, as two. */
+const apart = (message: Message): Message[] => {
+  const { tool_calls, ...said } = message
+  return tool_calls && message.content ? [said, { ...message, content: '' }] : [message]
+}
+
+/** The user's word after a tool's result only once the assistant had one. */
+const answered = (messages: Message[]): Message[] =>
+  messages.flatMap((message, i) =>
+    message.role === 'user' && messages[i - 1]?.role === 'tool'
+      ? [{ role: 'assistant', content: ' ' }, message]
+      : [message]
+  )
+
+type Plain = {
+  text?: boolean
+  noSystem?: boolean
+  turns?: boolean
+  noCalls?: boolean
+  answered?: boolean
+  apart?: boolean
+  noThinking?: boolean
+}
 
 /**
  * Puts a conversation in its plainest form for a server, or the chat template
  * of a model, that reads no other: contents that are one text each, no message
- * from the system, and user and assistant in turns with no calls between them.
+ * from the system, user and assistant in turns with no calls between them.
  * Flint always sends a system message, so such a model answered nothing at all.
  */
 export function plainContents(server: {
@@ -97,31 +140,42 @@ export function plainContents(server: {
   const plain = memoryOf<Plain>('contents', server.baseUrl, server.modelId)
   return {
     fit(body) {
-      const { text, noSystem, turns, noCalls } = plain.get() ?? {}
-      if (!(text || noSystem || turns) || !Array.isArray(body.messages)) return body
+      const wanted = plain.get()
+      if (!wanted || !Array.isArray(body.messages)) return body
       let messages = body.messages as Message[]
-      if (noCalls) messages = toldByTheUser(messages)
-      if (noSystem) messages = saidByTheUser(messages)
-      if (turns) messages = inTurns(messages)
-      if (text) messages = messages.map((m) => ({ ...m, content: asText(m.content) }))
+      if (wanted.noThinking) messages = messages.map(withoutThinking)
+      if (wanted.noCalls) messages = toldByTheUser(messages)
+      if (wanted.noSystem) messages = saidByTheUser(messages)
+      if (wanted.turns) messages = inTurns(messages)
+      if (wanted.apart) messages = messages.flatMap(apart)
+      if (wanted.answered) messages = answered(messages)
+      if (wanted.text) messages = messages.map((m) => ({ ...m, content: asText(m.content) }))
       return { ...body, messages }
     },
-    learn(refusal) {
+    learn(refusal, sent) {
       const before = plain.get() ?? {}
       const turns = WANTS_TURNS.test(refusal)
       const now: Plain = {
         text: before.text || WANTS_TEXT.test(refusal),
         // A template that takes one of these says so: "After the optional system
         // message, roles must alternate … except for tool calls and results."
+        // DeepSeek's "successive" is about nothing but two in a row.
         noSystem:
           before.noSystem ||
           WANTS_NO_SYSTEM.test(refusal) ||
-          (turns && !/optional system/i.test(refusal)),
-        noCalls: before.noCalls || (turns && !/except for tool calls/i.test(refusal)),
+          (turns && !/optional system|successive/i.test(refusal)),
+        noCalls:
+          before.noCalls || (turns && !/except for tool calls|successive/i.test(refusal)),
         turns: before.turns || turns,
+        answered: before.answered || WANTS_AN_ANSWER.test(refusal),
+        apart: before.apart || WANTS_THEM_APART.test(refusal),
+        noThinking:
+          before.noThinking ||
+          (/thinking/i.test(refusal) && !!(sent.messages as Message[] | undefined)?.some(thinks)),
       }
+      if (!(Object.keys(now) as (keyof Plain)[]).some((k) => !!now[k] !== !!before[k])) return false
       plain.set(now)
-      return (Object.keys(now) as (keyof Plain)[]).some((k) => !!now[k] !== !!before[k])
+      return true
     },
   }
 }
