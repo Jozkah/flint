@@ -174,10 +174,32 @@ impl WindowConfig {
 /// The computed trigger points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Thresholds {
+    pub context_window: u64,
     /// `context_window - reserved_output_tokens`: the input budget.
     pub effective_window: u64,
     /// Compact once estimated usage reaches this.
     pub compact_at: u64,
+}
+
+/// What a conversation needs before summing it up is worth it: a summary, the
+/// step just done, and room for the next.
+const MIN_CONVERSATION_TOKENS: u64 = 2_048;
+/// The least of a window that stays free for the reply, and the longest summary
+/// asked for: folding less than that saves nothing.
+const MIN_REPLY_TOKENS: u64 = 512;
+
+impl Thresholds {
+    /// The same in a run whose every request carries `fixed` tokens of
+    /// instructions and tools. In a small window those alone can pass the
+    /// trigger, and each step was summed up; here the conversation has enough
+    /// to work in before it is.
+    pub fn beside(self, fixed: u64) -> Self {
+        let left = self.context_window.saturating_sub(fixed);
+        let least = MIN_CONVERSATION_TOKENS
+            .min(left.saturating_sub(MIN_REPLY_TOKENS))
+            .max(MIN_REPLY_TOKENS);
+        Self { compact_at: self.compact_at.max(fixed + least), ..self }
+    }
 }
 
 /// Compute the compaction thresholds, or `Ok(None)` when compaction is disabled.
@@ -222,6 +244,7 @@ pub fn thresholds(cfg: &WindowConfig) -> Result<Option<Thresholds>, String> {
     };
 
     Ok(Some(Thresholds {
+        context_window: cfg.context_window,
         effective_window: effective,
         compact_at,
     }))
@@ -254,40 +277,21 @@ impl UsageAnchor {
             estimate: estimate_tokens(sent),
         })
     }
+
+    /// Whether what was measured still opens `messages`, unchanged.
+    pub fn holds_for(&self, messages: &[Value]) -> bool {
+        self.messages <= messages.len()
+            && estimate_tokens(&messages[..self.messages]) == self.estimate
+    }
 }
 
 /// The provider-reported prompt size plus an estimate of what was appended
 /// since, or the plain estimate when there is no usable anchor.
 pub fn calibrated_tokens(messages: &[Value], anchor: Option<&UsageAnchor>) -> u64 {
-    if let Some(a) = anchor {
-        if a.messages <= messages.len() && estimate_tokens(&messages[..a.messages]) == a.estimate {
-            return a.prompt_tokens + estimate_tokens(&messages[a.messages..]);
-        }
+    match anchor.filter(|a| a.holds_for(messages)) {
+        Some(a) => a.prompt_tokens + estimate_tokens(&messages[a.messages..]),
+        None => estimate_tokens(messages),
     }
-    estimate_tokens(messages)
-}
-
-/// The calibrated size of `before` once it has become `after` (microcompaction
-/// rewrote it): the provider-reported figure less what the estimate says was
-/// freed. Using the plain estimate here instead would compare a number that
-/// leaves out the system prompt and tool schemas to a trigger measured with
-/// them, and call a still-full window "under the threshold".
-pub fn calibrated_tokens_after(
-    before: &[Value],
-    after: &[Value],
-    anchor: Option<&UsageAnchor>,
-) -> u64 {
-    calibrated_tokens(before, anchor)
-        .saturating_sub(estimate_tokens(before).saturating_sub(estimate_tokens(after)))
-}
-
-/// [`should_compact`], measured from the last provider-reported usage.
-pub fn should_compact_calibrated(
-    messages: &[Value],
-    anchor: Option<&UsageAnchor>,
-    t: &Thresholds,
-) -> bool {
-    calibrated_tokens(messages, anchor) >= t.compact_at
 }
 
 // ---------------------------------------------------------------------------
@@ -884,6 +888,13 @@ impl RefillGuard {
         CompactionDecision::Proceed
     }
 
+    /// How much a run has for its conversation. In a small room a compaction
+    /// that frees a quarter of it counts, though it is few tokens.
+    pub fn in_room_of(&mut self, conversation: u64) {
+        let least = RefillLimits::default().min_tokens_freed;
+        self.limits.min_tokens_freed = least.min(conversation / 4);
+    }
+
     /// Record that a turn advanced without compaction (used to measure refills).
     pub fn on_turn(&mut self) {
         self.turns_since_last_compaction = self.turns_since_last_compaction.saturating_add(1);
@@ -976,14 +987,6 @@ mod tests {
         convo.push(msg(&"c".repeat(400)));
         let appended = estimate_tokens(&convo[2..]);
         assert_eq!(calibrated_tokens(&convo, anchor.as_ref()), 5_000 + appended);
-        // After a rewrite that freed some, the calibrated size drops by the estimate's difference.
-        let shrunk = vec![convo[0].clone(), msg("tiny"), convo[2].clone()];
-        let freed = estimate_tokens(&convo).saturating_sub(estimate_tokens(&shrunk));
-        assert!(freed > 0);
-        assert_eq!(
-            calibrated_tokens_after(&convo, &shrunk, anchor.as_ref()),
-            (5_000 + appended).saturating_sub(freed)
-        );
         // A rewritten prefix, even at the same length, falls back to the estimate.
         convo[0] = msg("short");
         assert_eq!(calibrated_tokens(&convo, anchor.as_ref()), estimate_tokens(&convo));
@@ -1066,6 +1069,7 @@ mod tests {
     #[test]
     fn should_compact_reflects_estimated_usage() {
         let t = Thresholds {
+            context_window: 1_200,
             effective_window: 1_000,
             compact_at: 100,
         };

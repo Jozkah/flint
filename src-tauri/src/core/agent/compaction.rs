@@ -152,13 +152,17 @@ pub(crate) struct CompactOptions {
     /// The folder the run works in, whose `git status` the summary lists
     /// under files touched. `None` lists only the write/edit record.
     pub project_root: Option<std::path::PathBuf>,
+    /// The conversation was refused for its length: something has to go, however
+    /// few messages it has. `keep_recent` and `retain_tokens` are where it
+    /// starts then.
+    pub refused: bool,
 }
 
 /// The fewest messages a token-capped tail is cut to.
 const MIN_TAIL_MESSAGES: usize = 2;
 
 /// The share of the input window the verbatim tail may take.
-const RETAIN_SHARE_DIVISOR: u64 = 4;
+pub(crate) const RETAIN_SHARE_DIVISOR: u64 = 4;
 
 /// The most focus text a summarizer prompt carries.
 const FOCUS_MAX_CHARS: usize = 2_000;
@@ -189,6 +193,7 @@ impl Default for CompactOptions {
             live_request: None,
             live_window: None,
             project_root: None,
+            refused: false,
         }
     }
 }
@@ -212,6 +217,7 @@ impl CompactOptions {
             live_request: None,
             live_window: None,
             project_root: None,
+            refused: false,
         }
     }
 
@@ -259,6 +265,7 @@ impl CompactOptions {
                 .get(crate::core::agent::r#loop::BODY_PROJECT_ROOT)
                 .and_then(Value::as_str)
                 .map(std::path::PathBuf::from),
+            refused: false,
         }
     }
 }
@@ -289,22 +296,29 @@ pub(crate) async fn compact_conversation_with(
     // already past the budget, and a conversation of fewer messages than the
     // count would otherwise be left whole however full the window is.
     let mut keep_recent = options.keep_recent;
-    if let Some(budget) = options.retain_tokens {
+    // What did not fit has to lose half of itself at least.
+    let half = options
+        .refused
+        .then(|| crate::core::agent::compaction_policy::estimate_tokens(rest) / 2);
+    let boundary = |keep: usize| rest.len().checked_sub(keep).and_then(|at| tail_start(rest, at));
+    if let Some(budget) = options.retain_tokens.into_iter().chain(half).min() {
+        // Weighed from where the tail will really begin, which can be a whole
+        // step before the count says.
         while keep_recent > MIN_TAIL_MESSAGES
             && crate::core::agent::compaction_policy::estimate_tokens(
-                &rest[rest.len().saturating_sub(keep_recent)..],
+                &rest[boundary(keep_recent).unwrap_or(rest.len().saturating_sub(keep_recent))..],
             ) > budget
         {
             keep_recent -= 1;
         }
     }
 
-    if rest.len() <= keep_recent {
-        return Ok(messages.to_vec());
-    }
-
-    let Some(cut) = tail_start(rest, rest.len() - keep_recent) else {
-        return Ok(messages.to_vec());
+    let cut = loop {
+        match boundary(keep_recent) {
+            Some(cut) => break cut,
+            None if options.refused && keep_recent > MIN_TAIL_MESSAGES => keep_recent -= 1,
+            None => return Ok(messages.to_vec()),
+        }
     };
 
     let kept = &rest[cut..];
@@ -1432,13 +1446,7 @@ mod tests {
                 keep_recent: 4,
                 trim: true,
                 summary_max_tokens: 512,
-                focus: None,
-                offload_root: None,
-                retain_tokens: None,
-            summary_model: None,
-            live_request: None,
-            live_window: None,
-            project_root: None,
+                ..CompactOptions::default()
             },
         )
         .await
@@ -1461,13 +1469,7 @@ mod tests {
                 keep_recent: 4,
                 trim: false,
                 summary_max_tokens: 200,
-                focus: None,
-                offload_root: None,
-                retain_tokens: None,
-            summary_model: None,
-            live_request: None,
-            live_window: None,
-            project_root: None,
+                ..CompactOptions::default()
             },
         )
         .await
@@ -1495,13 +1497,7 @@ mod tests {
                 keep_recent: 12,
                 trim: true,
                 summary_max_tokens: 300,
-                focus: None,
-                offload_root: None,
-                retain_tokens: None,
-            summary_model: None,
-            live_request: None,
-            live_window: None,
-            project_root: None,
+                ..CompactOptions::default()
             }
         );
         assert_eq!(

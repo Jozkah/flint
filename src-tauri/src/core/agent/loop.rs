@@ -116,6 +116,8 @@ mod local_tools;
 
 mod body;
 use body::*;
+
+mod room;
 #[allow(unused_imports)]
 pub(crate) use approvals::{PermissionRegistry, approval_digest, mark_unattended_denial, record_deny_reason, secret_denied_message, secret_prompt_text, secret_unattended_msg};
 
@@ -3196,13 +3198,6 @@ async fn orchestrate_inner(
         project_root.as_deref(),
         None,
     )?;
-    let mut annotated_body = attach_compaction(json_body, &compaction);
-    // The project's "Compact instructions" steer every compaction of this run.
-    if let (Some(root), Some(map)) = (project_root.as_deref(), annotated_body.as_object_mut()) {
-        if let Some(focus) = crate::core::agent::context::compact_instructions(root) {
-            map.insert(crate::core::agent::compaction::BODY_FOCUS.into(), serde_json::json!(focus));
-        }
-    }
     // jan#8976: resolve the proactive compaction thresholds from the model
     // window and reserved output (profile-aware `[agent]` config, or the
     // documented 128K/16K defaults when unconfigured) and carry them on the
@@ -3210,7 +3205,7 @@ async fn orchestrate_inner(
     // the threshold instead of only reacting to a provider overflow. The core
     // `compaction_policy` module owns the math; a window that cannot produce a
     // safe threshold refuses the run rather than compacting at a useless point.
-    {
+    let mut annotated_body = {
         // The context window is a CLI-only `[agent]` key; elsewhere the
         // documented 128K default applies (see `thresholds_for`).
         #[cfg(feature = "cli")]
@@ -3232,16 +3227,12 @@ async fn orchestrate_inner(
                 .and_then(|m| m.as_str())
                 .and_then(crate::core::agent::learned_window::lookup),
         };
-        let resolved = thresholds_for(&compaction, ctx_window, learned)?;
-        if let (Some(t), Some(obj)) = (resolved, annotated_body.as_object_mut()) {
-            obj.insert(
-                BODY_COMPACT_AT.to_string(),
-                serde_json::json!(t.compact_at),
-            );
-            obj.insert(
-                BODY_EFFECTIVE_WINDOW.to_string(),
-                serde_json::json!(t.effective_window),
-            );
+        plan_compaction(json_body, &compaction, ctx_window, learned)?
+    };
+    // The project's "Compact instructions" steer every compaction of this run.
+    if let (Some(root), Some(map)) = (project_root.as_deref(), annotated_body.as_object_mut()) {
+        if let Some(focus) = crate::core::agent::context::compact_instructions(root) {
+            map.insert(crate::core::agent::compaction::BODY_FOCUS.into(), serde_json::json!(focus));
         }
     }
     // `[agent] final_answer_on_limit`, top-level runs only (see `turn_limit`).
@@ -4321,20 +4312,36 @@ fn tool_tokens(tools: &[serde_json::Value]) -> u64 {
         .sum()
 }
 
-/// How much a refused request still has to lose once its history was `folded`.
-///
-/// Measured against the `limit` the refusal named, less a fifth for the reply
-/// and for what the estimate misses. A request that nothing could be folded out
-/// of loses a quarter at least: it did not fit, whatever its estimate says.
+/// How much a refused request still has to lose, once its history `before` was
+/// folded into `after`, to be under `ceiling`. A request that nothing could be
+/// folded out of loses a quarter at least: it did not fit, whatever is
+/// estimated of it.
 fn tokens_over(
-    messages: &[serde_json::Value],
-    tools: &[serde_json::Value],
-    limit: Option<u64>,
-    folded: bool,
+    before: &[serde_json::Value],
+    after: &[serde_json::Value],
+    weight: room::Weight,
+    ceiling: Option<u64>,
 ) -> u64 {
-    let size = crate::core::agent::compaction_policy::estimate_tokens(messages) + tool_tokens(tools);
-    let over = limit.map_or(0, |limit| size.saturating_sub(limit * 4 / 5));
-    if folded { over } else { over.max(size / 4) }
+    use crate::core::agent::compaction_policy::estimate_tokens;
+    let freed = estimate_tokens(before).saturating_sub(estimate_tokens(after));
+    let size = weight.all.saturating_sub(freed);
+    let over = ceiling.map_or(0, |ceiling| size.saturating_sub(ceiling));
+    if after.len() < before.len() { over } else { over.max(size / 4) }
+}
+
+/// What a request offers: the run's own tools, then those loaded on demand in
+/// the order they were loaded. The array only grows at its end, so a prefix
+/// cache over the rest still holds.
+fn offered_tools<'a>(
+    tools: &dyn ToolInvoker,
+    own: &'a [serde_json::Value],
+) -> std::borrow::Cow<'a, [serde_json::Value]> {
+    let loaded = tools.loaded_tools();
+    if loaded.is_empty() {
+        std::borrow::Cow::Borrowed(own)
+    } else {
+        std::borrow::Cow::Owned(own.iter().cloned().chain(loaded).collect())
+    }
 }
 
 /// Deep-copy `messages` with `reasoning_content` removed from every assistant
@@ -4401,8 +4408,31 @@ fn attach_compaction(
             serde_json::json!(policy.strategy == tauri_plugin_agent_tools::compaction_policy::Strategy::Trim),
         );
         map.insert(BODY_SUMMARY_MAX_TOKENS.into(), serde_json::json!(policy.summary_max_tokens));
+        map.insert(BODY_POLICY.into(), serde_json::json!(policy));
     }
     body
+}
+
+/// [`attach_compaction`], and where compaction starts in the window this much
+/// is known of (see [`thresholds_for`]).
+fn plan_compaction(
+    body: &serde_json::Value,
+    policy: &tauri_plugin_agent_tools::compaction_policy::Policy,
+    configured: Option<u64>,
+    learned: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    let mut body = attach_compaction(body, policy);
+    let resolved = thresholds_for(policy, configured, learned)?;
+    if let Some(map) = body.as_object_mut() {
+        if let Some(window) = configured.or(learned) {
+            map.insert(BODY_WINDOW.into(), serde_json::json!(window));
+        }
+        if let Some(t) = resolved {
+            map.insert(BODY_COMPACT_AT.into(), serde_json::json!(t.compact_at));
+            map.insert(BODY_EFFECTIVE_WINDOW.into(), serde_json::json!(t.effective_window));
+        }
+    }
+    Ok(body)
 }
 
 fn build_completion_request(
@@ -4945,6 +4975,12 @@ async fn receive_steering(
 /// for this run (disabled by config, or a caller that never set them).
 pub(crate) const BODY_COMPACT_AT: &str = "jan_compaction_compact_at";
 pub(crate) const BODY_EFFECTIVE_WINDOW: &str = "jan_compaction_effective_window";
+/// The model's window, only where it is known: the thresholds above fall back
+/// to an assumed one.
+const BODY_WINDOW: &str = "jan_compaction_window";
+/// The policy the thresholds came from, to find them again for the window a
+/// refusal names.
+const BODY_POLICY: &str = "jan_compaction_policy";
 
 /// Body key naming the run's scratch directory, where microcompaction may move
 /// stale large tool results (`compaction_policy::Offloader`). Set only when the
@@ -4975,28 +5011,6 @@ pub(crate) fn apply_child_compact_window(compact_at: u64, window: Option<u64>) -
 /// below the trigger the model's own window allows).
 pub(crate) fn child_compact_window_applied(compact_at: u64, window: Option<u64>) -> bool {
     apply_child_compact_window(compact_at, window) < compact_at
-}
-
-/// Read the proactive compaction thresholds off the request body, if present.
-fn read_compaction_thresholds(
-    json_body: &serde_json::Value,
-) -> Option<crate::core::agent::compaction_policy::Thresholds> {
-    let base_compact_at = json_body.get(BODY_COMPACT_AT)?.as_u64()?;
-    let child_window = json_body.get(BODY_CHILD_COMPACT_WINDOW).and_then(|v| v.as_u64());
-    let compact_at = apply_child_compact_window(base_compact_at, child_window);
-    // Read once per run: say when a subagent's own window moved the trigger,
-    // so a QA run can see the override took effect.
-    if child_compact_window_applied(base_compact_at, child_window) {
-        log::debug!(
-            "agent: subagent compact window applied: compact_at {base_compact_at} -> {compact_at} (definition window {})",
-            child_window.unwrap_or_default()
-        );
-    }
-    let effective_window = json_body.get(BODY_EFFECTIVE_WINDOW)?.as_u64()?;
-    Some(crate::core::agent::compaction_policy::Thresholds {
-        effective_window,
-        compact_at,
-    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5064,7 +5078,7 @@ async fn run_turn_cycle(
     // as a unit test that never set them), leaving only the reactive
     // context-overflow path below. `RefillGuard` is the circuit breaker that
     // stops the run compacting over and over without freeing meaningful room.
-    let compaction_thresholds = read_compaction_thresholds(json_body);
+    let mut room = room::Room::of(json_body);
     let mut refill_guard = crate::core::agent::compaction_policy::RefillGuard::new(
         crate::core::agent::compaction_policy::RefillLimits::default(),
     );
@@ -5104,8 +5118,15 @@ async fn run_turn_cycle(
     // answer in it. `None` only before the first request.
     let mut last_completion: Option<serde_json::Value> = None;
     // The tools a model without room for all of them is offered instead. Picked
-    // once: the array opens every request, so a prefix cache rests on it.
-    let mut kept_tools: Option<Vec<serde_json::Value>> = None;
+    // once: the array opens every request, so a prefix cache rests on it. Where
+    // the window is known, no request has to be refused to find it out.
+    let mut kept_tools: Option<Vec<serde_json::Value>> = room
+        .window()
+        .filter(|window| tools_crowd_out(tool_tokens(openai_tools), *window))
+        .and_then(|_| core_tools(openai_tools, &conversation_messages));
+    if let Some(core) = &kept_tools {
+        report_fewer_tools(events, openai_tools.len(), core.len());
+    }
     // Background `bash` jobs this cycle started and has not yet been told the
     // outcome of (upstream #9033's doorbell, adapted): scanned out of the tool
     // results as they land, and announced once at the next turn boundary after
@@ -5258,14 +5279,13 @@ async fn run_turn_cycle(
         // The `RefillGuard` opens after repeated ineffective passes so a
         // conversation that refills instantly can never loop here; the reactive
         // overflow path below remains the safety net either way.
-        if let Some(thresholds) = compaction_thresholds {
+        let offered_now = offered_tools(tools, kept_tools.as_deref().unwrap_or(openai_tools));
+        let weight = room::weigh(&conversation_messages, &offered_now, usage_anchor.as_ref());
+        if let Some(thresholds) = room.thresholds(weight.fixed) {
             use crate::core::agent::compaction_policy as cpol;
             refill_guard.on_turn();
-            if cpol::should_compact_calibrated(
-                &conversation_messages,
-                usage_anchor.as_ref(),
-                &thresholds,
-            ) {
+            refill_guard.in_room_of(thresholds.compact_at.saturating_sub(weight.fixed));
+            if weight.all >= thresholds.compact_at {
                 match refill_guard.decide() {
                     cpol::CompactionDecision::Proceed => {
                         let before = cpol::estimate_tokens(&conversation_messages);
@@ -5277,28 +5297,15 @@ async fn run_turn_cycle(
                         );
                         // 2. Full compaction only if still over the threshold.
                         let mut full_shrunk = false;
-                        if cpol::calibrated_tokens_after(
-                            &conversation_messages,
-                            &projected,
-                            usage_anchor.as_ref(),
-                        ) >= thresholds.compact_at
-                        {
-                            let mut opts =
-                                crate::core::agent::compaction::CompactOptions::from_body(json_body);
+                        let condensed = before.saturating_sub(cpol::estimate_tokens(&projected));
+                        if weight.all.saturating_sub(condensed) >= thresholds.compact_at {
+                            let mut opts = room.options(json_body, weight.fixed);
                             // The request the run last sent, so the summary can
                             // reuse its prompt-cache prefix.
-                            let loaded = tools.loaded_tools();
-                            let live_tools: Vec<serde_json::Value> = kept_tools
-                                .as_deref()
-                                .unwrap_or(openai_tools)
-                                .iter()
-                                .cloned()
-                                .chain(loaded)
-                                .collect();
                             opts.live_request = Some(build_completion_request(
                                 model_id,
                                 &conversation_messages,
-                                &live_tools,
+                                &offered_now,
                                 json_body,
                                 None,
                             ));
@@ -5404,20 +5411,11 @@ async fn run_turn_cycle(
         let mut completion = if let Some(scripted) = scripted_first_call.take() {
             scripted
         } else {
-            let policy_options = crate::core::agent::compaction::CompactOptions::from_body(json_body);
-            let mut keep_recent = policy_options.keep_recent;
+            let mut keep_recent =
+                crate::core::agent::compaction::CompactOptions::from_body(json_body).keep_recent;
             let mut attempts = 0usize;
             loop {
-                // MCP tools loaded on demand go after the run's own, in the
-                // order they were loaded: the array only grows at its end, so
-                // a prefix cache over the rest still holds.
-                let loaded = tools.loaded_tools();
-                let offered = kept_tools.as_deref().unwrap_or(openai_tools);
-                let turn_tools: std::borrow::Cow<'_, [serde_json::Value]> = if loaded.is_empty() {
-                    std::borrow::Cow::Borrowed(offered)
-                } else {
-                    std::borrow::Cow::Owned(offered.iter().cloned().chain(loaded).collect())
-                };
+                let turn_tools = offered_tools(tools, kept_tools.as_deref().unwrap_or(openai_tools));
                 // A route already known to reject resent reasoning gets none,
                 // rather than one rejected request per run to find out again.
                 if body_send_reasoning(json_body)
@@ -5449,17 +5447,31 @@ async fn run_turn_cycle(
                         {
                             crate::core::agent::learned_window::record(requested, limit);
                         }
+                        // And the rest of this one, which is as long as it is.
+                        if let Some(limit) = limit {
+                            room.refused_at(limit);
+                        }
                         let core = match kept_tools {
                             None => core_tools(openai_tools, &conversation_messages),
                             Some(_) => None,
                         };
                         let crowded =
                             limit.is_some_and(|limit| tools_crowd_out(tool_tokens(&turn_tools), limit));
-                        if let Some(core) = core.as_ref().filter(|_| crowded) {
+                        let weight =
+                            room::weigh(&conversation_messages, &turn_tools, usage_anchor.as_ref());
+                        let too_small = room.too_small_for(weight.fixed);
+                        if let Some(core) =
+                            core.as_ref().filter(|_| crowded || too_small.is_some())
+                        {
                             report_fewer_tools(events, openai_tools.len(), core.len());
                             kept_tools = Some(core.clone());
                             attempts += 1;
                             continue;
+                        }
+                        // No summary makes room beside what every request carries.
+                        if let Some(reason) = too_small {
+                            return Err(HarnessError::new(ErrorKind::ContextOverflow, reason)
+                                .caused_by(e));
                         }
                         if let Some(record) = record {
                             record.note(
@@ -5485,7 +5497,8 @@ async fn run_turn_cycle(
                             model,
                             &crate::core::agent::compaction::CompactOptions {
                                 keep_recent,
-                                ..policy_options.clone()
+                                refused: true,
+                                ..room.options(json_body, weight.fixed)
                             },
                         )
                         .await
@@ -5513,7 +5526,7 @@ async fn run_turn_cycle(
                         let folded = compacted.len() < conversation_messages.len();
                         let clipped = crate::core::agent::compaction_policy::clip_tool_results(
                             &compacted,
-                            tokens_over(&compacted, &turn_tools, limit, folded),
+                            tokens_over(&conversation_messages, &compacted, weight, room.ceiling(weight.fixed)),
                         );
                         if !folded && clipped.is_none() {
                             report_compaction(
@@ -6463,3 +6476,6 @@ mod approval_loop_tests;
 
 #[cfg(test)]
 mod scenario_tests;
+
+#[cfg(test)]
+mod small_window_tests;

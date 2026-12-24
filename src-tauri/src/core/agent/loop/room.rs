@@ -1,0 +1,166 @@
+//! How much of a model's window a run has for its conversation.
+//!
+//! The instructions and tools are the same in every request, and in a small
+//! window they are most of it. What a compaction keeps and where the next one
+//! starts is measured against what they leave: measured against the window
+//! alone, a run in a small one was summed up at every step.
+
+use serde_json::Value;
+
+use super::{
+    apply_child_compact_window, child_compact_window_applied, thresholds_for, tool_tokens,
+    BODY_CHILD_COMPACT_WINDOW, BODY_COMPACT_AT, BODY_EFFECTIVE_WINDOW, BODY_POLICY, BODY_WINDOW,
+};
+use crate::core::agent::compaction::{is_compaction_summary, CompactOptions};
+use crate::core::agent::compaction_policy::{
+    calibrated_tokens, estimate_message_tokens, estimate_tokens, Thresholds, UsageAnchor,
+};
+use crate::core::agent::upstream::CONTEXT_OVERFLOW_MARKER;
+use tauri_plugin_agent_tools::compaction_policy::Policy;
+
+/// The least kept free for a reply.
+const MIN_REPLY_TOKENS: u64 = 512;
+
+/// A summary's heading and the task that travels with it, beside its own text.
+const SUMMARY_FRAME_TOKENS: u64 = 100;
+
+/// What a request weighs, by the server's own count where there is one.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Weight {
+    pub all: u64,
+    /// The part that is not conversation.
+    pub fixed: u64,
+}
+
+pub(super) fn weigh(messages: &[Value], tools: &[Value], anchor: Option<&UsageAnchor>) -> Weight {
+    let estimate = estimate_tokens(messages);
+    let all = match anchor.filter(|a| a.holds_for(messages)) {
+        Some(anchor) => calibrated_tokens(messages, Some(anchor)),
+        None => estimate + tool_tokens(tools),
+    };
+    let instructions: u64 = messages
+        .iter()
+        .take_while(|m| m["role"] == "system")
+        .filter(|m| !is_compaction_summary(m))
+        .map(estimate_message_tokens)
+        .sum();
+    Weight { all, fixed: instructions + all.saturating_sub(estimate) }
+}
+
+/// The window a run plans for. Read off its body once, and corrected by what a
+/// refusal says of it.
+pub(super) struct Room {
+    policy: Option<Policy>,
+    /// A subagent's own limit, from its definition.
+    child_limit: Option<u64>,
+    /// The window, where it is known rather than assumed.
+    window: Option<u64>,
+    /// Where compaction starts; `None` leaves it to a refusal.
+    thresholds: Option<Thresholds>,
+    /// The part of the window a request may take.
+    effective: Option<u64>,
+}
+
+impl Room {
+    pub(super) fn of(body: &Value) -> Self {
+        let number = |key: &str| body.get(key).and_then(Value::as_u64);
+        let child_limit = number(BODY_CHILD_COMPACT_WINDOW);
+        let window = number(BODY_WINDOW);
+        let effective = number(BODY_EFFECTIVE_WINDOW);
+        let thresholds = number(BODY_COMPACT_AT).zip(effective).map(|(compact_at, effective_window)| {
+            // Read once per run: say when a subagent's own window moved the
+            // trigger, so a QA run can see the override took effect.
+            if child_compact_window_applied(compact_at, child_limit) {
+                log::debug!(
+                    "agent: subagent compact window applied: compact_at {compact_at} -> {} (definition window {})",
+                    apply_child_compact_window(compact_at, child_limit),
+                    child_limit.unwrap_or_default()
+                );
+            }
+            Thresholds {
+                context_window: window.unwrap_or(effective_window).max(effective_window),
+                effective_window,
+                compact_at: apply_child_compact_window(compact_at, child_limit),
+            }
+        });
+        Self {
+            policy: body.get(BODY_POLICY).and_then(|p| serde_json::from_value(p.clone()).ok()),
+            child_limit,
+            window,
+            thresholds,
+            effective,
+        }
+    }
+
+    pub(super) fn window(&self) -> Option<u64> {
+        self.window
+    }
+
+    /// A refusal has said how much the window holds: the rest of the run is
+    /// planned for that. A smaller window somebody set stays as it is.
+    pub(super) fn refused_at(&mut self, limit: u64) {
+        if self.window.is_some_and(|window| window <= limit) {
+            return;
+        }
+        self.window = Some(limit);
+        let Some(resolved) = self
+            .policy
+            .as_ref()
+            .and_then(|policy| thresholds_for(policy, None, Some(limit)).ok().flatten())
+        else {
+            self.effective = Some(self.effective.map_or(limit, |e| e.min(limit)));
+            return;
+        };
+        self.effective = Some(resolved.effective_window);
+        // Only where this run compacts by itself at all.
+        if self.thresholds.is_some() {
+            self.thresholds = Some(Thresholds {
+                compact_at: apply_child_compact_window(resolved.compact_at, self.child_limit),
+                ..resolved
+            });
+        }
+    }
+
+    /// What to tell a person whose window has no room for a conversation beside
+    /// what every request carries.
+    pub(super) fn too_small_for(&self, fixed: u64) -> Option<String> {
+        let window = self.window.filter(|window| fixed + MIN_REPLY_TOKENS > *window)?;
+        Some(format!(
+            "[{CONTEXT_OVERFLOW_MARKER}] The model's context window holds {window} tokens, and the \
+             instructions and tools of a run alone take about {fixed}. Load the model with a larger \
+             context, 16384 tokens or more, or choose another model."
+        ))
+    }
+
+    /// Where compaction starts in a run whose every request carries `fixed`.
+    pub(super) fn thresholds(&self, fixed: u64) -> Option<Thresholds> {
+        self.thresholds.map(|t| t.beside(fixed))
+    }
+
+    /// The most a request may weigh after one was refused: a fifth of the
+    /// window stays free for the reply and for what the count misses, less
+    /// where that is most of what the conversation has.
+    pub(super) fn ceiling(&self, fixed: u64) -> Option<u64> {
+        let window = self.window?;
+        let left = window.saturating_sub(fixed);
+        Some(window.saturating_sub((window / 5).min(left / 4).max(MIN_REPLY_TOKENS)))
+    }
+
+    /// How one compaction runs. The newest messages it leaves as they are take
+    /// half of what is left beside a summary at most, or the next step would
+    /// call for another.
+    pub(super) fn options(&self, body: &Value, fixed: u64) -> CompactOptions {
+        let mut options = CompactOptions::from_body(body);
+        options.live_window = self.effective;
+        let share = self.effective.map(|e| e / crate::core::agent::compaction::RETAIN_SHARE_DIVISOR);
+        let most = self
+            .thresholds(fixed)
+            .map(|t| t.compact_at)
+            .or_else(|| self.ceiling(fixed))
+            .map(|most| {
+                most.saturating_sub(fixed + options.summary_max_tokens + SUMMARY_FRAME_TOKENS) / 2
+            });
+        options.retain_tokens = share.into_iter().chain(most).min();
+        options
+    }
+}

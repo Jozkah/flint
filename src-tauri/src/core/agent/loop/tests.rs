@@ -19,7 +19,7 @@ fn a_child_compact_window_only_lowers_the_trigger() {
         BODY_EFFECTIVE_WINDOW: 120_000u64,
         BODY_CHILD_COMPACT_WINDOW: 8_000u64,
     });
-    let t = read_compaction_thresholds(&body).expect("thresholds");
+    let t = room::Room::of(&body).thresholds(0).expect("thresholds");
     assert_eq!((t.compact_at, t.effective_window), (8_000, 120_000));
 }
 
@@ -271,7 +271,7 @@ impl ModelInvoker for MockModel {
 }
 
 #[derive(Default)]
-struct MockTool {
+pub(super) struct MockTool {
     calls: StdMutex<Vec<Vec<serde_json::Value>>>,
 }
 #[async_trait]
