@@ -63,6 +63,8 @@ import {
   marksThinkingThatGoesBack,
   sealedThinking,
 } from '@/lib/model/earlierThinking'
+import { plainContents } from '@/lib/model/refusedContents'
+import { refusedSettings } from '@/lib/model/refusedSettings'
 import { selfContainedHistory } from '@/lib/model/selfContainedHistory'
 import { withQuirks } from '@/lib/model/serverQuirks'
 import {
@@ -1006,7 +1008,11 @@ export class ModelFactory {
     const keyChain = providerRemoteApiKeyChain(provider)
     const server = { baseUrl: provider.base_url, modelId }
     const thinking = sealedThinking(server)
-    const sendFetch = withQuirks(getRuntimeFetch(), [thinking, pastCallsNeedTools(server)])
+    const sendFetch = withQuirks(getRuntimeFetch(), [
+      thinking,
+      pastCallsNeedTools(server),
+      refusedSettings({ ...server, capRequired: true }),
+    ])
     const fetchImpl =
       keyChain.length > 1
         ? createApiKeyRotatingFetch(
@@ -1058,8 +1064,10 @@ export class ModelFactory {
 
     const keyChain = providerRemoteApiKeyChain(provider)
     // The shim sits under the parameter merge, so it sees the final body.
+    const server = { baseUrl: provider.base_url, modelId }
     const sendFetch = withQuirks(getRuntimeFetch(), [
-      sealedThinking({ baseUrl: provider.base_url, modelId }),
+      sealedThinking(server),
+      refusedSettings(server),
     ])
     const baseFetch = withReasoningRejectionRetry(
       mode === 'responses' ? withResponsesBodyShim(sendFetch) : sendFetch,
@@ -1159,15 +1167,18 @@ export class ModelFactory {
     applyCustomHeaders(headers, provider)
 
     const keyChain = providerRemoteApiKeyChain(provider)
+    const sendFetch = withQuirks(getRuntimeFetch(), [
+      refusedSettings({ baseUrl: provider.base_url, modelId }),
+    ])
     const fetchImpl =
       keyChain.length > 1
         ? createApiKeyRotatingFetch(
-            getRuntimeFetch(),
+            sendFetch,
             keyChain,
             parameters,
             'authorization-bearer'
           )
-        : createCustomFetch(getRuntimeFetch(), parameters)
+        : createCustomFetch(sendFetch, parameters)
 
     const mistral = createMistral({
       apiKey: requireRemoteApiKey(provider, keyChain),
@@ -1194,15 +1205,18 @@ export class ModelFactory {
     applyCustomHeaders(headers, provider)
 
     const keyChain = providerRemoteApiKeyChain(provider)
+    const sendFetch = withQuirks(getRuntimeFetch(), [
+      refusedSettings({ baseUrl: provider.base_url, modelId }),
+    ])
     const fetchImpl =
       keyChain.length > 1
         ? createApiKeyRotatingFetch(
-            getRuntimeFetch(),
+            sendFetch,
             keyChain,
             parameters,
             'authorization-bearer'
           )
-        : createCustomFetch(getRuntimeFetch(), parameters)
+        : createCustomFetch(sendFetch, parameters)
 
     const xai = createXai({
       apiKey: requireRemoteApiKey(provider, keyChain),
@@ -1233,8 +1247,13 @@ export class ModelFactory {
     // Rotate over configured keys on 401/402/403/429 (e.g. exhausted credit or
     // free-tier quota). The native Google client authenticates via `x-goog-api-key`, so
     // the rotating fetch must override that header — not Authorization.
+    const server = {
+      baseUrl: provider.base_url || 'https://generativelanguage.googleapis.com',
+      modelId,
+    }
     const sendFetch = withQuirks(getRuntimeFetch(), [
-      callSignatures({ baseUrl: provider.base_url || 'https://generativelanguage.googleapis.com', modelId }),
+      callSignatures(server),
+      refusedSettings(server),
     ])
     const fetchImpl =
       keyChain.length > 1
@@ -1298,6 +1317,8 @@ export class ModelFactory {
         sealedThinking(server),
         callSignatures(server),
         pastCallsNeedTools(server),
+        plainContents(server),
+        refusedSettings(server),
       ]),
       () => rememberReasoningRejected(provider.provider, modelId)
     )

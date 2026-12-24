@@ -197,7 +197,7 @@ function messageOf(failure: unknown): string {
 }
 
 /** What an error body says, in whichever shape it says it; '' for one that says nothing. */
-function wordsOf(body: unknown, depth = 0): string {
+export function wordsOf(body: unknown, depth = 0): string {
   if (typeof body === 'string') {
     const text = body.trim()
     if (/^[[{]/.test(text)) {
