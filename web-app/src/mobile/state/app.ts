@@ -541,9 +541,11 @@ export function handleEvent(e: RemoteEvent) {
       if (e.type === 'stream.tool') invalidate([`cowork.changes`, 'cowork.activity'])
       if (out.finished) {
         const { id } = out.finished
-        void refresh([threadKey(id), 'cowork.get', 'cowork.changes', 'cowork.activity', 'thread.queue', 'rooms.get']).then(() =>
+        void refresh([threadKey(id), 'cowork.get', 'cowork.changes', 'cowork.activity', 'thread.queue', 'rooms.get']).then(() => {
           dropStream(id)
-        )
+          // The context and speed of the reply that is stored by now.
+          invalidate(['chat.details'])
+        })
       }
       break
     }

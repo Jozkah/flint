@@ -15,14 +15,18 @@ import { useToolAvailable } from '@/hooks/useToolAvailable'
 import { useMCPServers } from '@/hooks/useMCPServers'
 import { EFFORT_SETTING_KEY, effortOf, effortProfile, isThinkingOff } from '@/lib/modelEffort'
 import { isOverridden, resolveModel } from '@/lib/modelOverrides'
-import { reconcileBreakdown } from '@/lib/contextBreakdown'
+import { estimateUnmeasuredTokens } from '@/hooks/useTokensCount'
+import { fixedPromptTokens, reconcileBreakdown } from '@/lib/contextBreakdown'
+import { cappedContextWindow } from '@/lib/contextEstimate'
+import { listedWindow } from '@/lib/listedWindows'
+import { modelContextWindow } from '@/lib/modelLimits'
 import {
   DEFAULT_COMPACTION_POLICY,
   effectiveReserve,
   getCompactionPolicy,
 } from '@/lib/compactionPolicy'
-import { usableContextValue } from '@/lib/modelCapabilities'
-import { readTokenUsage } from '@/lib/tokenUsage'
+import { CONTEXT_FIELDS, readCapabilityField, usableContextValue } from '@/lib/modelCapabilities'
+import { readContextTokens, readTokenUsage } from '@/lib/tokenUsage'
 import { speedStats, type SpeedSource } from '@/lib/tokenSpeed'
 import { summarizeChatContext } from '@/lib/contextSummary'
 import { extractFilesFromPrompt } from '@/lib/fileMetadata'
@@ -81,6 +85,30 @@ function memoryFrom(messages: ThreadMessage[], threadId: string): ScopedMemoryRe
   }
 }
 
+/** What a chat holds and the window it is measured against, resolved as the
+ * desktop's counter resolves them (`useTokensCount`), minus a local engine's
+ * live answer, which only the mounted chat asks for. */
+function contextOf(id: string, messages: ThreadMessage[]): { used: number; window: number | null } {
+  const { ref, provider, model } = modelOf(id)
+  const { byId, windowById, windowModelById, lastById } = useContextBreakdown.getState()
+  const last = lastById[id]
+  const sameModel = (m?: string) => !m || m === ref?.id
+  const assistant = useThreads.getState().threads[id]?.assistants?.[0]
+  const cap =
+    modelContextWindow(model) ??
+    usableContextValue(assistant?.id === 'model-only' ? undefined : assistant?.parameters?.max_context_tokens)
+  const window =
+    usableContextValue(sameModel(windowModelById[id]) ? windowById[id] : undefined) ??
+    usableContextValue(last && sameModel(last.model) ? last.window : undefined) ??
+    usableContextValue(listedWindow(provider?.base_url, ref?.id)) ??
+    cappedContextWindow(cap, readCapabilityField(model, CONTEXT_FIELDS))
+
+  let measured = 0
+  for (let i = messages.length - 1; i >= 0 && !measured; i--) measured = readContextTokens(messages[i].metadata) ?? 0
+  const used = measured + estimateUnmeasuredTokens(messages, fixedPromptTokens(byId[id]))
+  return { used: used || (last?.used ?? 0), window: window ?? null }
+}
+
 /** Chats: details, effort, assistant, forks, versions, compaction and titles. */
 export const chatExtras: Pick<RemoteExtras, 'chatDetails' | 'setChatEffort' | 'setChatAssistant' | 'assistants' | 'forkChat' | 'selectVersion' | 'compactChat' | 'regenerateTitle'> = {
   chatDetails: async (id): Promise<ChatDetails | null> => {
@@ -106,20 +134,16 @@ export const chatExtras: Pick<RemoteExtras, 'chatDetails' | 'setChatEffort' | 's
       : null
 
     // The context window, as TokenCounter feeds ContextWindowCard.
-    let usage: ReturnType<typeof readTokenUsage>
-    for (let i = messages.length - 1; i >= 0 && !usage?.totalTokens; i--) {
-      usage = readTokenUsage((messages[i].metadata as { usage?: unknown } | undefined)?.usage)
-    }
+    const { used: held, window: windowTokens } = contextOf(id, messages)
     const stored = useContextBreakdown.getState().byId[id]
-    const windowTokens = usableContextValue(model?.settings?.ctx_len?.controller_props?.value)
     const policy = await getCompactionPolicy().catch(() => DEFAULT_COMPACTION_POLICY)
-    const reconciled = stored ? reconcileBreakdown(stored, usage?.totalTokens) : null
-    const used = reconciled?.usedTokens ?? usage?.totalTokens ?? 0
+    const reconciled = stored ? reconcileBreakdown(stored, held) : null
+    const used = reconciled?.usedTokens ?? held
     const context: ChatDetails['context'] =
       used > 0 || windowTokens
         ? {
             usedTokens: used,
-            windowTokens: windowTokens ?? null,
+            windowTokens,
             autoCompactOn: policy.auto,
             buffer: windowTokens && policy.auto ? effectiveReserve(windowTokens, policy) : 0,
             segments: (reconciled?.segments ?? []).map((s) => ({
