@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { cleanup, render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import {
@@ -64,6 +64,43 @@ describe('CoworkSubagentTranscript', () => {
     expect(screen.getByText(/loadConfig/)).toBeInTheDocument()
     // The result is not in the page until the call is opened.
     expect(screen.queryByTestId('transcript-tool-result')).toBeNull()
+  })
+
+  it('counts the time of a step that is still running, alone or in a group', () => {
+    vi.useFakeTimers({ now: 100_000 })
+    try {
+      const step = (name: string, path: string) => ({
+        role: 'tool' as const,
+        name,
+        content: '',
+        args: { path },
+        status: 'running' as const,
+        toolState: 'running' as const,
+        startedAt: 58_000,
+      })
+      const running = { status: 'running' as const, endedAt: undefined }
+      render(
+        <CoworkSubagentTranscript task={task({ ...running, transcript: [step('bash', 'a')] })} />
+      )
+      expect(screen.getByTestId('transcript-step')).toHaveTextContent('count=42')
+      cleanup()
+      render(
+        <CoworkSubagentTranscript
+          task={task({ ...running, transcript: ['a', 'b', 'c', 'd'].map((x) => step('read', x)) })}
+        />
+      )
+      expect(screen.getByTestId('transcript-group')).toHaveTextContent('count=42')
+      cleanup()
+      // Stopped in the middle of the step: nothing is counting any more.
+      render(
+        <CoworkSubagentTranscript
+          task={task({ status: 'cancelled', transcript: [step('bash', 'a')] })}
+        />
+      )
+      expect(screen.getByTestId('transcript-step')).not.toHaveTextContent('count=')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('opens a call with Enter and shows its arguments and result', async () => {
