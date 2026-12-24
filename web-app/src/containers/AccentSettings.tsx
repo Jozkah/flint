@@ -320,6 +320,7 @@ export function AccentSettings() {
   const setAccent = useInterfaceSettings((s) => s.setAccent)
   const resetAccent = useInterfaceSettings((s) => s.resetAccent)
   const isDark = useTheme((s) => s.isDark)
+  const isWarm = useTheme((s) => s.isDark && s.darkPalette === 'warm')
   const theme = isDark ? 'dark' : 'light'
   const base = accentBase(accent, theme)
   const isCustom = 'custom' in accent
@@ -426,7 +427,7 @@ export function AccentSettings() {
               <span
                 aria-hidden
                 className={chipClass}
-                style={{ backgroundColor: p[theme] }}
+                style={{ backgroundColor: p.neutral && isWarm ? '#ECEAE5' : p[theme] }}
               />
               {t(`uiLeftovers:accentNames.${p.id}`, { defaultValue: p.name })}
               {p.id === defaultPresetId && (

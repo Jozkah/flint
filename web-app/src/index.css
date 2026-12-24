@@ -505,6 +505,13 @@ html.high-contrast.dark {
   --subtle-foreground: #B4BAC4;
   --cell-fg: #F0F2F5;
 }
+html.high-contrast.dark.warm {
+  --fg-2: #F7F6F3;
+  --secondary-foreground: #ECEAE5;
+  --muted-foreground: #D8D5CE;
+  --subtle-foreground: #BCB9B1;
+  --cell-fg: #F3F1ED;
+}
 
 /* Settings > Appearance > Reduce motion. Durations collapse rather than being
    removed so animationend/transitionend listeners still fire. */

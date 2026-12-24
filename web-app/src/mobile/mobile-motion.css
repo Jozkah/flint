@@ -179,7 +179,7 @@
   height: 26px;
   border-radius: 50%;
   background: #fff;
-  color: #71717a;
+  color: var(--color-zinc-500, #71717a);
   display: grid;
   place-items: center;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);

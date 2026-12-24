@@ -21,6 +21,18 @@ export const MERMAID_DARK: MermaidConfig = {
   },
 }
 
-export function mermaidConfigFor(isDark: boolean): MermaidConfig {
-  return isDark ? MERMAID_DARK : MERMAID_LIGHT
+/** The same, on the warm charcoal palette. */
+export const MERMAID_DARK_WARM: MermaidConfig = {
+  ...MERMAID_DARK,
+  themeVariables: {
+    ...MERMAID_DARK.themeVariables,
+    lineColor: '#D4D1CA',
+    textColor: '#ECEAE5',
+    edgeLabelBackground: '#282725',
+  },
+}
+
+export function mermaidConfigFor(isDark: boolean, warm = false): MermaidConfig {
+  if (!isDark) return MERMAID_LIGHT
+  return warm ? MERMAID_DARK_WARM : MERMAID_DARK
 }

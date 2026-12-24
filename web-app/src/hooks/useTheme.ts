@@ -28,11 +28,22 @@ export const checkOSDarkMode = (): boolean => {
   )
 }
 
+/**
+ * Which colours the dark theme uses: `warm` (soft charcoal, the default) or
+ * `classic` (the original blue-black). Light is unaffected. ThemeProvider
+ * puts `.warm` on <html> beside `.dark` (styles/tokens.css).
+ */
+export type DarkPalette = 'warm' | 'classic'
+
+export const DEFAULT_DARK_PALETTE: DarkPalette = 'warm'
+
 export type ThemeState = {
   activeTheme: AppTheme
   setTheme: (theme: AppTheme) => void
   isDark: boolean
   setIsDark: (isDark: boolean) => void
+  darkPalette: DarkPalette
+  setDarkPalette: (palette: DarkPalette) => void
 }
 
 export const useTheme = create<ThemeState>()(
@@ -58,6 +69,9 @@ export const useTheme = create<ThemeState>()(
           }
         },
         setIsDark: (isDark: boolean) => set(() => ({ isDark })),
+        darkPalette: DEFAULT_DARK_PALETTE as DarkPalette,
+        setDarkPalette: (darkPalette: DarkPalette) =>
+          set(() => ({ darkPalette })),
       }
 
       // Check if we should initialize with dark mode
@@ -81,6 +95,8 @@ export const useTheme = create<ThemeState>()(
       // Linux where matchMedia is unreliable.
       onRehydrateStorage: () => (state) => {
         if (!state) return
+        if (state.darkPalette !== 'classic' && state.darkPalette !== 'warm')
+          state.darkPalette = DEFAULT_DARK_PALETTE
         if (state.activeTheme === 'auto') state.isDark = checkOSDarkMode()
         else state.isDark = state.activeTheme === 'dark'
       },

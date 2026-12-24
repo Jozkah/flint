@@ -27,6 +27,8 @@ export type BootAppearance = {
   theme: 'auto' | 'light' | 'dark'
   /** The theme that was in effect when the snapshot was written. */
   dark: boolean
+  /** The dark theme's colours (hooks/useTheme DarkPalette). */
+  darkPalette?: 'warm' | 'classic'
   /** Inline accent variables per theme. Empty for the neutral default. */
   vars: Record<AccentTheme, Record<string, string>>
   fontSize: string
@@ -37,6 +39,7 @@ export type BootAppearance = {
 export function buildBootAppearance(input: {
   theme: string
   isDark: boolean
+  darkPalette?: 'warm' | 'classic'
   accent: AccentSelection
   fontSize: string
   reduceMotion: boolean
@@ -53,6 +56,7 @@ export function buildBootAppearance(input: {
   return {
     theme,
     dark: input.isDark,
+    darkPalette: input.darkPalette === 'classic' ? 'classic' : 'warm',
     vars: { light: varsFor('light'), dark: varsFor('dark') },
     fontSize: input.fontSize,
     reduceMotion: input.reduceMotion,

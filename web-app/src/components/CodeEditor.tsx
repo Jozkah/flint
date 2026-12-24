@@ -97,7 +97,7 @@ const PALETTE = {
     keyword: '#c678dd',
     string: '#98c379',
     number: '#d19a66',
-    comment: '#7f848e',
+    comment: 'var(--code-comment, #7f848e)',
     function: '#61afef',
     type: '#e5c07b',
     variable: '#e06c75',
@@ -105,7 +105,7 @@ const PALETTE = {
     operator: '#56b6c2',
     tag: '#e06c75',
     attribute: '#d19a66',
-    meta: '#abb2bf',
+    meta: 'var(--code-plain, #abb2bf)',
     invalid: '#ffffff',
   },
   light: {
