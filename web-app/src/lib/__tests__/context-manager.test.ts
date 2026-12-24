@@ -89,6 +89,12 @@ describe('input budget safety margin', () => {
     expect(contextSafetyMargin(200_000)).toBe(4_000)
     // Below the floor for a small window.
     expect(contextSafetyMargin(8_192)).toBe(1_024)
+    // And never more than an eighth of a tiny one.
+    expect(contextSafetyMargin(4_096)).toBe(512)
+  })
+
+  it('is not taken again once the count is corrected by what the server found', () => {
+    expect(contextSafetyMargin(200_000, 1.2)).toBe(0)
   })
 
   it('subtracts output, system prompt and the margin from the window', () => {

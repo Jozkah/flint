@@ -87,19 +87,27 @@ export type Service = {
   provider: string
   base_url: string
   model: string
+  /** The most its model may write in one reply, when its entry says. */
+  cap?: number
   /** More of the provider's own record, such as `api_type`. */
   over?: Record<string, unknown>
 }
 
-const recordOf = ({ provider, base_url, model, over }: Service) =>
+const entryOf = ({ model, cap }: Service) => ({
+  id: model,
+  capabilities: ['tools'],
+  ...(cap ? { maxOutputTokens: cap } : {}),
+})
+
+const recordOf = (service: Service) =>
   ({
-    provider,
+    provider: service.provider,
     active: true,
-    base_url,
+    base_url: service.base_url,
     api_key: 'k',
     settings: [],
-    models: [{ id: model, capabilities: ['tools'] }],
-    ...over,
+    models: [entryOf(service)],
+    ...service.over,
   }) as unknown as ModelProvider
 
 /** Makes `service` the one the app talks to, as if the app had just been started. */
@@ -108,7 +116,7 @@ export function selects(service: Service) {
   forgetQuirks()
   useModelProvider.setState({
     selectedProvider: service.provider,
-    selectedModel: { id: service.model, capabilities: ['tools'] } as never,
+    selectedModel: entryOf(service) as never,
     providers: [recordOf(service)],
   })
 }
@@ -144,12 +152,19 @@ export class Chat {
   result: () => string = () => 'found'
   system: string
   private partial = ''
+  private sender: ReturnType<Chat['connect']> | undefined
 
   constructor(system = 'Be brief.') {
     this.system = system
   }
 
-  private transport() {
+  /** One for the whole chat, as in the app: it learns how its server counts. */
+  private get transport() {
+    this.sender ??= this.connect()
+    return this.sender
+  }
+
+  private connect() {
     const offered = () => ({ ...this.tools })
     const servers = this.servers
     return new (class extends CustomChatTransport {
@@ -168,7 +183,8 @@ export class Chat {
     const stop = new AbortController()
     const last = this.messages.at(-1)
     const going = last?.role === 'assistant' ? last : undefined
-    const transport = this.transport()
+    const transport = this.transport
+    transport.updateSystemMessage(this.system)
     if (this.partial) transport.setContinueFromContent(this.partial)
     this.partial = ''
     const stream = await transport.sendMessages({
@@ -192,6 +208,7 @@ export class Chat {
       if (stopAt?.(next)) stop.abort()
     }
     if (reply && reply !== going) {
+      reply.id ||= `a-${this.messages.length}`
       this.messages = [...(going ? this.messages.slice(0, -1) : this.messages), reply]
     }
     return reply
@@ -201,6 +218,11 @@ export class Chat {
   async say(text: string, stopAt?: (reply: UIMessage) => boolean): Promise<string> {
     this.messages = [...this.messages, says(text)]
     return this.goOn(stopAt)
+  }
+
+  /** `/compact`: has what was said so far summed up. */
+  async compact() {
+    return settled(this.transport.compactNow('t', this.messages))
   }
 
   /** The reply once Continue was pressed on it, when it had got as far as `partial`. */
@@ -303,6 +325,8 @@ export async function cowork(
     readOnlyFolder: null,
   })
   if (opts.tools) transport.offered = opts.tools
+  const autoCompact = opts.autoCompact ?? true
+  transport.sumsUpItself = !!opts.window && autoCompact
   const ran: PendingToolCall[] = []
   let id = 0
   const outcome = await settled(
@@ -330,7 +354,7 @@ export async function cowork(
         sink: quiet,
         onStep: () => {},
         ...(opts.window
-          ? { compact: compactionIn(opts.window, transport, opts.autoCompact ?? true) }
+          ? { compact: compactionIn(opts.window, transport, autoCompact) }
           : {}),
         nextMessageId: () => `a${history.length}-${id++}`,
       },

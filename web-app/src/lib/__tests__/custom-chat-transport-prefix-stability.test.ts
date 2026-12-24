@@ -261,9 +261,9 @@ describe('CustomChatTransport prompt-prefix stability across turns', () => {
     const transport = new CustomChatTransport('you are jan', 'thread-1')
     await drain(
       await send(transport, [
-        user('u1', `old-user ${'context '.repeat(150)}`),
-        assistant('a1', `old-assistant ${'context '.repeat(150)}`),
-        user('u2', `latest-user ${'context '.repeat(150)}`),
+        user('u1', `old-user ${'context '.repeat(250)}`),
+        assistant('a1', `old-assistant ${'context '.repeat(250)}`),
+        user('u2', `latest-user ${'context '.repeat(250)}`),
       ])
     )
 
@@ -273,7 +273,7 @@ describe('CustomChatTransport prompt-prefix stability across turns', () => {
     expect(requestMessages).toHaveLength(1)
     // What did not fit is told in short, ahead of the question.
     expect(serialized).toContain('Context compacted')
-    expect(serialized).not.toContain(`old-user ${'context '.repeat(150)}`)
+    expect(serialized).not.toContain(`old-user ${'context '.repeat(250)}`)
     expect(serialized).toContain('latest-user')
   })
 

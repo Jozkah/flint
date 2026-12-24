@@ -536,10 +536,12 @@ describe('engine: compaction gaps', () => {
     await seedMessages(p, 'room-1', longHistory())
     const { fn, calls } = scriptedStream(() => ({ error: new Error('prompt is too long for this context window') }))
     await runRoom('room-1', engineDeps(p, fn, { summarize: async () => 'S', contextWindow: () => 3000 }), signal())
-    // The turn was sent, compacted harder and sent once more; the same turn
+    // Every turn was sent, compacted harder and sent once more; the same turn
     // is not tried a third time.
-    const cue = calls[0].messages[calls[0].messages.length - 1].content
-    expect(calls.filter((c) => c.messages[c.messages.length - 1].content === cue)).toHaveLength(2)
+    expect(calls.map((c) => c.model.id)).toEqual([
+      'model-1', 'model-1', 'model-2', 'model-2', 'model-1', 'model-1',
+    ])
+    expect(promptTokens(calls[1])).toBeLessThan(promptTokens(calls[0]))
     expect(messagesOf(p).some((m) => m.status === 'failed' && m.error?.code === 'context-overflow')).toBe(true)
   })
 

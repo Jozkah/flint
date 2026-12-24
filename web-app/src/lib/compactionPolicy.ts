@@ -1,4 +1,5 @@
 import { invokeCommand as invoke } from '@/lib/backend'
+import { MIN_REPLY_RESERVE } from '@/lib/coworkBudget'
 
 /**
  * The one compaction policy (AH-076), as the backend resolves it: defaults,
@@ -132,6 +133,8 @@ export function outputHeadroom(
   return Math.max(maxOutputTokens, hostedReserve)
 }
 
+/** Room for a hosted model's reply when nobody capped it. */
+const HOSTED_REPLY_RESERVE = 2048
 /** Above this, a local model's reply is given its own cap, not more. */
 const LOCAL_REPLY_RESERVE = 2048
 const LOCAL_REPLY_FRACTION = 0.1
@@ -158,9 +161,26 @@ export function replyCapWithin(
  * Room kept free for the reply. A local or self-hosted model (llama.cpp, a
  * server on this machine) keeps only what the user capped its reply at, or
  * min(2048, 10% of the window): an 8K reserve on a 32K model threw away a
- * quarter of the window. Hosted models keep `outputHeadroom` as before.
+ * quarter of the window. Hosted models keep `outputHeadroom` as before, which
+ * is never more than a quarter of the window that nobody asked for.
+ *
+ * `left` is what the window has left beside what every request carries (the
+ * system prompt and the tools). Where that is most of it, a long reply gives way:
+ * with no room for the conversation there is nothing to reply to.
  */
 export function replyReserve(
+  maxContextTokens: number,
+  maxOutputTokens: number | undefined,
+  policy: Pick<CompactionPolicy, 'reserveTokens'>,
+  local: boolean,
+  left: number = maxContextTokens
+): number {
+  const wanted = wantedReserve(maxContextTokens, maxOutputTokens, policy, local)
+  if (!(maxContextTokens > 0)) return wanted
+  return Math.min(wanted, Math.max(MIN_REPLY_RESERVE, Math.floor(left / 2)))
+}
+
+function wantedReserve(
   maxContextTokens: number,
   maxOutputTokens: number | undefined,
   policy: Pick<CompactionPolicy, 'reserveTokens'>,
@@ -170,5 +190,9 @@ export function replyReserve(
   if (local) {
     return userCap ?? Math.min(LOCAL_REPLY_RESERVE, Math.floor(maxContextTokens * LOCAL_REPLY_FRACTION))
   }
-  return outputHeadroom(maxContextTokens, userCap ?? 2048, policy)
+  return outputHeadroom(
+    maxContextTokens,
+    userCap ?? Math.min(HOSTED_REPLY_RESERVE, Math.floor(maxContextTokens / 4)),
+    policy
+  )
 }

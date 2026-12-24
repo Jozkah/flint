@@ -1,0 +1,198 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cowork, net, offers, says, selects } from '@/test/surfaces'
+import {
+  answers,
+  calls,
+  completes,
+  delta,
+  httpError,
+  scripted,
+  sends,
+  used,
+  type Reply,
+  type Sent,
+} from '@/test/scriptedServer'
+import { forgetAllServerLimits, rememberServerLimit } from '@/lib/contextLimitRecovery'
+import { SUMMARY_HEADER } from '@/lib/compaction'
+
+const SERVICE = { provider: 'gateway', base_url: 'https://llm-host/v1', model: 'house-model' }
+
+/** As many tokens of tools as a Cowork run is given in a small window. */
+const tools = () =>
+  Object.fromEntries(
+    ['write', 'read', 'look', 'list', 'find', 'run'].map((name) => [
+      name,
+      offers(`${name}: ${'what this tool does and when to use it. '.repeat(80)}`),
+    ])
+  )
+
+const size = (sent: Sent) => Math.ceil(JSON.stringify([sent.messages, sent.tools]).length / 3.5)
+
+const forSummary = (sent: Sent) =>
+  JSON.stringify(sent.messages).includes('Summarize this earlier part')
+
+/** The calls a request tells the model it made. */
+const told = (sent: Sent) =>
+  sent.messages.flatMap((m) => (m.tool_calls ?? []).map((call) => call.id))
+
+const summarized = (sent: Sent) => JSON.stringify(sent.messages).includes(SUMMARY_HEADER)
+
+const NAMES = ['write', 'read', 'look', 'list', 'find', 'run']
+/** Step `n` of a run: one call, unlike every other. */
+const step =
+  (n: number) =>
+  (prompt: number): Reply =>
+    sends(
+      calls(`c${n}`, NAMES[n % NAMES.length], JSON.stringify({ q: `part ${n}` })),
+      delta({}, 'tool_calls'),
+      used(20, prompt)
+    )
+
+/**
+ * A server with `window` tokens for the message and the longest reply to it,
+ * that finds `counts` tokens where the app finds one.
+ */
+const inRoomFor =
+  (window: number, counts: number, reply: (prompt: number) => Reply): Reply =>
+  (sent) => {
+    const prompt = Math.ceil(size(sent) * counts)
+    const asked = prompt + (sent.limit ?? 0)
+    if (asked <= window) return reply(prompt)(sent)
+    return httpError(
+      400,
+      `This model's maximum context length is ${window} tokens. However, you requested ${asked} tokens ` +
+        `(${prompt} in the messages, ${sent.limit ?? 0} in the completion). Please reduce the length of the messages or completion.`
+    )(sent)
+  }
+
+/** The tokens a run's system prompt, tools and first message come to. */
+async function fixedTokens(): Promise<number> {
+  const server = scripted([answers('done')])
+  net.fetch = server.fetch
+  await cowork([says('go')], { tools })
+  return size(server.sent[0])
+}
+
+/** A run of `steps` calls in a window with `room` tokens beside the fixed part. */
+async function run({
+  room,
+  steps,
+  result = 'done',
+  counts = 1,
+  cap,
+  autoCompact = true,
+}: {
+  room: number
+  steps: number
+  result?: string
+  /** How many tokens the server counts for one of ours. */
+  counts?: number
+  /** The most the model may write in one reply. */
+  cap?: number
+  autoCompact?: boolean
+}) {
+  const window = Math.ceil((await fixedTokens()) * counts) + room
+  selects({ ...SERVICE, cap })
+  rememberServerLimit(
+    { provider: SERVICE.provider, baseUrl: SERVICE.base_url, model: SERVICE.model },
+    { contextTokens: window } as never
+  )
+  const server = scripted(
+    [
+      ...Array.from({ length: steps }, (_, n) => step(n)),
+      (prompt: number) => sends(delta({ content: 'all done' }), delta({}, 'stop'), used(20, prompt)),
+    ].map((reply) => inRoomFor(window, counts, reply)),
+    (sent) => (forSummary(sent) ? completes('it went on') : undefined)
+  )
+  net.fetch = server.fetch
+  const { outcome, ran } = await cowork([says('go')], {
+    tools,
+    window,
+    autoCompact,
+    result: (call) => `${call.toolCallId}: ${result}`,
+  })
+  const requests = server.sent.filter((sent) => !forSummary(sent))
+  return {
+    outcome,
+    ran,
+    window,
+    requests,
+    refused: requests.length - steps - 1,
+    summaries: server.sent.length - requests.length,
+    /** Requests that leave out a call the model made, without a word. */
+    forgetful: requests.filter((sent) => {
+      const known = told(sent)
+      const first = known.length > 0 ? Number(known[0].slice(1)) : Infinity
+      return first > 0 && ran.length > 0 && sent !== requests[0] && !summarized(sent)
+    }),
+  }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  forgetAllServerLimits()
+  selects(SERVICE)
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('a Cowork run in a window its tools almost fill', () => {
+  it('tells the model of every step it took', async () => {
+    const { outcome, requests, summaries } = await run({ room: 3400, steps: 4 })
+    expect(outcome.stoppedBy).toBe('done')
+    expect(requests.map(told)).toEqual([
+      [],
+      ['c0'],
+      ['c0', 'c1'],
+      ['c0', 'c1', 'c2'],
+      ['c0', 'c1', 'c2', 'c3'],
+    ])
+    expect(summaries).toBe(0)
+  })
+
+  it('sums up what no longer fits, and never just leaves it out', async () => {
+    const { outcome, ran, forgetful, summaries } = await run({
+      room: 3400,
+      steps: 16,
+      result: 'a line of what it found. '.repeat(20),
+    })
+    expect(outcome.stoppedBy).toBe('done')
+    expect(ran).toHaveLength(16)
+    expect(forgetful).toEqual([])
+    // Not before every step: each of them costs a request.
+    expect(summaries).toBeGreaterThan(0)
+    expect(summaries).toBeLessThan(8)
+  })
+
+  it('asks for no longer a reply than there is room for', async () => {
+    const { outcome, ran, requests, refused, forgetful, summaries } = await run({
+      room: 3400,
+      steps: 16,
+      result: 'a line of what it found. '.repeat(20),
+      cap: 4096,
+    })
+    expect(outcome.stoppedBy).toBe('done')
+    expect(ran).toHaveLength(16)
+    expect(refused).toBe(0)
+    expect(forgetful).toEqual([])
+    expect(Math.min(...requests.map((sent) => sent.limit ?? 0))).toBeGreaterThanOrEqual(512)
+    expect(summaries).toBeLessThan(5)
+  })
+
+  it('goes by what the server counts, not only by its own estimate', async () => {
+    const { outcome, ran, refused, forgetful, summaries } = await run({
+      room: 14_000,
+      steps: 40,
+      result: 'a line of what it found. '.repeat(60),
+      counts: 1.45,
+    })
+    expect(outcome.stoppedBy).toBe('done')
+    expect(ran).toHaveLength(40)
+    expect(forgetful).toEqual([])
+    expect(summaries).toBeGreaterThan(0)
+    expect(refused).toBe(0)
+  })
+})

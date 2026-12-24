@@ -111,14 +111,19 @@ export function estimateToolSchemaTokens(tools: Record<string, unknown>): number
 const SAFETY_MARGIN_MIN_TOKENS = 1024
 const SAFETY_MARGIN_FRACTION = 0.02
 
-export function contextSafetyMargin(maxContextTokens: number): number {
+/**
+ * `ratio` is what the server was seen to count for one estimated token. Above 1
+ * it holds slack of its own (`ContextEstimate`), which is not taken twice.
+ */
+export function contextSafetyMargin(maxContextTokens: number, ratio = 1): number {
+  if (ratio > 1) return 0
   const target = Math.max(
     SAFETY_MARGIN_MIN_TOKENS,
     Math.ceil(maxContextTokens * SAFETY_MARGIN_FRACTION)
   )
-  // Never claim more than a quarter of the window -- the same ceiling the
-  // reserve uses -- so a tiny window still has room for the conversation.
-  return Math.min(target, Math.floor(maxContextTokens / 4))
+  // Never claim more than an eighth of the window, so a tiny one still has room
+  // for the conversation.
+  return Math.min(target, Math.floor(maxContextTokens / 8))
 }
 
 /** The input tokens a request may carry, after reserving output, the system
@@ -126,14 +131,10 @@ export function contextSafetyMargin(maxContextTokens: number): number {
 export function inputBudgetTokens(
   maxContextTokens: number,
   maxOutputTokens: number,
-  systemPromptTokens: number
+  systemPromptTokens: number,
+  safetyMargin: number = contextSafetyMargin(maxContextTokens)
 ): number {
-  return (
-    maxContextTokens -
-    maxOutputTokens -
-    systemPromptTokens -
-    contextSafetyMargin(maxContextTokens)
-  )
+  return maxContextTokens - maxOutputTokens - systemPromptTokens - safetyMargin
 }
 
 /**
@@ -201,6 +202,8 @@ export interface ContextManagerConfig {
   maxContextTokens: number
   maxOutputTokens: number
   autoCompact: boolean
+  /** Slack for the estimate; `contextSafetyMargin` unless given. */
+  safetyMargin?: number
 }
 
 export interface TrimResult {
@@ -223,7 +226,7 @@ export function trimMessages(
   config: ContextManagerConfig,
   systemPromptTokens: number = 0
 ): TrimResult {
-  const { maxContextTokens, maxOutputTokens } = config
+  const { maxContextTokens, maxOutputTokens, safetyMargin } = config
 
   if (maxContextTokens <= 0) {
     return { messages, trimmedCount: 0 }
@@ -232,7 +235,8 @@ export function trimMessages(
   const inputBudget = inputBudgetTokens(
     maxContextTokens,
     maxOutputTokens,
-    systemPromptTokens
+    systemPromptTokens,
+    safetyMargin
   )
   if (inputBudget <= 0) {
     const kept = keepLastUser(messages, messages.slice(-1))

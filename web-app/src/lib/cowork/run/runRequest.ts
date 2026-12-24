@@ -1121,6 +1121,7 @@ export async function runCoworkRequest(
     useAssistant.getState().currentAssistant?.parameters,
     compactionPolicy.auto
   )
+  transport.sumsUpItself = autoCompact
   // A model with no configured window is unmeasurable until a server refuses a
   // request and names it; that number is used for the rest of this run, and
   // remembered so the next run plans against it from the start.

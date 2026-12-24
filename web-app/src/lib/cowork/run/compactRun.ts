@@ -43,7 +43,7 @@ export type CompactRunContext = {
   selectedProvider: string
   selectedModelId: string
   transport: Pick<CoworkChatTransport, 'measureContext'> &
-    Partial<Pick<CoworkChatTransport, 'toolsFor' | 'replyCap'>>
+    Partial<Pick<CoworkChatTransport, 'toolsFor' | 'replyCap' | 'estimateRatio'>>
   summarize: Parameters<typeof compactHistory>[1]['summarize']
   /** A window learned from a server refusal, shared with the summarizer. */
   getLearnedWindow: () => number | null
@@ -96,11 +96,12 @@ export function createCompactRun(ctx: CompactRunContext) {
     const refused = why === 'context-error'
     const known = effectiveWindow(runWindow, ctx.getLearnedWindow())
     const now = ctx.transport.measureContext(msgs, known)
-    const window = compactionWindow(
-      now.budget.known === false ? null : now.budget.tokens
-    )
     const { fixedTokens, size } = sizeOf(now, msgs)
-    const { ceiling, trigger } = limitsFor(window, ctx)
+    const { window, ceiling, trigger } = limitsFor(
+      compactionWindow(now.budget.known === false ? null : now.budget.tokens),
+      fixedTokens,
+      ctx
+    )
     // What the next step is expected to add, never more than a quarter of
     // the window, so one big result cannot make every step compact.
     const expected = Math.min(
@@ -205,16 +206,23 @@ function sizeOf(now: ContextAccounting, msgs: UIMessage[]) {
   }
 }
 
-/** The most a request may weigh in `window`, and where compaction starts. */
-function limitsFor(window: number, ctx: CompactRunContext) {
-  const reserve =
-    replyReserve(
-      window,
-      ctx.transport.replyCap?.(),
-      ctx.compactionPolicy,
-      isLocalChatServer(ctx.selectedProvider, baseUrlOf(ctx.selectedProvider))
-    ) + contextSafetyMargin(window)
+/**
+ * The most a request may weigh, and where compaction starts, in the tokens this
+ * app counts: `actual` of the server's are fewer of them where it counts more.
+ */
+function limitsFor(actual: number, fixedTokens: number, ctx: CompactRunContext) {
+  const ratio = ctx.transport.estimateRatio?.() ?? 1
+  const window = Math.floor(actual / ratio)
+  const reply = replyReserve(
+    actual,
+    ctx.transport.replyCap?.(),
+    ctx.compactionPolicy,
+    isLocalChatServer(ctx.selectedProvider, baseUrlOf(ctx.selectedProvider)),
+    actual - contextSafetyMargin(actual, ratio) - Math.ceil(fixedTokens * ratio)
+  )
+  const reserve = Math.ceil(reply / ratio) + contextSafetyMargin(window, ratio)
   return {
+    window,
     ceiling: Math.floor((window - reserve) * TRIM_HEADROOM_SHARE),
     trigger: compactionTriggerTokens(
       window,

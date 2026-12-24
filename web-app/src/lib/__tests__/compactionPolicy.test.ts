@@ -75,6 +75,27 @@ describe('compactionPolicy (AH-076)', () => {
     expect(replyReserve(200_000, undefined, policy, false)).toBe(outputHeadroom(200_000, 2048, policy))
     expect(replyReserve(32_768, 4096, policy, false)).toBe(8192)
   })
+
+  it('takes no more than a quarter of a small window that nobody asked for', () => {
+    const policy = { reserveTokens: 16384 }
+    // Half of what LM Studio and Ollama start a model with.
+    expect(replyReserve(4_096, undefined, policy, false)).toBe(1024)
+    expect(replyReserve(8_192, undefined, policy, false)).toBe(2048)
+    expect(replyReserve(4_096, 2048, policy, false)).toBe(2048)
+  })
+
+  it('gives way where every request already carries most of the window', () => {
+    const policy = { reserveTokens: 16384 }
+    // 10,589 tokens, 7,189 of them prompt and tools: a reply of 4,096 left
+    // nothing to talk in.
+    const left = 10_589 - 1_024 - 7_189
+    expect(replyReserve(10_589, 4096, policy, false, left)).toBe(1188)
+    expect(replyReserve(10_589, undefined, policy, false, left)).toBe(1188)
+    expect(replyReserve(10_589, undefined, policy, true, left)).toBe(1058)
+    expect(replyReserve(10_589, 4096, policy, false, 100)).toBe(512)
+    // Nor is there anything to give way for in a window nobody knows.
+    expect(replyReserve(0, 700, policy, false, -7_189)).toBe(700)
+  })
 })
 
 describe('a reserve the user set', () => {

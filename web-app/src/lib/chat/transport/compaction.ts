@@ -135,6 +135,11 @@ export async function compactAtThreshold(
     return history
   }
 
+  // Where the fixed part alone passes the trigger of a small window, every
+  // message would be folded: a conversation no longer than its own summary
+  // gains nothing by it and costs a request each time.
+  if (!forced && estimateHistoryTokens(history) <= opts.summaryMaxTokens) return history
+
   // Old tool output is the cheapest thing to give up: clear it first and
   // summarize only if the request is still over.
   const cleared = clearStaleToolResults(history)
@@ -191,19 +196,15 @@ export async function compactAtThreshold(
     out = clipped.messages
     clippedCount = clipped.clippedCount
   }
-  if (!result && clippedCount === 0) {
-    // Nothing could be folded or shrunk and the breaker had already seen
-    // this loop: say so rather than send a request that will be refused.
-    if (looping) throw new CompactionLoopError()
-    return history
-  }
-  // Still over the window itself after every cut: the refill loop is real.
+  // Still over the window itself after every cut: the refill loop is real. Say
+  // so rather than send a request that will be refused.
   if (
     looping &&
     opts.systemPromptTokens + estimateHistoryTokens(out) >= opts.window
   ) {
     throw new CompactionLoopError()
   }
+  if (!result && clippedCount === 0) return history
   if (result) {
     recordCompaction(threadId, history.length, result.messages.length)
     host.announce(result.record)

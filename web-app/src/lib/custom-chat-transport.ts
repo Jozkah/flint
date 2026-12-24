@@ -45,7 +45,8 @@ import {
   userMessageText,
   withPromptContext,
 } from '@/lib/ccContextHooks'
-import { serverRunningWindow } from '@/lib/runningWindow'
+import { parseServerContextLimit } from '@/lib/contextLimitRecovery'
+import { learnServerLimit, serverRunningWindow } from '@/lib/runningWindow'
 import { isOllamaProvider, shouldNoticeOllamaTruncation } from '@/lib/ollamaWindow'
 import { guessIsPlannedFor, knownContextWindowDetail } from '@/lib/knownContextWindow'
 import { useUsageStats } from '@/stores/usage-stats-store'
@@ -145,6 +146,7 @@ import {
 } from './context-manager'
 import {
   estimateHistoryTokens,
+  isContextLengthError,
   resolveAutoCompact,
   ASSUMED_WINDOW_TOKENS,
   DEFAULT_KEEP_RECENT,
@@ -489,6 +491,11 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    * this off so a request is never compacted twice.
    */
   protected compactsAtThreshold = true
+  /**
+   * Set for a run that sums its own conversation up. Nothing is left out of it
+   * here: the model would not know that it had done it, and do it again.
+   */
+  sumsUpItself = false
 
   /**
    * Whether a request goes without tools where the server refuses them. Cowork
@@ -548,6 +555,11 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    */
   lastPreflightRefusal: Error | null = null
   private contextEstimate = new ContextEstimate()
+  private estimateKey = ''
+  /** How many tokens the model's server counts for one that this app estimates. */
+  estimateRatio(): number {
+    return this.contextEstimate.ratio(this.estimateKey)
+  }
   /** A compaction this request made, announced on its reply's metadata. */
   private announcedCompaction: CompactionRecord | null = null
   /**
@@ -2259,18 +2271,44 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       (saved ??= this.measureSmallContextSaving(fullTools, toolsKept, messagesToConvert))
     this.publishContextBreakdown(effectiveSystem, messagesToConvert)
 
-    // Room kept for the reply: a local model keeps only its own reply cap (or
-    // a small share of the window); a hosted one keeps the policy headroom.
     const localServer = isLocalChatServer(providerId, provider?.base_url)
-    const reserveTokens = replyReserve(maxContextTokens, maxOutputTokens, compaction, localServer)
     let effectiveMessages = messagesToConvert
     const estimateKey = `${provider?.base_url ?? providerId}:${modelId}`
+    this.estimateKey = estimateKey
     const estimateRatio = this.contextEstimate.ratio(estimateKey)
     const estimatedWindow = Math.floor(maxContextTokens / estimateRatio)
     const toolSchemaTokens =
       Object.keys(this.tools).length > 0 && modelSupportsTools
         ? estimateToolSchemaTokens(this.tools)
         : 0
+    // A vision model is also sent the recent browser screenshots (kept beside
+    // the transcript, see lib/toolScreenshots.ts): their cost is reserved here
+    // because the pictures are added after the history is fitted.
+    const screenshotTokens = (selectedModel?.capabilities?.includes('vision') ?? false)
+      ? screenshotsToAttach(messagesToConvert) * SCREENSHOT_TOKEN_ESTIMATE
+      : 0
+    // Tool definitions are sent on every request, independently of history.
+    // Reserving only the system text lets large MCP catalogs bypass the cap.
+    const systemPromptTokens =
+      (effectiveSystem ? estimateTokens(effectiveSystem) + 4 : 0) +
+      (ccContext.promptSubmit.length ? estimateTokens(ccContext.promptSubmit.join('\n')) + 8 : 0) +
+      (this.documentText ? estimateTokens(this.documentText) + 4 : 0) +
+      (options.continuing ? estimateTokens(
+        (options.continuing.text ?? '') + (options.continuing.reasoning ?? '')
+      ) + 4 : 0) +
+      toolSchemaTokens +
+      screenshotTokens
+    // Room kept for the reply: a local model keeps only its own reply cap (or
+    // a small share of the window); a hosted one keeps the policy headroom.
+    const reserveTokens = replyReserve(
+      maxContextTokens,
+      maxOutputTokens,
+      compaction,
+      localServer,
+      maxContextTokens -
+        contextSafetyMargin(maxContextTokens, estimateRatio) -
+        Math.ceil(systemPromptTokens * estimateRatio)
+    )
     if (maxContextTokens > 0) {
       const contextConfig: ContextManagerConfig = {
         // History is measured in estimated tokens; the user's cap and reply
@@ -2280,27 +2318,11 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         // larger, still wins.
         maxOutputTokens: Math.ceil(reserveTokens / estimateRatio),
         autoCompact: !!autoCompact,
+        safetyMargin: contextSafetyMargin(estimatedWindow, estimateRatio),
       }
 
       // Context Shift only shifts llama.cpp's KV cache after generation starts.
       // Keep the submitted chat history under the live router context window first.
-      // A vision model is also sent the recent browser screenshots (kept beside
-      // the transcript, see lib/toolScreenshots.ts): their cost is reserved here
-      // because the pictures are added after the history is fitted.
-      const screenshotTokens = (selectedModel?.capabilities?.includes('vision') ?? false)
-        ? screenshotsToAttach(messagesToConvert) * SCREENSHOT_TOKEN_ESTIMATE
-        : 0
-      // Tool definitions are sent on every request, independently of history.
-      // Reserving only the system text lets large MCP catalogs bypass the cap.
-      const systemPromptTokens =
-        (effectiveSystem ? estimateTokens(effectiveSystem) + 4 : 0) +
-        (ccContext.promptSubmit.length ? estimateTokens(ccContext.promptSubmit.join('\n')) + 8 : 0) +
-        (this.documentText ? estimateTokens(this.documentText) + 4 : 0) +
-        (options.continuing ? estimateTokens(
-          (options.continuing.text ?? '') + (options.continuing.reasoning ?? '')
-        ) + 4 : 0) +
-        toolSchemaTokens +
-        screenshotTokens
       this.announcedCompaction = this.carriedCompaction
       if (
         autoCompact &&
@@ -2314,7 +2336,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
             window: estimatedWindow,
             trimReserveTokens:
               contextConfig.maxOutputTokens +
-              contextSafetyMargin(estimatedWindow),
+              contextSafetyMargin(estimatedWindow, estimateRatio),
             threshold: compactThresholdFor(compaction, DEFAULT_COMPACT_THRESHOLD),
             systemPromptTokens,
             keepRecent: compaction.keepRecent || DEFAULT_KEEP_RECENT,
@@ -2327,12 +2349,19 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
           }
         )
       }
-      // A backstop either way: what still does not fit after compaction (or
-      // with compaction off) is trimmed from the oldest end, as before.
-      {
+      // What still does not fit is trimmed from the oldest end. After a
+      // compaction that end is the summary, so then only what the window has
+      // no room for at all goes, not what a long reply might need.
+      if (!this.sumsUpItself) {
         const trimResult = trimMessages(
           effectiveMessages,
-          contextConfig,
+          autoCompact && compaction.strategy === 'summarize'
+            ? {
+                ...contextConfig,
+                maxOutputTokens: Math.min(contextConfig.maxOutputTokens, MIN_REPLY_RESERVE),
+                safetyMargin: 0,
+              }
+            : contextConfig,
           systemPromptTokens
         )
         effectiveMessages = trimResult.messages
@@ -2474,6 +2503,20 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     }
     const dispatchedEstimate = estimateParts.systemPrompt + estimateParts.tools +
       estimateParts.history + estimateParts.latest
+    // A cap goes out with the request, and the provider counts it. Where the
+    // room for it gave way to the conversation, it is what is left.
+    const capFits = !maxOutputTokens || reserveTokens >= maxOutputTokens
+    const replyLimit = capFits
+      ? maxOutputTokens
+      : Math.min(
+          maxOutputTokens,
+          Math.max(
+            MIN_REPLY_RESERVE,
+            maxContextTokens -
+              Math.ceil(dispatchedEstimate * estimateRatio) -
+              contextSafetyMargin(maxContextTokens, estimateRatio)
+          )
+        )
     // The trimmer preserves a newest message even when that one message is
     // larger than the budget. Refuse that payload instead of silently sending
     // it past the chosen cap. Overflow recovery may compact it once more.
@@ -2499,11 +2542,11 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       }
       const strict = this.overflowRetry != null || !(await this.lengthRecoveryAvailable())
       // History is folded to leave room for a long reply, but nothing is refused
-      // for the lack of one: what fits is sent. A cap the user set goes out with
-      // the request, and the provider counts it.
-      const replyNeeds = maxOutputTokens
-        ? reserveTokens
-        : Math.min(reserveTokens, MIN_REPLY_RESERVE)
+      // for the lack of one: what fits is sent.
+      const replyNeeds =
+        maxOutputTokens && capFits
+          ? reserveTokens
+          : Math.min(reserveTokens, MIN_REPLY_RESERVE)
       // What the strict check says, kept even when this send goes out on the
       // lenient one: a run loop whose compaction then has nothing to fold
       // ends on this explanation instead of resending (`preflightRefusal`).
@@ -2602,7 +2645,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       tools: shouldEnableTools ? this.tools : undefined,
       toolChoice: shouldEnableTools ? this.toolChoiceForStep() : undefined,
       system: requestSystem,
-      ...(maxOutputTokens !== undefined && maxOutputTokens > 0 ? { maxOutputTokens } : {}),
+      ...(replyLimit !== undefined && replyLimit > 0 ? { maxOutputTokens: replyLimit } : {}),
       ...(() => {
         const providerOptions = mergeProviderOptions(
           reasoningProviderOptions,
@@ -2942,6 +2985,21 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
             : unwrapped instanceof Error
               ? unwrapped.message
               : JSON.stringify(unwrapped)
+        // The window a refusal names is kept. With nothing else to plan with,
+        // every later message would go out whole and be refused like this one.
+        const limit =
+          this.compactsAtThreshold && isContextLengthError(unwrapped)
+            ? parseServerContextLimit(
+                (unwrapped as { data?: unknown } | null)?.data ?? null,
+                rawMessage
+              )
+            : null
+        if (limit && (!maxContextTokens || limit.contextTokens < maxContextTokens)) {
+          learnServerLimit(
+            { provider: providerId, baseUrl: provider?.base_url ?? '', model: modelId },
+            limit
+          )
+        }
         const said = explainMissingModel(stripRetryErrorWrapper(rawMessage), modelId)
         const baseMessage = this.goesOnWithoutTools ? said : explainRefusedTools(said, modelId)
         // Say why the turn failed, not only that it did.
