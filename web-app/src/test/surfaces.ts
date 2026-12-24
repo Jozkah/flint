@@ -124,6 +124,8 @@ export class Chat {
   messages: UIMessage[] = []
   error: Error | undefined
   tools: Record<string, ReturnType<typeof offers>> = { look: offers() }
+  /** The MCP server each tool comes from; one that is not here is Flint's own. */
+  servers: Record<string, string> = {}
   /** Called when the calls of a reply have been run. */
   ran: () => void = () => {}
   system: string
@@ -134,7 +136,9 @@ export class Chat {
 
   private transport() {
     const offered = () => ({ ...this.tools })
+    const servers = this.servers
     return new (class extends CustomChatTransport {
+      protected override toolServers = new Map(Object.entries(servers))
       override async refreshTools() {
         this.tools = offered()
       }

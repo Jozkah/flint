@@ -80,6 +80,7 @@ import { DISPATCH_PARAM_KEY, ModelFactory } from './model-factory'
 import { ABANDONED_CALL, attend } from './model/attendModel'
 import { DEFAULT_PATIENCE_MS } from './model/patientModel'
 import { patientFor, reviving } from './model/patientFor'
+import { mostTools } from './model/refusedDefinitions'
 import { explainRefusedTools, noteToolsRefused, toolsRefused } from './model/refusedTools'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useAssistant } from '@/hooks/useAssistant'
@@ -204,7 +205,7 @@ import { mergeRequestParams } from '@/lib/chat/transport/requestParams'
 import { withModelLimits } from '@/lib/modelLimits'
 import { recordGeneration } from '@/stores/engine-activity-store'
 import { canRecoverFromOverflow, sendMessagesCore } from '@/lib/chat/transport/overflowRecovery'
-import { isValidToolName, normalizeToolInputSchema, normalizeToolSet } from '@/lib/chat/transport/toolSchema'
+import { isValidToolName, normalizeToolInputSchema } from '@/lib/chat/transport/toolSchema'
 import {
   BUILTIN_WEB_TOOLS,
   recordMcpSet,
@@ -467,13 +468,18 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     windowTokens: number,
     messages: UIMessage[]
   ): Record<string, Tool> {
+    const { selectedProvider, selectedModel } = this.getModelSelection()
     return budgetMcpTools(
       tools,
       (name) => this.mcpServerOf(name),
       this.threadId ?? '',
       windowTokens,
       messages,
-      useMCPServers.getState().settings.enableSmartToolRouting
+      useMCPServers.getState().settings.enableSmartToolRouting,
+      mostTools(
+        useModelProvider.getState().getProviderByName(selectedProvider),
+        selectedModel?.id ?? ''
+      )
     )
   }
   /**
@@ -2584,7 +2590,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       abortSignal: requestAbort.signal,
       // The model waits for its server itself (`withPatience`).
       maxRetries: 0,
-      tools: shouldEnableTools ? normalizeToolSet(this.tools) : undefined,
+      tools: shouldEnableTools ? this.tools : undefined,
       toolChoice: shouldEnableTools ? this.toolChoiceForStep() : undefined,
       system: requestSystem,
       ...(maxOutputTokens !== undefined && maxOutputTokens > 0 ? { maxOutputTokens } : {}),

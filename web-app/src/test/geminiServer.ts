@@ -15,7 +15,7 @@ export type Part = {
 
 export type Sent = {
   contents: { role: string; parts: Part[] }[]
-  tools?: { functionDeclarations: { name: string }[] }[]
+  tools?: { functionDeclarations: { name: string; parameters?: unknown }[] }[]
 }
 
 /** The stand-in Google documents for a call that Gemini did not make. */
@@ -32,7 +32,8 @@ const refusal = (message: string) =>
     { status: 400, headers: { 'content-type': 'application/json' } }
   )
 
-export function geminiServer(replies: Part[][]) {
+/** `rule` is what else it refuses over. */
+export function geminiServer(replies: Part[][], rule?: (sent: Sent) => string | undefined) {
   const sent: Sent[] = []
   const refused: string[] = []
   const signed = new Set<string>()
@@ -62,7 +63,7 @@ export function geminiServer(replies: Part[][]) {
     const body = JSON.parse(String(init?.body)) as Sent
     const answered = sent.length - refused.length
     sent.push(body)
-    const complains = complaint(body)
+    const complains = complaint(body) ?? rule?.(body)
     if (complains) {
       refused.push(complains)
       return refusal(complains)

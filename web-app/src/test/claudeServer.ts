@@ -27,7 +27,7 @@ export const calls = (id: string, name: string, input: Json = {}): Block => ({
 export type Sent = {
   model: string
   system?: unknown
-  tools?: { name: string }[]
+  tools?: { name: string; input_schema?: unknown }[]
   messages: { role: string; content: Json[] }[]
   max_tokens: number
   thinking?: Json

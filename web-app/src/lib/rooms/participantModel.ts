@@ -22,6 +22,7 @@ import { isAbortLike } from '@/lib/coworkRunner'
 import { notifyToolBatch } from '@/lib/agentTools'
 import { patientFor, reviving } from '@/lib/model/patientFor'
 import { listening, RUN_PATIENCE_MS } from '@/lib/model/patientModel'
+import { mostTools } from '@/lib/model/refusedDefinitions'
 import { unloadLlamaModel } from '@janhq/tauri-plugin-llamacpp-api'
 import { defaultProviderLookup, type ProviderLookup } from './availability'
 import { buildRoomTools, roomMcpServerOf } from './roomTools'
@@ -228,6 +229,7 @@ export async function streamParticipantReply(
   let mcpDeckKey: string | undefined
   let activeToolNames: (() => string[]) | undefined
   if (tools) {
+    const most = mostTools(provider, input.model.id)
     const key = `room:${input.model.id}:${Date.now()}:${Math.random().toString(36).slice(2)}`
     const sent = budgetMcpTools(
       tools,
@@ -235,7 +237,8 @@ export async function streamParticipantReply(
       key,
       contextWindow,
       input.messages,
-      useMCPServers.getState().settings.enableSmartToolRouting
+      useMCPServers.getState().settings.enableSmartToolRouting,
+      most
     )
     const finder = sent[MCP_FIND_TOOLS_NAME]
     if (finder) {
@@ -247,8 +250,13 @@ export async function streamParticipantReply(
           execute: async (i: unknown) => runMcpFindTools(key, i).output,
         } as Tool,
       }
-      const base = Object.keys(sent)
-      activeToolNames = () => [...new Set([...base, ...mcpUnlocked(key)])]
+      // Tools the model asked for take the place of others where there is no more.
+      const base = Object.keys(sent).sort(
+        (a, b) => Number(!!roomMcpServerOf(a)) - Number(!!roomMcpServerOf(b))
+      )
+      const own = base.filter((name) => !roomMcpServerOf(name))
+      activeToolNames = () =>
+        [...new Set([...own, ...mcpUnlocked(key), ...base])].slice(0, most)
     } else {
       resetMcpDeck(key)
     }

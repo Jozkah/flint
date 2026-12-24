@@ -361,51 +361,28 @@ describe('normalizeToolInputSchema', () => {
   })
 
   it('normalizes combinator members recursively', () => {
+    const of = (v: unknown) => ({ type: 'object', properties: { v } })
     expect(
-      normalizeToolInputSchema({
+      normalizeToolInputSchema(
+        of({
+          anyOf: [{ type: 'object' }, { description: 'fallback string' }],
+          oneOf: [{ type: 'object' }],
+          allOf: [{ description: 'one leaf' }, { description: 'another leaf' }],
+        })
+      )
+    ).toEqual(
+      of({
         anyOf: [
-          {
-            type: 'object',
-          },
-          {
-            description: 'fallback string',
-          },
+          { type: 'object', properties: {} },
+          { description: 'fallback string', type: 'string' },
         ],
-        oneOf: [
-          {
-            type: 'object',
-          },
-        ],
+        oneOf: [{ type: 'object', properties: {} }],
         allOf: [
-          {
-            description: 'merged leaf',
-          },
+          { description: 'one leaf', type: 'string' },
+          { description: 'another leaf', type: 'string' },
         ],
       })
-    ).toEqual({
-      anyOf: [
-        {
-          type: 'object',
-          properties: {},
-        },
-        {
-          description: 'fallback string',
-          type: 'string',
-        },
-      ],
-      oneOf: [
-        {
-          type: 'object',
-          properties: {},
-        },
-      ],
-      allOf: [
-        {
-          description: 'merged leaf',
-          type: 'string',
-        },
-      ],
-    })
+    )
   })
 })
 

@@ -66,10 +66,12 @@ import {
   sealedThinking,
 } from '@/lib/model/earlierThinking'
 import { plainContents } from '@/lib/model/refusedContents'
+import { refusedDefinitions } from '@/lib/model/refusedDefinitions'
 import { refusedSettings } from '@/lib/model/refusedSettings'
 import { selfContainedHistory } from '@/lib/model/selfContainedHistory'
 import { withQuirks } from '@/lib/model/serverQuirks'
 import { withoutSilentTurns } from '@/lib/model/silentTurns'
+import { plainTools } from '@/lib/model/plainTools'
 import { endsWithoutAWord } from '@/lib/model/unendedReplies'
 import {
   pastCallsNeedTools,
@@ -663,7 +665,7 @@ export class ModelFactory {
     const model = await this.createFor(modelId, provider, parameters, streamThreadId)
     return wrapLanguageModel({
       model: model as LanguageModelV3,
-      middleware: [withoutSilentTurns(), distinctCallIds(), endsWithoutAWord()],
+      middleware: [withoutSilentTurns(), plainTools(), distinctCallIds(), endsWithoutAWord()],
     })
   }
 
@@ -1029,6 +1031,7 @@ export class ModelFactory {
       thinking,
       pastCallsNeedTools(server),
       plainCallIds(server),
+      refusedDefinitions(server),
       refusedSettings({ ...server, capRequired: true }),
     ])
     const fetchImpl =
@@ -1086,6 +1089,7 @@ export class ModelFactory {
     const sendFetch = withQuirks(getRuntimeFetch(), [
       sealedThinking(server),
       plainCallIds(server),
+      refusedDefinitions(server),
       refusedSettings(server),
     ])
     const baseFetch = withReasoningRejectionRetry(
@@ -1155,6 +1159,7 @@ export class ModelFactory {
       withQuirks(createBedrockSigningFetch(getRuntimeFetch()), [
         sealedThinking({ baseUrl: baseURL, modelId }),
         plainCallIds({ baseUrl: baseURL, modelId }),
+        refusedDefinitions({ baseUrl: provider.base_url, modelId }),
       ]),
       dispatchOnly
     )
@@ -1190,6 +1195,7 @@ export class ModelFactory {
     const sendFetch = withQuirks(getRuntimeFetch(), [
       plainContents({ baseUrl: provider.base_url, modelId }),
       plainCallIds({ baseUrl: provider.base_url, modelId }),
+      refusedDefinitions({ baseUrl: provider.base_url, modelId }),
       refusedSettings({ baseUrl: provider.base_url, modelId }),
     ])
     const fetchImpl =
@@ -1228,6 +1234,7 @@ export class ModelFactory {
 
     const keyChain = providerRemoteApiKeyChain(provider)
     const sendFetch = withQuirks(getRuntimeFetch(), [
+      refusedDefinitions({ baseUrl: provider.base_url, modelId }),
       refusedSettings({ baseUrl: provider.base_url, modelId }),
     ])
     const fetchImpl =
@@ -1275,6 +1282,7 @@ export class ModelFactory {
     }
     const sendFetch = withQuirks(getRuntimeFetch(), [
       callSignatures(server),
+      refusedDefinitions({ baseUrl: provider.base_url, modelId }),
       refusedSettings(server),
     ])
     const fetchImpl =
@@ -1341,6 +1349,7 @@ export class ModelFactory {
         pastCallsNeedTools(server),
         plainContents(server),
         plainCallIds(server),
+        refusedDefinitions(server),
         refusedSettings(server),
       ]),
       () => rememberReasoningRejected(provider.provider, modelId)

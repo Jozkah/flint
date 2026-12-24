@@ -335,6 +335,7 @@
     "serviceUnavailable": "The model service is not ready, or no model or provider is selected.",
     "contextUsed": "(Used {{used}} of {{total}} context tokens.)",
     "imageOmitted": "(image omitted: the model has no vision)",
+    "toolLeftOut": "{{model}} does not take the tool {{tool}} on this server, so it answers without it.",
     "toolsLeftOut": "{{model}} takes no tools on this server, so it answers without them."
   },
   "chainOfThought": {

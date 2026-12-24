@@ -1,12 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { jsonSchema, type Tool } from 'ai'
 
-import { normalizeToolSet } from '../chat/transport/toolSchema'
+import { plainTools } from '../model/plainTools'
 import { campaignToolSchemas } from '../campaignToolSchemas'
 
 const BOUNDED = ['minLength', 'maxLength', 'minItems', 'maxItems']
 
-type WithSchema = { inputSchema: { jsonSchema: unknown } }
+type Offered = { type: 'function'; name: string; description?: string; inputSchema: unknown }
+
+/** The tools as they leave for the server when these are offered. */
+async function sent(tools: Offered[]): Promise<Offered[]> {
+  let left: Offered[] = []
+  const model = {
+    doStream: async (params: { tools: Offered[] }) => {
+      left = params.tools
+      return { stream: new ReadableStream() }
+    },
+  }
+  await plainTools().wrapStream!({ params: { prompt: [], tools }, model } as never)
+  return left
+}
 
 function boundedKeys(node: unknown, found: string[] = []): string[] {
   if (Array.isArray(node)) node.forEach((n) => boundedKeys(n, found))
@@ -19,46 +31,38 @@ function boundedKeys(node: unknown, found: string[] = []): string[] {
   return found
 }
 
-describe('normalizeToolSet', () => {
-  it('strips the repetition bounds llama.cpp cannot compile from inline built-in schemas', () => {
-    const tools: Record<string, Tool> = {}
-    for (const schema of campaignToolSchemas()) {
-      tools[schema.name] = {
-        description: schema.description,
-        inputSchema: jsonSchema(schema.parameters as never),
-      } as Tool
-    }
-    const before = Object.values(tools).flatMap((t) =>
-      boundedKeys((t as unknown as WithSchema).inputSchema.jsonSchema)
+describe('the tools of a request', () => {
+  it('leave without the repetition bounds llama.cpp cannot compile, built-in ones too', async () => {
+    const tools = campaignToolSchemas().map(
+      ({ name, description, parameters }): Offered => ({
+        type: 'function',
+        name,
+        description,
+        inputSchema: parameters,
+      })
     )
-    expect(before.length).toBeGreaterThan(0)
+    expect(tools.flatMap((tool) => boundedKeys(tool.inputSchema)).length).toBeGreaterThan(0)
 
-    const after = normalizeToolSet(tools)
-    expect(Object.keys(after)).toEqual(Object.keys(tools))
-    for (const tool of Object.values(after)) {
-      expect(boundedKeys((tool as unknown as WithSchema).inputSchema.jsonSchema)).toEqual([])
-    }
+    const after = await sent(tools)
+    expect(after.map(({ name }) => name)).toEqual(tools.map(({ name }) => name))
+    expect(after.flatMap((tool) => boundedKeys(tool.inputSchema))).toEqual([])
   })
 
-  it('keeps everything else about a tool and is idempotent', () => {
-    const execute = async () => 'ok'
-    const tools = {
-      t: {
-        description: 'd',
-        execute,
-        inputSchema: jsonSchema({
-          type: 'object',
-          properties: { a: { type: 'string', maxLength: 8000, description: 'x' } },
-        } as never),
-      } as unknown as Tool,
+  it('keep everything else', async () => {
+    const tool: Offered = {
+      type: 'function',
+      name: 't',
+      description: 'd',
+      inputSchema: {
+        type: 'object',
+        properties: { a: { type: 'string', maxLength: 8000, description: 'x' } },
+      },
     }
-    const once = normalizeToolSet(tools)
-    expect((once.t as unknown as { execute: unknown }).execute).toBe(execute)
-    expect(once.t.description).toBe('d')
-    const twice = normalizeToolSet(once)
-    expect((twice.t as unknown as WithSchema).inputSchema.jsonSchema).toEqual({
-      type: 'object',
-      properties: { a: { type: 'string', description: 'x' } },
-    })
+    expect(await sent([tool])).toEqual([
+      {
+        ...tool,
+        inputSchema: { type: 'object', properties: { a: { type: 'string', description: 'x' } } },
+      },
+    ])
   })
 })

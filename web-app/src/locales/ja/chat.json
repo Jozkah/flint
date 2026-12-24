@@ -330,6 +330,7 @@
     "serviceUnavailable": "モデルサービスの準備ができていないか、モデルまたはプロバイダーが選択されていません。",
     "contextUsed": "（コンテキストトークン {{total}} 中 {{used}} を使用。）",
     "imageOmitted": "(画像は省略されました: このモデルは画像を扱えません)",
+    "toolLeftOut": "{{model}} はこのサーバーではツール {{tool}} を受け付けないため、それを使わずに回答します。",
     "toolsLeftOut": "{{model}} はこのサーバーではツールを受け付けないため、ツールなしで回答します。"
   },
   "chainOfThought": {

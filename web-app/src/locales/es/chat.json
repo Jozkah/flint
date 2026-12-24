@@ -350,6 +350,7 @@
     "serviceUnavailable": "El servicio de modelos no está listo, o no hay ningún modelo o proveedor seleccionado.",
     "contextUsed": "(Se usaron {{used}} de {{total}} tokens de contexto.)",
     "imageOmitted": "(imagen omitida: el modelo no tiene visión)",
+    "toolLeftOut": "{{model}} no acepta la herramienta {{tool}} en este servidor, así que responde sin ella.",
     "toolsLeftOut": "{{model}} no acepta herramientas en este servidor, así que responde sin ellas."
   },
   "chainOfThought": {

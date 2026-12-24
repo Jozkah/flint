@@ -321,6 +321,7 @@
     "serviceUnavailable": "Layanan model belum siap, atau tidak ada model atau penyedia yang dipilih.",
     "contextUsed": "({{used}} dari {{total}} token konteks digunakan.)",
     "imageOmitted": "(gambar dilewati: model tidak memiliki kemampuan melihat)",
+    "toolLeftOut": "{{model}} tidak menerima alat {{tool}} di server ini, jadi menjawab tanpa alat itu.",
     "toolsLeftOut": "{{model}} tidak menerima alat di server ini, jadi menjawab tanpa alat."
   },
   "chainOfThought": {

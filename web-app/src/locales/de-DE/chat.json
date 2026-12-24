@@ -335,6 +335,7 @@
     "serviceUnavailable": "Der Modelldienst ist nicht bereit, oder es ist kein Modell oder Anbieter ausgewählt.",
     "contextUsed": "({{used}} von {{total}} Kontext-Tokens verwendet.)",
     "imageOmitted": "(Bild ausgelassen: Das Modell kann keine Bilder verarbeiten)",
+    "toolLeftOut": "{{model}} nimmt das Tool {{tool}} auf diesem Server nicht an und antwortet daher ohne es.",
     "toolsLeftOut": "{{model}} nimmt auf diesem Server keine Tools an und antwortet daher ohne sie."
   },
   "chainOfThought": {

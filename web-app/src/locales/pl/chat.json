@@ -365,6 +365,7 @@
     "serviceUnavailable": "Usługa modeli nie jest gotowa albo nie wybrano modelu ani dostawcy.",
     "contextUsed": "(Użyto {{used}} z {{total}} tokenów kontekstu.)",
     "imageOmitted": "(obraz pominięty: model nie obsługuje obrazów)",
+    "toolLeftOut": "{{model}} nie przyjmuje narzędzia {{tool}} na tym serwerze, więc odpowiada bez niego.",
     "toolsLeftOut": "{{model}} nie przyjmuje narzędzi na tym serwerze, więc odpowiada bez nich."
   },
   "chainOfThought": {

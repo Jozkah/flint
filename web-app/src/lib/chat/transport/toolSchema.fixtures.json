@@ -1,0 +1,459 @@
+[
+  {
+    "name": "an array says what it holds",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "rows": { "type": "array" },
+        "maybe": { "type": ["array", "null"] },
+        "grid": { "type": "array", "items": { "type": "array" } }
+      }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "rows": { "type": "array", "items": {} },
+        "maybe": { "type": ["array", "null"], "items": {} },
+        "grid": { "type": "array", "items": { "type": "array", "items": {} } }
+      }
+    }
+  },
+  {
+    "name": "one schema for the items, not one for each place",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "point": { "type": "array", "items": [{ "type": "number" }, { "type": "number" }] },
+        "pair": { "type": "array", "items": [{ "type": "string" }, "number"] },
+        "none": { "type": "array", "items": [] }
+      }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "point": { "type": "array", "items": { "type": "number" } },
+        "pair": {
+          "type": "array",
+          "items": { "anyOf": [{ "type": "string" }, { "type": "number" }] }
+        },
+        "none": { "type": "array", "items": {} }
+      }
+    }
+  },
+  {
+    "name": "a tool without a schema takes nothing",
+    "schema": {},
+    "wanted": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "the outermost schema is an object whether it says so or not",
+    "schema": { "description": "Search.", "properties": { "q": { "type": "string" } } },
+    "wanted": {
+      "type": "object",
+      "description": "Search.",
+      "properties": { "q": { "type": "string" } }
+    }
+  },
+  {
+    "name": "empty properties written as a list",
+    "schema": { "type": "object", "properties": [], "required": [] },
+    "wanted": { "type": "object", "properties": {}, "required": [] }
+  },
+  {
+    "name": "either this or that at the top: what only one of them needs is optional",
+    "schema": {
+      "type": "object",
+      "properties": { "id": { "type": "string" } },
+      "required": ["id"],
+      "oneOf": [
+        {
+          "properties": { "sql": { "type": "string" }, "limit": { "type": "integer" } },
+          "required": ["sql", "limit"]
+        },
+        {
+          "properties": { "file": { "type": "string" }, "limit": { "type": "integer" } },
+          "required": ["file", "limit"]
+        }
+      ]
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "sql": { "type": "string" },
+        "limit": { "type": "integer" },
+        "file": { "type": "string" }
+      },
+      "required": ["id", "limit"]
+    }
+  },
+  {
+    "name": "either this or that at the top, said by what is needed alone",
+    "schema": {
+      "type": "object",
+      "properties": { "a": { "type": "string" }, "b": { "type": "string" } },
+      "anyOf": [{ "required": ["a"] }, { "required": ["b"] }]
+    },
+    "wanted": {
+      "type": "object",
+      "properties": { "a": { "type": "string" }, "b": { "type": "string" } }
+    }
+  },
+  {
+    "name": "all of these at the top: what one of them needs is needed",
+    "schema": {
+      "allOf": [
+        { "$ref": "#/$defs/Paged" },
+        { "type": "object", "properties": { "q": { "type": "string" } }, "required": ["q"] }
+      ],
+      "$defs": {
+        "Paged": {
+          "type": "object",
+          "properties": { "page": { "type": "integer" } },
+          "required": ["page"]
+        }
+      }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": { "page": { "type": "integer" }, "q": { "type": "string" } },
+      "required": ["page", "q"],
+      "$defs": {
+        "Paged": {
+          "type": "object",
+          "properties": { "page": { "type": "integer" } },
+          "required": ["page"]
+        }
+      }
+    }
+  },
+  {
+    "name": "the whole schema behind a reference",
+    "schema": {
+      "$ref": "#/definitions/Search",
+      "definitions": {
+        "Search": {
+          "type": "object",
+          "properties": { "q": { "type": "string" } },
+          "required": ["q"]
+        }
+      }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": { "q": { "type": "string" } },
+      "required": ["q"],
+      "definitions": {
+        "Search": {
+          "type": "object",
+          "properties": { "q": { "type": "string" } },
+          "required": ["q"]
+        }
+      }
+    }
+  },
+  {
+    "name": "a choice further down stays",
+    "schema": {
+      "type": "object",
+      "properties": { "v": { "anyOf": [{ "type": "string" }, { "type": "null" }] } }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": { "v": { "anyOf": [{ "type": "string" }, { "type": "null" }] } }
+    }
+  },
+  {
+    "name": "types and bounds no reader knows",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "a": { "type": "any" },
+        "b": { "type": ["string", "file"] },
+        "c": { "type": "integer", "minimum": 0, "exclusiveMinimum": true },
+        "d": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+        "e": { "type": "string", "required": true }
+      }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "a": {},
+        "b": { "type": ["string"] },
+        "c": { "type": "integer", "minimum": 0 },
+        "d": { "type": "integer", "minimum": 0 },
+        "e": { "type": "string" }
+      }
+    }
+  },
+  {
+    "name": "an argument may be called like a keyword",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "type": { "type": "string" },
+        "items": { "type": "string" },
+        "required": { "type": "boolean" },
+        "oneOf": { "type": "string" }
+      },
+      "required": ["type"]
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "type": { "type": "string" },
+        "items": { "type": "string" },
+        "required": { "type": "boolean" },
+        "oneOf": { "type": "string" }
+      },
+      "required": ["type"]
+    }
+  },
+  {
+    "name": "values an argument can have, and no list of them when none is left",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "order": { "type": "string", "enum": ["asc", "desc", "asc", null] },
+        "page": { "type": ["integer", "null"], "enum": [1, 2.5, "3", null] },
+        "none": { "type": "string", "enum": [] },
+        "off": { "type": "integer", "enum": ["1", "2"] },
+        "level": { "description": "How deep.", "enum": [1, 2] },
+        "maybe": { "enum": ["yes", null] }
+      }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "order": { "type": "string", "enum": ["asc", "desc"] },
+        "page": { "type": ["integer", "null"], "enum": [1, null] },
+        "none": { "type": "string" },
+        "off": { "type": "integer" },
+        "level": { "type": "integer", "description": "How deep.", "enum": [1, 2] },
+        "maybe": { "type": ["string", "null"], "enum": ["yes", null] }
+      }
+    }
+  },
+  {
+    "name": "values of more than one type",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "size": { "description": "In pixels.", "enum": ["auto", 1, 2, null] },
+        "rate": { "type": ["string", "number"], "enum": [1.5, "max"] }
+      }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "size": {
+          "description": "In pixels.",
+          "anyOf": [
+            { "type": "string", "enum": ["auto"] },
+            { "type": "integer", "enum": [1, 2] },
+            { "type": "null" }
+          ]
+        },
+        "rate": {
+          "anyOf": [
+            { "type": "number", "enum": [1.5] },
+            { "type": "string", "enum": ["max"] }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "the one value there is",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "action": { "const": "create" },
+        "off": { "type": "boolean", "const": false },
+        "nothing": { "const": null },
+        "shape": { "const": { "x": 1 } }
+      }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "enum": ["create"] },
+        "off": { "type": "boolean", "enum": [false] },
+        "nothing": { "type": "null" },
+        "shape": {}
+      }
+    }
+  },
+  {
+    "name": "a reference to another argument",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "from": { "type": "object", "properties": { "x": { "type": "float" } } },
+        "to": { "$ref": "#/properties/from", "description": "Where to." },
+        "via": { "type": "array", "items": { "$ref": "#/properties/from" } },
+        "at": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "until": { "$ref": "#/properties/at/anyOf/0" }
+      }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "from": { "type": "object", "properties": { "x": { "type": "number" } } },
+        "to": { "$ref": "#/$defs/properties_from", "description": "Where to." },
+        "via": { "type": "array", "items": { "$ref": "#/$defs/properties_from" } },
+        "at": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "until": { "$ref": "#/$defs/properties_at_anyOf_0" }
+      },
+      "$defs": {
+        "properties_from": { "type": "object", "properties": { "x": { "type": "number" } } },
+        "properties_at_anyOf_0": { "type": "string" }
+      }
+    }
+  },
+  {
+    "name": "one that contains itself",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "type": "object",
+          "properties": { "and": { "type": "array", "items": { "$ref": "#/properties/filter" } } }
+        },
+        "again": { "$ref": "#" }
+      }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "type": "object",
+          "properties": {
+            "and": { "type": "array", "items": { "$ref": "#/$defs/properties_filter" } }
+          }
+        },
+        "again": { "$ref": "#/$defs/root" }
+      },
+      "$defs": {
+        "properties_filter": {
+          "type": "object",
+          "properties": {
+            "and": { "type": "array", "items": { "$ref": "#/$defs/properties_filter" } }
+          }
+        },
+        "root": {
+          "type": "object",
+          "properties": {
+            "filter": {
+              "type": "object",
+              "properties": {
+                "and": { "type": "array", "items": { "$ref": "#/$defs/properties_filter" } }
+              }
+            },
+            "again": { "$ref": "#/$defs/root" }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "two that would go by one name",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "a-b": { "type": "string" },
+        "a_b": { "type": "number" },
+        "one": { "$ref": "#/properties/a-b" },
+        "two": { "$ref": "#/properties/a_b" }
+      }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "a-b": { "type": "string" },
+        "a_b": { "type": "number" },
+        "one": { "$ref": "#/$defs/properties_a_b" },
+        "two": { "$ref": "#/$defs/properties_a_b_" }
+      },
+      "$defs": {
+        "properties_a_b": { "type": "string" },
+        "properties_a_b_": { "type": "number" }
+      }
+    }
+  },
+  {
+    "name": "a reference that leads nowhere",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "gone": { "$ref": "#/$defs/Gone" },
+        "far": { "$ref": "https://example.com/point.json", "description": "Elsewhere." },
+        "odd": { "$ref": "#/$defs/Map%3Cstring%3E" }
+      },
+      "$defs": { "Map<string>": { "type": "object", "properties": {} } }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "gone": {},
+        "far": { "type": "string", "description": "Elsewhere." },
+        "odd": { "$ref": "#/$defs/Map%3Cstring%3E" }
+      },
+      "$defs": { "Map<string>": { "type": "object", "properties": {} } }
+    }
+  },
+  {
+    "name": "an argument described by a word",
+    "schema": {
+      "type": "object",
+      "properties": { "any": true, "never": false, "n": "int", "path": "Where the file is." }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "any": {},
+        "never": {},
+        "n": { "type": "integer" },
+        "path": { "type": "string", "description": "Where the file is." }
+      }
+    }
+  },
+  {
+    "name": "either this or that further down, and all of one",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "v": { "oneOf": [{ "type": "string" }, { "type": "number" }] },
+        "who": { "description": "The owner.", "allOf": [{ "$ref": "#/definitions/User" }] },
+        "both": { "allOf": [{ "type": "string" }, { "format": "email" }] }
+      },
+      "definitions": { "User": { "type": "string", "description": "A name." } }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "v": { "anyOf": [{ "type": "string" }, { "type": "number" }] },
+        "who": { "description": "The owner.", "$ref": "#/definitions/User" },
+        "both": { "allOf": [{ "type": "string" }, { "format": "email" }] }
+      },
+      "definitions": { "User": { "type": "string", "description": "A name." } }
+    }
+  },
+  {
+    "name": "an object that needs what it does not describe",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "o": { "type": "object", "required": ["a"] },
+        "p": { "type": "object", "properties": { "a": {} }, "required": ["a", "a", "b"] }
+      }
+    },
+    "wanted": {
+      "type": "object",
+      "properties": {
+        "o": { "type": "object", "properties": {}, "required": [] },
+        "p": { "type": "object", "properties": { "a": {} }, "required": ["a"] }
+      }
+    }
+  }
+]

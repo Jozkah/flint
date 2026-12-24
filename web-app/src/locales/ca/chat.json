@@ -350,6 +350,7 @@
     "serviceUnavailable": "El servei de models no està a punt, o no hi ha cap model o proveïdor seleccionat.",
     "contextUsed": "(S’han fet servir {{used}} de {{total}} tokens de context.)",
     "imageOmitted": "(imatge omesa: el model no té visió)",
+    "toolLeftOut": "{{model}} no accepta l'eina {{tool}} en aquest servidor, així que respon sense ella.",
     "toolsLeftOut": "{{model}} no accepta eines en aquest servidor, així que respon sense elles."
   },
   "chainOfThought": {

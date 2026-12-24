@@ -14,6 +14,8 @@ export type Quirk = {
   fit(body: Json): Json
   /** Reads a refusal of `sent`. True when it taught something new. */
   learn(refusal: string, sent: Json): boolean
+  /** The request is over: time to tell the user what was learned, once. */
+  settled?(): void
 }
 
 const known = new Map<string, unknown>()
@@ -35,8 +37,8 @@ export function memoryOf<T>(matter: string, baseUrl: string | undefined, modelId
 /** Not about the request itself: the key, the account, the load. */
 const NOT_THE_REQUEST = new Set([401, 402, 403, 407, 408, 409, 425, 429, 503, 504, 529])
 
-/** Each round follows a refusal that taught something, so this ends long before. */
-const MAX_ROUNDS = 6
+/** Each round follows a refusal that taught something; tools are refused one at a time. */
+const MAX_ROUNDS = 20
 
 /**
  * Sends each request the way the quirks know the server wants it. One it still
@@ -76,6 +78,7 @@ export function withQuirks(
       sent = next
       response = await send(sent)
     }
+    quirks.forEach((quirk) => quirk.settled?.())
     return response
   }
 }

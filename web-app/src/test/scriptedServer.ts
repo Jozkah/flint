@@ -197,9 +197,9 @@ export type Sent = {
     role: string
     content: unknown
     reasoning_content?: string
-    tool_calls?: { id: string }[]
+    tool_calls?: { id: string; function: { name: string } }[]
   }[]
-  tools: { function: { name: string } }[]
+  tools: { function: { name: string; description?: string; parameters?: unknown } }[]
   /** Its `tool_choice`. */
   choice: unknown
   /** The most the reply may run to, when the request said. */

@@ -412,21 +412,25 @@ describe('CustomChatTransport', () => {
 
 describe('normalizeToolInputSchema edge cases', () => {
   it('handles null/undefined values', () => {
-    expect(normalizeToolInputSchema({ type: 'string', default: null })).toEqual({
-      type: 'string',
-      default: null,
-    })
+    const schema = {
+      type: 'object',
+      properties: { a: { type: 'string', default: null } },
+    }
+    expect(normalizeToolInputSchema(schema)).toEqual(schema)
   })
 
   it('handles primitive values', () => {
-    expect(normalizeToolInputSchema({ type: 'number' })).toEqual({ type: 'number' })
+    const schema = { type: 'object', properties: { n: { type: 'number' } } }
+    expect(normalizeToolInputSchema(schema)).toEqual(schema)
   })
 
   it('handles $ref without adding type', () => {
-    const schema = { $ref: '#/definitions/Foo', description: 'A foo' }
-    const result = normalizeToolInputSchema(schema)
-    expect(result.type).toBeUndefined()
-    expect(result.$ref).toBe('#/definitions/Foo')
+    const foo = { $ref: '#/definitions/Foo', description: 'A foo' }
+    const result = normalizeToolInputSchema({
+      properties: { foo },
+      definitions: { Foo: { type: 'number' } },
+    })
+    expect(result.properties).toEqual({ foo })
   })
 
   it('handles arrays at top level', () => {

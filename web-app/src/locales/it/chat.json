@@ -350,6 +350,7 @@
     "serviceUnavailable": "Il servizio dei modelli non è pronto, oppure non è selezionato alcun modello o provider.",
     "contextUsed": "({{used}} di {{total}} token di contesto usati.)",
     "imageOmitted": "(immagine omessa: il modello non ha la visione)",
+    "toolLeftOut": "{{model}} non accetta lo strumento {{tool}} su questo server, quindi risponde senza.",
     "toolsLeftOut": "{{model}} non accetta strumenti su questo server, quindi risponde senza."
   },
   "chainOfThought": {

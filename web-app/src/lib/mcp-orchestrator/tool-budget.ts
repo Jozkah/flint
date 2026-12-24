@@ -119,15 +119,18 @@ export function rankMcpTools(tools: McpToolInfo[], ctx: McpRankContext): Map<str
  * The MCP tools to offer and the ones to hold back. Everything is offered when
  * it fits the budget. Otherwise the relevant tools are taken best first while
  * they fit; a tool nothing points to is held (asking for it costs one call,
- * sending all of them can make the request impossible).
+ * sending all of them can make the request impossible). Where they are only
+ * more than the `most` a request may hold, the best of them fill it.
  */
 export function fitMcpTools(
   tools: McpToolInfo[],
   budget: number,
-  ctx: McpRankContext
+  ctx: McpRankContext,
+  most = Infinity
 ): { offered: string[]; held: string[] } {
   const total = tools.reduce((n, t) => n + t.tokens, 0)
-  if (total <= budget) return { offered: tools.map((t) => t.name), held: [] }
+  const fits = total <= budget
+  if (fits && tools.length <= most) return { offered: tools.map((t) => t.name), held: [] }
   const scores = rankMcpTools(tools, ctx)
   const order = [...tools].sort((a, b) => {
     const d = (scores.get(b.name) ?? 0) - (scores.get(a.name) ?? 0)
@@ -140,7 +143,7 @@ export function fitMcpTools(
   const held: string[] = []
   for (const tool of order) {
     const score = scores.get(tool.name) ?? 0
-    if (score > 0 && tool.tokens <= left) {
+    if ((score > 0 || fits) && tool.tokens <= left && offered.length < most - 1) {
       offered.push(tool.name)
       left -= tool.tokens
     } else {
@@ -334,7 +337,8 @@ export function mcpRankContextFrom(
  * Applies the budget to an advertised tool record in place of the caller's
  * own bookkeeping: returns the record to send and records what was held for
  * conversation `key`. Tools `serverOf` does not know are never touched.
- * `routed` is the Smart Tool Routing setting.
+ * `routed` is the Smart Tool Routing setting; `most` is how many tools the
+ * provider takes in one request, the caller's own included.
  */
 export function budgetMcpTools<T>(
   tools: Record<string, T>,
@@ -342,7 +346,8 @@ export function budgetMcpTools<T>(
   key: string,
   windowTokens: number,
   messages: ReadonlyArray<RankMessage>,
-  routed = true
+  routed = true,
+  most = Infinity
 ): Record<string, T | Tool> {
   const infos: McpToolInfo[] = []
   for (const [name, tool] of Object.entries(tools)) {
@@ -361,7 +366,12 @@ export function budgetMcpTools<T>(
     ...mcpRankContextFrom(messages, serverOf, mcpUnlocked(key)),
     previous: deck(key).offered,
   }
-  const { offered, held } = fitMcpTools(infos, mcpToolBudget(windowTokens, routed), ctx)
+  const { offered, held } = fitMcpTools(
+    infos,
+    mcpToolBudget(windowTokens, routed),
+    ctx,
+    most - (Object.keys(withoutMeta).length - infos.length)
+  )
   deck(key).offered = new Set(offered)
   const heldSet = new Set(held)
   setMcpHeld(key, infos.filter((t) => heldSet.has(t.name)), tools)
