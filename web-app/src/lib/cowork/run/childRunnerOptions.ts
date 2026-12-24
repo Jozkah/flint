@@ -220,6 +220,9 @@ export function childRunnerOptions(ctx: ChildRunnerOptionsContext): ChildRunnerE
           // isolated child's authority is its own, and the backend refuses a
           // grant presented under any other id.
           sessionId: childOwner,
+          // Its questions still belong to the session: nothing shows the ones
+          // filed under a checkout's own id.
+          ...(destination ? { approvalThreadId: sid } : {}),
           // The parent's model: a child runs on the same instance.
           modelId: selectedModel?.id,
           readOnlyFolder: childFolder,
