@@ -142,6 +142,79 @@ it('goes on through OpenRouter when Cowork loads more tools', async () => {
   expect(server.refused).toHaveLength(1)
 })
 
+/** Google serves Gemini from two places, and neither can read what the other sealed. */
+describe('when OpenRouter moves Gemini to another host', () => {
+  type Details = { reasoning_details?: { data?: string }[] }
+  const sealsIn = (sent: chatApi.Sent) =>
+    sent.messages.flatMap((m) => ((m as Details).reasoning_details ?? []).map((d) => d.data))
+  /** Answers each request from the next host in line. */
+  const serve = (hosts: string[], replies: ((host: string) => chatApi.Reply)[]) => {
+    let host = ''
+    const server = chatApi.scripted(
+      replies.map((reply) => (sent: chatApi.Sent) => reply(host)(sent)),
+      (sent) => {
+        host = hosts.shift() ?? host
+        return sealsIn(sent).every((seal) => seal?.startsWith(host))
+          ? undefined
+          : async () =>
+              new Response(
+                JSON.stringify({
+                  error: {
+                    message: 'Provider returned error',
+                    code: 400,
+                    metadata: {
+                      raw: 'Gemini models require OpenRouter reasoning details to be preserved in each request. Please refer to our docs: https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#preserving-reasoning-blocks. Upstream error: {"error":{"code":400,"message":"Corrupted thought signature.","status":"INVALID_ARGUMENT"}}',
+                      provider_name: host,
+                    },
+                  },
+                }),
+                { status: 400, headers: { 'content-type': 'application/json' } }
+              )
+      }
+    )
+    net.fetch = server.fetch
+    return server
+  }
+  const looks = (id: string) => (host: string) =>
+    chatApi.sends(
+      chatApi.delta({
+        role: 'assistant',
+        reasoning_details: [
+          { type: 'reasoning.encrypted', id, data: `${host}-${id}`, format: 'google-gemini-v1', index: 0 },
+        ],
+      }),
+      chatApi.calls(id, 'look', '{"q":"x"}'),
+      chatApi.delta({}, 'tool_calls')
+    )
+  const done = () => chatApi.answers('done')
+
+  beforeEach(() =>
+    selects({
+      provider: 'openrouter',
+      base_url: 'https://openrouter.ai/api/v1',
+      model: 'google/gemini-4-carbon',
+    })
+  )
+
+  it('a Cowork run goes on', async () => {
+    const server = serve(['Vertex', 'Studio', 'Studio', 'Studio'], [looks('c1'), looks('c2'), done])
+    const { outcome } = await cowork([asks('go')])
+    expect(outcome.errorText).toBeUndefined()
+    expect(outcome.stoppedBy).toBe('done')
+    expect(server.refused).toHaveLength(1)
+    // What the new host sealed itself still goes back to it.
+    expect(sealsIn(server.sent.at(-1)!)).toEqual(['Studio-c2'])
+  })
+
+  it('a chat goes on', async () => {
+    const server = serve(['Vertex', 'Studio', 'Studio'], [looks('c1'), done])
+    const chat = new Chat()
+    expect(await chat.say('hi')).toBe('done')
+    expect(chat.error).toBeUndefined()
+    expect(server.refused).toHaveLength(1)
+  })
+})
+
 it('is given up in the format of Bedrock too, and leaves no empty reply behind', () => {
   const thought = (signature: string) => ({
     reasoningContent: { reasoningText: { text: 'hm', signature } },

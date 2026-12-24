@@ -192,6 +192,8 @@ const SEAL_BROKEN = new RegExp(
     'encrypted.content.{0,99}not (be |yet )?(verified|decrypted|parsed|supported)',
     'invalid_encrypted_content',
     "type .?reasoning.? was provided without",
+    // OpenRouter, once it has moved a chat with Gemini to another host.
+    'reasoning details to be preserved',
   ].join('|'),
   'i'
 )
