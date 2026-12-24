@@ -2868,11 +2868,25 @@ async fn a_cancelled_call_stops_before_it_runs_and_says_who_stopped_it() {
 
     assert!(out.starts_with("ERROR"), "{out}");
     assert!(out.contains("was cancelled"), "{out}");
-    // Distinguishable from a deadline.
-    assert!(!out.contains("exceeded its time limit"), "{out}");
+    // The limit it never reached is not named as the time it took.
+    assert!(!out.contains("30s"), "{out}");
     // The file's contents must not leak through a cancelled call.
     assert!(!out.contains("hello"), "{out}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_call_that_ran_out_of_time_is_told_apart_from_one_that_was_stopped() {
+    use crate::harness_error::{classify_tool, ErrorKind};
+    use crate::lifecycle::StopReason;
+    let said = |reason| super::stopped_text("read", reason, std::time::Duration::from_secs(30));
+    let kind = |text: &str| classify_tool("read", text).expect("a failure").kind();
+
+    let late = said(StopReason::Timeout);
+    assert!(late.contains("30s"), "{late}");
+    assert_eq!(kind(&late), ErrorKind::Timeout, "{late}");
+    let stopped = said(StopReason::Cancelled);
+    assert_eq!(kind(&stopped), ErrorKind::Cancelled, "{stopped}");
 }
 
 #[tokio::test]

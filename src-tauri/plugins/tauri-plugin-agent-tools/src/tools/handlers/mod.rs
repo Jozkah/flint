@@ -381,20 +381,7 @@ pub async fn execute_builtin(
 
     let (mut content, images) = match crate::lifecycle::run_with_deadline(&token, limit, work).await {
         Ok(pair) => pair,
-        // Named, and distinguishable: a person reading the transcript needs to
-        // know whether they stopped this or it ran out of time.
-        Err(reason) => (
-            format!(
-                "ERROR: tool '{}' {} after {}s and was stopped. No result is available.",
-                tool.name,
-                match reason {
-                    crate::lifecycle::StopReason::Timeout => "exceeded its time limit",
-                    crate::lifecycle::StopReason::Cancelled => "was cancelled",
-                },
-                limit.as_secs()
-            ),
-            None,
-        ),
+        Err(reason) => (stopped_text(tool.name, reason, limit), None),
     };
 
     crate::shared_folder::tools::after_tool(ctx);
@@ -436,6 +423,17 @@ pub async fn execute_builtin(
         }
     }
     (content, images)
+}
+
+/// What the model and the transcript read when a call was ended from outside.
+/// `classify_tool` tells the two apart by these words.
+fn stopped_text(tool: &str, reason: crate::lifecycle::StopReason, limit: std::time::Duration) -> String {
+    use crate::lifecycle::StopReason;
+    let why = match reason {
+        StopReason::Timeout => format!("timed out after {}s", limit.as_secs()),
+        StopReason::Cancelled => "was cancelled before it finished".to_string(),
+    };
+    format!("ERROR: tool '{tool}' {why} and was stopped. No result is available.")
 }
 
 /// The text result for every tool except `read`. Split out so `read` can also
