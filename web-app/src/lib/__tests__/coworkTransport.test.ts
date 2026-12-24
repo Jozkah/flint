@@ -530,6 +530,9 @@ describe('Cowork tools on a small window', () => {
     t.fitTools([], 12_288)
     expect(t.lacksRoomFor(['git'])).toBeUndefined()
     expect(t.lacksRoomFor(['browser', 'git'])).toMatch(/browser, git.*12,288 tokens/)
+    // Unless the server counts fewer tokens than this app does.
+    vi.spyOn(t as unknown as { seenRatio(): number }, 'seenRatio').mockReturnValue(0.8)
+    expect(t.lacksRoomFor(['browser', 'git'])).toBeUndefined()
   })
 
   it('says which groups the run works with, for its subagents', async () => {
