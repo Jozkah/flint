@@ -1015,7 +1015,8 @@
         "skipped": "Přeskočeno",
         "resolving": "Řeší se kolize",
         "verifyBlocked": "Dokončeno, ale kontrola nedokázala rozhodnout",
-        "waitingSkipped": "Čeká na {{tasks}}, což bylo přeskočeno"
+        "waitingSkipped": "Čeká na {{tasks}}, což bylo přeskočeno",
+        "notStarted": "Nepodařilo se spustit"
       },
       "row": {
         "open": "Otevřít",
@@ -1069,6 +1070,7 @@
           "starting": "Teprve začíná.",
           "conflict": "Dokončeno, ale změny kolidují s tím, co napsaly jiné úkoly.",
           "waiting": "Nejdřív se čeká na dokončení: {{tasks}}.",
+          "notStarted": "Nepodařilo se to spustit.",
           "queued": "Začne, jakmile bude místo.",
           "needsInput": "Pozastaveno: položil vám otázku.",
           "needsApproval": "Pozastaveno: potřebuje vaše schválení, aby mohl pokračovat.",
@@ -1106,6 +1108,7 @@
         },
         "next": {
           "retry": "Zkuste to znovu a řekněte, co má udělat jinak.",
+          "start": "Zkuste to znovu. Pokud se to opět nepodaří, důvod výše říká, co tomu brání.",
           "conflict": "Otevřete konverzaci a požádejte ho, aby práci postavil znovu na nejnovějších výsledcích, nebo ho přeskočte.",
           "open": "Vyčerpal všechny pokusy. Otevřete konverzaci a podívejte se, kde se zasekl, nebo ho přeskočte.",
           "answer": "Otevřete konverzaci a odpovězte na jeho otázku.",

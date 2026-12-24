@@ -114,6 +114,13 @@ describe('headlineOf', () => {
       expect(headlineOf(failed, [], story({ files: 0, steps })).kind).toBe('checkFailed')
     }
   })
+  it('says that a task could not be started', () => {
+    const b = { ...t('blocked'), id: 'b', title: 'B' }
+    expect(headlineOf(b, [b], story({ files: 0 })).kind).toBe('notStarted')
+    // One that never began is no progress.
+    expect(effortPercent([b])).toBe(0)
+    expect(effortPercent([{ ...b, status: 'awaiting_input' }])).toBe(35)
+  })
   it('names what a waiting task waits for', () => {
     const h = headlineOf(
       { status: 'pending', dependsOn: ['a'] },
@@ -132,6 +139,9 @@ describe('nextStepOf', () => {
     expect(nextStepOf({ status: 'conflict', attempt: 0 }, true)).toBe('conflict')
     expect(nextStepOf({ status: 'awaiting_approval', attempt: 0 }, false)).toBe('approve')
     expect(nextStepOf({ status: 'running', attempt: 0 }, false)).toBeNull()
+    // Could not be started; or it only waits for another task.
+    expect(nextStepOf({ status: 'blocked', attempt: 0 }, true)).toBe('start')
+    expect(nextStepOf({ status: 'blocked', attempt: 0 }, false)).toBeNull()
   })
 })
 

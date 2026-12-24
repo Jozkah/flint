@@ -1292,7 +1292,7 @@ impl<H: Host> Driver<H> {
         }
         match command {
             TaskCommand::Retry { hint } => {
-                if !matches!(task.status, TaskStatus::Failed | TaskStatus::Conflict) {
+                if !matches!(task.status, TaskStatus::Failed | TaskStatus::Conflict) && !c.could_not_start(&task) {
                     return Err(format!("task {tid} is {:?} and cannot be retried", task.status));
                 }
                 let hint: String = hint.trim().chars().take(1000).collect();
@@ -2049,6 +2049,8 @@ mod tests {
         Hang,
         /// The turn stops on a permission prompt.
         Approval,
+        /// The turn cannot be started.
+        Refuse,
     }
 
     struct FakeSession {
@@ -2192,6 +2194,7 @@ mod tests {
                     s.status = "awaiting_approval".into();
                     s.last_turn = None;
                 }
+                Script::Refuse => return Err(HostError::new("no such model")),
             }
             Ok(turn)
         }
@@ -2786,6 +2789,41 @@ mod tests {
         assert_eq!(status_of(&f, "c1", "a"), TaskStatus::Merged);
         let again = driver.task_command("c1", "a", TaskCommand::Retry { hint: String::new() }, &who()).await;
         assert!(again.is_err(), "a merged task cannot be retried");
+    }
+
+    #[tokio::test]
+    async fn a_task_that_could_not_be_started_can_be_tried_again() {
+        let f = fx();
+        make(&f, "c1", vec![task("a", &[], "src/a"), task("b", &[], "src/b"), task("c", &["b"], "src/c")], 4);
+        approve(&f, "c1");
+        let host = Fake::new(&f.data, &f.root, 4);
+        host.script("a", Script::Refuse);
+        host.script("b", Script::Hang);
+        let driver = Driver::new(host.clone());
+        pass(&driver).await;
+        let of = |id: &str| campaign::get(&f.data, "c1").unwrap().task(id).unwrap().clone();
+        assert_eq!(of("a").status, TaskStatus::Blocked);
+        assert!(of("a").detail.contains("no such model"), "{}", of("a").detail);
+        // Nothing starts it again by itself.
+        host.script("a", Script::Finish);
+        pass(&driver).await;
+        assert_eq!(of("a").status, TaskStatus::Blocked);
+
+        let me = who();
+        let again = |id: &'static str| driver.task_command("c1", id, TaskCommand::Retry { hint: String::new() }, &me);
+        again("a").await.unwrap();
+        for _ in 0..6 {
+            pass(&driver).await;
+        }
+        assert_eq!(of("a").status, TaskStatus::Merged);
+        assert_eq!(of("a").attempt, 0, "it had not tried anything yet");
+
+        // One that waits for a skipped task is not helped by another try.
+        driver.task_command("c1", "b", TaskCommand::Skip { dependants: SkipDependants::Leave }, &me).await.unwrap();
+        pass(&driver).await;
+        assert_eq!(of("c").status, TaskStatus::Blocked);
+        assert!(again("c").await.is_err());
+        assert_eq!(of("c").status, TaskStatus::Blocked);
     }
 
     #[tokio::test]

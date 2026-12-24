@@ -30,6 +30,7 @@ import {
   type CostEstimate,
   type PlanTask,
 } from '@/lib/campaignModel'
+import { couldNotStart } from '@/lib/campaignView'
 import { defang } from '@/lib/campaignSeed'
 import { campaignToolSchemas } from '@/lib/campaignToolSchemas'
 import {
@@ -322,7 +323,9 @@ const digest = (c: Campaign) => ({
     needs_decision:
       t.status === 'completed' && t.verdict === 'BLOCKED'
         ? 'verification blocked: run campaign_verify again, or tell the user; only the user can accept it anyway or skip it'
-        : null,
+        : couldNotStart(t, c.tasks)
+          ? 'could not be started (detail says why): tell the user, who can try again on the campaign page, or skip it'
+          : null,
     accepted_by: t.manualOverride?.by ?? null,
   })),
   task_access: c.limits.taskAccess ?? null,

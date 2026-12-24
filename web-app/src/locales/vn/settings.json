@@ -1012,7 +1012,8 @@
         "skipped": "Đã bỏ qua",
         "resolving": "Đang giải quyết xung đột",
         "verifyBlocked": "Đã xong, nhưng bước kiểm tra không thể quyết định",
-        "waitingSkipped": "Đang chờ {{tasks}}, tác vụ đã bị bỏ qua"
+        "waitingSkipped": "Đang chờ {{tasks}}, tác vụ đã bị bỏ qua",
+        "notStarted": "Không thể bắt đầu"
       },
       "row": {
         "open": "Mở",
@@ -1063,6 +1064,7 @@
           "starting": "Vừa mới bắt đầu.",
           "conflict": "Đã xong, nhưng thay đổi của nó xung đột với những gì các tác vụ khác đã viết.",
           "waiting": "Đang chờ {{tasks}} hoàn tất trước.",
+          "notStarted": "Không thể bắt đầu.",
           "queued": "Sẽ bắt đầu ngay khi có chỗ.",
           "needsInput": "Đã tạm dừng: nó đã hỏi bạn một câu.",
           "needsApproval": "Đã tạm dừng: cần bạn phê duyệt để tiếp tục.",
@@ -1096,6 +1098,7 @@
         },
         "next": {
           "retry": "Hãy thử lại và cho nó biết cần làm khác đi thế nào.",
+          "start": "Hãy thử lại. Nếu vẫn không được, lý do ở trên cho biết điều gì đang cản trở.",
           "conflict": "Mở cuộc trò chuyện và yêu cầu nó làm lại dựa trên kết quả mới nhất, hoặc bỏ qua.",
           "open": "Nó đã hết lượt thử. Hãy mở cuộc trò chuyện để xem nó bị kẹt ở đâu, hoặc bỏ qua.",
           "answer": "Mở cuộc trò chuyện và trả lời câu hỏi của nó.",

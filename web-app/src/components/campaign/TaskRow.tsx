@@ -156,7 +156,7 @@ export function TaskRow({
   const blockedTitles = (recovery?.blocks ?? [])
     .map((id) => all.find((x) => x.id === id)?.title)
     .filter((x): x is string => !!x)
-  const can = taskActionsOf(task)
+  const can = taskActionsOf(task, all)
   const conflictFiles = conflictFilesOf(task)
   const resolving = isResolving(task)
   const check = taskCheckOf(task)
@@ -194,7 +194,7 @@ export function TaskRow({
 
   const reason = recovery
     ? recovery.reason
-    : needsHelp
+    : needsHelp || next === 'start'
       ? task.detail
       : (checkFindingsOf(task) ??
         (failure?.error || (failed || stuck ? task.detail : '')))

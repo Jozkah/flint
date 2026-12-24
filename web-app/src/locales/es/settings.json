@@ -1185,7 +1185,8 @@
         "skipped": "Omitida",
         "resolving": "Resolviendo un choque",
         "verifyBlocked": "Terminada, pero la comprobación no pudo decidir",
-        "waitingSkipped": "Esperando a {{tasks}}, que se omitió"
+        "waitingSkipped": "Esperando a {{tasks}}, que se omitió",
+        "notStarted": "No se pudo iniciar"
       },
       "row": {
         "open": "Abrir",
@@ -1236,6 +1237,7 @@
           "starting": "Acaba de empezar.",
           "conflict": "Terminada, pero sus cambios chocan con lo que escribieron otras tareas.",
           "waiting": "Esperando a que {{tasks}} termine primero.",
+          "notStarted": "No se pudo iniciar.",
           "queued": "Empieza en cuanto haya hueco.",
           "needsInput": "En pausa: te hizo una pregunta.",
           "needsApproval": "En pausa: necesita tu aprobación para continuar.",
@@ -1269,6 +1271,7 @@
         },
         "next": {
           "retry": "Inténtalo de nuevo y dile qué debe hacer de otra manera.",
+          "start": "Inténtalo de nuevo. Si vuelve a fallar, el motivo de arriba dice qué lo impide.",
           "conflict": "Abre la conversación y pídele que lo rehaga sobre los últimos resultados, o omítela.",
           "open": "Ha agotado sus reintentos. Abre la conversación para ver dónde se atascó, o omítela.",
           "answer": "Abre la conversación y responde a su pregunta.",

@@ -1007,7 +1007,8 @@
         "skipped": "Dilewati",
         "resolving": "Menyelesaikan bentrokan",
         "verifyBlocked": "Selesai, tetapi pemeriksaan tidak bisa memutuskan",
-        "waitingSkipped": "Menunggu {{tasks}}, yang dilewati"
+        "waitingSkipped": "Menunggu {{tasks}}, yang dilewati",
+        "notStarted": "Tidak bisa dimulai"
       },
       "row": {
         "open": "Buka",
@@ -1055,6 +1056,7 @@
           "starting": "Baru mulai.",
           "conflict": "Selesai, tetapi perubahannya bentrok dengan yang ditulis tugas lain.",
           "waiting": "Menunggu {{tasks}} selesai lebih dulu.",
+          "notStarted": "Tidak bisa dimulai.",
           "queued": "Dimulai segera setelah ada ruang.",
           "needsInput": "Dijeda: ia mengajukan pertanyaan kepada Anda.",
           "needsApproval": "Dijeda: ia butuh persetujuan Anda untuk melanjutkan.",
@@ -1084,6 +1086,7 @@
         },
         "next": {
           "retry": "Coba lagi, dan beri tahu apa yang harus dilakukan berbeda.",
+          "start": "Coba lagi. Jika gagal lagi, alasan di atas menjelaskan apa yang menghalanginya.",
           "conflict": "Buka percakapan dan minta ia membangun ulang di atas hasil terbaru, atau lewati.",
           "open": "Percobaan ulangnya sudah habis. Buka percakapan untuk melihat di mana ia macet, atau lewati.",
           "answer": "Buka percakapan dan jawab pertanyaannya.",

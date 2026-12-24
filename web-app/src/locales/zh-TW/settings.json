@@ -1009,7 +1009,8 @@
         "skipped": "已略過",
         "resolving": "正在解決衝突",
         "verifyBlocked": "已完成，但檢查無法做出判斷",
-        "waitingSkipped": "等待 {{tasks}}（已被略過）"
+        "waitingSkipped": "等待 {{tasks}}（已被略過）",
+        "notStarted": "無法開始"
       },
       "row": {
         "open": "開啟",
@@ -1057,6 +1058,7 @@
           "starting": "才剛開始。",
           "conflict": "已完成，但其變更與其他任務寫入的內容衝突。",
           "waiting": "需要先等待 {{tasks}} 完成。",
+          "notStarted": "無法開始。",
           "queued": "一有空位就會開始。",
           "needsInput": "已暫停：它向你提了一個問題。",
           "needsApproval": "已暫停：需要你核准才能繼續。",
@@ -1086,6 +1088,7 @@
         },
         "next": {
           "retry": "請重試，並說明它應該如何改變做法。",
+          "start": "請重試。如果再次失敗，上面的原因會說明是什麼造成阻礙。",
           "conflict": "開啟對話，請它依據最新結果重新建置，或者略過它。",
           "open": "它已用完重試次數。開啟對話查看它卡在哪裡，或者略過它。",
           "answer": "開啟對話並回答它的問題。",

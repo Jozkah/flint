@@ -451,6 +451,20 @@ describe('the rest of the tools', () => {
     expect(told.length).toBeLessThan(1_700)
   })
 
+  it('status says which task could not be started, and what can be done', async () => {
+    const { d, records } = deps()
+    records[0] = campaign({
+      tasks: [
+        baseTask({ status: 'blocked', detail: 'worktree: disk full' }),
+        baseTask({ id: 'b', status: 'blocked', dependsOn: ['a'] }),
+      ],
+    })
+    const out = await executeCampaignTool(call('campaign_status', {}), ctx(), d)
+    const [first, waits] = JSON.parse(out.output).tasks
+    expect(first.needs_decision).toContain('could not be started')
+    expect(waits.needs_decision).toBeNull()
+  })
+
   it('collect fences handoffs as untrusted data', async () => {
     const { d, records } = deps()
     records[0] = campaign({

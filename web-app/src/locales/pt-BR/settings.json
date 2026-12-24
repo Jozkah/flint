@@ -1041,7 +1041,8 @@
         "skipped": "Pulada",
         "resolving": "Resolvendo um conflito",
         "verifyBlocked": "Concluída, mas a verificação não conseguiu decidir",
-        "waitingSkipped": "Aguardando {{tasks}}, que foi pulada"
+        "waitingSkipped": "Aguardando {{tasks}}, que foi pulada",
+        "notStarted": "Não foi possível iniciar"
       },
       "row": {
         "open": "Abrir",
@@ -1092,6 +1093,7 @@
           "starting": "Acabou de começar.",
           "conflict": "Concluiu, mas as alterações conflitam com o que outras tarefas escreveram.",
           "waiting": "Aguardando {{tasks}} terminar primeiro.",
+          "notStarted": "Não foi possível iniciar.",
           "queued": "Começa assim que houver espaço.",
           "needsInput": "Pausada: ela fez uma pergunta a você.",
           "needsApproval": "Pausada: precisa da sua aprovação para continuar.",
@@ -1125,6 +1127,7 @@
         },
         "next": {
           "retry": "Tente de novo e diga o que ela deve fazer de outra forma.",
+          "start": "Tente de novo. Se falhar outra vez, o motivo acima diz o que está impedindo.",
           "conflict": "Abra a conversa e peça que ela refaça com base nos resultados mais recentes, ou pule-a.",
           "open": "Ela usou todas as tentativas. Abra a conversa para ver onde travou, ou pule-a.",
           "answer": "Abra a conversa e responda à pergunta dela.",

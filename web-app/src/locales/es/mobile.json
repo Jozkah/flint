@@ -1356,12 +1356,16 @@
     "word": {
       "writing": "Escribiendo código",
       "checking": "Comprobando el resultado",
+      "verifyBlocked": "Terminada, pero la comprobación no pudo decidir",
       "ready": "Lista para fusionar",
       "needsInput": "Esperando tu respuesta",
       "needsApproval": "Esperando tu aprobación",
       "failed": "Falló",
       "conflict": "Choca con otro trabajo",
+      "resolving": "Resolviendo un choque",
       "waiting": "Esperando a {{names}}",
+      "waitingSkipped": "Esperando a {{names}}, que se omitió",
+      "notStarted": "No se pudo iniciar",
       "queued": "En cola",
       "merged": "Fusionada",
       "skipped": "Omitida"

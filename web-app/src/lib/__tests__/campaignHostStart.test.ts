@@ -38,6 +38,19 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('a task that found no room at its first start', () => {
+  it('has its first message there once when it is started again', async () => {
+    const { createRunnerHost } = await import('../campaignHost')
+    const { useMessageQueue } = await import('@/stores/message-queue-store')
+    const host = createRunnerHost()
+    host.enqueueSeed('s1', 'do it')
+    host.enqueueSeed('s1', 'do it, and mind the hint')
+    expect(useMessageQueue.getState().getQueue('s1').map((m) => m.text)).toEqual([
+      'do it, and mind the hint',
+    ])
+  })
+})
+
 describe('the campaigns of a page that was loaded anew', () => {
   it('are told that their page is gone before anything looks at them', async () => {
     const start = await newPage()

@@ -1009,7 +1009,8 @@
         "skipped": "Übersprungen",
         "resolving": "Löst einen Konflikt",
         "verifyBlocked": "Fertig, aber die Prüfung konnte keine Entscheidung treffen",
-        "waitingSkipped": "Wartet auf {{tasks}}, was übersprungen wurde"
+        "waitingSkipped": "Wartet auf {{tasks}}, was übersprungen wurde",
+        "notStarted": "Konnte nicht starten"
       },
       "row": {
         "open": "Öffnen",
@@ -1057,6 +1058,7 @@
           "starting": "Fängt gerade erst an.",
           "conflict": "Fertig, aber ihre Änderungen kollidieren mit dem, was andere Aufgaben geschrieben haben.",
           "waiting": "Wartet zuerst auf das Ende von {{tasks}}.",
+          "notStarted": "Konnte nicht gestartet werden.",
           "queued": "Startet, sobald Platz frei ist.",
           "needsInput": "Pausiert: Sie hat dir eine Frage gestellt.",
           "needsApproval": "Pausiert: Sie braucht deine Genehmigung, um fortzufahren.",
@@ -1086,6 +1088,7 @@
         },
         "next": {
           "retry": "Versuche es erneut und sag, was sie anders machen soll.",
+          "start": "Versuche es erneut. Wenn es wieder nicht klappt, sagt der Grund oben, was im Weg steht.",
           "conflict": "Öffne die Unterhaltung und bitte sie, auf den neuesten Ergebnissen neu aufzubauen, oder überspringe sie.",
           "open": "Sie hat ihre Wiederholungen aufgebraucht. Öffne die Unterhaltung, um zu sehen, wo sie hängen geblieben ist, oder überspringe sie.",
           "answer": "Öffne die Unterhaltung und beantworte ihre Frage.",

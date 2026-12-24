@@ -1015,7 +1015,8 @@
         "skipped": "Pominięte",
         "resolving": "Rozwiązywanie konfliktu",
         "verifyBlocked": "Zakończone, ale kontrola nie mogła rozstrzygnąć",
-        "waitingSkipped": "Czeka na: {{tasks}} (pominięte)"
+        "waitingSkipped": "Czeka na: {{tasks}} (pominięte)",
+        "notStarted": "Nie udało się uruchomić"
       },
       "row": {
         "open": "Otwórz",
@@ -1069,6 +1070,7 @@
           "starting": "Dopiero się zaczyna.",
           "conflict": "Zakończone, ale zmiany kolidują z tym, co zapisały inne zadania.",
           "waiting": "Najpierw czeka na zakończenie: {{tasks}}.",
+          "notStarted": "Nie udało się uruchomić.",
           "queued": "Wystartuje, gdy tylko będzie miejsce.",
           "needsInput": "Wstrzymane: zadało Ci pytanie.",
           "needsApproval": "Wstrzymane: potrzebuje Twojej zgody, aby kontynuować.",
@@ -1106,6 +1108,7 @@
         },
         "next": {
           "retry": "Spróbuj ponownie i napisz, co ma zrobić inaczej.",
+          "start": "Spróbuj ponownie. Jeśli znów się nie uda, powód powyżej mówi, co przeszkadza.",
           "conflict": "Otwórz rozmowę i poproś o odbudowanie na najnowszych wynikach albo pomiń zadanie.",
           "open": "Wykorzystano wszystkie próby. Otwórz rozmowę, aby zobaczyć, gdzie utknęło, albo pomiń zadanie.",
           "answer": "Otwórz rozmowę i odpowiedz na pytanie.",

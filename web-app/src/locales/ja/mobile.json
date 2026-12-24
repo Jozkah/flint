@@ -1323,12 +1323,16 @@
     "word": {
       "writing": "コードを作成中",
       "checking": "結果を確認中",
+      "verifyBlocked": "作業は終わりましたが、チェックで判断できませんでした",
       "ready": "マージできます",
       "needsInput": "あなたの回答を待っています",
       "needsApproval": "あなたの承認を待っています",
       "failed": "失敗",
       "conflict": "ほかの作業と競合しています",
+      "resolving": "競合を解決中",
       "waiting": "{{names}} を待っています",
+      "waitingSkipped": "{{names}} を待っていますが、スキップされました",
+      "notStarted": "開始できませんでした",
       "queued": "待機中",
       "merged": "マージ済み",
       "skipped": "スキップ済み"

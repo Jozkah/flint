@@ -1356,12 +1356,16 @@
     "word": {
       "writing": "Scrittura del codice",
       "checking": "Controllo del risultato",
+      "verifyBlocked": "Terminata, ma il controllo non ha potuto decidere",
       "ready": "Pronta per l'unione",
       "needsInput": "In attesa della tua risposta",
       "needsApproval": "In attesa della tua approvazione",
       "failed": "Non riuscita",
       "conflict": "In conflitto con altro lavoro",
+      "resolving": "Risoluzione di un conflitto",
       "waiting": "In attesa di {{names}}",
+      "waitingSkipped": "In attesa di {{names}}, che è stata saltata",
+      "notStarted": "Non è stato possibile avviarla",
       "queued": "In coda",
       "merged": "Unita",
       "skipped": "Saltata"

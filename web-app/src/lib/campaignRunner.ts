@@ -10,7 +10,8 @@
  *   its run can start. Capped by `campaigns.maxParallel` and by free panes.
  * - `onRunEnded` settles a task whose run ended: commit pending work, write
  *   the handoff, record the result and tell the coordinator.
- * - `resume` re-queues what an app restart interrupted.
+ * - `resume` re-queues what an app restart interrupted, and tries what could
+ *   not be started once more.
  * - `verifyTask` runs the independent verifier on a completed task (one
  *   repair round on FAIL or PARTIAL); a PASS merges into the integration
  *   branch, which unblocks the tasks that depend on it.
@@ -31,6 +32,7 @@ import {
   type CampaignTask,
 } from '@/lib/campaignModel'
 import { needsHelpFrom } from '@/lib/campaignHelp'
+import { couldNotStart } from '@/lib/campaignView'
 import { buildTaskSeed, defang, retryHintLead } from '@/lib/campaignSeed'
 import type { CoworkMode } from '@/lib/coworkMode'
 import type { CampaignLink } from '@/types/coworkSession'
@@ -190,6 +192,12 @@ export function createCampaignRunner(
   /** Automatic re-verifications after a restart, per task, in this process. */
   const reverified = new Map<string, number>()
   const warned = new Set<string>()
+  /**
+   * Panes spoken for by the tasks that are being started. All campaigns share
+   * the panes, and making a task's copy takes a while: without this two of them
+   * would count on the same free one.
+   */
+  let spokenFor = 0
 
   /**
    * Tell the coordinator. A running one gets a notice at its next step
@@ -223,10 +231,21 @@ export function createCampaignRunner(
       })
       .catch(() => undefined)
 
+  /** A task that was due cannot start: it waits for a person, who is told. */
+  const startFailed = async (c: Campaign, task: CampaignTask, why: string) => {
+    await parkTask(c, task, why)
+    await tellCoordinator(
+      c,
+      `Campaign "${c.title}" task '${task.id}' (${task.title}) could not be started: ${clip(why, 300)}. ` +
+        'Nothing starts it again by itself: the user can try again on the campaign page, or it can be skipped.'
+    )
+    return 'failed' as const
+  }
+
   const startTask = async (
     c: Campaign,
     task: CampaignTask
-  ): Promise<boolean> => {
+  ): Promise<'started' | 'failed' | 'no-room'> => {
     // Queued first: a crash from here on leaves a record that says so.
     if (task.status === 'pending') {
       await api.transition(c.id, { task: { id: task.id, to: 'queued' } })
@@ -238,12 +257,10 @@ export function createCampaignRunner(
       /* handled below */
     }
     if (!dataFolder) {
-      await parkTask(c, task, 'the app data folder is not available')
-      return false
+      return startFailed(c, task, 'the app data folder is not available')
     }
     if (!c.integrationBranch) {
-      await parkTask(c, task, 'the campaign has no integration branch')
-      return false
+      return startFailed(c, task, 'the campaign has no integration branch')
     }
 
     // An interrupted task goes on in the session it already has, on the
@@ -264,10 +281,9 @@ export function createCampaignRunner(
         model: parseModel(c.taskModel || c.model),
         link: { id: c.id, taskId: task.id, role: 'task' },
       })
-    const discard = async (reason: string) => {
+    const discard = (reason: string) => {
       if (!reused) host.deleteSession(sessionId)
-      await parkTask(c, task, reason)
-      return false
+      return startFailed(c, task, reason)
     }
 
     const made = await host.ensureWorktree(
@@ -353,7 +369,10 @@ export function createCampaignRunner(
     )
 
     if (host.openPane(sessionId) === 'full') {
-      return discard('no free pane to run in')
+      // Another conversation took the pane while the copy was made. That is no
+      // fault of the task: it stays queued and starts once there is room.
+      if (!reused) host.deleteSession(sessionId)
+      return 'no-room'
     }
     startedAt.set(task.id, now())
     await api.transition(c.id, {
@@ -368,10 +387,27 @@ export function createCampaignRunner(
         },
       },
     })
-    return true
+    return 'started'
   }
 
   const tick = async (id: string): Promise<RunnerResult> => {
+    const mine = { panes: 0 }
+    try {
+      return await startWhatIsDue(id, mine)
+    } finally {
+      spokenFor -= mine.panes
+    }
+  }
+
+  const startWhatIsDue = async (
+    id: string,
+    mine: { panes: number }
+  ): Promise<RunnerResult> => {
+    const claim = (panes: number) => {
+      spokenFor += panes - mine.panes
+      mine.panes = panes
+      return panes
+    }
     const result: RunnerResult = { started: [], blocked: [] }
     let c = await api.get(id)
     if (c.status !== 'running') return result
@@ -420,7 +456,7 @@ export function createCampaignRunner(
     }
     const liveState = {
       liveTasks,
-      freePanes: host.freePanes(busy),
+      freePanes: claim(Math.max(0, host.freePanes(busy) - spokenFor)),
       liveTokens,
     }
     // The Rust scheduler decides; the TS port is the fallback for when the
@@ -433,6 +469,7 @@ export function createCampaignRunner(
     } catch {
       actions = nextActions(counted, liveState, host.maxParallel())
     }
+    claim(actions.filter((a) => a.action === 'start').length)
     for (const a of actions) {
       const task = c.tasks.find((t) => t.id === a.taskId)
       if (!task) continue
@@ -442,9 +479,12 @@ export function createCampaignRunner(
         continue
       }
       try {
-        if (await startTask(c, task)) result.started.push(task.id)
+        const outcome = await startTask(c, task)
+        if (outcome === 'started') result.started.push(task.id)
+        // The next ones would have their copies made for nothing.
+        if (outcome === 'no-room') break
       } catch (e) {
-        await parkTask(c, task, `could not start: ${errorText(e)}`)
+        await startFailed(c, task, errorText(e))
       }
       // The record moved under us; later decisions read the latest.
       c = await api.get(id)
@@ -627,10 +667,11 @@ export function createCampaignRunner(
       const fresh = await api.get(id)
       const resumed: string[] = []
       for (const t of fresh.tasks) {
-        if (t.status === 'interrupted') {
+        const cutOff = t.status === 'interrupted'
+        if (cutOff || couldNotStart(t, fresh.tasks)) {
           await api
             .transition(id, { task: { id: t.id, to: 'queued' } })
-            .then(() => resumed.push(t.id))
+            .then(() => cutOff && resumed.push(t.id))
             .catch(() => undefined)
         }
       }

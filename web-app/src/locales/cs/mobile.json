@@ -1373,12 +1373,16 @@
     "word": {
       "writing": "Píše kód",
       "checking": "Kontroluje výsledek",
+      "verifyBlocked": "Dokončeno, ale kontrola nedokázala rozhodnout",
       "ready": "Připraveno ke sloučení",
       "needsInput": "Čeká na vaši odpověď",
       "needsApproval": "Čeká na vaše schválení",
       "failed": "Selhalo",
       "conflict": "Koliduje s jinou prací",
+      "resolving": "Řeší se kolize",
       "waiting": "Čeká na {{names}}",
+      "waitingSkipped": "Čeká na {{names}}, což bylo přeskočeno",
+      "notStarted": "Nepodařilo se spustit",
       "queued": "Ve frontě",
       "merged": "Sloučeno",
       "skipped": "Přeskočeno"

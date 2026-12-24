@@ -1012,7 +1012,8 @@
         "skipped": "Saltata",
         "resolving": "Risoluzione di un conflitto",
         "verifyBlocked": "Terminata, ma il controllo non ha potuto decidere",
-        "waitingSkipped": "In attesa di {{tasks}}, che è stata saltata"
+        "waitingSkipped": "In attesa di {{tasks}}, che è stata saltata",
+        "notStarted": "Non è stato possibile avviarla"
       },
       "row": {
         "open": "Apri",
@@ -1063,6 +1064,7 @@
           "starting": "Appena iniziata.",
           "conflict": "Terminata, ma le sue modifiche sono in conflitto con quelle scritte da altre attività.",
           "waiting": "In attesa che {{tasks}} finisca prima.",
+          "notStarted": "Non è stato possibile avviarla.",
           "queued": "Parte appena c'è posto.",
           "needsInput": "In pausa: ti ha fatto una domanda.",
           "needsApproval": "In pausa: ha bisogno della tua approvazione per proseguire.",
@@ -1096,6 +1098,7 @@
         },
         "next": {
           "retry": "Riprova e di' cosa dovrebbe fare in modo diverso.",
+          "start": "Riprova. Se non riesce di nuovo, il motivo qui sopra dice che cosa lo impedisce.",
           "conflict": "Apri la conversazione e chiedile di ripartire dai risultati più recenti, oppure saltala.",
           "open": "Ha esaurito i tentativi. Apri la conversazione per vedere dove si è bloccata, oppure saltala.",
           "answer": "Apri la conversazione e rispondi alla sua domanda.",

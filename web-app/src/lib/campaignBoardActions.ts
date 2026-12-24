@@ -194,7 +194,7 @@ export function createBoardActions(deps: BoardDeps) {
   ): Promise<ActionResult> => {
     const { c, task } = await taskOf(id, taskId)
     if (!task) return fail(`no task ${taskId}`)
-    if (!taskActionsOf(task).retry) {
+    if (!taskActionsOf(task, c.tasks).retry) {
       return fail(`task ${taskId} is ${task.status} and cannot be retried`)
     }
     if (isServerDriven(c)) {

@@ -145,12 +145,13 @@ export function createRunnerHost(): RunnerHost {
         folder,
       })
     },
-    enqueueSeed: (sid, text) =>
-      useMessageQueue.getState().enqueue(sid, {
-        id: `campaign-seed-${sid}`,
-        text,
-        createdAt: Date.now(),
-      }),
+    enqueueSeed: (sid, text) => {
+      const queue = useMessageQueue.getState()
+      const id = `campaign-seed-${sid}`
+      // One is still there when the last start found no room.
+      queue.removeMessage(sid, id)
+      queue.enqueue(sid, { id, text, createdAt: Date.now() })
+    },
     worktreeRecordFor: (sid) => useCoworkWorktrees.getState().bySession[sid],
     commitPending: (record, folder, message, declaredPaths) =>
       invoke<boolean>('agent_worktree_commit_pending', {

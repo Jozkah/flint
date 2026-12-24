@@ -70,7 +70,7 @@ describe('status to dot and group', () => {
   const cases: [CampaignTaskStatus, string, string][] = [
     ['queued', 'queued', 'up-next'],
     ['interrupted', 'queued', 'up-next'],
-    ['blocked', 'blocked', 'up-next'],
+    ['blocked', 'needs-you', 'needs-you'],
     ['running', 'running', 'working'],
     ['awaiting_input', 'needs-you', 'needs-you'],
     ['awaiting_approval', 'needs-you', 'needs-you'],
@@ -96,6 +96,31 @@ describe('status to dot and group', () => {
     const merged = task('a', 'merged')
     expect(wordOf(b, [merged, b])).toEqual({ word: 'queued', waitingFor: [] })
     expect(dotOf(task('c', 'pending'), [])).toBe('queued')
+  })
+
+  // Seen live: its working copy could not be made, and the page went on saying
+  // "Starts soon" while nothing would ever start it.
+  it('a task that could not be started needs a person', () => {
+    const a = task('a', 'merged')
+    const b = task('b', 'blocked', { dependsOn: ['a'], detail: 'worktree: disk full' })
+    const all = [a, b]
+    expect(dotOf(b, all)).toBe('needs-you')
+    expect(groupOf(b, all)).toBe('needs-you')
+    expect(wordOf(b, all)).toEqual({ word: 'notStarted', waitingFor: [] })
+    expect(headlineOf(campaign(all))).toMatchObject({ key: 'attention', count: 1 })
+    expect(taskActionsOf(b, all)).toMatchObject({ retry: true, skip: true, stop: true })
+    // It has not tried anything yet, so there is no limit to reach.
+    expect(taskActionsOf({ ...b, attempt: 2 }, all).retry).toBe(true)
+  })
+
+  it('a task held up by another one is not taken for one that failed to start', () => {
+    const waits = (dep: CampaignTask) => {
+      const b = task('b', 'blocked', { dependsOn: ['a'] })
+      const all = [dep, b]
+      return [dotOf(b, all), wordOf(b, all).word, taskActionsOf(b, all).retry]
+    }
+    expect(waits(task('a', 'running'))).toEqual(['blocked', 'waiting', false])
+    expect(waits(task('a', 'cancelled'))).toEqual(['needs-you', 'waitingSkipped', false])
   })
 
   it('groupTasks keeps only groups that hold something, in a fixed order', () => {

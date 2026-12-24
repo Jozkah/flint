@@ -1339,12 +1339,16 @@
     "word": {
       "writing": "正在编写代码",
       "checking": "正在检查结果",
+      "verifyBlocked": "已完成，但检查无法给出结论",
       "ready": "可以合并",
       "needsInput": "等待你的回答",
       "needsApproval": "等待你的批准",
       "failed": "失败",
       "conflict": "与其他工作冲突",
+      "resolving": "正在解决冲突",
       "waiting": "等待 {{names}}",
+      "waitingSkipped": "等待 {{names}}（已被跳过）",
+      "notStarted": "无法开始",
       "queued": "排队中",
       "merged": "已合并",
       "skipped": "已跳过"

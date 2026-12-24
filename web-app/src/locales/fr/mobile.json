@@ -1356,12 +1356,16 @@
     "word": {
       "writing": "Écriture du code",
       "checking": "Vérification du résultat",
+      "verifyBlocked": "Terminée, mais la vérification n'a pas pu trancher",
       "ready": "Prête à fusionner",
       "needsInput": "En attente de votre réponse",
       "needsApproval": "En attente de votre approbation",
       "failed": "Échec",
       "conflict": "Entre en conflit avec d'autres travaux",
+      "resolving": "Résolution d'un conflit",
       "waiting": "En attente de {{names}}",
+      "waitingSkipped": "En attente de {{names}}, qui a été ignorée",
+      "notStarted": "N'a pas pu démarrer",
       "queued": "En file d'attente",
       "merged": "Fusionnée",
       "skipped": "Ignorée"

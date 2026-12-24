@@ -6,7 +6,9 @@ import {
   wordTextOf,
   type HeadlineParams,
 } from '../campaignTaskText'
-import type { StepGroup } from '../campaignStory'
+import type { HeadlineKind, NextStep, StepGroup } from '../campaignStory'
+import type { TaskWord } from '../campaignView'
+import settings from '../../locales/en/settings.json'
 
 // Echoes the key and options so each branch is visible in the assertion.
 const t = (key: string, options?: Record<string, unknown>) =>
@@ -29,6 +31,27 @@ describe('campaignTaskText', () => {
       'settings:campaigns.board.word.waiting{"tasks":"A, B"}'
     )
     expect(wordTextOf(t, 'done', [])).toBe('settings:campaigns.board.word.done')
+  })
+
+  it('has a text for every state, story and next step', () => {
+    const words: Record<TaskWord, true> = {
+      writing: true, checking: true, verifyBlocked: true, ready: true, needsInput: true,
+      needsApproval: true, failed: true, conflict: true, resolving: true, waiting: true,
+      waitingSkipped: true, notStarted: true, queued: true, merged: true, skipped: true,
+    }
+    // The others are put together from texts of their own.
+    const stories: Record<Exclude<HeadlineKind, 'wrote' | 'wroteStopped' | 'stoppedFailing' | 'wroteCheckFailed' | 'working'>, true> = {
+      stoppedPlain: true, checkFailed: true, finishedNoFiles: true, starting: true, conflict: true,
+      verifyBlocked: true, waiting: true, notStarted: true, queued: true, needsInput: true,
+      needsApproval: true, skipped: true,
+    }
+    const steps: Record<NextStep, true> = {
+      start: true, retry: true, conflict: true, open: true, answer: true, approve: true, verify: true, help: true,
+    }
+    const { word, story } = settings.campaigns.board
+    expect(Object.keys(words).filter((k) => !(k in word))).toEqual([])
+    expect(Object.keys(stories).filter((k) => !(k in story.headline))).toEqual([])
+    expect(Object.keys(steps).filter((k) => !(k in story.next))).toEqual([])
   })
 
   it('chooses the stop clause by failure count', () => {

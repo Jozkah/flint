@@ -4,6 +4,7 @@
  */
 import type { CampaignApi } from '@/lib/campaignApi'
 import type { Campaign } from '@/lib/campaignModel'
+import { couldNotStart } from '@/lib/campaignView'
 import type { RunnerHost } from '@/lib/campaignRunner'
 
 /**
@@ -41,6 +42,7 @@ export function noticeFor(
         t.status === 'awaiting_input' ||
         t.status === 'awaiting_approval' ||
         t.status === 'failed' ||
+        couldNotStart(t, c.tasks) ||
         (t.status === 'conflict' && (t.resolver?.attempts ?? 0) >= 1) ||
         (t.status === 'completed' && t.verdict === 'BLOCKED')
     )

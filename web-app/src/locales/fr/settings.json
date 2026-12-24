@@ -1012,7 +1012,8 @@
         "skipped": "Ignorée",
         "resolving": "Résolution d'un conflit",
         "verifyBlocked": "Terminée, mais la vérification n'a pas pu trancher",
-        "waitingSkipped": "En attente de {{tasks}}, qui a été ignorée"
+        "waitingSkipped": "En attente de {{tasks}}, qui a été ignorée",
+        "notStarted": "N'a pas pu démarrer"
       },
       "row": {
         "open": "Ouvrir",
@@ -1063,6 +1064,7 @@
           "starting": "Vient de démarrer.",
           "conflict": "Terminée, mais ses modifications entrent en conflit avec ce que d'autres tâches ont écrit.",
           "waiting": "En attente de la fin de {{tasks}}.",
+          "notStarted": "N'a pas pu être démarrée.",
           "queued": "Démarre dès qu'il y a de la place.",
           "needsInput": "En pause : elle vous a posé une question.",
           "needsApproval": "En pause : elle a besoin de votre approbation pour continuer.",
@@ -1096,6 +1098,7 @@
         },
         "next": {
           "retry": "Réessayez en indiquant ce qu'elle doit faire autrement.",
+          "start": "Réessayez. Si cela échoue encore, la raison ci-dessus indique ce qui l'empêche.",
           "conflict": "Ouvrez la conversation et demandez-lui de refaire le travail à partir des derniers résultats, ou ignorez-la.",
           "open": "Elle a épuisé ses nouvelles tentatives. Ouvrez la conversation pour voir où elle a bloqué, ou ignorez-la.",
           "answer": "Ouvrez la conversation et répondez à sa question.",

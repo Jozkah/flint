@@ -4,6 +4,8 @@ import { Shell } from '../shell/Shell'
 import { RemoteCallError } from '../api/client'
 import { hashToRoute, routeToHash } from '../state/router'
 import { resetApp, useFixtures } from './helpers'
+import { t } from '../i18n'
+import type { TaskWord } from '@/lib/campaignView'
 
 const T = { timeout: 3000 }
 
@@ -105,6 +107,47 @@ describe('phone Campaigns', () => {
     await waitFor(() =>
       expect(client.rpc).toHaveBeenCalledWith('approvals.campaign.act', { id: 'c1', action: 'retry', taskId: 'b' })
     )
+  })
+
+  it('says why a task needs the person, whatever holds it up', async () => {
+    const client = useFixtures({
+      'campaigns.get': detail(
+        campaign({
+          tasks: [
+            task({ id: 'a', title: 'Write', status: 'blocked', detail: 'worktree: disk full' }),
+            task({ id: 'b', title: 'Test', status: 'completed', verdict: 'BLOCKED', sessionId: 'sb', detail: 'verification blocked: no answer' }),
+            task({ id: 'c', title: 'Drop', status: 'cancelled' }),
+            task({ id: 'd', title: 'Wire', status: 'blocked', dependsOn: ['c'] }),
+          ],
+        })
+      ),
+      'approvals.campaign.act': { ok: true },
+    })
+    resetApp({ name: 'campaign', id: 'c1' })
+    render(<Shell />)
+    const needs = await screen.findByTestId('campaign-group-needs-you', {}, T)
+    const [write, test, wire] = within(needs).getAllByTestId('campaign-task')
+    expect(write).toHaveTextContent('Could not start')
+    expect(write).toHaveTextContent('worktree: disk full')
+    expect(test).toHaveTextContent('Finished, but the check could not decide')
+    expect(test).toHaveTextContent('verification blocked: no answer')
+    expect(wire).toHaveTextContent('Waiting for Drop, which was skipped')
+    fireEvent.click(within(write).getByRole('button', { name: 'Retry' }))
+    await waitFor(() =>
+      expect(client.rpc).toHaveBeenCalledWith('approvals.campaign.act', { id: 'c1', action: 'retry', taskId: 'a' })
+    )
+    // It waits for a decision about another task; a second try changes nothing.
+    expect(within(wire).queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('has a word for every state a task can be in', () => {
+    const words: Record<TaskWord, true> = {
+      writing: true, checking: true, verifyBlocked: true, ready: true, needsInput: true,
+      needsApproval: true, failed: true, conflict: true, resolving: true, waiting: true,
+      waitingSkipped: true, notStarted: true, queued: true, merged: true, skipped: true,
+    }
+    const missing = Object.keys(words).filter((w) => t(`campaigns.word.${w}`).startsWith('campaigns.'))
+    expect(missing).toEqual([])
   })
 
   it('cancel asks first; Pause is the lead button while nothing needs the person', async () => {

@@ -1014,7 +1014,8 @@
         "skipped": "Omesa",
         "resolving": "Resolent un xoc",
         "verifyBlocked": "Acabada, però la comprovació no ha pogut decidir",
-        "waitingSkipped": "Esperant {{tasks}}, que s'ha omès"
+        "waitingSkipped": "Esperant {{tasks}}, que s'ha omès",
+        "notStarted": "No s'ha pogut iniciar"
       },
       "row": {
         "open": "Obre",
@@ -1065,6 +1066,7 @@
           "starting": "Just començant.",
           "conflict": "Acabada, però els seus canvis xoquen amb el que han escrit altres tasques.",
           "waiting": "Esperant que acabi {{tasks}} primer.",
+          "notStarted": "No s'ha pogut iniciar.",
           "queued": "Comença tan aviat com hi hagi lloc.",
           "needsInput": "En pausa: t'ha fet una pregunta.",
           "needsApproval": "En pausa: necessita la teva aprovació per continuar.",
@@ -1098,6 +1100,7 @@
         },
         "next": {
           "retry": "Torna-ho a provar i digues què ha de fer de manera diferent.",
+          "start": "Torna-ho a provar. Si torna a fallar, el motiu de dalt diu què ho impedeix.",
           "conflict": "Obre la conversa i demana-li que ho refaci sobre els últims resultats, o omet-la.",
           "open": "Ha esgotat els reintents. Obre la conversa per veure on s'ha encallat, o omet-la.",
           "answer": "Obre la conversa i respon la seva pregunta.",

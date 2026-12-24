@@ -119,6 +119,7 @@ export type HeadlineKind =
   | 'conflict'
   | 'verifyBlocked'
   | 'waiting'
+  | 'notStarted'
   | 'queued'
   | 'needsInput'
   | 'needsApproval'
@@ -170,6 +171,8 @@ export function headlineOf(
   switch (word) {
     case 'waiting':
       return make('waiting')
+    case 'notStarted':
+      return make('notStarted')
     case 'queued':
       return make('queued')
     case 'skipped':
@@ -201,6 +204,7 @@ export function headlineOf(
 // ---------------------------------------------------------------------------
 
 export type NextStep =
+  | 'start'
   | 'retry'
   | 'conflict'
   | 'open'
@@ -220,6 +224,8 @@ export function nextStepOf(
     return canRetry ? 'help' : 'open'
   }
   switch (task.status) {
+    case 'blocked':
+      return canRetry ? 'start' : null
     case 'awaiting_input':
       return 'answer'
     case 'awaiting_approval':
@@ -325,8 +331,11 @@ export function effortPercent(
         return 0.9
       case 'verifying':
         return 0.75
-      case 'running':
       case 'needs-you':
+        // One that waits for a person before it even began has done nothing.
+        if (t.status === 'blocked' || t.status === 'pending') return 0
+        return 0.35
+      case 'running':
         return 0.35
       default:
         return 0

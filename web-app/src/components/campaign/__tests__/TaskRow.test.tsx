@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
 
 vi.mock('@/i18n/react-i18next-compat', async () => await import('@/test/englishI18n'))
@@ -83,5 +83,32 @@ describe('why a task did not work out', () => {
     const { reason, story } = await show({ detail: 'run ended: error' })
     expect(reason).toBe('old trouble, long since corrected')
     expect(story).toContain('command failed')
+  })
+
+  it('is what kept it from starting, where it could not be started', async () => {
+    const { reason, story } = await show({ status: 'blocked', detail: 'worktree: disk full' })
+    expect(reason).toBe('worktree: disk full')
+    expect(story).toContain('It could not be started.')
+  })
+})
+
+describe('a task that could not be started', () => {
+  it('can be tried again or skipped', async () => {
+    const onAction = vi.fn()
+    const one = task({ status: 'blocked', sessionId: null, detail: 'worktree: disk full' })
+    render(
+      <ul>
+        <TaskRow campaignId="c1" task={one} all={[one]} recordedFiles={0} onAction={onAction} />
+      </ul>
+    )
+    expect(screen.getByTestId('campaign-task-word-a')).toHaveTextContent('Could not start')
+    const box = screen.getByTestId('campaign-stuck-a')
+    expect(box).toHaveTextContent('Try again.')
+    // Nothing went wrong with the work, so no other way to do it is asked for.
+    expect(within(box).queryByRole('textbox')).toBeNull()
+    fireEvent.click(within(box).getByRole('button', { name: 'Retry' }))
+    expect(onAction).toHaveBeenLastCalledWith('retry', one, undefined)
+    fireEvent.click(within(box).getByRole('button', { name: 'Skip' }))
+    expect(onAction).toHaveBeenLastCalledWith('skip', one)
   })
 })

@@ -1323,12 +1323,16 @@
     "word": {
       "writing": "Menulis kode",
       "checking": "Memeriksa hasil",
+      "verifyBlocked": "Selesai, tetapi pemeriksaan tidak bisa memutuskan",
       "ready": "Siap digabung",
       "needsInput": "Menunggu jawaban Anda",
       "needsApproval": "Menunggu persetujuan Anda",
       "failed": "Gagal",
       "conflict": "Bentrok dengan pekerjaan lain",
+      "resolving": "Menyelesaikan bentrokan",
       "waiting": "Menunggu {{names}}",
+      "waitingSkipped": "Menunggu {{names}}, yang dilewati",
+      "notStarted": "Tidak bisa dimulai",
       "queued": "Antre",
       "merged": "Digabung",
       "skipped": "Dilewati"

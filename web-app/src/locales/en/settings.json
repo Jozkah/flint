@@ -1009,7 +1009,8 @@
         "merged": "Merged",
         "skipped": "Skipped",
         "resolving": "Resolving a clash",
-        "waitingSkipped": "Waiting for {{tasks}}, which was skipped"
+        "waitingSkipped": "Waiting for {{tasks}}, which was skipped",
+        "notStarted": "Could not start"
       },
       "row": {
         "open": "Open",
@@ -1057,6 +1058,7 @@
           "starting": "Just getting started.",
           "conflict": "Finished, but its changes clash with what other tasks wrote.",
           "waiting": "Waiting for {{tasks}} to finish first.",
+          "notStarted": "It could not be started.",
           "queued": "Starts as soon as there is room.",
           "needsInput": "Paused: it asked you a question.",
           "needsApproval": "Paused: it needs your approval to go on.",
@@ -1086,6 +1088,7 @@
         },
         "next": {
           "retry": "Try again, and say what it should do differently.",
+          "start": "Try again. If it fails again, the reason above says what is in the way.",
           "conflict": "Open the conversation and ask it to rebuild on the latest results, or skip it.",
           "open": "It has used its retries. Open the conversation to see where it got stuck, or skip it.",
           "answer": "Open the conversation and answer its question.",

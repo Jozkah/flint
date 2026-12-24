@@ -59,6 +59,21 @@ export function skippedDepsOf<
     .filter((t): t is T => !!t && t.status === 'cancelled')
 }
 
+/**
+ * A task that was due and could not be started: its working copy could not be
+ * made, for one. Its `detail` says why. Nothing starts it again by itself, so
+ * it needs a person; one that is held up by another task does not.
+ */
+export function couldNotStart(
+  task: Pick<CampaignTask, 'status'> & Partial<Pick<CampaignTask, 'dependsOn'>>,
+  all: readonly Pick<CampaignTask, 'id' | 'status'>[]
+): boolean {
+  return (
+    task.status === 'blocked' &&
+    !all.some((t) => t.status !== 'merged' && task.dependsOn?.includes(t.id))
+  )
+}
+
 const CLOSED: ReadonlySet<CampaignTaskStatus> = new Set(['merged', 'cancelled'])
 
 /**
@@ -261,7 +276,9 @@ export function dotOf(
     case 'interrupted':
       return 'queued'
     case 'blocked':
-      return skippedDepsOf(task, all as never).length > 0 ? 'needs-you' : 'blocked'
+      return couldNotStart(task, all) || skippedDepsOf(task, all as never).length > 0
+        ? 'needs-you'
+        : 'blocked'
     case 'running':
       return 'running'
     case 'awaiting_input':
@@ -390,6 +407,8 @@ export type TaskWord =
   | 'waiting'
   /** Waits for a task that was skipped: a person decides. */
   | 'waitingSkipped'
+  /** Was due, but could not be started: a person tries again or skips it. */
+  | 'notStarted'
   | 'queued'
   | 'merged'
   | 'skipped'
@@ -409,6 +428,7 @@ export function wordOf(
   if (skipped.length > 0) {
     return { word: 'waitingSkipped', waitingFor: skipped.map((t) => t.title) }
   }
+  if (couldNotStart(task, all)) return only('notStarted')
   switch (task.status) {
     case 'pending':
     case 'blocked':
@@ -732,7 +752,8 @@ export const CAMPAIGN_MAX_RETRIES = 2
 /** What the board offers for a task; the backend still enforces every edge. */
 export function taskActionsOf(
   task: Pick<CampaignTask, 'status' | 'sessionId' | 'attempt'> &
-    Partial<Pick<CampaignTask, 'verdict'>>
+    Partial<Pick<CampaignTask, 'verdict' | 'dependsOn'>>,
+  all: readonly Pick<CampaignTask, 'id' | 'status'>[] = []
 ): {
   open: boolean
   note: boolean
@@ -754,7 +775,8 @@ export function taskActionsOf(
     note: hasSession && LIVE.has(s),
     stop: LIVE.has(s) || s === 'queued' || s === 'blocked' || s === 'pending',
     retry:
-      (s === 'failed' || s === 'conflict') && task.attempt < CAMPAIGN_MAX_RETRIES,
+      couldNotStart(task, all) ||
+      ((s === 'failed' || s === 'conflict') && task.attempt < CAMPAIGN_MAX_RETRIES),
     verify: s === 'completed' || s === 'verifying',
     resolve: s === 'conflict',
     accept: isVerificationBlocked(task),

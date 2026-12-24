@@ -1339,12 +1339,16 @@
     "word": {
       "writing": "Kod yazıyor",
       "checking": "Sonucu kontrol ediyor",
+      "verifyBlocked": "Bitti, ancak kontrol karar veremedi",
       "ready": "Birleştirmeye hazır",
       "needsInput": "Yanıtınızı bekliyor",
       "needsApproval": "Onayınızı bekliyor",
       "failed": "Başarısız",
       "conflict": "Diğer işlerle çakışıyor",
+      "resolving": "Çakışma çözülüyor",
       "waiting": "{{names}} bekleniyor",
+      "waitingSkipped": "Atlanan {{names}} bekleniyor",
+      "notStarted": "Başlatılamadı",
       "queued": "Sırada",
       "merged": "Birleştirildi",
       "skipped": "Atlandı"

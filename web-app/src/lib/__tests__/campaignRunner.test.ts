@@ -297,15 +297,93 @@ describe('campaign runner: starting tasks', () => {
     expect(f.current().tasks[0].status).toBe('blocked')
     expect(f.current().tasks[0].detail).toContain('not a git repo')
     expect(f.sessions.size).toBe(0)
+    // The coordinator waits for its tasks, so it hears of it.
+    expect(f.notices).toHaveLength(1)
+    expect(f.notices[0].to).toBe('coord')
+    expect(f.notices[0].text).toContain("'a' (Task a) could not be started: worktree: not a git repo")
     // A parked task is not retried in a loop.
     expect((await f.runner.kick('c1')).started).toEqual([])
+    expect(f.notices).toHaveLength(1)
   })
 
-  it('does not start a task when no pane is free', async () => {
-    const f = fixture([task('a')], {}, { openPane: () => 'full' })
+  it('tries a task that could not be started again when the campaign is resumed', async () => {
+    let room = false
+    const f = fixture([task('a'), task('b', 'blocked', ['c']), task('c', 'cancelled')], {}, {
+      ensureWorktree: async (sid) =>
+        room
+          ? { ok: true as const, record: { path: `/wt/${sid}`, branch: 'b', baseSha: 's' } }
+          : { ok: false as const, reason: 'disk full' },
+    })
     await f.runner.kick('c1')
     expect(f.current().tasks[0].status).toBe('blocked')
+    room = true
+    const back = await f.runner.resume('c1')
+    expect(back.started).toEqual(['a'])
+    // What waits for a skipped task is for a person to decide.
+    expect(f.current().tasks[1].status).toBe('blocked')
+  })
+
+  // The last pane was free when the task was chosen, and something else had
+  // taken it by the time its copy was made.
+  it('leaves a task queued when its pane was taken meanwhile, and starts it later', async () => {
+    let taken = true
+    const f = fixture([task('a'), task('b')], {}, {
+      openPane: () => (taken ? 'full' : 'added'),
+    })
+    expect((await f.runner.kick('c1')).started).toEqual([])
+    expect(f.current().tasks.map((t) => t.status)).toEqual(['queued', 'pending'])
     expect(f.sessions.size).toBe(0)
+    // The task after it did not have a copy made for nothing.
+    expect(f.host.ensureWorktree).toHaveBeenCalledTimes(1)
+    expect(f.notices).toEqual([])
+    taken = false
+    expect((await f.runner.kick('c1')).started).toEqual(['a', 'b'])
+  })
+
+  it('two campaigns do not count on the same free pane', async () => {
+    const pane = { free: 1 }
+    const host = {
+      freePanes: () => pane.free,
+      openPane: () => {
+        if (pane.free === 0) return 'full' as const
+        pane.free -= 1
+        return 'added' as const
+      },
+    }
+    const one = fixture([task('a')], { id: 'c1' }, host)
+    const two = fixture([task('b')], { id: 'c2' }, host)
+    const of = (id: string) => (id === 'c1' ? one : two).api
+    const runner = createCampaignRunner(one.host, {
+      ...one.api,
+      get: (id) => of(id).get(id),
+      transition: (id, input) => of(id).transition(id, input),
+    })
+    await Promise.all([runner.kick('c1'), runner.kick('c2')])
+    const statuses = () => [one.current().tasks[0].status, two.current().tasks[0].status]
+    expect(statuses()).toEqual(['running', 'pending'])
+    expect(one.host.ensureWorktree).toHaveBeenCalledTimes(1)
+    // The other one starts as soon as there is room again.
+    pane.free = 1
+    await runner.kick('c2')
+    expect(statuses()).toEqual(['running', 'running'])
+  })
+
+  it('a copy that takes for ever does not hold up another campaign', async () => {
+    const one = fixture([task('a')], { id: 'c1' }, { freePanes: () => 2 })
+    const two = fixture([task('b')], { id: 'c2' })
+    const of = (id: string) => (id === 'c1' ? one : two).api
+    const ready = one.host.ensureWorktree
+    one.host.ensureWorktree = vi.fn((sid, project, folder, options) =>
+      options.title === 'Task a' ? new Promise<never>(() => {}) : ready(sid, project, folder, options)
+    )
+    const runner = createCampaignRunner(one.host, {
+      ...one.api,
+      get: (id) => of(id).get(id),
+      transition: (id, input) => of(id).transition(id, input),
+    })
+    void runner.kick('c1')
+    await vi.waitFor(() => expect(one.host.ensureWorktree).toHaveBeenCalled())
+    expect((await runner.kick('c2')).started).toEqual(['b'])
   })
 })
 
@@ -1097,6 +1175,15 @@ describe('campaign runner: desktop notifications', () => {
     const n = noticeFor(waiting)
     expect(n?.key).toBe('needs-you:a@awaiting_approval')
     expect(noticeFor(waiting)?.key).toBe(n?.key)
+    // Nothing starts it again by itself; one that waits for others is fine.
+    const parked = { ...base, tasks: [{ ...base.tasks[0], status: 'blocked' as const }] }
+    expect(noticeFor(parked)?.key).toBe('needs-you:a@blocked')
+    expect(
+      noticeFor({
+        ...parked,
+        tasks: [task('z', 'running'), { ...parked.tasks[0], dependsOn: ['z'] }],
+      })
+    ).toBeNull()
     expect(noticeFor({ ...base, status: 'reviewing' })?.title).toContain(
       'Ready for your review'
     )

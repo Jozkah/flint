@@ -116,6 +116,21 @@ describe('board actions', () => {
     expect(runner.kick).toHaveBeenCalledWith('c1')
   })
 
+  it('tries to start a task again that could not be started', async () => {
+    const { actions, api, runner } = setup([
+      task('a', 'blocked', { detail: 'worktree: disk full' }),
+      task('b', 'blocked', { dependsOn: ['a'] }),
+    ])
+    expect((await actions.retryTask('c1', 'a')).ok).toBe(true)
+    expect(api.transition).toHaveBeenCalledWith('c1', {
+      task: { id: 'a', to: 'queued' },
+    })
+    expect(runner.kick).toHaveBeenCalledWith('c1')
+    // This one waits for the first.
+    expect((await actions.retryTask('c1', 'b')).ok).toBe(false)
+    expect(api.transition).toHaveBeenCalledTimes(1)
+  })
+
   it('sends a retry hint with the retry, trimmed and capped', async () => {
     const { actions, api } = setup([task('a', 'failed')])
     await actions.retryTask('c1', 'a', '  use the sync fs api  ')

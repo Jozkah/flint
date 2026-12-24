@@ -1009,7 +1009,8 @@
         "skipped": "已跳过",
         "resolving": "正在解决冲突",
         "verifyBlocked": "已完成，但检查无法给出结论",
-        "waitingSkipped": "等待 {{tasks}}（已被跳过）"
+        "waitingSkipped": "等待 {{tasks}}（已被跳过）",
+        "notStarted": "无法开始"
       },
       "row": {
         "open": "打开",
@@ -1057,6 +1058,7 @@
           "starting": "刚刚开始。",
           "conflict": "已完成，但其更改与其他任务写入的内容冲突。",
           "waiting": "需要先等待 {{tasks}} 完成。",
+          "notStarted": "无法开始。",
           "queued": "一有空位就会开始。",
           "needsInput": "已暂停：它向你提了一个问题。",
           "needsApproval": "已暂停：需要你批准才能继续。",
@@ -1086,6 +1088,7 @@
         },
         "next": {
           "retry": "请重试，并说明它应当如何改变做法。",
+          "start": "请重试。如果再次失败，上面的原因会说明是什么造成了阻碍。",
           "conflict": "打开对话，让它基于最新结果重新构建，或者跳过它。",
           "open": "它已用完重试次数。打开对话查看它卡在哪里，或者跳过它。",
           "answer": "打开对话并回答它的问题。",

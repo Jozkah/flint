@@ -1339,12 +1339,16 @@
     "word": {
       "writing": "Schreibt Code",
       "checking": "Prüft das Ergebnis",
+      "verifyBlocked": "Fertig, aber die Prüfung konnte keine Entscheidung treffen",
       "ready": "Bereit zum Zusammenführen",
       "needsInput": "Wartet auf deine Antwort",
       "needsApproval": "Wartet auf deine Genehmigung",
       "failed": "Fehlgeschlagen",
       "conflict": "Kollidiert mit anderer Arbeit",
+      "resolving": "Löst einen Konflikt",
       "waiting": "Wartet auf {{names}}",
+      "waitingSkipped": "Wartet auf {{names}}, was übersprungen wurde",
+      "notStarted": "Konnte nicht starten",
       "queued": "In der Warteschlange",
       "merged": "Zusammengeführt",
       "skipped": "Übersprungen"

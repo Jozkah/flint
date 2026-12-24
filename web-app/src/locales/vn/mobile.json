@@ -1356,12 +1356,16 @@
     "word": {
       "writing": "Đang viết mã",
       "checking": "Đang kiểm tra kết quả",
+      "verifyBlocked": "Đã xong, nhưng bước kiểm tra không thể quyết định",
       "ready": "Sẵn sàng hợp nhất",
       "needsInput": "Đang chờ câu trả lời của bạn",
       "needsApproval": "Đang chờ bạn phê duyệt",
       "failed": "Thất bại",
       "conflict": "Xung đột với công việc khác",
+      "resolving": "Đang giải quyết xung đột",
       "waiting": "Đang chờ {{names}}",
+      "waitingSkipped": "Đang chờ {{names}}, tác vụ đã bị bỏ qua",
+      "notStarted": "Không thể bắt đầu",
       "queued": "Đang chờ",
       "merged": "Đã hợp nhất",
       "skipped": "Đã bỏ qua"

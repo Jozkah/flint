@@ -1356,12 +1356,16 @@
     "word": {
       "writing": "Escrivint codi",
       "checking": "Comprovant el resultat",
+      "verifyBlocked": "Acabada, però la comprovació no ha pogut decidir",
       "ready": "A punt per fusionar",
       "needsInput": "Esperant la teva resposta",
       "needsApproval": "Esperant la teva aprovació",
       "failed": "Ha fallat",
       "conflict": "Xoca amb altres treballs",
+      "resolving": "Resolent un xoc",
       "waiting": "Esperant {{names}}",
+      "waitingSkipped": "Esperant {{names}}, que s'ha omès",
+      "notStarted": "No s'ha pogut iniciar",
       "queued": "A la cua",
       "merged": "Fusionada",
       "skipped": "Omesa"

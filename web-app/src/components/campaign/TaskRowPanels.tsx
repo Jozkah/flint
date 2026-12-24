@@ -196,14 +196,14 @@ export function TaskStuckBox({
         {can.retry && (
           <Button
             size="sm"
-            variant={next === 'retry' || next === 'help' ? 'default' : 'ghost'}
+            variant={next === 'retry' || next === 'help' || next === 'start' ? 'default' : 'ghost'}
             disabled={busy}
             onClick={() => onAction('retry', task, hint.trim() || undefined)}
           >
             {t('settings:campaigns.board.action.retry')}
           </Button>
         )}
-        {can.skip && (failed || recovery) && (
+        {can.skip && (failed || recovery || next === 'start') && (
           <Button
             variant="ghost"
             size="sm"
@@ -218,7 +218,7 @@ export function TaskStuckBox({
         )}
         {can.open && (
           <Button
-            variant={next === 'retry' ? 'outline' : 'default'}
+            variant={next === 'retry' || next === 'start' ? 'outline' : 'default'}
             size="sm"
             disabled={busy}
             onClick={() => onAction('open', task)}

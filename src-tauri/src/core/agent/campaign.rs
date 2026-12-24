@@ -476,6 +476,14 @@ impl Campaign {
         self.tasks.iter().find(|t| t.id == id)
     }
 
+    /// A task that was due and could not be started; its `detail` says why.
+    /// One that is held up by another task is blocked too, but not for a person
+    /// to try again. Twin of `couldNotStart` in `campaignView.ts`.
+    pub(crate) fn could_not_start(&self, t: &CampaignTask) -> bool {
+        t.status == TaskStatus::Blocked
+            && t.depends_on.iter().filter_map(|d| self.task(d)).all(|d| d.status == TaskStatus::Merged)
+    }
+
     pub(crate) fn task_mut(&mut self, id: &str) -> Result<&mut CampaignTask, CampaignError> {
         self.tasks
             .iter_mut()
