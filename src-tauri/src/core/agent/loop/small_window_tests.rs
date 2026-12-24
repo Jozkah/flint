@@ -119,7 +119,8 @@ impl ModelInvoker for Writer {
         let whole = writes.as_deref().unwrap_or_else(|| self.last_words.strip_prefix(said).expect("its own words"));
         let takes = estimate_tokens_str(whole);
         let told = request["messages"].as_array().and_then(|m| m.last()).is_some_and(|m| m.to_string().contains("Think only briefly"));
-        let thinks = if told && self.heeds { self.thinks.min(100) } else { self.thinks };
+        // To go on takes less thought than to begin.
+        let thinks = if (told && self.heeds) || gone_on { self.thinks.min(100) } else { self.thinks };
         // It ends where the window does, whatever it was in the middle of.
         let cut = thinks + takes > left;
         let kept = if cut { left.saturating_sub(thinks) as usize * 4 } else { whole.len() };
@@ -417,6 +418,24 @@ async fn an_answer_the_full_window_cut_off_is_gone_on_with() {
             cut += model.seen().cut;
         }
         assert!(cut > 0, "{window:?}: it always fitted");
+    }
+}
+
+/// What a model thought before it answered is not sent again: there is room to
+/// go on in, even where the conversation cannot be made any shorter.
+#[tokio::test]
+async fn an_answer_goes_on_in_the_room_its_thoughts_took() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    let words: String = (0..1_300).map(|i| format!("word{i} ")).collect();
+    for window in [None, Some(9_216)] {
+        let model = Writer { thinks: 1_800, last_words: words.trim_end().into(), ..Writer::new(9_216, 0) };
+        let (result, events) = run(&model, body("m-room-of-thoughts", window), &tools, opening(2_700)).await;
+        let result = result.unwrap_or_else(|e| panic!("{window:?}: {e}"));
+        assert_eq!(result["choices"][0]["message"]["content"], words.trim_end(), "{window:?}");
+        assert_eq!(result["choices"][0]["finish_reason"], "stop", "{window:?}");
+        assert_eq!(read_along(&events), words.trim_end(), "{window:?}");
+        let seen = model.seen();
+        assert_eq!((seen.cut, seen.summed_up), (1, 0), "{window:?}");
     }
 }
 

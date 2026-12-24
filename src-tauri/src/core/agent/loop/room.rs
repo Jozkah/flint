@@ -172,6 +172,11 @@ impl Room {
         shows
     }
 
+    /// Whether a reply can go on beside this many tokens.
+    pub(super) fn has_room_beside(&self, taken: u64) -> bool {
+        self.window.is_some_and(|window| taken + MIN_REPLY_TOKENS <= window)
+    }
+
     /// The failure of a run whose window is full before a reply is done.
     pub(super) fn too_full(&self, weight: Weight) -> HarnessError {
         let window = self.window.unwrap_or_default();

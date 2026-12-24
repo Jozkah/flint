@@ -5629,6 +5629,13 @@ async fn run_turn_cycle(
                             // and one that has said nothing may think less.
                             if let Some(reply) = cut_off.take() {
                                 if !said.is_empty() {
+                                    // What it thought is not sent again.
+                                    let said = crate::core::agent::compaction_policy::estimate_tokens_str(&said);
+                                    if is_full && room.has_room_beside(weight.all + said) {
+                                        cut_off = Some(reply);
+                                        attempts += 1;
+                                        continue;
+                                    }
                                     break (reply, true);
                                 }
                                 if !std::mem::replace(&mut told_to_be_brief, true) {
