@@ -27,7 +27,6 @@
 //! work someone left in it disappears.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Run a `git` scoped to `repo`, with a fixed identity.
 ///
@@ -1898,6 +1897,7 @@ pub(crate) fn link_folder(target: &Path, link: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     fn a_folder_link_works_deep_down_and_with_any_name() {
