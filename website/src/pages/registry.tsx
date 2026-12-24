@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react'
 import { Home } from './Home'
 import { Accessibility, License, Privacy, SecurityPolicy, Terms } from './legal'
-import { Brand, Changelog, Docs, Faq, Install, NotFound } from './info'
+import { Brand, Changelog, Docs, Faq, GettingStarted, Install, NotFound } from './info'
 
 export type PageDef = { path: string; title: string; description: string; Component: ComponentType }
 
@@ -9,6 +9,7 @@ export type PageDef = { path: string; title: string; description: string; Compon
 export const PAGES: PageDef[] = [
   { path: '', title: 'Flint: a local-first AI workspace for your desktop', description: 'Flint is an open source AI workspace for Windows, macOS and Linux. Chat with local or remote models, let Cowork agents work on real projects, and review every command, diff and decision before it reaches your files.', Component: Home },
   { path: 'docs', title: 'Documentation · Flint', description: 'Guides for installing Flint, using the Cowork agent, permissions, MCP, skills, providers, the SDK and building from source.', Component: Docs },
+  { path: 'getting-started', title: 'Getting started · Flint', description: 'A beginner’s guide to Flint: set it up, download your first model, have a chat and let Cowork do a first task on your files.', Component: GettingStarted },
   { path: 'install', title: 'Install Flint', description: 'Download Flint for Windows, macOS or Linux, open the unsigned installer, bring your first model and migrate from Jan.', Component: Install },
   { path: 'faq', title: 'FAQ · Flint', description: 'Answers about Flint: privacy, local and remote models, Cowork permissions, installing, and how it relates to Jan.', Component: Faq },
   { path: 'changelog', title: 'Changelog · Flint', description: 'What shipped in the latest Flint release, built from the repository changelog.', Component: Changelog },

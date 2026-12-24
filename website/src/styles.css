@@ -342,6 +342,8 @@ ul, ol { padding: 0; list-style: none; }
 @media print { .nav, .footer, .toc, .skip { display: none; } body { background: #fff; color: #000; } }
 .doc-grid > *, .prose, .prose-wide { min-width: 0; }
 .prose .brand-grid + p { margin-top: 16px; }
+.prose .gs-shot { margin: 18px 0; }
+.prose ol + .callout, .prose .callout + p, .prose .callout + ol { margin-top: 18px; }
 
 /* ---- 3D tilt (pointer-driven, set in lib/effects.ts) ---- */
 .tilt { transform: perspective(1100px) translateY(var(--lift, 0px)) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .7s var(--expo), border-color .4s var(--expo), background .3s; }

@@ -45,7 +45,7 @@ Everything below is implemented in Flint, on top of upstream [Jan](https://githu
 
 ## Cowork: modes, scope and planning
 
-- **Run modes:** Auto, Ask before changes, and Review (a repository starts in Review).
+- **Run modes:** Auto, Ask before changes, and Review (a session starts in Ask before changes when you attach a folder).
 - **Plan mode:** read-only exploration; leaving it requires approving the plan.
 - **Write scope** is granted separately from how freely Flint acts, and shell commands are held to the same folders.
 - **Readiness check** of each part of the setup before tools are allowed.

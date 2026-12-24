@@ -20,7 +20,7 @@ Flint is an independent fork of the open-source [Jan](https://github.com/janhq/j
 ## What Flint is
 
 - **Chat** for questions, writing and documents. Conversations stay on your computer, can be grouped into projects, and can run side by side in a split view.
-- **Cowork** for tasks that touch files. An agent reads, writes and runs commands in a sandbox or a managed copy of your project, asks before doing anything you have not allowed, and ends every run with a plain summary of what it did, what it checked and what is left to review.
+- **Cowork** for tasks that touch files. An agent reads, writes and runs commands in a sandbox, in the folder you attach, or in a separate Git worktree of it, asks before doing anything you have not allowed, and ends every run with a plain summary of what it did, what it checked and what is left to review.
 - **Local-first by design.** No telemetry, analytics or automatic update checks. Flint does not discover or download models in the background. Network access happens only for features you explicitly use: Hugging Face **Discover**, a cloud provider, a remote MCP server, or web search.
 
 ## Highlights
@@ -74,7 +74,7 @@ On an NVIDIA GPU, local models usually run faster on NVIDIA's CUDA backend (in o
 - Each pack is tied to one Flint release and verified before it is installed (signed manifest, size and SHA-256 of every file); a damaged or mismatched pack is refused and Flint stays on Vulkan. When Flint updates, it offers the matching pack again.
 - **Offline or air-gapped machines:** download `flint-engine-cuda13-<release>-win-x64.zip` (or `-linux-x64.zip`) from the release page on another machine, then use **Install from file...** under Engine add-ons. The same verification applies. The release notes and `SHA256SUMS-engine-addons.txt` list the checksums.
 
-**Models are your choice.** Open **Discover** to search Hugging Face and choose the exact GGUF quantization (or MLX repository on Apple silicon) you want Flint to download. Downloads start only when you click **Download**, support pause/resume, and are size/hash verified when Hugging Face exposes that metadata. You can still import a GGUF you already have with **Import GGUF** on the **Models** page, or add a cloud provider with your own key.
+**Models are your choice.** Open **Discover** (**Models → Browse Hugging Face**) to search Hugging Face and choose the exact GGUF quantization (or MLX repository on Apple silicon) you want Flint to download. Downloads start only when you click **Download**, support pause/resume, and are size/hash verified when Hugging Face exposes that metadata. You can still import a GGUF you already have with **Import GGUF** on the **Models** page, or add a cloud provider with your own key.
 
 ### The `flint` CLI
 
@@ -93,7 +93,7 @@ To build the CLI from source, see [AGENT-TUI.md](AGENT-TUI.md). To run Flint hea
 ## Getting started
 
 1. **Open Flint.** A short first-run guide asks what you want to do and explains the difference between local and cloud processing. You can skip it and reopen it from Settings → General.
-2. **Choose a model.** Open **Discover** to search/download one from Hugging Face, or **Models** to manage models and providers already configured. Flint marks a recommended quant using the same hardware-fit estimator as the Models page; an estimate never stops you from choosing another variant.
+2. **Choose a model.** Open **Models** and click **Browse Hugging Face** to search/download one in **Discover**, or stay on **Models** to manage models and providers already configured. A new install leaves Discover out of the sidebar; you can add it in Settings → Appearance. Flint marks a recommended quant using the same hardware-fit estimator as the Models page; an estimate never stops you from choosing another variant.
 3. **Start a chat.** Attach files with **+**, and open **What Flint is using** in the header to see what applies to the conversation.
 4. **Use Cowork for file work.** Attach a project folder or work in the sandbox, then describe the task. Flint asks before any change or command you have not allowed.
 5. **Review the result.** The run summary says what happened and what is unresolved. The **Changes** panel shows real diffs, and checkpoints restore earlier states.
