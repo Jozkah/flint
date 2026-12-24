@@ -30,7 +30,7 @@ use tauri_plugin_agent_tools::tools::gate::{
     resolve_decision, Decision, DenyReason, NetworkPolicy, PromptKind, SessionGrants,
 };
 use tauri_plugin_agent_tools::tools::handlers::{bash_result_failed, execute_builtin};
-use tauri_plugin_agent_tools::tools::schema::{builtin_tool_schemas, search_tool_schemas};
+use tauri_plugin_agent_tools::tools::schema::{builtin_tool_schemas, name_confined_shell, search_tool_schemas};
 use tauri_plugin_agent_tools::subject::Subject;
 use tauri_plugin_agent_tools::tools::{lookup, ToolContext};
 
@@ -207,7 +207,11 @@ impl JanToolServer {
     /// here -- so on the default read-only set, withholding them too would leave
     /// a peer able to read a file only if it already knew its name.
     pub fn tools(&self) -> Vec<Tool> {
-        builtin_tool_schemas()
+        let mut builtins = builtin_tool_schemas();
+        if self.opts.sandbox {
+            name_confined_shell(&mut builtins);
+        }
+        builtins
             .into_iter()
             .chain(search_tool_schemas())
             .filter_map(|schema| {

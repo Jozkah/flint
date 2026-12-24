@@ -133,9 +133,7 @@ pub(super) fn select_unsandboxed_shell(
             // `Push-Location` do not exist.
             .or_else(|| {
                 if cfg!(windows) {
-                    proc::candidates()
-                        .into_iter()
-                        .find(|c| c.flavor != proc::ShellFlavor::Posix)
+                    proc::appcontainer_shell()
                 } else {
                     None
                 }

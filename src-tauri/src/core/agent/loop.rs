@@ -2535,6 +2535,9 @@ fn advertise_local_tools(
     // `messaging_eligible`). `stop_session` is never offered here: it needs a
     // per-call approval card, which this loop has no surface for.
     session_messaging: bool,
+    // Whether this run's shell is confined (see [`resolve_sandbox`]): on Windows
+    // that is another shell than the one `bash` is described for.
+    sandbox: bool,
     #[cfg(feature = "cli")] host_tools: &crate::core::agent::host_tools::HostToolSet,
 ) {
     let planning = run_mode == crate::core::agent::plan::RunMode::Plan;
@@ -2588,6 +2591,9 @@ fn advertise_local_tools(
                 }
             }
             openai_tools.push(schema);
+        }
+        if sandbox {
+            tauri_plugin_agent_tools::tools::schema::name_confined_shell(openai_tools);
         }
         // The project tools past the built-ins, in their advertised order.
         // `bash_offered` is read per entry: `monitor` follows `bash`.
@@ -2976,6 +2982,7 @@ pub(crate) async fn context_advertised_tools(
         // /context has no session identity; the four small schemas are not
         // counted.
         false,
+        project_root.is_some_and(effective_sandbox),
         host_tools,
     );
     // Sized as a run sends them: held back behind `mcp_tools` when too many.
@@ -3344,6 +3351,7 @@ async fn orchestrate_inner(
             todo_registry.is_some(),
             false,
             session_messaging,
+            settings.as_ref().is_some_and(|s| s.sandbox),
             #[cfg(feature = "cli")]
             host_tools,
         );
@@ -3737,6 +3745,7 @@ async fn orchestrate_inner(
         todo_registry.is_some(),
         !tool_to_server.is_empty(),
         session_messaging,
+        settings.as_ref().is_some_and(|s| s.sandbox),
         #[cfg(feature = "cli")]
         host_tools,
     );

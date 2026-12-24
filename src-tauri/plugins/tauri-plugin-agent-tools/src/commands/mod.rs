@@ -40,6 +40,7 @@ use crate::readiness;
 use crate::skills::{self, SkillMeta};
 use crate::tools::gate::{self, Decision, PromptKind, SessionGrants};
 use crate::tools::jail;
+use crate::tools::schema::note_non_posix_shell;
 use crate::tools::{handlers, lookup, schema, ToolContext};
 use crate::workspace;
 
@@ -615,46 +616,6 @@ pub async fn memory_delete(
 pub fn tool_schemas() -> Vec<serde_json::Value> {
     crate::breadcrumb::note("tool_schemas");
     schema::builtin_tool_schemas()
-}
-
-/// The `bash` tool runs a real shell, but on a host where no POSIX shell can
-/// start inside the sandbox (every Windows AppContainer: the MSYS2 runtime Git
-/// Bash needs cannot initialise there) the command is handed to Windows
-/// PowerShell instead. The model does not know that and writes bash syntax --
-/// `cp a b && echo done` -- which Windows PowerShell 5.1 rejects at parse time
-/// (`&&` is not a statement separator), so the call fails and the follow-up that
-/// depended on it fails too. Telling the model the real shell, in the tool's own
-/// description, is what stops it: append a short PowerShell note to `bash`.
-fn note_non_posix_shell(mut value: serde_json::Value) -> serde_json::Value {
-    const NOTE: &str = " On this machine no POSIX shell is available \
-        inside the sandbox, so commands run in Windows PowerShell, not bash. \
-        Write PowerShell, not bash syntax: sequence commands with `;` -- Windows \
-        PowerShell 5.1 does not accept `&&` or `||`; use cmdlets or their aliases \
-        (cp/Copy-Item, mv/Move-Item, rm/Remove-Item, cat/Get-Content, \
-        ls/Get-ChildItem, New-Item); and write Windows paths with backslashes. \
-        Discard output with `2>$null` or `| Out-Null` -- cmd's `2>nul`/`>nul` is \
-        refused here, because in PowerShell `nul` is a file name. To read a file, \
-        prefer the `read` tool over `cat`. Inside this sandbox a Node process cannot \
-        start child processes with piped output (it hangs): run tests with \
-        `node --test --test-isolation=none <files>` or `node <file>`, and do not \
-        repeat a command that timed out.";
-    if let Some(function) = value.get_mut("function").and_then(|f| f.as_object_mut()) {
-        if let Some(updated) = function
-            .get("description")
-            .and_then(|d| d.as_str())
-            .map(|s| {
-                let s = s.replacen(
-                    schema::POSIX_SHELL_LINE,
-                    "Runs one Windows PowerShell 5.1 command, not bash.",
-                    1,
-                );
-                format!("{s}{NOTE}")
-            })
-        {
-            function.insert("description".into(), serde_json::Value::String(updated));
-        }
-    }
-    value
 }
 
 /// Whether this machine can confine a shell, and with what.

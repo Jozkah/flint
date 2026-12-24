@@ -71,6 +71,12 @@ the file (e.g. write `script.py`, then `python script.py`); never paste multi-li
 lines run as separate shell commands (the usual cause of `'import' is not recognized`). `wmic` \
 is removed on current Windows (24H2 and later) -- use `Get-CimInstance` instead.";
 
+/// The shell a command gets in an AppContainer: the first that is not POSIX.
+/// Git Bash is built on the MSYS2 runtime, which cannot initialise there.
+pub fn appcontainer_shell() -> Option<ShellConfig> {
+    candidates().into_iter().find(|c| c.flavor != ShellFlavor::Posix)
+}
+
 /// Resolved shell for this process, computed once. Prefers a real `bash`
 /// (matching the tool's name and documented guidance) and falls back to a
 /// POSIX `sh`/`cmd` only when no bash is found.

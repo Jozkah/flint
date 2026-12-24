@@ -110,6 +110,27 @@ fn advertised_schemas_are_the_builtin_schemas() {
     );
 }
 
+/// A peer reads the same description: a confined command does not run in Git
+/// Bash.
+#[test]
+fn a_confined_bash_names_the_shell_that_runs_it() {
+    use tauri_plugin_agent_tools::tools::jail::{backend, Backend};
+    let bash = |sandbox| {
+        let mut opts = options(&PathBuf::from("."));
+        opts.served.allow_exec = true;
+        opts.sandbox = sandbox;
+        let tools = JanToolServer::new(opts).tools();
+        let bash = tools.into_iter().find(|t| t.name == "bash").expect("bash is served");
+        bash.description.expect("described").into_owned()
+    };
+    if backend() == Backend::AppContainer {
+        assert!(!bash(true).contains("POSIX shell command"), "{}", bash(true));
+        assert!(bash(true).contains("does not accept `&&`"), "{}", bash(true));
+    } else {
+        assert_eq!(bash(true), bash(false));
+    }
+}
+
 #[tokio::test]
 async fn unserved_tool_is_refused_without_running() {
     let dir = tempfile::tempdir().expect("tempdir");

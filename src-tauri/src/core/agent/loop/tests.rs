@@ -182,6 +182,7 @@ fn mailbox_tools_follow_the_runs_messaging_identity() {
                 false,
                 false,
                 messaging,
+                false,
                 #[cfg(feature = "cli")]
                 &crate::core::agent::host_tools::HostToolSet::new(),
             );
@@ -5276,6 +5277,7 @@ async fn a_read_host_tool_is_available_in_plan_mode() {
         false,
         false,
         false,
+        false,
         &set,
     );
     let names: Vec<&str> = tools
@@ -6757,6 +6759,13 @@ async fn no_allowlist_refuses_nothing_as_not_offered() {
 /// The names `advertise_local_tools` puts in front of the model, for a run
 /// with `ask` offered, narrowed by `allowed` the way the run does.
 fn advertised_names(allowed: Option<&std::collections::HashSet<String>>) -> Vec<String> {
+    advertised(allowed, false)
+        .iter()
+        .filter_map(|t| t["function"]["name"].as_str().map(str::to_string))
+        .collect()
+}
+
+fn advertised(allowed: Option<&std::collections::HashSet<String>>, sandbox: bool) -> Vec<serde_json::Value> {
     let root = std::env::temp_dir();
     let mut tools = Vec::new();
     advertise_local_tools(
@@ -6772,13 +6781,33 @@ fn advertised_names(allowed: Option<&std::collections::HashSet<String>>) -> Vec<
         false,
         true,
         true,
+        sandbox,
         #[cfg(feature = "cli")]
         &crate::core::agent::host_tools::HostToolSet::new(),
     );
     tools
-        .iter()
-        .filter_map(|t| t["function"]["name"].as_str().map(str::to_string))
-        .collect()
+}
+
+/// A confined command does not run in Git Bash, installed or not. Told that it
+/// does, a model chains with `&&` and writes heredocs, which are refused.
+#[test]
+fn bash_is_described_for_the_shell_that_runs_it() {
+    use tauri_plugin_agent_tools::tools::{jail, proc};
+    let bash = |sandbox| {
+        advertised(None, sandbox)
+            .into_iter()
+            .find(|t| t["function"]["name"] == "bash")
+            .and_then(|t| t["function"]["description"].as_str().map(str::to_string))
+            .expect("bash is offered")
+    };
+    let posix = proc::shell().flavor == proc::ShellFlavor::Posix;
+    assert_eq!(bash(false).starts_with("Runs one POSIX shell command."), posix);
+    if jail::backend() == jail::Backend::AppContainer {
+        assert!(!bash(true).contains("POSIX shell command"), "{}", bash(true));
+        assert!(bash(true).contains("does not accept `&&`"), "{}", bash(true));
+    } else {
+        assert_eq!(bash(true), bash(false));
+    }
 }
 
 /// `profile = "full"`, or no section at all, advertises exactly what a run
@@ -9808,7 +9837,7 @@ fn advertised_tool_names_match_the_snapshot() {
                         let host = crate::core::agent::host_tools::HostToolSet::new();
                         advertise_local_tools(
                             &mut out, allowed, &permissions, &subject, root, mode, subagents, 2, true, true, mcp, false,
-                            &host,
+                            false, &host,
                         );
                         let names: Vec<&str> = out
                             .iter()
