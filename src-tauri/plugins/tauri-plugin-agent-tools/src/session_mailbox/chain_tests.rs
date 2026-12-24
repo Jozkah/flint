@@ -377,6 +377,38 @@ async fn tool_arguments_cannot_forge_or_reset_the_chain() {
     assert_ne!(e.chain_id, "fresh");
 }
 
+/// The call's own limit was 60 s, so a longer wait was reported as "No result
+/// is available" although the message was in the other inbox, and models sent
+/// it again.
+#[tokio::test(start_paused = true)]
+async fn a_wait_as_long_as_allowed_ends_as_no_reply_yet_not_as_a_failed_call() {
+    let fx = Fx::new("longwait");
+    let (mb, _) = ring_mailbox(&fx, 2);
+    let root = fx.project.clone();
+    let ctx = crate::tools::ToolContext::new(&root, &root, &[])
+        .in_session(Some("r1"), false)
+        .with_mailbox(&fx.data);
+    let call = |name: &'static str, args: serde_json::Value| {
+        let ctx = &ctx;
+        async move {
+            let tool = crate::tools::lookup(name).unwrap();
+            let out = crate::tools::handlers::execute_builtin(tool, &args, ctx).await.0;
+            serde_json::from_str::<serde_json::Value>(&out).expect(&out)
+        }
+    };
+    let sent = call(
+        "send_message",
+        serde_json::json!({ "to": "Ring2", "message": "ping", "wait_seconds": MAX_WAIT_SECS }),
+    )
+    .await;
+    assert_eq!(sent["outcome"], code::TIMEOUT);
+    let id = sent["message_id"].as_str().unwrap();
+    assert_eq!(envelope(&mb, "r2", id).text, "ping");
+    // Its default wait is as long as the old limit.
+    let waited = call("wait_for_reply", serde_json::json!({ "message_id": id })).await;
+    assert_eq!(waited["outcome"], code::TIMEOUT);
+}
+
 #[tokio::test]
 async fn list_sessions_names_the_caller() {
     let fx = Fx::new("you");
