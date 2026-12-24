@@ -5,7 +5,7 @@ import { Shell } from '../shell/Shell'
 import { ApprovalCard } from '../ui/ApprovalCard'
 import type { Route } from '../state/router'
 import type { RemoteApproval } from '@/lib/remote/protocol'
-import { openDrawer } from '../state/app'
+import { handleEvent, openDrawer } from '../state/app'
 import { live } from '../state/live'
 import { headlineText, headlineOf, modelOf, needsYou } from '../state/campaigns'
 import { resetApp, useFixtures } from './helpers'
@@ -35,6 +35,19 @@ describe('a room', () => {
     client = useFixtures({ 'rooms.get': room('running'), 'approvals.list': { approvals: [approval()] } })
     show({ name: 'room', id: 'r1' })
     expect(await screen.findByTestId('approval-card', {}, T)).toHaveTextContent('Ada wants to run a command')
+  })
+
+  it('takes the yes away when the room is paused while it asks', async () => {
+    const answers: Record<string, unknown> = { 'rooms.get': room('running'), 'approvals.list': { approvals: [approval()] } }
+    client = useFixtures(answers)
+    show({ name: 'room', id: 'r1' })
+    await screen.findByTestId('approval-allow', {}, T)
+    const usual = client.rpc.getMockImplementation() as (m: string, p: unknown) => Promise<unknown>
+    client.rpc.mockImplementation((async (m: string, p: unknown) =>
+      m === 'approvals.list' ? { approvals: [approval({ scopes: [], denyLabel: 'Dismiss' })] } : usual(m, p)) as never)
+    act(() => handleEvent({ type: 'run.finished', kind: 'room', id: 'r1' }))
+    expect(await screen.findByRole('button', { name: 'Dismiss' }, T)).toBeInTheDocument()
+    expect(screen.queryByTestId('approval-allow')).toBeNull()
   })
 
   it.each(['stopped', 'completed', 'failed'])('starts again when it is %s', async (status) => {

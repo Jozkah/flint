@@ -566,7 +566,8 @@ export function handleEvent(e: RemoteEvent) {
       invalidate(['status', 'sessions.list', `${e.kind === 'room' ? 'rooms' : e.kind}.get`])
       break
     case 'run.finished':
-      invalidate(['status', 'sessions.list', 'thread.messages', 'cowork.get', 'rooms.get'])
+      // What it asked for can no longer be allowed.
+      invalidate(['approvals.list', 'status', 'sessions.list', 'thread.messages', 'cowork.get', 'rooms.get'])
       addNotice(
         {
           kind: e.kind === 'room' ? 'room' : 'run',
