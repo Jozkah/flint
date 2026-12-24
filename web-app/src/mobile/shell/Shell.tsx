@@ -4,6 +4,7 @@ import { respond } from '../ui/respond'
 import { app, back, closeAll, closeSheet, go, useApp } from '../state/app'
 import type { Route } from '../state/router'
 import { LeftNav } from './LeftNav'
+import { Lost } from './Lost'
 import { IosTabBar } from './IosTabBar'
 import { isIos } from '../platform'
 import { backFallback, isTabRoot } from './iosTabs'
@@ -211,6 +212,7 @@ export function Shell() {
   return (
     <div className="app" ref={ref}>
       <div id="views">
+        <Lost />
         <Suspense fallback={<Loading />}>
           <section className="view" key={routeKey(route)}>
             <Screen route={route} />

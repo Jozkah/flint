@@ -3,10 +3,11 @@
 // Keyed by composer: `new` (Home), `chat:<id>`, `cowork:<id>`.
 
 import { createStore } from './store'
-import { client, toast } from './app'
+import { client, toast, waitToRetry } from './app'
 import { downscaleImage } from '../ui/downscale'
 import { RemoteCallError } from '../api/client'
 import { t } from '../i18n'
+import type { RemoteAttachment } from '@/lib/remote/protocol'
 
 export type PhoneAttachment = {
   localId: string
@@ -67,7 +68,7 @@ export async function addFiles(key: string, files: File[]): Promise<void> {
       try {
         const file = isImage ? await downscaleImage(raw) : raw
         patch(key, localId, { size: file.size, name: file.name })
-        const info = await client().upload(file, (f) => patch(key, localId, { progress: f }))
+        const info = await client().upload(file, (f) => patch(key, localId, { progress: f }), waitToRetry)
         patch(key, localId, { status: 'ready', progress: 1, uploadId: info.uploadId, mime: info.mime, name: info.name })
       } catch (e) {
         const msg = e instanceof RemoteCallError ? e.message : t('attachments.uploadFailed')
@@ -105,6 +106,12 @@ export function clearAttachments(key: string) {
 
 /** `@path` references for files on the computer. */
 export const deskRefs = (list: readonly PhoneAttachment[]) => list.filter((a) => a.desk).map((a) => `@${a.desk}`)
+
+/** The files a send carries, as the conversation shows them. */
+export const sentFiles = (key: string): RemoteAttachment[] =>
+  (attachments.get().by[key] ?? [])
+    .filter((a) => a.uploadId && a.status === 'ready')
+    .map((a) => ({ name: a.name, kind: (/^(image|audio|video)\//.exec(a.mime)?.[1] as RemoteAttachment['kind'] | undefined) ?? 'file' }))
 
 /** What a send carries, or why it must wait. */
 export function outgoing(key: string): { ok: true; uploadIds: string[]; refs: string[]; any: boolean } | { ok: false; why: string } {

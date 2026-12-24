@@ -18,7 +18,8 @@ import { idbSet, TOKEN_KEY } from './api/idb'
 import { registerServiceWorker } from './sw/register'
 import { startInstallCapture } from './state/install'
 import { app, handleEvent, installRuntime } from './state/app'
-import { invalidate } from './state/rpc'
+import { invalidate, reconnected } from './state/rpc'
+import { startKeeping } from './state/keep'
 import { readPairingFragment } from './state/router'
 import { apply as applyTheme, startTheme } from './theme'
 import { getLanguage, LANGUAGE_KEY, onLanguageChange } from './i18n'
@@ -114,8 +115,7 @@ async function boot() {
     onState: (conn) => {
       const was = app.get().conn
       app.set({ conn })
-      // Back online: whatever was shown may be out of date.
-      if (conn === 'connected' && was !== 'connected') invalidate([''])
+      if (conn === 'connected' && was !== 'connected') reconnected()
     },
     onUnauthorized: () => {
       store.clear()
@@ -133,6 +133,7 @@ async function boot() {
   })
   client.setUnauthorizedHandler(() => app.set({ auth: 'unpaired' }))
   installRuntime({ client, socket })
+  startKeeping()
   const syncHidden = () => socket.setHidden(document.visibilityState === 'hidden')
   document.addEventListener('visibilitychange', syncHidden)
   syncHidden()

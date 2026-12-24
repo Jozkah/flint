@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}} kommt in einem späteren Update",
     "this": "Das",
     "cantReach": "Dein Computer ist nicht erreichbar",
+    "deviceOffline": "Dieses Gerät ist offline",
     "windowClosed": "Das Flint-Fenster ist auf deinem Computer nicht geöffnet",
     "timeout": "Dein Computer hat nicht rechtzeitig geantwortet",
     "wentWrong": "Etwas ist schiefgelaufen",
@@ -801,12 +802,14 @@
     "thinking": "Denkt nach…",
     "pending": {
       "sending": "Wird gesendet…",
+      "waiting": "Wartet auf die Verbindung",
       "sent": "Gesendet",
       "queued": "In Warteschlange · wird gesendet, wenn der aktuelle Lauf endet",
       "steered": "Steuerung · geht beim nächsten Schritt an den Lauf",
       "failed": "Nicht gesendet"
     },
     "retry": "Wiederholen",
+    "edit": "Bearbeiten",
     "discard": "Verwerfen",
     "messageFrom": "Nachricht von {{from}}: {{text}}",
     "held": "Zurückgehalten · am Computer senden",

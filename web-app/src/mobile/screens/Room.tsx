@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { RoomDetail } from '@/lib/remote/protocol'
 import { TopThread } from '../shell/TopBar'
 import { Composer } from '../shell/Composer'
@@ -8,9 +8,9 @@ import { Tx } from '../ui/trans'
 import { Avatar, Empty, Loading } from '../ui/bits'
 import { compact, duration, speakerColor } from '../ui/format'
 import { Prose } from '../ui/messages'
-import { openDrawer, openSheet, sendMessage } from '../state/app'
+import { openDrawer, openSheet, postMessage } from '../state/app'
 import { useRpc } from '../state/rpc'
-import { pendingFor, useLive } from '../state/live'
+import { pendingFor, prunePending, useLive, withStream } from '../state/live'
 import { PendingBubble, StreamingMessage } from '../ui/live'
 import { useFollow, useStickToBottom } from '../ui/hooks'
 import { t } from '../i18n'
@@ -43,15 +43,16 @@ function UsageStrip({ room }: { room: RoomDetail }) {
 export default function Room({ id }: { id: string }) {
   const { data: room, error } = useRpc('rooms.get', { id })
   const msgs = useRpc('thread.messages', { id, kind: 'room', limit: 100 })
-  const messages = msgs.data?.messages ?? []
-  const stream = useLive((s) => s.streams[id])
+  const { messages, stream: streamShown } = withStream(msgs.data?.messages ?? [], useLive((s) => s.streams[id]))
   const pending = pendingFor(
     useLive((s) => s.pending),
     id,
     messages
   )
   useFollow('room', id)
-  const streamShown = stream && !messages.some((m) => m.id === stream.messageId) ? stream : null
+  useEffect(() => {
+    if (msgs.data) prunePending(id, msgs.data.messages)
+  }, [id, msgs.data])
   const ref = useStickToBottom(messages.length + pending.length + (streamShown?.text.length ?? 0))
   const [to, setTo] = useState<string>('everyone')
   const running = room?.status === 'running'
@@ -161,7 +162,8 @@ export default function Room({ id }: { id: string }) {
             </button>
           </>
         }
-        onSend={async (text) => (await sendMessage('room.send', { id, text, to: to === 'everyone' ? null : to })) !== undefined}
+        draftKey={`room:${id}`}
+        onSend={(text) => postMessage('room.send', { id, text, to: to === 'everyone' ? null : to })}
       />
     </>
   )

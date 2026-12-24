@@ -112,7 +112,8 @@ describe('EventSocket', () => {
     await flush()
     expect(probe).toHaveBeenCalled()
     expect(onUnauthorized).toHaveBeenCalledTimes(1)
-    expect(timers).toHaveLength(0)
+    timers.forEach((t) => t.fn())
+    expect(FakeSocket.all).toHaveLength(1)
   })
 
   it('keeps retrying when the computer is only unreachable', async () => {
@@ -164,6 +165,73 @@ describe('EventSocket', () => {
     // the socket would have been replaced: it must not be.
     expect(FakeSocket.all).toHaveLength(1)
     void timers
+    s.stop()
+  })
+})
+
+describe('a connection that dies without saying so', () => {
+  const ready = (ws: FakeSocket) => {
+    ws.readyState = 1
+    ws.msg({ type: 'ready', deviceId: 'd1' })
+  }
+
+  it('is found out by the regular ping, not only when the page is shown', () => {
+    vi.useFakeTimers()
+    try {
+      const { s, states } = setup({ setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (id) => clearTimeout(id as never) })
+      s.start()
+      ready(FakeSocket.all[0])
+      vi.advanceTimersByTime(25_000)
+      FakeSocket.all[0].msg({ type: 'pong' })
+      vi.advanceTimersByTime(20_000)
+      expect(FakeSocket.all).toHaveLength(1)
+      // The next ping gets no answer.
+      vi.advanceTimersByTime(15_000)
+      expect(FakeSocket.all.length).toBeGreaterThan(1)
+      expect(states).toContain('offline')
+      s.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('an attempt that never opens is given up and made again', () => {
+    vi.useFakeTimers()
+    try {
+      const { s, states } = setup({ setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (id) => clearTimeout(id as never) })
+      s.start()
+      vi.advanceTimersByTime(20_000)
+      expect(FakeSocket.all.length).toBeGreaterThan(1)
+      expect(states).toContain('offline')
+      s.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('asking for it gives up an attempt that hangs, a routine check does not', () => {
+    const { s } = setup()
+    s.start()
+    s.kick()
+    expect(FakeSocket.all).toHaveLength(1)
+    s.kick(true)
+    expect(FakeSocket.all).toHaveLength(2)
+    s.stop()
+  })
+
+  it('a slow answer about the pairing does not hold up or double the next attempt', async () => {
+    let answer!: (ok: boolean) => void
+    const { s, timers } = setup({ probe: () => new Promise((r) => (answer = r)) })
+    s.start()
+    FakeSocket.all[0].drop()
+    await flush()
+    const retry = timers.find((t) => t.ms === 1000)
+    expect(retry).toBeDefined()
+    retry!.fn()
+    expect(FakeSocket.all).toHaveLength(2)
+    answer(true)
+    await flush()
+    expect(timers.filter((t) => t.ms === 1000 || t.ms === 2000)).toHaveLength(1)
     s.stop()
   })
 })

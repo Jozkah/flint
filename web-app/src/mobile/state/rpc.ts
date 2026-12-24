@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import type { RemoteMethod, RemoteMethods } from '@/lib/remote/protocol'
 import type { RemoteCallError } from '../api/client'
-import { client } from './app'
+import { checkConnection, client, socket } from './app'
 
 type Entry = {
   data?: unknown
@@ -13,6 +13,9 @@ type Entry = {
   stale: boolean
   promise?: Promise<void>
 }
+
+/** A read that takes this long has the connection checked. */
+const SLOW_MS = 4_000
 
 const cache = new Map<string, Entry>()
 const listeners = new Set<() => void>()
@@ -41,19 +44,28 @@ function load(method: RemoteMethod, params: unknown, key: string) {
   if (prev?.promise) return prev.promise
   const entry: Entry = { ...prev, loading: true, stale: false }
   cache.set(key, entry)
+  const slow = setTimeout(() => socket()?.kick(), SLOW_MS)
+  // `entry.stale`: something changed while it was being read, so what came
+  // back may already be old. Gone from the cache: `reconnected` let go of it.
   const promise = client()
     .rpc(method, params as never)
     .then(
       (data) => {
+        if (cache.get(key) !== entry) return
         cache.delete(key) // re-insert so the newest read is last in line to go
-        cache.set(key, { data, loading: false, stale: false })
+        cache.set(key, { data, loading: false, stale: entry.stale })
         trim()
       },
       (error: Error) => {
-        cache.set(key, { data: prev?.data, error, loading: false, stale: false })
+        checkConnection(error)
+        if (cache.get(key) !== entry) return
+        cache.set(key, { data: prev?.data, error, loading: false, stale: entry.stale })
       }
     )
-    .finally(notify)
+    .finally(() => {
+      clearTimeout(slow)
+      notify()
+    })
   entry.promise = promise
   notify()
   return promise
@@ -70,6 +82,13 @@ export function invalidate(prefixes: string[]) {
     }
   }
   if (hit) notify()
+}
+
+/** A new connection: whatever was shown may be out of date, and reads still
+ * waiting on the old one may hang, so they are asked again. */
+export function reconnected() {
+  for (const [key, { data, error }] of cache) cache.set(key, { data, error, loading: false, stale: true })
+  notify()
 }
 
 /** Refetches every cached read whose method starts with one of `prefixes`
@@ -96,6 +115,11 @@ export function peekRpc<M extends RemoteMethod>(
   params: RemoteMethods[M]['params']
 ): RemoteMethods[M]['result'] | undefined {
   return cache.get(keyOf(method, params))?.data as RemoteMethods[M]['result'] | undefined
+}
+
+/** What the cached reads whose key starts with `prefix` last returned. */
+export function peekAll<T>(prefix: string): T[] {
+  return [...cache].flatMap(([key, entry]) => (key.startsWith(prefix) && entry.data !== undefined ? [entry.data as T] : []))
 }
 
 export function clearRpcCache() {
@@ -151,7 +175,7 @@ export function useRpc<M extends RemoteMethod>(
   return {
     data: entry?.data as RemoteMethods[M]['result'] | undefined,
     error: entry?.error,
-    loading: Boolean(entry?.loading || (enabled && !entry)),
+    loading: Boolean(entry?.loading || needed),
     reload,
   }
 }

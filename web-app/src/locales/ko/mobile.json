@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}}은(는) 이후 업데이트에서 제공됩니다",
     "this": "이 기능",
     "cantReach": "컴퓨터에 연결할 수 없습니다",
+    "deviceOffline": "이 기기는 오프라인입니다",
     "windowClosed": "컴퓨터에서 Flint 창이 열려 있지 않습니다",
     "timeout": "컴퓨터가 제때 응답하지 않았습니다",
     "wentWrong": "문제가 발생했습니다",
@@ -792,12 +793,14 @@
     "thinking": "생각하는 중…",
     "pending": {
       "sending": "전송하는 중…",
+      "waiting": "연결을 기다리는 중",
       "sent": "전송됨",
       "queued": "대기 중 · 현재 실행이 끝나면 전송됩니다",
       "steered": "방향 조정 중 · 실행의 다음 단계에 전달됩니다",
       "failed": "전송되지 않음"
     },
     "retry": "다시 시도",
+    "edit": "수정",
     "discard": "취소",
     "messageFrom": "{{from}}의 메시지: {{text}}",
     "held": "보류됨 · 컴퓨터에서 전송하세요",

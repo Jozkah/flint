@@ -40,6 +40,9 @@ export type ClientOptions = {
   timeoutMs?: number
 }
 
+/** Repeats of one upload request that got no answer. */
+const UPLOAD_RETRIES = 8
+
 let seq = 0
 const nextId = () => `p${Date.now().toString(36)}${(seq++).toString(36)}`
 
@@ -148,16 +151,30 @@ export class RemoteClient {
   }
 
   /** Uploads a file in 1 MiB chunks, resuming where the computer says it
-   * got to after a dropped chunk. Resolves with the computer's checked type. */
+   * got to after a dropped chunk. Resolves with the computer's checked type.
+   * `untilReachable` waits before a request that got no answer is repeated. */
   async upload(
     file: Blob & { name: string },
-    onProgress?: (fraction: number) => void
+    onProgress?: (fraction: number) => void,
+    untilReachable: () => Promise<void> = async () => {}
   ): Promise<UploadInfo> {
-    const start = await this.request<{ uploadId: string; chunkSize: number }>('/upload', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: file.name, size: file.size, mime: file.type }),
-    })
+    const patiently = async <T>(call: () => Promise<T>): Promise<T> => {
+      for (let left = UPLOAD_RETRIES; ; left--) {
+        try {
+          return await call()
+        } catch (e) {
+          if (!(e instanceof RemoteCallError) || (e.code !== 'network' && e.code !== 'timeout') || left === 0) throw e
+          await untilReachable()
+        }
+      }
+    }
+    const start = await patiently(() =>
+      this.request<{ uploadId: string; chunkSize: number }>('/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: file.name, size: file.size, mime: file.type }),
+      })
+    )
     const id = start.uploadId
     const step = Math.max(64 * 1024, Math.min(start.chunkSize || 1024 * 1024, 1024 * 1024))
     let offset = 0
@@ -165,16 +182,17 @@ export class RemoteClient {
     while (offset < file.size) {
       const chunk = file.slice(offset, offset + step)
       try {
-        const r = await this.request<{ received: number }>(`/upload/${id}?offset=${offset}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/octet-stream' },
-          body: chunk,
-        })
+        const r = await patiently(() =>
+          this.request<{ received: number }>(`/upload/${id}?offset=${offset}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: chunk,
+          })
+        )
         offset = r.received
         retries = 0
       } catch (e) {
-        if (!(e instanceof RemoteCallError) || retries >= 3) throw e
-        if (e.code === 'bad_offset' || e.code === 'network' || e.code === 'timeout') {
+        if (e instanceof RemoteCallError && e.code === 'bad_offset' && retries < 3) {
           retries++
           // Where the computer actually is: its 409 says, else start of chunk.
           const at = /byte (\d+)/.exec(e.message)
@@ -185,7 +203,7 @@ export class RemoteClient {
       }
       onProgress?.(file.size ? offset / file.size : 1)
     }
-    return this.request<UploadInfo>(`/upload/${id}/finish`, { method: 'POST' })
+    return patiently(() => this.request<UploadInfo>(`/upload/${id}/finish`, { method: 'POST' }))
   }
 
   /** Drops an upload the user removed before sending. */

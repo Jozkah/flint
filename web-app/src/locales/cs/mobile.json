@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}} přijde v pozdější aktualizaci",
     "this": "Tato funkce",
     "cantReach": "Počítač není dostupný",
+    "deviceOffline": "Toto zařízení je offline",
     "windowClosed": "Okno Flintu na počítači není otevřené",
     "timeout": "Počítač neodpověděl včas",
     "wentWrong": "Něco se pokazilo",
@@ -819,12 +820,14 @@
     "thinking": "Přemýšlení…",
     "pending": {
       "sending": "Odesílání…",
+      "waiting": "Čeká se na připojení",
       "sent": "Odesláno",
       "queued": "Ve frontě · odešle se po skončení aktuálního běhu",
       "steered": "Řízení · dorazí do běhu v dalším kroku",
       "failed": "Neodesláno"
     },
     "retry": "Zkusit znovu",
+    "edit": "Upravit",
     "discard": "Zahodit",
     "messageFrom": "Zpráva od {{from}}: {{text}}",
     "held": "Zadrženo · odešlete na počítači",

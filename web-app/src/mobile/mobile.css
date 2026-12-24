@@ -94,7 +94,7 @@ svg.i{width:16px;height:16px;flex:none}
 /* messages */
 .msg{margin-bottom:16px;animation:msgin .42s var(--expo) both}
 @keyframes msgin{from{opacity:0;transform:translateY(6px)}}
-.ub{align-self:flex-end;max-width:85%;background:var(--muted);box-shadow:inset 0 0 0 .8px var(--border);border-radius:14px 14px 4px 14px;padding:9px 12px;font-size:14px;line-height:1.5}
+.ub{align-self:flex-end;max-width:85%;background:var(--muted);box-shadow:inset 0 0 0 .8px var(--border);border-radius:14px 14px 4px 14px;padding:9px 12px;font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 :root:not(.dark) .ub{background:#EFEFF0}
 .steered{align-self:flex-end;font-size:11px;color:var(--muted-foreground);margin:-12px 0 12px;display:flex;gap:4px;align-items:center}
 .ah{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--subtle-foreground);margin-bottom:6px}
@@ -598,6 +598,8 @@ button,label,.waitcard,.srch,.stat{box-sizing:border-box!important}
 /* ---- Phase 3: live state ---- */
 .pendst{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:-8px 2px 12px;font-size:11.5px;color:var(--muted-foreground)}
 .pendst .btn.sm{height:22px;font-size:11px;padding:0 8px}
+.lost{flex:none;display:flex;align-items:center;gap:8px;padding:6px 8px 6px 14px;border-bottom:.8px solid var(--border);background:var(--muted);color:var(--secondary-foreground);font-size:12.5px}
+.lost svg.i{width:14px;height:14px;color:var(--warning)}.lost span{flex:1;min-width:0}
 .prose .caret{margin-left:2px}
 .apnote{font-size:11.5px;color:var(--muted-foreground)}
 .apfrom{font-size:12px;color:var(--muted-foreground);font-weight:400}

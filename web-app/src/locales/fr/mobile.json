@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}} arrivera dans une prochaine mise à jour",
     "this": "Ceci",
     "cantReach": "Impossible de joindre votre ordinateur",
+    "deviceOffline": "Cet appareil est hors ligne",
     "windowClosed": "La fenêtre de Flint n'est pas ouverte sur votre ordinateur",
     "timeout": "Votre ordinateur n'a pas répondu à temps",
     "wentWrong": "Une erreur s'est produite",
@@ -810,12 +811,14 @@
     "thinking": "Réflexion…",
     "pending": {
       "sending": "Envoi…",
+      "waiting": "En attente de la connexion",
       "sent": "Envoyé",
       "queued": "En file d'attente · envoyé à la fin de l'exécution en cours",
       "steered": "Orientation · transmis à l'exécution à sa prochaine étape",
       "failed": "Non envoyé"
     },
     "retry": "Réessayer",
+    "edit": "Modifier",
     "discard": "Abandonner",
     "messageFrom": "Message de {{from}} : {{text}}",
     "held": "En attente · envoyez-le depuis l'ordinateur",
