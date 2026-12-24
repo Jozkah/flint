@@ -202,6 +202,9 @@ export function isContextLengthError(error: unknown): boolean {
 }
 
 export function isSummaryMessage(message: UIMessage): boolean {
+  // A chat's reply carries the compaction made for it too, for the divider in
+  // front of it. It is still what the model said and did.
+  if (message.role === 'assistant') return false
   return (
     message.id.startsWith(SUMMARY_ID_PREFIX) ||
     !!(message.metadata as { compaction?: unknown } | undefined)?.compaction
@@ -210,6 +213,7 @@ export function isSummaryMessage(message: UIMessage): boolean {
 
 /** The compaction a summary message carries, if it is one. */
 export function compactionOf(message: UIMessage): CompactionRecord | null {
+  if (!isSummaryMessage(message)) return null
   const record = (message.metadata as { compaction?: CompactionRecord } | undefined)
     ?.compaction
   return record ?? null

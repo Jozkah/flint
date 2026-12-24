@@ -61,6 +61,9 @@ vi.mock('@/lib/rooms/roomTools', async (orig) => ({
 import { CustomChatTransport } from '@/lib/custom-chat-transport'
 import { CoworkChatTransport } from '@/lib/coworkTransport'
 import { runTurn, type PendingToolCall } from '@/lib/coworkRunner'
+import { createCompactRun, effectiveWindow } from '@/lib/cowork/run/compactRun'
+import { DEFAULT_COMPACTION_POLICY } from '@/lib/compactionPolicy'
+import { modelSummarizer } from '@/lib/compactionSummarizer'
 import { runSubagent } from '@/lib/coworkSubagent'
 import { runRoom } from '@/lib/rooms/engine'
 import { streamParticipantReply } from '@/lib/rooms/participantModel'
@@ -137,6 +140,8 @@ export class Chat {
   servers: Record<string, string> = {}
   /** Called when the calls of a reply have been run. */
   ran: () => void = () => {}
+  /** What a call comes back with. */
+  result: () => string = () => 'found'
   system: string
   private partial = ''
 
@@ -210,7 +215,7 @@ export class Chat {
   }
 
   private async finish(stopAt?: (reply: UIMessage) => boolean): Promise<string> {
-    for (let round = 0; round < 20; round++) {
+    for (let round = 0; round < 100; round++) {
       const reply = await this.request(stopAt)
       const open = ((reply?.parts ?? []) as unknown as ToolPart[]).filter(
         (p) => p.state === 'input-available'
@@ -222,7 +227,7 @@ export class Chat {
       }
       for (const call of open) {
         call.state = 'output-available'
-        call.output = 'found'
+        call.output = this.result()
       }
       this.ran()
     }
@@ -245,10 +250,49 @@ const quiet = {
   onToolCall: () => {},
 }
 
+/** The compaction of a run in `window`, whose summaries the run's own model writes. */
+function compactionIn(window: number, transport: Cowork, autoCompact: boolean) {
+  const { selectedProvider, selectedModel } = useModelProvider.getState()
+  const modelId = selectedModel?.id ?? ''
+  let learned: number | null = null
+  const summaryMaxTokens = DEFAULT_COMPACTION_POLICY.summaryMaxTokens
+  return createCompactRun({
+    sid: 's1',
+    runId: 'r1',
+    autoCompact,
+    runWindow: window,
+    compactionPolicy: DEFAULT_COMPACTION_POLICY,
+    selectedProvider,
+    selectedModelId: modelId,
+    transport,
+    summarize: modelSummarizer({
+      provider: selectedProvider,
+      modelId,
+      session: 's1',
+      maxOutputTokens: summaryMaxTokens,
+      window: () => effectiveWindow(window, learned),
+      model: () => transport.model,
+    }),
+    getLearnedWindow: () => learned,
+    setLearnedWindow: (tokens) => {
+      learned = tokens
+    },
+    setCompacting: () => {},
+    pushLive: () => {},
+  })
+}
+
 /** A Cowork run over `history`. */
 export async function cowork(
   history: UIMessage[],
-  opts: { tools?: () => Record<string, ReturnType<typeof offers>> } = {}
+  opts: {
+    tools?: () => Record<string, ReturnType<typeof offers>>
+    /** The window the run plans for; without one nothing is ever compacted. */
+    window?: number
+    autoCompact?: boolean
+    /** What a call comes back with. */
+    result?: (call: PendingToolCall) => string
+  } = {}
 ) {
   const transport = new Cowork('s1', {
     planMode: false,
@@ -268,6 +312,7 @@ export async function cowork(
       deps: {
         sendStep: (messages, abortSignal, step) => {
           transport.textOnlyNext = step?.textOnly === true
+          transport.lengthRecoveryNext = step?.lengthRecovery === true
           return transport.sendMessages({
             chatId: 's1',
             messages,
@@ -280,10 +325,13 @@ export async function cowork(
         preflightRefusal: () => transport.lastPreflightRefusal,
         dispatch: async (call) => {
           ran.push(call)
-          return { output: 'found' }
+          return { output: opts.result?.(call) ?? 'found' }
         },
         sink: quiet,
         onStep: () => {},
+        ...(opts.window
+          ? { compact: compactionIn(opts.window, transport, opts.autoCompact ?? true) }
+          : {}),
         nextMessageId: () => `a${history.length}-${id++}`,
       },
     })
