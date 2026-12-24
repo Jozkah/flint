@@ -21,6 +21,7 @@ vi.mock('@/lib/chat/threadHelpers', () => ({
   serverForTool: () => undefined,
 }))
 vi.mock('@/lib/chatLoopGuard', () => ({
+  beginChatStep: () => 1,
   chatLoopStop: () => null,
   chatTurnId: () => 'turn',
   noteChatToolCall: () => {},

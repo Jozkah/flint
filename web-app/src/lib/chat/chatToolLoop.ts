@@ -67,7 +67,12 @@ import {
 import { chatForcedPrompt } from '@/lib/chatToolGuard'
 import { GIT_TOOL_NAME, gitApproval, gitRemoteFacts } from '@/lib/gitTool'
 import { attributeGitInput } from '@/lib/gitAttribution'
-import { chatLoopStop, chatTurnId, noteChatToolCall } from '@/lib/chatLoopGuard'
+import {
+  beginChatStep,
+  chatLoopStop,
+  chatTurnId,
+  noteChatToolCall,
+} from '@/lib/chatLoopGuard'
 import {
   recordToolActivity,
   resourceOf,
@@ -211,6 +216,12 @@ export function runChatToolLoop(
   // The loop guard's history spans the whole reply to the user's
   // message, however many assistant message ids its steps are given.
   const loopTurn = chatTurnId(finishedMessages ?? [], messageId)
+  // This loop runs once per model response, so its calls are one attempt.
+  const loopStep = beginChatStep(
+    threadId,
+    loopTurn,
+    finishedMessages ?? []
+  )
 
   const ragToolNames = useAppState.getState().ragToolNames
   const mcpToolNames = useAppState.getState().mcpToolNames
@@ -288,7 +299,7 @@ export function runChatToolLoop(
         // call after call -- is stopped here, whatever the arguments, the
         // same check Cowork makes (runLoopGuard.ts). The refusal tells the
         // model to stop and explain; it is shown in the tool card too.
-        const loopStop = chatLoopStop(threadId, loopTurn)
+        const loopStop = chatLoopStop(threadId, loopTurn, loopStep)
         if (loopStop) {
           await recordToolActivity({
             ...permissionEvent,
@@ -693,6 +704,7 @@ export function runChatToolLoop(
         )
         noteChatToolCall(threadId, loopTurn, {
           tool: toolName,
+          step: loopStep,
           input: toolCall.input,
           failed: result.isError,
           error: result.error

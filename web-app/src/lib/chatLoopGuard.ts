@@ -13,20 +13,33 @@
  * history every step, and a model calling the same tools over and over was
  * never seen to repeat anything.
  *
- * The first trip refuses the call and tells the model to stop and explain,
- * leaving it one more reply. A model that calls tools again after being told
- * has used that reply, and the turn is ended (`end: true`).
+ * A trip refuses the call and tells the model to change course, and the turn
+ * goes on. A model that keeps looping after that is told to stop and explain,
+ * leaving it one more reply; if it calls tools again it has used that reply,
+ * and the turn is ended (`end: true`).
  */
 
 import {
   detectLoop,
   loopFinalTurnNote,
+  loopSteerNote,
   loopStopMessage,
+  newLoopRecovery,
+  takeLoopRecovery,
+  type LoopRecovery,
   type LoopVerdict,
   type ObservedCall,
 } from '@/lib/runLoopGuard'
 
-type TurnHistory = { turnId: string; calls: ObservedCall[]; stopped: boolean }
+type TurnHistory = {
+  turnId: string
+  calls: ObservedCall[]
+  /** The step whose call was refused with the word to stop and explain. */
+  stoppedAt: number | null
+  recovery: LoopRecovery
+  /** Model responses of this turn whose calls have started running. */
+  steps: number
+}
 
 const turns = new Map<string, TurnHistory>()
 
@@ -38,9 +51,49 @@ export function forgetChatLoopGuard(threadId: string): void {
 function historyFor(threadId: string, turnId: string): TurnHistory {
   const known = turns.get(threadId)
   if (known && known.turnId === turnId) return known
-  const fresh: TurnHistory = { turnId, calls: [], stopped: false }
+  const fresh: TurnHistory = {
+    turnId,
+    calls: [],
+    stoppedAt: null,
+    recovery: newLoopRecovery(),
+    steps: 0,
+  }
   turns.set(threadId, fresh)
   return fresh
+}
+
+type TurnMessage = {
+  role: string
+  parts?: ReadonlyArray<{ type: string; state?: unknown }>
+}
+
+/** Whether no tool call of the reply to the last user message has ended yet. */
+function isFirstStep(messages: ReadonlyArray<TurnMessage>): boolean {
+  const asked = messages.map((m) => m.role).lastIndexOf('user')
+  if (asked < 0) return false
+  return !messages
+    .slice(asked + 1)
+    .some((m) =>
+      m.parts?.some(
+        (p) => p.state === 'output-available' || p.state === 'output-error'
+      )
+    )
+}
+
+/**
+ * Called once per model response, before its calls run. Returns its number.
+ *
+ * A first step starts the history afresh, because answering the same user
+ * message again (Regenerate) is a new attempt: the reply it replaces may have
+ * been stopped, and the new one would end at its first call.
+ */
+export function beginChatStep(
+  threadId: string,
+  turnId: string,
+  messages: ReadonlyArray<TurnMessage>
+): number {
+  if (isFirstStep(messages)) turns.delete(threadId)
+  return ++historyFor(threadId, turnId).steps
 }
 
 export type ChatLoopStop = {
@@ -53,13 +106,32 @@ export type ChatLoopStop = {
 
 /**
  * Checked before a Chat tool call runs. Returns why it must not run, or null.
+ * `step` is the call's model response, from `beginChatStep`.
  */
-export function chatLoopStop(threadId: string, turnId: string): ChatLoopStop | null {
+export function chatLoopStop(
+  threadId: string,
+  turnId: string,
+  step = 0
+): ChatLoopStop | null {
   const turn = historyFor(threadId, turnId)
   const verdict = detectLoop(turn.calls)
   if (!verdict.tripped) return null
-  const end = turn.stopped
-  turn.stopped = true
+  if (
+    turn.stoppedAt === null &&
+    takeLoopRecovery(turn.recovery, verdict, turn.calls)
+  ) {
+    turn.calls = []
+    return {
+      verdict,
+      errorText:
+        `This call was not run. ${loopSteerNote(verdict)} ` +
+        'If this call already was a different approach, send it again.',
+      end: false,
+    }
+  }
+  // Calls sent together with the refused one came before the model was told.
+  const end = turn.stoppedAt !== null && step > turn.stoppedAt
+  turn.stoppedAt ??= step
   return {
     verdict,
     errorText: `${loopStopMessage(verdict)}\n\n${loopFinalTurnNote(verdict)}`,

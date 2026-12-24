@@ -4,7 +4,12 @@
  * This guard is intentionally based on observed tool calls rather than model
  * narration. If the history shows that a run is repeating work, repeatedly
  * hitting a blocker, or inching through one file in tiny windows, the harness
- * stops tool use before the step budget is wasted.
+ * steps in before the step budget is wasted: it first tells the model to change
+ * course (`takeLoopRecovery`), and stops tool use only when that did not help.
+ *
+ * Attempts are counted, not calls. Calls sent together in one step were all
+ * chosen before any of their results came back, so however many of them fail or
+ * repeat, the model has made one attempt (`ObservedCall.step`).
  */
 
 import { uiText } from '@/lib/uiText'
@@ -35,7 +40,8 @@ export const DENIAL_LIMIT = 6
 export const DENIAL_TOTAL_LIMIT = 15
 export const NO_PROGRESS_LIMIT = 2
 export const DELEGATION_DEPTH_LIMIT = 3
-
+/** Times a run is steered away from a loop before the next one stops it. */
+export const MAX_LOOP_RECOVERIES = 2
 /**
  * Four adjacent tiny reads, or four reads that keep the same start and reveal
  * only a few more lines each time, is not useful pagination. Both patterns were
@@ -231,6 +237,35 @@ export type ObservedCall = {
    */
   result?: string
   depth?: number
+  /**
+   * The model response this call came from. Calls sharing one count as a single
+   * attempt; a call without one stands alone.
+   */
+  step?: number
+}
+
+/**
+ * Tells the first call for a key in a step from the others in that step, so a
+ * batch the model sent before seeing any result is counted once.
+ */
+function oncePerStep(): (key: string, call: ObservedCall) => boolean {
+  const last = new Map<string, number>()
+  return (key, call) => {
+    if (call.step === undefined) return true
+    if (last.get(key) === call.step) return false
+    last.set(key, call.step)
+    return true
+  }
+}
+
+/** Whether another call to the same tool in the same step succeeded. */
+function succeededAlongside(calls: ObservedCall[]): (call: ObservedCall) => boolean {
+  const succeeded = new Set<string>()
+  for (const call of calls) {
+    if (call.step !== undefined && call.failed === false)
+      succeeded.add(`${call.step}:${call.tool}`)
+  }
+  return (call) => succeeded.has(`${call.step}:${call.tool}`)
 }
 
 const UUID_PATTERN =
@@ -337,6 +372,7 @@ function stableFailureRepeat(calls: ObservedCall[]): LoopVerdict | null {
     string,
     { tool: string; stable: StableFailureClass; scope: string; count: number }
   >()
+  const first = oncePerStep()
   for (const call of calls) {
     if (call.failed === false) {
       // A success means the blocker was cleared (stash then checkout, push then
@@ -357,6 +393,7 @@ function stableFailureRepeat(calls: ObservedCall[]): LoopVerdict | null {
     if (!stable) continue
     const scope = stableFailureScope(call, stable)
     const key = `${call.tool}:${stable}:${scope}`
+    if (!first(key, call)) continue
     const count = (counts.get(key)?.count ?? 0) + 1
     counts.set(key, { tool: call.tool, stable, scope, count })
     if (count >= 2) {
@@ -539,9 +576,11 @@ function detectLoopCore(calls: ObservedCall[]): LoopVerdict {
   const exact = new Map<string, number>()
   const lastResult = new Map<string, string>()
   const failures = new Map<string, number>()
+  const firstCall = oncePerStep()
+  const firstFailure = oncePerStep()
   for (const call of calls) {
     const key = canonicalKey(call)
-    let seen = (exact.get(key) ?? 0) + 1
+    let seen = (exact.get(key) ?? 0) + (firstCall(key, call) ? 1 : 0)
     if (call.failed === false && call.result !== undefined) {
       // A success that answers differently than the last one is progress.
       if (lastResult.has(key) && lastResult.get(key) !== call.result) seen = 1
@@ -564,6 +603,7 @@ function detectLoopCore(calls: ObservedCall[]): LoopVerdict {
     if (!call.failed) continue
     const error = call.error ?? ''
     const failureKey = `${call.tool}::${genericFailureScope(call, error)}::${error}`
+    if (!firstFailure(failureKey, call)) continue
     const count = (failures.get(failureKey) ?? 0) + 1
     failures.set(failureKey, count)
     if (count < (isDenial(call.error) ? DENIAL_LIMIT : FAILURE_LIMIT)) continue
@@ -606,8 +646,9 @@ function detectLoopCore(calls: ObservedCall[]): LoopVerdict {
  */
 function denialBudget(calls: ObservedCall[]): LoopVerdict | null {
   let denied = 0
+  const first = oncePerStep()
   for (const call of calls) {
-    if (!call.failed || !isDenial(call.error)) continue
+    if (!call.failed || !isDenial(call.error) || !first('denied', call)) continue
     denied += 1
     if (denied >= DENIAL_TOTAL_LIMIT) {
       return {
@@ -625,6 +666,8 @@ function shellFailures(calls: ObservedCall[]): LoopVerdict | null {
   let streakClass: ShellFailureClass | null = null
   let streak = 0
   let told = 0
+  const first = oncePerStep()
+  const recovered = succeededAlongside(calls)
 
   for (const call of calls) {
     if (call.tool !== SHELL_TOOL) continue
@@ -637,7 +680,8 @@ function shellFailures(calls: ObservedCall[]): LoopVerdict | null {
     if (
       call.error &&
       TOLD_NOT_TO_RETRY.test(call.error) &&
-      !NULL_DEVICE_REFUSED.test(call.error)
+      !NULL_DEVICE_REFUSED.test(call.error) &&
+      first('told', call)
     ) {
       told += 1
       if (told >= 2) {
@@ -650,7 +694,7 @@ function shellFailures(calls: ObservedCall[]): LoopVerdict | null {
     }
 
     if (isDenial(call.error)) continue
-    total += 1
+    if (first('total', call)) total += 1
     if (total >= SHELL_FAILURE_BUDGET) {
       return {
         tripped: true,
@@ -659,7 +703,9 @@ function shellFailures(calls: ObservedCall[]): LoopVerdict | null {
       }
     }
 
+    if (recovered(call)) continue
     const kind = classifyShellFailure(call.error)
+    if (!first(`kind:${kind}`, call)) continue
     if (kind && kind === streakClass) streak += 1
     else {
       streakClass = kind
@@ -678,6 +724,8 @@ function shellFailures(calls: ObservedCall[]): LoopVerdict | null {
 
 function toolFailureStreak(calls: ObservedCall[]): LoopVerdict | null {
   const streaks = new Map<string, number>()
+  const first = oncePerStep()
+  const recovered = succeededAlongside(calls)
   for (const call of calls) {
     if (call.tool === SHELL_TOOL || call.failed === undefined) continue
     if (call.failed && isDenial(call.error)) continue
@@ -685,6 +733,7 @@ function toolFailureStreak(calls: ObservedCall[]): LoopVerdict | null {
       streaks.delete(call.tool)
       continue
     }
+    if (recovered(call) || !first(call.tool, call)) continue
     const streak = (streaks.get(call.tool) ?? 0) + 1
     streaks.set(call.tool, streak)
     if (streak >= TOOL_FAILURE_STREAK_LIMIT) {
@@ -722,6 +771,50 @@ function noProgressCycle(calls: ObservedCall[]): LoopVerdict | null {
     }
   }
   return null
+}
+
+/** How often a run was steered away from a loop. */
+export type LoopRecovery = { used: number }
+
+export const newLoopRecovery = (): LoopRecovery => ({ used: 0 })
+
+/** A call the user was asked about and refused (`approvalGate.ts`). */
+const REFUSED_BY_USER = /^The user did not allow /
+
+/**
+ * Whether a tripped run may go on with a note to change course instead of
+ * being stopped. The caller starts the guard's history afresh when it does.
+ *
+ * Not for runaway delegation, and not when what failed last is the user saying
+ * no: carrying on there only asks them again. Recoveries are not given back
+ * after a quiet stretch: a loop over several calls takes many steps to be seen,
+ * and would be steered for ever.
+ */
+export function takeLoopRecovery(
+  recovery: LoopRecovery,
+  verdict: LoopVerdict & { tripped: true },
+  calls: ObservedCall[]
+): boolean {
+  if (verdict.reason === 'recursive-delegation') return false
+  const lastFailure = calls.filter((call) => call.failed).at(-1)
+  if (REFUSED_BY_USER.test(lastFailure?.error ?? '')) return false
+  if (recovery.used >= MAX_LOOP_RECOVERIES) return false
+  recovery.used += 1
+  return true
+}
+
+/** What a model that is allowed to go on is told. */
+export function loopSteerNote(
+  verdict: LoopVerdict & { tripped: true }
+): string {
+  return (
+    `This is not making progress: ${verdict.detail}. Change approach ` +
+    'instead of sending more of the same. Read the last error, use what you already have, ' +
+    'and try a different tool or different arguments. ' +
+    (verdict.hint ? `${verdict.hint} ` : '') +
+    'If nothing else can work, answer the user with what you found and what ' +
+    'is in the way.'
+  )
 }
 
 export function loopStopMessage(

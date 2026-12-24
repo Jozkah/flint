@@ -3,6 +3,7 @@ import { __testing, chatLoopStop, chatTurnId, noteChatToolCall } from '../chatLo
 import {
   canonicalKey,
   detectLoop,
+  MAX_LOOP_RECOVERIES,
   REPEAT_LIMIT,
   TOOL_FAILURE_STREAK_LIMIT,
 } from '../runLoopGuard'
@@ -43,17 +44,24 @@ describe('failing-tool streak', () => {
 describe('Chat loop guard', () => {
   beforeEach(() => __testing.reset())
 
-  it('refuses the next call once the streak trips, then ends the turn', () => {
-    for (let i = 0; i < TOOL_FAILURE_STREAK_LIMIT; i++) {
-      expect(chatLoopStop('t1', 'm1')).toBeNull()
-      noteChatToolCall('t1', 'm1', failing(i))
+  it('refuses the next call once steering has not helped, then ends the turn', () => {
+    const streak = () => {
+      for (let i = 0; i < TOOL_FAILURE_STREAK_LIMIT; i++) {
+        expect(chatLoopStop('t1', 'm1')).toBeNull()
+        noteChatToolCall('t1', 'm1', failing(i))
+      }
     }
+    for (let i = 0; i < MAX_LOOP_RECOVERIES; i++) {
+      streak()
+      expect(chatLoopStop('t1', 'm1')?.errorText).toMatch(/^This call was not run\./)
+    }
+    streak()
     const first = chatLoopStop('t1', 'm1')
     expect(first?.end).toBe(false)
     expect(first?.errorText).toMatch(/^Stopped: execute_command failed 5 times in a row/)
     expect(first?.errorText).toMatch(/Do not call any tools/)
     // The model was told and called a tool again: the turn ends.
-    expect(chatLoopStop('t1', 'm1')?.end).toBe(true)
+    expect(chatLoopStop('t1', 'm1', 1)?.end).toBe(true)
   })
 
   it('starts over with a new assistant message', () => {

@@ -12,7 +12,11 @@ import {
 import {
   detectLoop,
   loopFinalTurnNote,
+  loopSteerNote,
   loopStopNotice,
+  newLoopRecovery,
+  takeLoopRecovery,
+  type LoopRecovery,
   type ObservedCall,
 } from '@/lib/runLoopGuard'
 import {
@@ -434,6 +438,8 @@ type RunState = {
   messages: UIMessage[]
   /** Every tool call this run made, for the loop guard. AH-029/AH-030. */
   observed: ObservedCall[]
+  /** How often the loop guard has already steered this run. */
+  loopRecovery: LoopRecovery
   step: number
   // Not a running sum of each step's `total_tokens`: every step replays the whole
   // conversation, so summing totals charges the same context once per step.
@@ -923,6 +929,7 @@ async function runToolCalls(
         error: outcome.output,
         path: pathOf(call.input),
         after: undefined,
+        step: st.step,
       })
       if (await yieldToSteering(index)) break
       continue
@@ -944,6 +951,7 @@ async function runToolCalls(
       after: outcome.diff,
       result:
         typeof outcome.output === 'string' ? outcome.output : undefined,
+      step: st.step,
     })
     if (await yieldToSteering(index)) break
   }
@@ -951,7 +959,11 @@ async function runToolCalls(
 }
 
 /**
- * Stop a run that has stopped getting anywhere. AH-029/AH-030.
+ * Steer, then stop, a run that has stopped getting anywhere. AH-029/AH-030.
+ *
+ * A trip first costs the run nothing but a note to change course, sent with the
+ * step's other harness notes; only a run that keeps looping after that is
+ * stopped.
  *
  * Counted from what happened rather than asked of the model: a model in a
  * loop is the one most likely to insist it is about to finish, so the
@@ -972,6 +984,18 @@ async function guardLoop(
   // not write.
   const last = result.toolCalls[result.toolCalls.length - 1]
   const lastOutcome = last ? outcomes.get(last.toolCallId) : undefined
+  if (
+    last &&
+    lastOutcome &&
+    takeLoopRecovery(st.loopRecovery, loop, st.observed)
+  ) {
+    st.observed = []
+    outcomes.set(last.toolCallId, {
+      ...lastOutcome,
+      note: [lastOutcome.note, loopSteerNote(loop)].filter(Boolean).join(' '),
+    })
+    return null
+  }
   if (last && lastOutcome) {
     outcomes.set(last.toolCallId, {
       ...lastOutcome,
@@ -1063,6 +1087,7 @@ export async function runTurn(opts: RunTurnOptions): Promise<RunOutcome> {
   const st: RunState = {
     messages: [...opts.messages],
     observed: [],
+    loopRecovery: newLoopRecovery(),
     step: 0,
     spend: newSpend(opts.sessionTokens ?? 0),
     usage: null,
