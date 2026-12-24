@@ -86,6 +86,7 @@ pub(crate) mod tool_name_cap;
 #[cfg(not(feature = "cli"))]
 pub mod memory_consolidation;
 pub mod notify;
+mod on_the_wire;
 pub mod plan;
 pub mod plugin_commands;
 pub mod plugins;

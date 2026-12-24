@@ -57,7 +57,7 @@ fn signatures(body: &Value) -> Vec<Value> {
 }
 
 /// A step more: what the model called, and what came of it.
-fn with_results(body: &mut Value, completion: &Value) {
+pub(super) fn with_results(body: &mut Value, completion: &Value) {
     let messages = body["messages"].as_array_mut().expect("messages");
     let message = completion["choices"][0]["message"].clone();
     let calls = message["tool_calls"].as_array().expect("calls").clone();
@@ -106,7 +106,7 @@ fn run_under_way(model: &str) -> Value {
 
 #[test]
 fn a_call_without_a_signature_goes_with_a_stand_in_where_one_is_needed() {
-    let sent = |url: &str, model: &str| signatures(&refusals::fit(url, &run_under_way(model)));
+    let sent = |url: &str, model: &str| signatures(&refusals::fit(url, run_under_way(model)));
     assert_eq!(sent(GOOGLE, GEMINI), [Value::Null, json!("one"), json!(STAND_IN)]);
     // These do not need one, or have not said so.
     let as_it_is = [Value::Null, json!("one"), Value::Null];
@@ -117,7 +117,7 @@ fn a_call_without_a_signature_goes_with_a_stand_in_where_one_is_needed() {
 /// Strict servers refuse a request with a field they do not know.
 #[test]
 fn another_makers_model_gets_no_signatures() {
-    let body = refusals::fit("https://api.groq.com/openai/v1/chat/completions", &run_under_way("gpt-oss-120b"));
+    let body = refusals::fit("https://api.groq.com/openai/v1/chat/completions", run_under_way("gpt-oss-120b"));
     assert!(!body.to_string().contains("extra_content"));
 }
 

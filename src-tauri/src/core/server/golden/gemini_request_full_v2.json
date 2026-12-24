@@ -166,14 +166,14 @@
         {
           "name": "read",
           "description": "r",
-          "parameters": {
+          "parametersJsonSchema": {
             "type": "object"
           }
         },
         {
           "name": "bare",
           "description": null,
-          "parameters": {}
+          "parametersJsonSchema": {}
         }
       ]
     }

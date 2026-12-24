@@ -12,7 +12,10 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use regex::Regex;
 use serde_json::Value;
 
+use crate::core::openai_schema::normalize_openai_tools_in_chat_body;
+
 mod beside_tools;
+mod definitions;
 mod settings;
 mod signatures;
 mod thinking;
@@ -28,6 +31,7 @@ pub(super) const MAX_ROUNDS: u32 = 20;
 /// What is known of one model at one address.
 #[derive(Default)]
 struct Known {
+    definitions: definitions::Definitions,
     settings: settings::Settings,
     thinking: thinking::Thinking,
     beside_tools: beside_tools::BesideTools,
@@ -36,13 +40,15 @@ struct Known {
 
 impl Known {
     fn fit(&self, url: &str, body: &mut Value) {
+        self.definitions.fit(body);
+        settings::without_tools_no_choice(body);
         self.settings.fit(body);
         self.thinking.fit(url, body);
         self.beside_tools.fit(body);
         self.signatures.fit(url, body);
     }
 
-    fn learn(&mut self, refused: &Refused<'_>, complaint: &str) {
+    fn learn(&mut self, refused: &Refused<'_>, complaint: &str, words: &str) {
         // It names the effort as well, and there is nothing wrong with that.
         if self.beside_tools.learn(complaint) {
             return;
@@ -51,6 +57,7 @@ impl Known {
         let mut understood = self.thinking.learn(complaint, refused.sent);
         understood |= self.settings.learn(complaint, refused);
         understood |= self.signatures.learn(complaint, refused.sent);
+        understood = understood || self.definitions.learn(words, refused.sent);
         if !understood && !self.beside_tools.turned_away(refused.sent) {
             self.settings.suspect(complaint, refused);
         }
@@ -70,9 +77,8 @@ fn model_of(body: &Value) -> &str {
 
 /// `body`, a chat request in OpenAI's shape, as the server at `url` is known to
 /// take it.
-pub(super) fn fit(url: &str, body: &Value) -> Value {
-    let mut body = body.clone();
-    settings::without_tools_no_choice(&mut body);
+pub(super) fn fit(url: &str, mut body: Value) -> Value {
+    normalize_openai_tools_in_chat_body(&mut body);
     let key = (url.to_string(), model_of(&body).to_string());
     match known().get(&key) {
         Some(known) => known.fit(url, &mut body),
@@ -98,14 +104,16 @@ pub(super) struct Refused<'a> {
 /// goes out differently from now on.
 pub(super) fn learn(refused: &Refused<'_>, said: &str) -> bool {
     let Refused { url, sent, .. } = *refused;
-    let complaint = complaint(said, model_of(sent));
+    let model = model_of(sent);
+    let complaint = without_model(complaint(said), model);
+    let words = without_model(words_of(&Value::from(said)), model);
     known()
-        .entry((url.to_string(), model_of(sent).to_string()))
+        .entry((url.to_string(), model.to_string()))
         .or_default()
-        .learn(refused, &complaint);
-    let learned = fit(url, sent) != *sent;
+        .learn(refused, &complaint, &words);
+    let learned = fit(url, sent.clone()) != *sent;
     if learned {
-        log::warn!("agent: {url} refused a request to {} and is asked in another way: {said}", model_of(sent));
+        log::warn!("agent: {url} refused a request to {model} and is asked in another way: {said}");
     }
     learned
 }
@@ -132,15 +140,40 @@ pub(super) fn answered(url: &str, sent: &Value, completion: &Value) {
 
 /// A refusal without what it quotes of the request: a conversation about the
 /// temperature says nothing about the setting.
-fn complaint(said: &str, model: &str) -> String {
-    let text = match serde_json::from_str::<Value>(said) {
+fn complaint(said: &str) -> String {
+    match serde_json::from_str::<Value>(said) {
         Ok(mut json) => {
             forget_quotes(&mut json);
             json.to_string()
         }
         Err(_) => said.to_string(),
-    };
-    // It may have a date in it, which reads like a limit.
+    }
+}
+
+/// The same without the JSON around it: only the words, and places in the
+/// request as `tools.3.function`.
+fn words_of(said: &Value) -> String {
+    match said {
+        // One service passes on what another said.
+        Value::String(text) => match serde_json::from_str::<Value>(text) {
+            Ok(json) if json.is_object() || json.is_array() => words_of(&json),
+            _ => text.clone(),
+        },
+        Value::Array(parts) => {
+            let between = if parts.iter().any(Value::is_object) { " " } else { "." };
+            parts.iter().map(words_of).collect::<Vec<_>>().join(between)
+        }
+        Value::Object(map) => {
+            let said = map.iter().filter(|(key, _)| !is_quote(key));
+            said.map(|(_, value)| words_of(value)).collect::<Vec<_>>().join(" ")
+        }
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// The name of a model may have a date in it, which reads like a limit.
+fn without_model(text: String, model: &str) -> String {
     if model.len() > 3 { text.replace(model, "") } else { text }
 }
 
@@ -156,10 +189,14 @@ fn says(said: &str, pattern: &Pattern) -> bool {
 }
 
 /// FastAPI servers repeat the part of the request they object to.
+fn is_quote(key: &str) -> bool {
+    key == "input" || key == "ctx"
+}
+
 fn forget_quotes(json: &mut Value) {
     match json {
         Value::Object(map) => {
-            map.retain(|key, _| key != "input" && key != "ctx");
+            map.retain(|key, _| !is_quote(key));
             map.values_mut().for_each(forget_quotes);
         }
         Value::Array(items) => items.iter_mut().for_each(forget_quotes),

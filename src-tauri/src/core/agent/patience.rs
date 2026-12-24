@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use super::continuation::{ask_for_the_rest, whole_len, whole_words, Rest};
 use super::events::StreamEvent;
 use super::genai_bridge::{next_delay, request, ChatPlan};
+use super::on_the_wire::OnTheWire;
 use super::refusals;
 use super::verification::strip_reasoning;
 
@@ -31,10 +32,13 @@ pub(super) async fn see_through<'a>(
     plan: impl Fn(&Value) -> Result<ChatPlan<'a>, String>,
 ) -> Result<Value, String> {
     let mut reply = Reply::default();
+    let mut wire = OnTheWire::of(body);
     let mut drops = 0;
     let mut refused = 0;
     loop {
-        let sent = refusals::fit(url, &reply.asked_in(body));
+        let mut asked = reply.asked_in(body).into_owned();
+        wire.send(&mut asked);
+        let sent = refusals::fit(url, asked);
         let plan = plan(&sent)?;
         let (sink, heard) = mpsc::unbounded_channel();
         let asking = async {
@@ -44,10 +48,11 @@ pub(super) async fn see_through<'a>(
             ended
         };
         // In this one task, so a run that is stopped takes both with it.
-        let (ended, ()) = tokio::join!(asking, reply.pass_on(heard, events));
+        let (ended, ()) = tokio::join!(asking, reply.pass_on(heard, events, &mut wire));
         let ended = match ended {
-            Ok(completion) => {
+            Ok(mut completion) => {
                 refusals::answered(url, &sent, &completion);
+                wire.receive(&mut completion);
                 reply.let_go(events);
                 return Ok(reply.complete(completion));
             }
@@ -137,6 +142,7 @@ impl Reply {
         &mut self,
         mut heard: mpsc::UnboundedReceiver<StreamEvent>,
         events: &mpsc::UnboundedSender<StreamEvent>,
+        wire: &mut OnTheWire,
     ) {
         while let Some(mut event) = heard.recv().await {
             match &mut event {
@@ -153,6 +159,15 @@ impl Reply {
                     self.now.text.push_str(text);
                 }
                 StreamEvent::Reasoning { text } => self.now.reasoning.push_str(text),
+                StreamEvent::ToolCallStarted { id, name } => {
+                    self.let_go(events);
+                    wire.own_id(id);
+                    wire.own_name(name);
+                }
+                StreamEvent::ToolCallArgsDelta { id, .. } => {
+                    self.let_go(events);
+                    wire.own_id(id);
+                }
                 _ => self.let_go(events),
             }
             let _ = events.send(event);

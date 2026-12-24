@@ -1219,7 +1219,9 @@ fn gemini_tools(body: &Value, out: &mut Value) {
                 Some(json!({
                     "name": func.get("name").cloned().unwrap_or(Value::Null),
                     "description": func.get("description").cloned().unwrap_or(Value::Null),
-                    "parameters": func.get("parameters").cloned().unwrap_or(json!({})),
+                    // `parameters` takes only a part of JSON Schema: no
+                    // references, no list of types.
+                    "parametersJsonSchema": func.get("parameters").cloned().unwrap_or(json!({})),
                 }))
             })
             .collect();
@@ -2834,7 +2836,7 @@ mod google_generate_content_tests {
         );
         assert_eq!(
             out["tools"],
-            json!([{"functionDeclarations": [{"name": "getw", "description": "d", "parameters": {"type": "object"}}]}])
+            json!([{"functionDeclarations": [{"name": "getw", "description": "d", "parametersJsonSchema": {"type": "object"}}]}])
         );
         assert_eq!(
             out["toolConfig"],

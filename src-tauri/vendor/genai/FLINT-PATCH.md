@@ -34,6 +34,8 @@ In `adapter_shared.rs`:
 
 4. A model keeps its whole name. Upstream takes a trailing `-high`, `-max`, ...
    for an effort when none is set, and asks for `qwen3` instead of `qwen3-max`.
+7. A tool says `strict` only when it is. Upstream writes `"strict": false` for
+   every tool, a field that servers which take only what they know refuse.
 
 In `cache_policy.rs`:
 
@@ -53,7 +55,7 @@ Regression tests live in `src/core/agent/genai_bridge.rs`
 `two_tool_calls_alongside_the_finish_reason_are_both_delivered`) and the
 table-driven provider quirk suite in `src/core/agent/provider_quirks.rs`
 (batched calls, object arguments, missing index, over a real socket). Those of 4
-to 6 are in `src/core/agent/refusals_tests.rs` and `refusals_tests/`.
+to 7 are in `src/core/agent/refusals_tests.rs` and `refusals_tests/`.
 
 ## Upstream issue text (to file against jeremychone/rust-genai)
 

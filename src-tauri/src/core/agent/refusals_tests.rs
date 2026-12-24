@@ -7,6 +7,8 @@ use crate::core::agent::refusals;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[path = "refusals_tests/definitions.rs"]
+mod definitions;
 #[path = "refusals_tests/signatures.rs"]
 mod signatures;
 
@@ -60,18 +62,26 @@ impl Fussy {
     }
 
     async fn asked(&self, format: Option<&str>, body: &Value) -> Result<Value, String> {
-        let (tx, _rx) = mpsc::unbounded_channel();
+        self.asked_aloud(format, body, &mpsc::unbounded_channel().0).await
+    }
+
+    async fn asked_aloud(
+        &self,
+        format: Option<&str>,
+        body: &Value,
+        tx: &mpsc::UnboundedSender<StreamEvent>,
+    ) -> Result<Value, String> {
         let url = url(self.addr);
         let sending = Sending::default();
         let Some(format) = format else {
             let http = build_http_client();
-            let asking = stream_chat_completions(&http, &url, &[], None, body, &tx, sending);
+            let asking = stream_chat_completions(&http, &url, &[], None, body, tx, sending);
             return tokio::time::timeout(PATIENCE, asking).await.expect("the request never ended");
         };
         let converter = converter_for(Some(format)).expect("converter");
         let http = reqwest::Client::builder().no_proxy().build().expect("client");
         let asking = stream_converted_chat_completions(
-            &http, &url, &[], converter.as_ref(), body, &tx, sending,
+            &http, &url, &[], converter.as_ref(), body, tx, sending,
         );
         tokio::time::timeout(PATIENCE, asking).await.expect("the request never ended")
     }
@@ -620,7 +630,7 @@ fn makers_that_ask_for_thinking_get_it_from_the_start() {
         body["model"] = json!(model);
         body
     };
-    let sent = |url: &str, model: &str| thoughts(&refusals::fit(url, &body(model)));
+    let sent = |url: &str, model: &str| thoughts(&refusals::fit(url, body(model)));
     let whole = [json!("I need the file."), json!(" ")];
     let as_it_is = [json!("I need the file."), Value::Null];
     assert_eq!(sent("https://api.deepseek.com/v1/chat/completions", "some-model"), whole);
@@ -636,7 +646,7 @@ fn makers_that_ask_for_thinking_get_it_from_the_start() {
         { "role": "assistant", "content": "Hello." }, { "role": "user", "content": "hi" },
     ]);
     let url = "https://api.deepseek.com/v1/chat/completions";
-    assert_eq!(thoughts(&refusals::fit(url, &plain)), [Value::Null]);
+    assert_eq!(thoughts(&refusals::fit(url, plain)), [Value::Null]);
 }
 
 #[tokio::test]

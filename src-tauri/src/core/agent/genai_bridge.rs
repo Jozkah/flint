@@ -33,7 +33,6 @@ use crate::core::agent::events::StreamEvent;
 use crate::core::agent::patience::{see_through, MAX_DROPS};
 use crate::core::agent::refusals::{self, Refused};
 use crate::core::agent::upstream::{converter_http_client, plan_native, NativeCall};
-use crate::core::openai_schema::normalize_openai_tool_parameters_schema;
 use crate::core::server::converters::OpenAIResponsesConverter;
 
 /// How long a pooled connection may sit idle. Deliberately shorter than any
@@ -583,9 +582,7 @@ fn tools_from_body(body: &serde_json::Value) -> Option<Vec<Tool>> {
                 tool = tool.with_description(desc.to_string());
             }
             if let Some(params) = func.get("parameters") {
-                let mut params = params.clone();
-                normalize_openai_tool_parameters_schema(&mut params);
-                tool = tool.with_schema(params);
+                tool = tool.with_schema(params.clone());
             }
             Some(tool)
         })
@@ -2452,7 +2449,7 @@ mod tests {
         let tools = tauri_plugin_agent_tools::tools::schema::builtin_tool_schemas();
         assert!(json!(tools).to_string().contains("\"maxLength\":"), "a tool with such a limit");
         let body = json!({ "model": "m", "messages": [], "tools": tools });
-        let (_, req) = chat_request_from_body(&body).unwrap();
+        let (_, req) = chat_request_from_body(&refusals::fit("http://127.0.0.1", body)).unwrap();
         let sent = req.tools.expect("tools converted");
         assert_eq!(sent.len(), tools.len());
         for tool in sent {

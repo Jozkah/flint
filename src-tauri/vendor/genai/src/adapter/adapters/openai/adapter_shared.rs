@@ -488,15 +488,16 @@ impl OpenAIAdapter {
 					let strict = tool.strict.unwrap_or(false);
 					let parameters = tool_parameters_schema(tool.schema, strict);
 
-					json!({
-						"type": "function",
-						"function": {
-							"name": tool.name,
-							"description": tool.description,
-							"parameters": parameters,
-							"strict": strict,
-						}
-					})
+					let mut function = json!({
+						"name": tool.name,
+						"description": tool.description,
+						"parameters": parameters,
+					});
+					// FLINT PATCH: `false` is the default, and some servers refuse the field.
+					if strict {
+						function["strict"] = json!(true);
+					}
+					json!({"type": "function", "function": function})
 				})
 				.collect::<Vec<Value>>()
 		});

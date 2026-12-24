@@ -1034,7 +1034,7 @@ dev rule");
 
     #[test]
     fn normalizes_combinator_members_recursively() {
-        let mut schema = json!({
+        let mut schema = json!({ "properties": { "value": {
             "anyOf": [
                 {
                     "type": "object"
@@ -1050,17 +1050,21 @@ dev rule");
             ],
             "allOf": [
                 {
-                    "description": "merged leaf"
+                    "description": "one leaf"
+                },
+                {
+                    "description": "another leaf"
                 }
             ]
-        });
+        } } });
 
         crate::core::openai_schema::normalize_openai_tool_parameters_schema(&mut schema);
 
-        assert_eq!(schema["anyOf"][0]["properties"], json!({}));
-        assert_eq!(schema["anyOf"][1]["type"], json!("string"));
-        assert_eq!(schema["oneOf"][0]["properties"], json!({}));
-        assert_eq!(schema["allOf"][0]["type"], json!("string"));
+        let value = &schema["properties"]["value"];
+        assert_eq!(value["anyOf"][0]["properties"], json!({}));
+        assert_eq!(value["anyOf"][1]["type"], json!("string"));
+        assert_eq!(value["oneOf"][0]["properties"], json!({}));
+        assert_eq!(value["allOf"][0]["type"], json!("string"));
     }
 
     // janhq/jan#8792: a browser calling Flint's local API sends its own Origin and

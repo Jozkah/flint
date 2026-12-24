@@ -16,7 +16,7 @@ const KEPT: usize = MAX_FUNCTION_NAME - 9;
 
 /// 32-bit FNV-1a over the bytes. Fixed constants, no per-process seed, so the
 /// result is identical on every run and platform (unlike `DefaultHasher`).
-fn stable_hash(text: &str) -> u32 {
+pub(crate) fn stable_hash(text: &str) -> u32 {
     let mut hash: u32 = 0x811c_9dc5;
     for byte in text.bytes() {
         hash ^= u32::from(byte);
