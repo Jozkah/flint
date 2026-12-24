@@ -58,6 +58,7 @@ import type { LanguageModelV3 } from '@ai-sdk/provider'
 import { createOpenAI } from '@ai-sdk/openai'
 import { isGenuineOpenAIHost, resolveApiFormat, type ApiFormat } from '@/lib/apiFormat'
 import { withApiFormatFallback } from '@/lib/apiFormatFallback'
+import { throughProfile } from '@/lib/model/bedrockProfiles'
 import { distinctCallIds, plainCallIds } from '@/lib/model/callIds'
 import { callSignatures, keepsCallSignatures } from '@/lib/model/callSignatures'
 import {
@@ -1178,11 +1179,18 @@ export class ModelFactory {
         ? { [DISPATCH_PARAM_KEY]: parameters[DISPATCH_PARAM_KEY] }
         : {}
     const fetchImpl = createCustomFetch(
-      withQuirks(createBedrockSigningFetch(getRuntimeFetch()), [
-        sealedThinking({ baseUrl: baseURL, modelId }),
-        plainCallIds({ baseUrl: baseURL, modelId }),
-        refusedDefinitions({ baseUrl: provider.base_url, modelId }),
-      ]),
+      withQuirks(
+        throughProfile(createBedrockSigningFetch(getRuntimeFetch()), {
+          region,
+          baseUrl: baseURL,
+          modelId,
+        }),
+        [
+          sealedThinking({ baseUrl: baseURL, modelId }),
+          plainCallIds({ baseUrl: baseURL, modelId }),
+          refusedDefinitions({ baseUrl: provider.base_url, modelId }),
+        ]
+      ),
       dispatchOnly
     )
     const bedrock = createAmazonBedrock({
