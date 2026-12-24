@@ -1019,6 +1019,10 @@ pub(crate) enum AclStep {
     /// stops inheriting and keeps every ACE except the container's, so
     /// nothing under it names the container. Created first when missing.
     ///
+    /// While nothing is in it, the container may look into it, and into it
+    /// alone: a program that walks the project (`Get-ChildItem -Recurse`,
+    /// Node's `readdir`) fails at a folder it cannot open.
+    ///
     /// Not a deny ACE: the AppContainer half of an access check only looks
     /// for ACEs that *allow* the package SID, and a deny ACE naming it does
     /// not stop an inherited grant (a confined shell read `.jan` through
@@ -1150,6 +1154,20 @@ pub(crate) fn applied_marker(record: &Path) -> PathBuf {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn applied_hash(listed: &str) -> String {
     format!("{:016x}", fnv1a(listed.as_bytes()))
+}
+
+/// What the marker stands for: the listed folders, and which of their `.jan`
+/// are empty, because those are granted differently ([`AclStep::IsolateJan`]).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn applied_state(listed: &str, roots: &[PathBuf]) -> String {
+    let empty: Vec<bool> =
+        roots.iter().map(|r| is_empty_dir(&r.join(crate::tools::sandbox::JAN_DIR))).collect();
+    format!("{listed}\n{empty:?}")
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_empty_dir(path: &Path) -> bool {
+    std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
 }
 
 /// Was exactly `listed` the last root set applied in full for `record`?
@@ -1762,7 +1780,7 @@ mod win {
         // O05-010), the record still says so, and every isolated `.jan` is
         // still in place.
         if recorded == listed
-            && super::applied_matches(record, &listed)
+            && super::applied_matches(record, &super::applied_state(&listed, roots))
             && roots.iter().all(|r| r.join(crate::tools::sandbox::JAN_DIR).is_dir())
         {
             // A `git init` or a clone the last command made has no guard yet.
@@ -1791,6 +1809,10 @@ mod win {
                             .map_err(|e| format!("{}: {e}", jan.display()))?;
                     }
                     isolate_path(&jan, sid)?;
+                    if super::is_empty_dir(&jan) {
+                        let look = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+                        set_entry(&jan, sid, SET_ACCESS, look, 0)?;
+                    }
                 }
                 // Without FILE_DELETE_CHILD the shell cannot rename the
                 // cut-off `.jan` away by the parent's right and put its own
@@ -1822,7 +1844,7 @@ mod win {
         }
         std::fs::write(record, &listed).map_err(|e| format!("{}: {e}", record.display()))?;
         // A failed marker write only costs the next command a full walk.
-        let _ = super::note_applied(record, &listed);
+        let _ = super::note_applied(record, &super::applied_state(&listed, roots));
         Ok(())
     }
 
@@ -2089,6 +2111,21 @@ mod win {
     }
 
     fn set_access_one(path: &Path, sid: PSID, mode: ACCESS_MODE, mask: u32) -> Result<(), String> {
+        // A grant or a deny is inherited by everything under the path; a
+        // revoke has nothing to inherit.
+        let inheriting = mode != REVOKE_ACCESS;
+        let inherited = if inheriting { CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE } else { 0 };
+        set_entry(path, sid, mode, mask, inherited)
+    }
+
+    /// Set `sid`'s entry in the ACL of `path`; `inherited` says by what under it.
+    fn set_entry(
+        path: &Path,
+        sid: PSID,
+        mode: ACCESS_MODE,
+        mask: u32,
+        inherited: u32,
+    ) -> Result<(), String> {
         let mut object = wide(path.as_os_str());
         let mut existing: *mut ACL = std::ptr::null_mut();
         let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
@@ -2113,17 +2150,10 @@ mod win {
             ));
         }
 
-        // A grant or a deny is inherited by everything under the path; a
-        // revoke has nothing to inherit.
-        let inheriting = mode != REVOKE_ACCESS;
         let access = EXPLICIT_ACCESS_W {
             grfAccessPermissions: mask,
             grfAccessMode: mode,
-            grfInheritance: if inheriting {
-                CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE
-            } else {
-                0
-            },
+            grfInheritance: inherited,
             Trustee: TRUSTEE_W {
                 pMultipleTrustee: std::ptr::null_mut(),
                 MultipleTrusteeOperation: 0,
@@ -3215,6 +3245,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Every right to change a folder, what is in it, or who may.
+    #[cfg(windows)]
+    const CHANGE: u32 = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000;
+
+    /// The `.jan` made in a root without one holds nothing, but a program that
+    /// walks the project (`Get-ChildItem -Recurse`, Node's `readdir`) failed
+    /// there with "Access is denied". It can be looked into and no more, and
+    /// with the first thing in it it is closed.
+    #[cfg(windows)]
+    #[test]
+    fn an_empty_jan_can_be_looked_into_until_it_is_used() {
+        const LIST: u32 = 0x1;
+        let n = std::process::id();
+        let base = std::env::temp_dir().join(format!("jan_ac_walk_{n}"));
+        let wt = base.join("worktree");
+        std::fs::create_dir_all(&wt).unwrap();
+        let record = base.join("record");
+        let name = format!("jan.test.walk.{n}");
+        let sid = match win::test_profile(&name) {
+            Ok(sid) => sid,
+            Err(e) => {
+                eprintln!("skipped: no AppContainer profile here: {e}");
+                return;
+            }
+        };
+        let psid = win::sid_ptr(&sid);
+        let jan = wt.join(".jan");
+        let policy = jan.join("agent/agent.toml");
+        let sync = || win::sync_write_roots(&record, psid, std::slice::from_ref(&wt), &[]).unwrap();
+        for pass in 0..2 {
+            sync();
+            let rights = win::effective_rights(&jan, psid);
+            assert_ne!(rights & LIST, 0, "pass {pass}: cannot be listed: {rights:x}");
+            assert_eq!(rights & CHANGE, 0, "pass {pass}: can be changed: {rights:x}");
+        }
+        std::fs::create_dir_all(jan.join("agent")).unwrap();
+        std::fs::write(&policy, b"x").unwrap();
+        assert!(win::aces_for(&policy, psid).is_empty(), "a new file inherited the right to look");
+        sync();
+        assert_eq!(win::effective_rights(&jan, psid), 0, "stayed open with something in it");
+        assert_eq!(win::effective_rights(&policy, psid), 0, "agent.toml");
+        std::fs::remove_dir_all(jan.join("agent")).unwrap();
+        sync();
+        assert_ne!(win::effective_rights(&jan, psid) & LIST, 0, "stayed closed when empty again");
+
+        win::sync_write_roots(&record, psid, &[], &[]).unwrap();
+        assert!(win::aces_for(&jan, psid).is_empty(), "an ACE outlived the grant");
+        drop(sid);
+        win::delete_profile(&name);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// W13, on the real ACLs: after each sync the container can read git's
     /// hooks folder and config but not write, add to or delete them, while the
     /// rest of `.git` (HEAD, objects) stays writable so commit and checkout
@@ -3299,10 +3381,10 @@ mod tests {
 
         win::sync_write_roots(&record, psid, std::slice::from_ref(&wt), &[]).unwrap();
         assert!(win::acl_names(&wt, psid), "the authorized worktree was not granted");
-        // Jozkah/jan#124: its `.jan` exists and names the container nowhere.
+        // Jozkah/jan#124: its `.jan` exists and is not for the container to change.
         assert!(wt.join(".jan").is_dir(), "the worktree's .jan was not created");
-        let jan_aces = win::aces_for(&wt.join(".jan"), psid);
-        assert!(jan_aces.is_empty(), "the worktree's .jan names the container: {jan_aces:?}");
+        let rights = win::effective_rights(&wt.join(".jan"), psid);
+        assert_eq!(rights & CHANGE, 0, "the container may change the worktree's .jan: {rights:x}");
 
         win::sync_write_roots(&record, psid, std::slice::from_ref(&other), &[]).unwrap();
         assert!(!win::acl_names(&wt, psid), "the revoked worktree kept its ACE");
@@ -3359,7 +3441,8 @@ mod tests {
         );
         // O05-010: the applied set is marked on disk, for the next process.
         let listed = std::fs::read_to_string(&record).unwrap();
-        assert!(applied_matches(&record, &listed), "no applied marker after a full apply");
+        let state = applied_state(&listed, std::slice::from_ref(&repo));
+        assert!(applied_matches(&record, &state), "no applied marker after a full apply");
 
         win::revoke_recorded_roots(&name).unwrap();
         assert!(win::aces_for(&repo, psid).is_empty(), "an ACE outlived the revoke");

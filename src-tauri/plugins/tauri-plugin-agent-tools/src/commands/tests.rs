@@ -975,6 +975,17 @@ async fn the_windows_shell_edits_only_authorized_folders() {
     assert!(repo.join("in-repo.txt").exists(), "the authorized folder was not writable");
     assert!(extra.join("in-extra.txt").exists(), "the extra folder was not writable");
     assert!(!sibling.join("in-sibling.txt").exists(), "a folder beside them was written");
+    // The `.jan` Flint put there is no obstacle to a program walking the folder.
+    let walked = bash(
+        format!("Get-ChildItem -Recurse \"{}\"", fwd(&repo)),
+        Some(repo.to_string_lossy().into()),
+        Some(grant.clone()),
+    )
+    .await
+    .expect("runs");
+    assert!(repo.join(".jan").is_dir());
+    assert!(walked.content.contains("in-repo.txt"), "{}", walked.content);
+    assert!(walked.content.contains("[exit 0]"), "{}", walked.content);
 
     // Review only: the sibling attached, no grant.
     direct_edit_revoke(grant).await;
