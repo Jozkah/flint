@@ -8,10 +8,14 @@
  * conversation; the best ones that fit the budget are offered and the rest are
  * held back behind `mcp_find_tools`, which the model calls to have more of them
  * offered from its next step on. When everything fits, nothing changes.
+ *
+ * In a small window the budget is what the rest of the request leaves: a quarter
+ * of 4,096 tokens on top of instructions that take half left nothing to say.
  */
 import { jsonSchema, type Tool } from 'ai'
 import { isAppNote } from '@/lib/appNotes'
-import { estimateToolTokens } from '@/lib/context-manager'
+import { estimateToolSchemaTokens, estimateToolTokens } from '@/lib/context-manager'
+import { replyReserveFor } from '@/lib/coworkBudget'
 import { mentionedServers, tokenize } from './intent-classifier'
 
 export const MCP_FIND_TOOLS_NAME = 'mcp_find_tools'
@@ -25,8 +29,16 @@ export const MCP_TOOL_BUDGET_SHARE = 0.25
 export const MCP_TOOL_CEILING_SHARE = 0.5
 /** Budget when the window is unknown. */
 export const MCP_TOOL_BUDGET_UNKNOWN_WINDOW = 24_000
-/** Never squeeze the budget below this, so a small window still gets a few tools. */
+/** The least that share comes to, so a small window still gets a few tools if it has the room. */
 export const MCP_TOOL_BUDGET_FLOOR = 2_000
+/** For the definition of `mcp_find_tools` itself. */
+const FINDER_TOKENS = 200
+/**
+ * A tool offered before is not taken away for the lack of this few tokens: the
+ * instructions change a little between requests, and a changed set has a local
+ * model read the whole prompt again.
+ */
+const KEPT_FOR = 256
 /** How many held tools one `mcp_find_tools` call offers at most. */
 export const MCP_FIND_LIMIT = 8
 /** Above any score a conversation can give a tool. */
@@ -50,10 +62,18 @@ export type McpRankContext = {
   previous?: ReadonlySet<string>
 }
 
-export function mcpToolBudget(windowTokens: number, routed = true): number {
+/**
+ * Tokens there are for MCP tools. With `beside`, what the instructions and the
+ * app's own tools take, it is no more than half of what they and the reply leave
+ * (three quarters with routing off): the conversation has to fit as well.
+ */
+export function mcpToolBudget(windowTokens: number, routed = true, beside?: number): number {
   if (!(windowTokens > 0)) return routed ? MCP_TOOL_BUDGET_UNKNOWN_WINDOW : Infinity
   const share = routed ? MCP_TOOL_BUDGET_SHARE : MCP_TOOL_CEILING_SHARE
-  return Math.max(MCP_TOOL_BUDGET_FLOOR, Math.floor(windowTokens * share))
+  const most = Math.max(MCP_TOOL_BUDGET_FLOOR, Math.floor(windowTokens * share))
+  if (beside === undefined) return most
+  const left = windowTokens - beside - replyReserveFor(windowTokens)
+  return Math.max(0, Math.min(most, Math.floor(left * (routed ? 1 / 2 : 3 / 4))))
 }
 
 /** `ida_decompile_function`, `getFileInfo` -> ["ida", "decompile", "function"], ["get", "file", "info"]. */
@@ -121,13 +141,15 @@ export function rankMcpTools(tools: McpToolInfo[], ctx: McpRankContext): Map<str
  * it fits the budget. Otherwise the relevant tools are taken best first while
  * they fit; a tool nothing points to is held (asking for it costs one call,
  * sending all of them can make the request impossible). Where they are only
- * more than the `most` a request may hold, the best of them fill it.
+ * more than the `most` a request may hold, the best of them fill it. Tools the
+ * model asked for may take up to `room`.
  */
 export function fitMcpTools(
   tools: McpToolInfo[],
   budget: number,
   ctx: McpRankContext,
-  most = Infinity
+  most = Infinity,
+  room = budget
 ): { offered: string[]; held: string[] } {
   const total = tools.reduce((n, t) => n + t.tokens, 0)
   const fits = total <= budget
@@ -138,15 +160,16 @@ export function fitMcpTools(
     if (d !== 0) return d
     return a.server < b.server ? -1 : a.server > b.server ? 1 : a.name < b.name ? -1 : 1
   })
-  // Room for the meta-tool itself.
-  let left = budget - 200
+  let taken = FINDER_TOKENS
   const offered: string[] = []
   const held: string[] = []
   for (const tool of order) {
     const score = scores.get(tool.name) ?? 0
-    if ((score > 0 || fits) && tool.tokens <= left && offered.length < most - 1) {
+    const limit =
+      (score >= UNLOCKED_SCORE ? room : budget) + (ctx.previous?.has(tool.name) ? KEPT_FOR : 0)
+    if ((score > 0 || fits) && taken + tool.tokens <= limit && offered.length < most - 1) {
       offered.push(tool.name)
-      left -= tool.tokens
+      taken += tool.tokens
     } else {
       held.push(tool.name)
     }
@@ -208,13 +231,15 @@ type Deck = {
   definitions: Record<string, unknown>
   unlocked: Set<string>
   offered: Set<string>
+  /** Tokens there are for tools the model asks for. */
+  room: number
 }
 const decks = new Map<string, Deck>()
 
 function deck(key: string): Deck {
   let d = decks.get(key)
   if (!d) {
-    d = { held: [], definitions: {}, unlocked: new Set(), offered: new Set() }
+    d = { held: [], definitions: {}, unlocked: new Set(), offered: new Set(), room: Infinity }
     decks.set(key, d)
   }
   return d
@@ -280,10 +305,31 @@ export function runMcpFindTools(key: string, input: unknown): { output: string; 
       isError: true,
     }
   }
-  unlock(d, found.map((t) => t.name))
-  const lines = found.map((t) => `- ${t.name} (${t.server}): ${t.description.split('\n')[0].slice(0, 160)}`)
+  // Only what the next request will hold is promised.
+  let left = d.room - FINDER_TOKENS
+  const fitting = found.filter((t) => {
+    const fits = t.tokens <= left
+    if (fits) left -= t.tokens
+    return fits
+  })
+  const others = found.filter((t) => !fitting.includes(t)).map((t) => t.name)
+  if (fitting.length === 0) {
+    return {
+      output:
+        `Found ${others.join(', ')}, but this model's context window has no room for a tool of ` +
+        'this size beside the work itself. Go on without it, or search for another one.',
+      isError: true,
+    }
+  }
+  // The best match last: the latest go first where not all that was asked for fits.
+  unlock(d, fitting.map((t) => t.name).reverse())
+  const lines = fitting.map((t) => `- ${t.name} (${t.server}): ${t.description.split('\n')[0].slice(0, 160)}`)
   return {
-    output: `These tools are now available from your next step; call them directly:\n${lines.join('\n')}`,
+    output:
+      `These tools are now available from your next step; call them directly:\n${lines.join('\n')}` +
+      (others.length > 0
+        ? `\nNo room beside them for: ${others.join(', ')}. Search for one by its name to have it instead.`
+        : ''),
   }
 }
 
@@ -339,12 +385,24 @@ export function mcpRankContextFrom(
   return { queries, recentServers, unlocked }
 }
 
+export type McpBudgetOptions = {
+  /** The Smart Tool Routing setting. */
+  routed?: boolean
+  /** How many tools the provider takes in one request, the caller's own included. */
+  most?: number
+  /** Counts the instructions the request goes out with, in tokens. */
+  prompt?: () => number
+  /**
+   * The most tokens instructions and tools may come to when the model asked for
+   * a tool. Without it such a tool gets no more than the others.
+   */
+  upTo?: number
+}
+
 /**
  * Applies the budget to an advertised tool record in place of the caller's
  * own bookkeeping: returns the record to send and records what was held for
  * conversation `key`. Tools `serverOf` does not know are never touched.
- * `routed` is the Smart Tool Routing setting; `most` is how many tools the
- * provider takes in one request, the caller's own included.
  */
 export function budgetMcpTools<T>(
   tools: Record<string, T>,
@@ -352,8 +410,7 @@ export function budgetMcpTools<T>(
   key: string,
   windowTokens: number,
   messages: ReadonlyArray<RankMessage>,
-  routed = true,
-  most = Infinity
+  { routed = true, most = Infinity, prompt, upTo = 0 }: McpBudgetOptions = {}
 ): Record<string, T | Tool> {
   const infos: McpToolInfo[] = []
   for (const [name, tool] of Object.entries(tools)) {
@@ -372,13 +429,22 @@ export function budgetMcpTools<T>(
     ...mcpRankContextFrom(messages, serverOf, mcpUnlocked(key)),
     previous: deck(key).offered,
   }
+  const own = Object.fromEntries(Object.entries(withoutMeta).filter(([n]) => !serverOf(n)))
+  const beside = prompt && windowTokens > 0 ? prompt() + estimateToolSchemaTokens(own) : undefined
+  const budget = mcpToolBudget(windowTokens, routed, beside)
+  const room =
+    beside === undefined
+      ? budget
+      : Math.max(budget, Math.min(mcpToolBudget(windowTokens, routed), upTo - beside))
   const { offered, held } = fitMcpTools(
     infos,
-    mcpToolBudget(windowTokens, routed),
+    budget,
     ctx,
-    most - (Object.keys(withoutMeta).length - infos.length)
+    most - Object.keys(own).length,
+    room
   )
   deck(key).offered = new Set(offered)
+  deck(key).room = room
   const heldSet = new Set(held)
   setMcpHeld(key, infos.filter((t) => heldSet.has(t.name)), tools)
   if (held.length === 0) return withoutMeta

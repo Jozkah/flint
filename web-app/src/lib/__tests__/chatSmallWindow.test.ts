@@ -19,6 +19,7 @@ import { writeChatCompaction } from '@/lib/chatCompaction'
 import { SUMMARY_HEADER } from '@/lib/compaction'
 import { cancelPrecompute, resetCompactionBreaker } from '@/lib/compactionGuard'
 import { forgetAllServerLimits, rememberServerLimit } from '@/lib/contextLimitRecovery'
+import { MCP_FIND_TOOLS_NAME, resetMcpDeck } from '@/lib/mcp-orchestrator/tool-budget'
 
 const own = { provider: 'my-server', base_url: 'http://192.168.1.20:1234/v1', model: 'house-model' }
 const hosted = { provider: 'gateway', base_url: 'https://llm-host/v1', model: 'house-model' }
@@ -67,6 +68,7 @@ beforeEach(() => {
   writeChatCompaction('t', null)
   resetCompactionBreaker('t')
   cancelPrecompute('t')
+  resetMcpDeck('t')
 })
 afterEach(() => {
   writeChatCompaction('t', null)
@@ -113,6 +115,25 @@ describe.each([
     const said = await chat.say('The code word is amber heron. Look everything up.')
     expect(chat.error).toBeUndefined()
     expect(said).toBe('done')
+  })
+
+  // Half a dozen tools of one MCP server took 2,000 of 4,096 tokens whatever else
+  // was in the request, and no message could be sent any more.
+  it('leaves room for the conversation beside the tools of a server', async () => {
+    knows(4_096, service)
+    const s = serve(4_096, [answers(words(600))])
+    const chat = new Chat(words(3_000))
+    chat.tools = { look: offers(words(4_000)) }
+    for (let n = 0; n < 6; n++) {
+      chat.tools[`issue_${n}`] = offers(`Issue helper ${n}: ${words(1_400)}`)
+      chat.servers[`issue_${n}`] = 'tracker'
+    }
+    await chat.say('The code word is amber heron. Tell me about the issue.')
+    for (let n = 0; n < 5; n++) await chat.say(`Question ${n} on the issue?`)
+    expect(chat.error).toBeUndefined()
+    expect(s.requests.filter((sent) => !text(sent).includes('amber heron'))).toEqual([])
+    // The model can still ask for one of them.
+    expect(JSON.stringify(s.requests[0].tools)).toContain(MCP_FIND_TOOLS_NAME)
   })
 
   it('answers once more when asked to, however full the window is', async () => {

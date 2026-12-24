@@ -30,13 +30,13 @@ import { useMCPServers } from '@/hooks/useMCPServers'
 import {
   MCP_FIND_TOOLS_NAME,
   budgetMcpTools,
-  mcpUnlocked,
   resetMcpDeck,
   runMcpFindTools,
 } from '@/lib/mcp-orchestrator/tool-budget'
 import { applyToolBudget, dropDisabledTools, resolveToolBudget } from './toolBudget'
 import type { RoomBudgetHit } from './types'
 import { buildParticipantReasoningRequest } from './participantReasoning'
+import { estimateTokens } from '@/lib/context-manager'
 import { NO_ROOM_NOTICE, estimateToolTokens, guardStepMessages } from './stepContext'
 import {
   RoomCallError,
@@ -231,41 +231,32 @@ export async function streamParticipantReply(
   if (tools) {
     const most = mostTools(provider, input.model.id)
     const key = `room:${input.model.id}:${Date.now()}:${Math.random().toString(36).slice(2)}`
-    const sent = budgetMcpTools(
-      tools,
-      roomMcpServerOf,
-      key,
-      contextWindow,
-      input.messages,
-      useMCPServers.getState().settings.enableSmartToolRouting,
-      most
-    )
-    const finder = sent[MCP_FIND_TOOLS_NAME]
+    const all = tools
+    const sent = () =>
+      budgetMcpTools(all, roomMcpServerOf, key, contextWindow, input.messages, {
+        routed: useMCPServers.getState().settings.enableSmartToolRouting,
+        most,
+        prompt: () => estimateTokens(input.system ?? ''),
+      })
+    const finder = sent()[MCP_FIND_TOOLS_NAME]
     if (finder) {
       mcpDeckKey = key
       tools = {
-        ...tools,
+        ...all,
         [MCP_FIND_TOOLS_NAME]: {
           ...finder,
           execute: async (i: unknown) => runMcpFindTools(key, i).output,
         } as Tool,
       }
-      // Tools the model asked for take the place of others where there is no more.
-      const base = Object.keys(sent).sort(
-        (a, b) => Number(!!roomMcpServerOf(a)) - Number(!!roomMcpServerOf(b))
-      )
-      const own = base.filter((name) => !roomMcpServerOf(name))
-      activeToolNames = () =>
-        [...new Set([...own, ...mcpUnlocked(key), ...base])].slice(0, most)
+      // Worked out for every step: a tool the model asked for takes the place of others.
+      const own = Object.keys(all).filter((name) => !roomMcpServerOf(name))
+      activeToolNames = () => [...new Set([...own, ...Object.keys(sent())])].slice(0, most)
     } else {
       resetMcpDeck(key)
     }
   }
-  const toolTokens = estimateToolTokens(
-    tools && activeToolNames
-      ? Object.fromEntries(activeToolNames().map((n) => [n, tools![n]]))
-      : tools
-  )
+  const tokensOf = (names?: string[]) =>
+    estimateToolTokens(names ? Object.fromEntries(names.map((n) => [n, tools![n]])) : tools)
   try {
     const result = stream({
       model: listening(languageModel, { onWait: input.onWait, wantsWords: true }),
@@ -294,6 +285,7 @@ export async function streamParticipantReply(
               messages?: ModelMessage[]
               steps?: Array<{ usage?: { inputTokens?: number; outputTokens?: number } }>
             }) => {
+              const activeTools = activeToolNames?.()
               const lastStep = steps?.[steps.length - 1]
               // Every tool result is added to the next request, and the request
               // is not looked at between steps by anything else: keep it inside
@@ -304,7 +296,7 @@ export async function streamParticipantReply(
                   ? guardStepMessages({
                       messages: stepMessages,
                       system: input.system,
-                      toolTokens,
+                      toolTokens: tokensOf(activeTools),
                       window: contextWindow,
                       maxOutputTokens: input.maxOutputTokens,
                       lastRequestTokens:
@@ -317,7 +309,6 @@ export async function streamParticipantReply(
               if (outOfSteps) budgetHit ??= 'steps'
               const outOfRoom = guard?.finish === true
               const trimmed = guard && (guard.cleared > 0 || guard.clipped > 0)
-              const activeTools = activeToolNames?.()
               if (!outOfSteps && !outOfRoom && !trimmed && !activeTools) return undefined
               return {
                 ...(activeTools ? { activeTools } : {}),

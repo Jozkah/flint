@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   MCP_FIND_TOOLS_NAME,
   budgetMcpTools,
@@ -62,6 +62,15 @@ describe('mcpToolBudget', () => {
   it('without routing holds nothing back but what would fill half the window', () => {
     expect(mcpToolBudget(200_000, false)).toBe(100_000)
     expect(mcpToolBudget(0, false)).toBe(Infinity)
+  })
+
+  // Of 4,096 tokens they got 2,000, and the instructions had taken 2,000 more:
+  // nothing was left to say anything in.
+  it('leaves room for the conversation beside all else a request holds', () => {
+    expect(mcpToolBudget(200_000, true, 20_000)).toBe(50_000)
+    expect(mcpToolBudget(4_096, true, 2_000)).toBeLessThan(800)
+    expect(mcpToolBudget(4_096, false, 2_000)).toBeLessThan(1_200)
+    expect(mcpToolBudget(4_096, true, 5_000)).toBe(0)
   })
 })
 
@@ -158,6 +167,67 @@ describe('budgetMcpTools + mcp_find_tools', () => {
     runMcpFindTools(key, { query: 'zulu' })
     expect(Object.keys(send()).some((name) => name.startsWith('zulu'))).toBe(true)
     resetMcpDeck(key)
+  })
+
+  describe('in a small window', () => {
+    const key = 'small'
+    const toolOf = (tokens: number, about = '') => ({
+      description: `${about} ${'x'.repeat(tokens * 3.5)}`.trim(),
+      inputSchema: { type: 'object' },
+    })
+    /** What goes out to a model with 8,192 tokens, `prompt` of them instructions. */
+    const send = (tools: Record<string, unknown>, prompt = 5_000) =>
+      budgetMcpTools(tools, () => 'tracker', key, 8_192, [userMsg('hello')], {
+        prompt: () => prompt,
+        upTo: 6_600,
+      })
+    beforeEach(() => resetMcpDeck(key))
+    afterEach(() => resetMcpDeck(key))
+
+    it('does not take a tool away again because the instructions grew by a little', () => {
+      const tools = { hello_world: toolOf(700), list_issues: toolOf(3_000) }
+      const names = (prompt: number) => Object.keys(send(tools, prompt))
+      expect(names(5_100)).toEqual(['hello_world', MCP_FIND_TOOLS_NAME])
+      expect(names(5_300)).toEqual(['hello_world', MCP_FIND_TOOLS_NAME])
+      expect(names(6_300)).toEqual([MCP_FIND_TOOLS_NAME])
+      // And not given in the first place where there was no room for it.
+      expect(names(5_300)).toEqual([MCP_FIND_TOOLS_NAME])
+    })
+
+    it('gives a tool the model asked for more than one that only seems of use', () => {
+      const tools = { hello_world: toolOf(1_000), list_issues: toolOf(1_000) }
+      expect(Object.keys(send(tools))).toEqual([MCP_FIND_TOOLS_NAME])
+      expect(runMcpFindTools(key, { query: 'list issues' }).isError).toBeFalsy()
+      expect(Object.keys(send(tools))).toEqual(['list_issues', MCP_FIND_TOOLS_NAME])
+    })
+
+    // It was promised for the next step and not there, so the model asked again.
+    it('says so when there is no room for the tool at all', () => {
+      const tools = { list_issues: toolOf(4_000), get_time: toolOf(100) }
+      send(tools)
+      const found = runMcpFindTools(key, { query: 'list issues' })
+      expect(found.isError).toBe(true)
+      expect(found.output).toContain('list_issues')
+      expect(found.output).toMatch(/no room/)
+      expect(Object.keys(send(tools))).not.toContain('list_issues')
+    })
+
+    it('promises only what the next request holds, the best match among it', () => {
+      const tools = Object.fromEntries([
+        ['list_issues', toolOf(350, 'List the issues.')],
+        ...Array.from({ length: 6 }, (_, n) => [`issue_helper_${n}`, toolOf(350)]),
+      ])
+      send(tools)
+      const { output } = runMcpFindTools(key, { query: 'list issues' })
+      const next = Object.keys(send(tools)).filter((name) => name !== MCP_FIND_TOOLS_NAME)
+      expect(next).toContain('list_issues')
+      const promised = output.split('\n').filter((line) => line.startsWith('- '))
+      expect(promised.map((line) => line.slice(2).split(' ')[0]).sort()).toEqual(next.sort())
+      // With less room at the next request, the best match is the one that stays.
+      const fewer = Object.keys(send(tools, 5_700))
+      expect(fewer.length).toBeLessThan(next.length + 1)
+      expect(fewer).toContain('list_issues')
+    })
   })
 
   it('sends no meta-tool when everything fits', () => {

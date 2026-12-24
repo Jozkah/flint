@@ -16,6 +16,17 @@ const SIZES = {
   list_sessions: 248, read_messages: 135, send_message: 707, stop_session: 245, wait_for_reply: 147,
 }
 
+const h = vi.hoisted(() => ({ mcpTools: [] as unknown[] }))
+vi.mock('@/hooks/useServiceHub', () => {
+  const serviceHub = {
+    mcp: () => ({ getTools: async () => h.mcpTools, getServerSummaries: async () => [] }),
+    rag: () => ({ getTools: async () => [] }),
+  }
+  return {
+    useServiceStore: { getState: () => ({ serviceHub }) },
+    getServiceHub: () => serviceHub,
+  }
+})
 vi.mock('@/lib/agentTools', async (orig) => ({
   ...(await orig<typeof import('@/lib/agentTools')>()),
   sandboxEnforces: () => true,
@@ -34,6 +45,8 @@ import { CoworkChatTransport } from '../coworkTransport'
 import { replyReserveFor } from '../coworkBudget'
 import { groupsToOffer } from '../coworkToolGroups'
 import { ROOM_TO_WORK } from '../toolRoom'
+import { MCP_FIND_TOOLS_NAME, resetMcpDeck } from '../mcp-orchestrator/tool-budget'
+import { bumpMcpGeneration } from '../mcpLiveTools'
 
 const PLAIN = 'Add a section on error handling to the readme.'
 const LONG =
@@ -58,13 +71,17 @@ async function start(window: number, text: string, over: object = {}) {
   })
   await transport.refreshTools()
   transport.fitTools([user(text)], window)
-  const tools = transport.advertisedTools
+  const tools = transport.toolsFor([user(text)], window)
   const sent = transport.forkSystemPrompt([user(text)]) + JSON.stringify(tools)
   return { names: Object.keys(tools), left: window - Math.ceil(sent.length / 4) }
 }
 
 describe('what a small window has left for the work itself', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    resetMcpDeck('s1')
+    bumpMcpGeneration()
+    h.mcpTools = []
+  })
 
   it.each([8192, 10_500, 12_288])('is enough to go on in at %i tokens', async (window) => {
     for (const text of [PLAIN, LONG]) {
@@ -79,6 +96,21 @@ describe('what a small window has left for the work itself', () => {
     const { names, left } = await start(window, LONG)
     expect(names).toEqual(expect.arrayContaining(['bash', 'web_search', 'todo', 'enable_tools']))
     expect(left).toBeGreaterThan(replyReserveFor(window) + window / 8)
+  })
+
+  // A server's tools got a quarter of the window on top of all that.
+  it.each([8192, 12_288, 16_384, 32_768])('is no less with an MCP server connected, at %i', async (window) => {
+    h.mcpTools = Array.from({ length: 30 }, (_, n) => ({
+      name: `issue_${n}`,
+      server: 'tracker',
+      description: `Issue helper ${n} for the website and its tests. ${'x'.repeat(1_400)}`,
+      inputSchema: { type: 'object', properties: {} },
+    }))
+    for (const text of [PLAIN, LONG]) {
+      const { names, left } = await start(window, text)
+      expect(names).toContain(MCP_FIND_TOOLS_NAME)
+      expect(left).toBeGreaterThan(Math.max(ROOM_TO_WORK, replyReserveFor(window) + window / 16))
+    }
   })
 
   it('has more of them the larger it is', async () => {

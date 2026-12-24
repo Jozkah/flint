@@ -180,6 +180,7 @@ import {
   type ChatToolSplit,
 } from '@/lib/chatToolGroups'
 import { SMALL_CONTEXT_MEMORY_CHARS, smallContextActive } from '@/lib/smallContext'
+import { ROOM_TO_WORK } from '@/lib/toolRoom'
 import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
 import {
   chatAwaitsTools,
@@ -478,11 +479,15 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       this.threadId ?? '',
       windowTokens,
       messages,
-      useMCPServers.getState().settings.enableSmartToolRouting,
-      mostTools(
-        useModelProvider.getState().getProviderByName(selectedProvider),
-        selectedModel?.id ?? ''
-      )
+      {
+        routed: useMCPServers.getState().settings.enableSmartToolRouting,
+        most: mostTools(
+          useModelProvider.getState().getProviderByName(selectedProvider),
+          selectedModel?.id ?? ''
+        ),
+        prompt: () => estimateTokens(this.buildSystemPrompt(messages) ?? ''),
+        upTo: Math.floor((windowTokens - ROOM_TO_WORK) / this.seenRatio()),
+      }
     )
   }
   /**
