@@ -56,7 +56,12 @@ import {
 } from 'ai'
 import type { LanguageModelV3 } from '@ai-sdk/provider'
 import { createOpenAI } from '@ai-sdk/openai'
-import { isGenuineOpenAIHost, resolveApiFormat, type ApiFormat } from '@/lib/apiFormat'
+import {
+  isAzureV1Endpoint,
+  isGenuineOpenAIHost,
+  resolveApiFormat,
+  type ApiFormat,
+} from '@/lib/apiFormat'
 import { withApiFormatFallback } from '@/lib/apiFormatFallback'
 import { throughProfile } from '@/lib/model/bedrockProfiles'
 import { distinctCallIds, plainCallIds } from '@/lib/model/callIds'
@@ -537,16 +542,6 @@ function fetchWithKey(keyChain: string[]): typeof globalThis.fetch {
     const headers = new Headers(init?.headers)
     for (const name of ['authorization', 'x-api-key', 'x-goog-api-key']) headers.delete(name)
     return inner(input, { ...init, headers: Object.fromEntries(headers) })
-  }
-}
-
-/** True for the `/openai/v1` style Azure endpoint (no deployment path or query). */
-export function isAzureV1Endpoint(baseUrl: string | undefined): boolean {
-  try {
-    const url = new URL(baseUrl ?? '')
-    return !url.search && !/\/deployments(\/|$)/i.test(url.pathname)
-  } catch {
-    return false
   }
 }
 

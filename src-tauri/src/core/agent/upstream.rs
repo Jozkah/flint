@@ -1149,12 +1149,7 @@ pub(crate) async fn resolve_api_type_for_model(
     let cfg = provider_name.and_then(|p| pc.get(&p).cloned());
     drop(pc);
 
-    let cfg = cfg?;
-    let openai_style = matches!(cfg.api_type.as_deref(), None | Some("openai"));
-    if openai_style && cfg.responses_models.iter().any(|m| m == model_id) {
-        return Some("openai-responses".to_string());
-    }
-    cfg.api_type
+    cfg?.api_type_for(model_id).map(String::from)
 }
 
 pub(crate) fn copy_optional_chat_params(

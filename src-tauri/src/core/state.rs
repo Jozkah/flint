@@ -94,6 +94,16 @@ impl ProviderConfig {
         self.stored_credentials == StoredCredentials::Allowed
     }
 
+    /// The wire API `model` is served over: the provider's own, but for a model
+    /// of an OpenAI-style provider that is on the Responses API only.
+    pub fn api_type_for(&self, model: &str) -> Option<&str> {
+        let openai_style = matches!(self.api_type.as_deref(), None | Some("openai"));
+        if openai_style && self.responses_models.iter().any(|m| m == model) {
+            return Some("openai-responses");
+        }
+        self.api_type.as_deref()
+    }
+
     pub fn bearer_key_chain(&self) -> Vec<String> {
         if !self.api_keys.is_empty() {
             return self.api_keys.clone();

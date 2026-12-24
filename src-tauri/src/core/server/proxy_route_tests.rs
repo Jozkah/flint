@@ -355,3 +355,47 @@ async fn a_provider_pointing_at_this_server_is_refused_not_looped() {
 
     stop_server(handle).await.ok();
 }
+
+/// The app knows which models a provider serves over the Responses API only.
+/// Another program that asks this server for one was sent to an endpoint the
+/// model does not have.
+#[tokio::test]
+async fn a_chat_request_goes_where_its_model_is_served() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}/v1", upstream.local_addr().unwrap());
+    let asked = tokio::spawn(async move {
+        let mut paths = Vec::new();
+        for _ in 0..2 {
+            let (mut socket, _) = upstream.accept().await.unwrap();
+            let mut heard = Vec::new();
+            while !heard.ends_with(b"}") {
+                let mut some = [0; 4096];
+                let n = socket.read(&mut some).await.unwrap();
+                assert!(n > 0, "the request ended early");
+                heard.extend_from_slice(&some[..n]);
+            }
+            let head = String::from_utf8_lossy(&heard);
+            paths.push(head.split_whitespace().nth(1).unwrap().to_string());
+            socket.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await.unwrap();
+        }
+        paths
+    });
+    let s = start("").await;
+    s.providers.lock().await.insert(
+        "one".to_string(),
+        crate::core::state::ProviderConfig {
+            provider: "one".to_string(),
+            base_url: Some(base_url),
+            models: vec!["here".to_string(), "there".to_string()],
+            responses_models: vec!["there".to_string()],
+            ..Default::default()
+        },
+    );
+    for model in ["here", "one/there"] {
+        let body = format!(r#"{{"model":"{model}","messages":[{{"role":"user","content":"hi"}}]}}"#);
+        call(&s, reqwest::Method::POST, "/v1/chat/completions", Some(&body), None).await;
+    }
+    assert_eq!(asked.await.unwrap(), ["/v1/chat/completions", "/v1/responses"]);
+    stop_server(s.handle.clone()).await.ok();
+}

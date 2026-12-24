@@ -36,6 +36,16 @@ export function isGenuineOpenAIHost(baseUrl: string | undefined): boolean {
   }
 }
 
+/** True for the `/openai/v1` style Azure endpoint (no deployment path or query). */
+export function isAzureV1Endpoint(baseUrl: string | undefined): boolean {
+  try {
+    const url = new URL(baseUrl ?? '')
+    return !url.search && !/\/deployments(\/|$)/i.test(url.pathname)
+  } catch {
+    return false
+  }
+}
+
 /**
  * Ids OpenAI serves on the Responses API only. Confirmed on OpenAI's model
  * pages: gpt-5-pro, o3-pro, gpt-5-codex and o3-deep-research. The rest follow
