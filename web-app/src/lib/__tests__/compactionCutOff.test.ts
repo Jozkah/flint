@@ -1,4 +1,4 @@
-/** A summary that stops at its output limit says so (janhq/jan#9824). */
+/** What a summary loses where there is no room for all of it. */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const runUtilityAgent = vi.hoisted(() => vi.fn())
@@ -22,6 +22,28 @@ beforeEach(() => {
   runUtilityAgent.mockReset()
 })
 
+describe('a transcript that its window has no room for', () => {
+  // Its beginning was cut off, and an earlier summary stands there.
+  it('loses its middle, not the earlier summary it opens with', async () => {
+    answers('<summary>ok</summary>', false)
+    await modelSummarizer({
+      provider: 'p',
+      modelId: 'm',
+      session: 's',
+      model: () => ({}) as never,
+      window: 4_096,
+      maxOutputTokens: 512,
+    })(`earlier summary: the code word is amber heron\n\n${'old '.repeat(4_000)}\n\nuser: my latest question`)
+    const { content } = runUtilityAgent.mock.calls[0][0].messages[0]
+    expect(content).toContain('the code word is amber heron')
+    expect(content).toContain('my latest question')
+    expect(content).toContain('characters left out of this transcript')
+    expect(content.length).toBeGreaterThan(7_100)
+    expect(content.length).toBeLessThan(7_400)
+  })
+})
+
+// janhq/jan#9824
 describe('a summary cut off at its output limit', () => {
   it('ends with a note the model can read', async () => {
     answers('<analysis>plan</analysis><summary>- chose sqlite\n- next: wri', true)

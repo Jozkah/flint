@@ -121,13 +121,13 @@ describe('a model that thinks before it answers', () => {
     ['nothing but hidden thinking', ''],
     ['thinking that was cut off', '<think>The user wants a summary, so first'],
     ['notes that were cut off', '<analysis>The conversation opens with'],
-  ])('is asked again without a limit when it wrote %s', async (_, text) => {
+  ])('is asked again without a limit when it wrote %s', async (modelId, text) => {
     generateText
       .mockResolvedValueOnce(spent(text))
       .mockResolvedValueOnce(answers('The answer.'))
 
     expect(
-      await runUtilityAgent(request({ kind: 'summary', maxOutputTokens: 512 }))
+      await runUtilityAgent(request({ modelId, kind: 'summary', maxOutputTokens: 512 }))
     ).toBe('The answer.')
     expect(generateText.mock.calls.map(([sent]) => sent.maxOutputTokens)).toEqual(
       [512, undefined]
@@ -139,6 +139,23 @@ describe('a model that thinks before it answers', () => {
       promptTokens: 80,
       completionTokens: 1412,
     })
+  })
+
+  // Every summary of a long conversation cost it one request for nothing.
+  it('is asked without one from then on', async () => {
+    const thinker = { modelId: 'thinker', kind: 'summary', maxOutputTokens: 512 }
+    generateText.mockResolvedValueOnce(spent('')).mockResolvedValue(answers('The answer.'))
+    await runUtilityAgent(request(thinker))
+    await runUtilityAgent(request(thinker))
+    await runUtilityAgent(request({ ...thinker, modelId: 'another' }))
+    await runUtilityAgent(request({ ...thinker, kind: 'title' }))
+    expect(generateText.mock.calls.map(([sent]) => sent.maxOutputTokens)).toEqual([
+      512,
+      undefined,
+      undefined,
+      512,
+      512,
+    ])
   })
 
   it('keeps an answer that was only cut short', async () => {

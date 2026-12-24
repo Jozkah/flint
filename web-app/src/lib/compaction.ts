@@ -300,17 +300,26 @@ export function planCompaction(
 
 const PER_MESSAGE_CHARS = 4000
 
-/** Head and tail of a long message, which itself is whole: a summary that takes
- * it for a text that breaks off has the model look for what is missing. */
-function clippedMessage(body: string): string {
-  if (body.length <= PER_MESSAGE_CHARS) return body
-  const half = PER_MESSAGE_CHARS / 2
-  const left = (body.length - PER_MESSAGE_CHARS).toLocaleString('en-US')
+/**
+ * The first `head` and the last of `chars` characters of a longer text, which
+ * itself is whole: a summary that takes it for a text that breaks off has the
+ * model look for what is missing.
+ */
+export function withoutMiddle(body: string, chars: number, head = Math.floor(chars / 2)): string {
+  if (body.length <= chars) return body
+  const left = (body.length - chars).toLocaleString('en-US')
   return (
-    `${body.slice(0, half)}\n` +
+    `${body.slice(0, head)}\n` +
     `[... ${left} characters left out of this transcript, not of the message ...]\n` +
-    body.slice(-half)
+    body.slice(head - chars)
   )
+}
+
+/** A tool call in one line: its name and what it was called with. */
+function callLine(part: Record<string, unknown>): string {
+  const type = String(part.type)
+  const name = type === 'dynamic-tool' ? String(part.toolName ?? 'tool') : type.slice(5)
+  return `[tool ${name}] ${JSON.stringify(part.input ?? {})}`
 }
 
 /** A readable transcript of the messages being folded, for the summarizer. */
@@ -322,10 +331,7 @@ export function transcriptForSummary(messages: UIMessage[]): string {
       const type = String(part.type)
       if (type === 'text' && typeof part.text === 'string') {
         lines.push(part.text)
-      } else if (type === 'dynamic-tool' || type.startsWith('tool-')) {
-        const name =
-          type === 'dynamic-tool' ? String(part.toolName ?? 'tool') : type.slice(5)
-        const input = JSON.stringify(part.input ?? {})
+      } else if (isToolPart({ type })) {
         const output =
           part.errorText != null
             ? `error: ${String(part.errorText)}`
@@ -333,32 +339,51 @@ export function transcriptForSummary(messages: UIMessage[]): string {
               ? part.output
               : // An image in a result is a marker here, never its base64.
                 outputTextWithoutImages(part.output)
-        lines.push(`[tool ${name}] ${input}\n-> ${output}`)
+        lines.push(`${callLine(part)}\n-> ${output}`)
       }
     }
     const body = lines.join('\n').trim()
     if (!body) continue
     const who = isSummaryMessage(message) ? 'earlier summary' : message.role
-    blocks.push(`${who}: ${clippedMessage(body)}`)
+    blocks.push(`${who}: ${withoutMiddle(body, PER_MESSAGE_CHARS)}`)
   }
   return blocks.join('\n\n')
 }
 
+const DIGEST_NOTE =
+  '(No summary could be written of the rest. These are its first lines, without what the tools brought back: check again rather than assume.)'
+
 /**
- * A summary written without a model: the first line of each folded message.
- * Used when the model call fails, so compaction still frees the window rather
- * than leaving the run stopped.
+ * A summary written without a model: the first line of each folded paragraph
+ * and every tool call. Used when the model call fails, so compaction still
+ * frees the window rather than leaving the run stopped.
  */
 export function fallbackSummary(messages: UIMessage[], maxChars = 4000): string {
-  const lines = transcriptForSummary(messages)
-    .split('\n\n')
-    .map((block) => block.split('\n')[0].slice(0, 200))
-  let out = ''
-  for (const line of lines) {
-    if (out.length + line.length + 3 > maxChars) break
-    out += `- ${line}\n`
+  // Nothing else holds what an earlier summary says, so it is kept as it is.
+  const earlier = messages
+    .flatMap((message) => compactionOf(message)?.summary ?? [])
+    .join('\n\n')
+    .replaceAll(`${DIGEST_NOTE}\n`, '')
+    .slice(0, (maxChars * 3) / 4)
+  const lines = messages
+    .filter((message) => !isSummaryMessage(message))
+    .flatMap((message) =>
+      (message.parts as Array<Record<string, unknown>>)
+        .flatMap((part) => {
+          if (typeof part.text === 'string' && part.type === 'text') return part.text.split('\n\n')
+          return isToolPart({ type: String(part.type) }) ? [callLine(part)] : []
+        })
+        .map((block) => block.trim().split('\n')[0].slice(0, 200))
+        .filter(Boolean)
+        .map((line, at) => (at === 0 ? `- ${message.role}: ${line}` : `- ${line}`))
+    )
+  // Where it began and what came last matter most.
+  let size = lines.reduce((sum, line) => sum + line.length + 1, earlier.length + DIGEST_NOTE.length + 3)
+  while (size > maxChars && lines.length > 0) {
+    size -= lines.splice(Math.floor(lines.length / 2), 1)[0].length + 1
   }
-  return out.trim()
+  if (lines.length === 0) return earlier
+  return [...(earlier ? [earlier, ''] : []), DIGEST_NOTE, ...lines].join('\n')
 }
 
 export const SUMMARY_SYSTEM_PROMPT =

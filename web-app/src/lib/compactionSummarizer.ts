@@ -4,7 +4,7 @@ import { ModelFactory } from '@/lib/model-factory'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useAppState } from '@/hooks/useAppState'
 import { BACKGROUND_SLOT_ID } from '@/constants/models'
-import { SUMMARY_SYSTEM_PROMPT, type Summarize } from '@/lib/compaction'
+import { SUMMARY_SYSTEM_PROMPT, withoutMiddle, type Summarize } from '@/lib/compaction'
 import { extractSummary } from '@/lib/context-manager'
 import { canModelSummarize } from '@/lib/continueFromSummary'
 
@@ -47,14 +47,15 @@ export function modelSummarizer(input: {
 }): Summarize {
   return async (full, signal) => {
     const maxOut = input.maxOutputTokens ?? 1024
-    // The summary call is a request too: the excerpt is cut to fit the window,
-    // keeping the most recent part, which the kept turns follow on from.
+    // The summary call is a request too, and its transcript is made to fit the
+    // window. What stays is the most recent part, which the kept turns follow on
+    // from, and the beginning: an earlier summary stands there.
     const window = typeof input.window === 'function' ? input.window() : input.window
     const maxChars =
       window && window > 0
         ? Math.max(4000, Math.floor((window - maxOut - 1024) * 3.5 * 0.8))
         : 200_000
-    const transcript = full.length > maxChars ? full.slice(-maxChars) : full
+    const transcript = withoutMiddle(full, maxChars, Math.floor(maxChars / 3))
     let model = input.model?.() ?? null
     if (!model) {
       const provider = useModelProvider.getState().getProviderByName(input.provider)

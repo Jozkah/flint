@@ -36,6 +36,9 @@ export type UtilityRequest = {
   onTruncated?: () => void
 }
 
+/** Models that have used up a limit with thinking, before they wrote a word. */
+const thinksFirst = new Set<string>()
+
 let seq = 0
 const nextId = () => `util-${Date.now().toString(36)}-${(seq++).toString(36)}`
 
@@ -99,16 +102,19 @@ export async function runUtilityAgent(req: UtilityRequest): Promise<string> {
     return result
   }
   try {
-    let result = await ask(req.maxOutputTokens)
     // Most servers count thinking toward the limit, and a model that thinks
     // first can use all of it before it writes a word. Asked without one, it
     // has the room its server gives any reply. A title is not worth that: its
     // caller makes one up from the conversation.
+    const free = req.kind !== 'title' && thinksFirst.has(req.modelId)
+    let result = await ask(free ? undefined : req.maxOutputTokens)
     if (
+      !free &&
       req.kind !== 'title' &&
       result.finishReason === 'length' &&
       stripSummaryScaffolding(result.text) === ''
     ) {
+      thinksFirst.add(req.modelId)
       result = await ask()
     }
     record({

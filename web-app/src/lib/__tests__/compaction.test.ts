@@ -228,6 +228,89 @@ describe('compactHistory', () => {
     expect(out.record.summary).toContain('question 0')
   })
 
+  describe('without a summary from the model', () => {
+    const digest = async (messages: UIMessage[], keepRecent = 1) =>
+      (await compactHistory(messages, {
+        summarize: async () => '',
+        keepRecent,
+        reason: 'threshold',
+      }))!
+    /** A page that was read, of forty paragraphs. */
+    const page = (n: number) => {
+      const read = toolCall(`p${n}`, `page-${n}`, true)
+      const output = Array.from({ length: 40 }, (_, i) => `paragraph ${i} of ${n} ${'z'.repeat(90)}`)
+      Object.assign(read.parts[0], { output: output.join('\n\n') })
+      return read
+    }
+
+    // It kept the first line of each paragraph, of an earlier summary too: two
+    // failures in a row, and nothing the conversation had established was left.
+    it('keeps an earlier one whole, however often that happens', async () => {
+      const earlier = [
+        '**Key facts:**',
+        '',
+        '- The code word is "amber heron".',
+        '- The keeper is Tobias Wendt.',
+        '',
+        '**Work still to do:**',
+        '',
+        '- Name the bird that flies the farthest.',
+      ].join('\n')
+      let messages = [
+        summaryMessage(
+          { summarizedCount: 7, summary: earlier, at: 1, reason: 'threshold' },
+          'Which of them flies the farthest?'
+        ),
+      ]
+      for (let n = 0; n < 5; n++) {
+        const out = await digest([...messages, page(2 * n), page(2 * n + 1)])
+        expect(out.record.summary).toContain(earlier)
+        expect(out.record.summary).toContain(`page-${2 * n}`)
+        expect(out.record.summary.match(/No summary could be written/g)).toHaveLength(1)
+        expect(out.record.summary.length).toBeLessThanOrEqual(4000)
+        expect(out.latestRequest).toBe('Which of them flies the farthest?')
+        messages = out.messages.slice(0, 1)
+      }
+    })
+
+    it('leaves room beside a long one for what came since', async () => {
+      const long = { summarizedCount: 7, summary: 'known '.repeat(2000), at: 1, reason: 'manual' } as const
+      const { summary } = (await digest([summaryMessage(long), page(1), page(2)])).record
+      expect(summary).toContain('known known')
+      expect(summary).toContain('page-1')
+      expect(summary.length).toBeLessThanOrEqual(4000)
+    })
+
+    it('names every call, and leaves out what it brought back', async () => {
+      const { parts } = page(1)
+      const run = {
+        ...text('a0', 'assistant', 'I read the pages.\nOne by one.\n\nThen I write.'),
+        parts: [
+          { type: 'text', text: 'I read the pages.\nOne by one.\n\nThen I write.' },
+          ...parts,
+          ...page(2).parts,
+        ],
+      } as UIMessage
+      const out = await digest([text('u0', 'user', 'sum them up'), run, text('a1', 'assistant', 'ok')])
+      expect(out.record.summary.split('\n').slice(-5)).toEqual([
+        '- user: sum them up',
+        '- assistant: I read the pages.',
+        '- Then I write.',
+        '- [tool read] {"path":"page-1.txt"}',
+        '- [tool read] {"path":"page-2.txt"}',
+      ])
+    })
+
+    it('loses its middle where there is too much, not what came last', async () => {
+      const long = Array.from({ length: 60 }, (_, i) => text(`u${i}`, 'user', `ask ${i} ${'q'.repeat(150)}`))
+      const { summary } = (await digest([...long, text('u', 'user', 'bye')])).record
+      expect(summary).toContain('ask 0 ')
+      expect(summary).toContain('ask 59 ')
+      expect(summary).not.toContain('ask 30 ')
+      expect(summary.length).toBeLessThanOrEqual(4000)
+    })
+  })
+
   it('carries a folded request verbatim when no user turn is kept', async () => {
     const run = [
       text('u0', 'user', 'refactor the parser, keep the API'),
