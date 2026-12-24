@@ -48,7 +48,11 @@ import {
 import { parseServerContextLimit } from '@/lib/contextLimitRecovery'
 import { learnServerLimit, serverRunningWindow } from '@/lib/runningWindow'
 import { isOllamaProvider, shouldNoticeOllamaTruncation } from '@/lib/ollamaWindow'
-import { guessIsPlannedFor, knownContextWindowDetail } from '@/lib/knownContextWindow'
+import {
+  guessIsPlannedFor,
+  knownContextWindowDetail,
+  statedContextWindow,
+} from '@/lib/knownContextWindow'
 import { useUsageStats } from '@/stores/usage-stats-store'
 import { useGeneralSetting } from '@/hooks/useGeneralSetting'
 import { fallbackRef, resolveFallbackChain, shouldFallback } from '@/lib/fallbackChain'
@@ -1593,17 +1597,16 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     const selection = this.getModelSelection()
     const modelId = selection.selectedModel?.id
     if (!modelId || isAcpProvider(selection.selectedProvider)) return null
+    const provider = useModelProvider.getState().getProviderByName(selection.selectedProvider)
     let model = this.model
     if (!model) {
-      const provider = useModelProvider
-        .getState()
-        .getProviderByName(selection.selectedProvider)
       if (!provider) return null
       model = await ModelFactory.createModel(modelId, provider, {})
     }
     return askSideQuestion({
       model,
       modelId,
+      window: statedContextWindow(selection.selectedModel, provider),
       session: threadId,
       messages,
       question,

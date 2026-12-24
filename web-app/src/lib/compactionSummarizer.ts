@@ -1,5 +1,5 @@
 import type { LanguageModel } from 'ai'
-import { runUtilityAgent } from '@/lib/utilityAgents'
+import { runUtilityAgentWithin } from '@/lib/utilityWindow'
 import { ModelFactory } from '@/lib/model-factory'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useAppState } from '@/hooks/useAppState'
@@ -68,7 +68,8 @@ export function modelSummarizer(input: {
       model = await ModelFactory.createModel(input.modelId, provider, params)
     }
     let cutOff = false
-    const text = await runUtilityAgent({
+    // Fitted above to the window there is thought to be; the server may differ.
+    const { text } = await runUtilityAgentWithin(null, {
       kind: 'summary',
       session: input.session,
       model,

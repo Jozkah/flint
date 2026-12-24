@@ -8,11 +8,10 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
 
+use crate::core::agent::compaction::{ask_within, text_written};
 use crate::core::agent::r#loop::ModelInvoker;
 use tauri_plugin_agent_tools::harness_error::HarnessError;
-use crate::core::agent::upstream::extract_choice_message;
 
 /// Hard cap on a goal condition, per the spec ("up to 4k chars").
 pub(crate) const MAX_CONDITION_CHARS: usize = 4096;
@@ -483,15 +482,8 @@ pub(crate) async fn evaluate(
     model: &dyn ModelInvoker,
 ) -> Result<GoalVerdict, HarnessError> {
     let request = build_evaluator_request(model_id, condition, messages, claim);
-    // The evaluator's tokens are internal: a dropped receiver keeps them off the
-    // user-facing stream.
-    let (sink, _rx) = mpsc::unbounded_channel();
-    let completion = model.invoke(&request, &sink).await?;
-    let reply = extract_choice_message(&completion)
-        .and_then(|m| m.get("content").cloned())
-        .and_then(|c| c.as_str().map(str::to_string))
-        .unwrap_or_default();
-    Ok(parse_verdict(&reply))
+    let (completion, _) = ask_within(model, &request).await?;
+    Ok(parse_verdict(&text_written(&completion).unwrap_or_default()))
 }
 
 /// The guidance message injected as the next user turn when the goal is unmet.
@@ -535,6 +527,7 @@ mod tests {
     use super::*;
     use crate::core::agent::events::StreamEvent;
     use async_trait::async_trait;
+    use tokio::sync::mpsc;
 
     struct StubModel {
         reply: String,

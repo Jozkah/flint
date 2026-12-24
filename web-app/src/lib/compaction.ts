@@ -305,12 +305,17 @@ const PER_MESSAGE_CHARS = 4000
  * itself is whole: a summary that takes it for a text that breaks off has the
  * model look for what is missing.
  */
-export function withoutMiddle(body: string, chars: number, head = Math.floor(chars / 2)): string {
+export function withoutMiddle(
+  body: string,
+  chars: number,
+  head = Math.floor(chars / 2),
+  where = 'of this transcript, not of the message'
+): string {
   if (body.length <= chars) return body
   const left = (body.length - chars).toLocaleString('en-US')
   return (
     `${body.slice(0, head)}\n` +
-    `[... ${left} characters left out of this transcript, not of the message ...]\n` +
+    `[... ${left} characters left out ${where} ...]\n` +
     body.slice(head - chars)
   )
 }

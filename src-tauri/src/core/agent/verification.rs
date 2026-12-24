@@ -12,8 +12,8 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
 
+use crate::core::agent::compaction::ask_within;
 use crate::core::agent::r#loop::ModelInvoker;
 use crate::core::agent::upstream::extract_choice_message;
 
@@ -279,9 +279,8 @@ pub(crate) async fn verify_counted(
     model: &dyn ModelInvoker,
 ) -> (VerificationReport, u64, Vec<crate::core::agent::events::Usage>) {
     let request = build_request(model_id, input);
-    let (sink, _rx) = mpsc::unbounded_channel();
-    match model.invoke(&request, &sink).await {
-        Ok(completion) => {
+    match ask_within(model, &request).await {
+        Ok((completion, _)) => {
             let cost = |completion: &serde_json::Value| {
                 crate::core::agent::events::Usage::from_completion(completion)
                     .and_then(|u| {
@@ -305,7 +304,7 @@ pub(crate) async fn verify_counted(
             }
             if find_verdict(&reply).is_none() {
                 let again = retry_request(&request, &reply);
-                if let Ok(second) = model.invoke(&again, &sink).await {
+                if let Ok((second, _)) = ask_within(model, &again).await {
                     // The retry is charged too, not only the first request.
                     spent = spent.saturating_add(cost(&second));
                     usages.extend(crate::core::agent::events::Usage::from_completion(&second));
@@ -377,6 +376,7 @@ mod tests {
     use super::*;
     use crate::core::agent::events::StreamEvent;
     use async_trait::async_trait;
+    use tokio::sync::mpsc;
 
     struct StubModel {
         reply: String,

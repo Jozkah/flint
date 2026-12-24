@@ -4661,9 +4661,7 @@ pub(crate) async fn utility_completion(
     request: &serde_json::Value,
 ) -> Result<serde_json::Value, HarnessError> {
     let model = HttpModelInvoker::for_helper(args, model_id, agent_name, Default::default()).await?;
-    // The call's own tokens are not a user-facing stream.
-    let (sink, _rx) = mpsc::unbounded_channel();
-    model.invoke(request, &sink).await
+    crate::core::agent::compaction::ask_within(&model, request).await.map(|(completion, _)| completion)
 }
 
 /// Summary of still-open (pending/in-progress) todos, or `None` when there is

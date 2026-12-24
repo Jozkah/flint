@@ -63,6 +63,8 @@ pub mod github_recovery;
 #[cfg_attr(not(feature = "cli"), allow(dead_code))]
 pub mod goal;
 pub mod health;
+#[cfg(test)]
+mod helper_requests_tests;
 pub mod impact;
 pub mod index;
 pub mod learned_window;

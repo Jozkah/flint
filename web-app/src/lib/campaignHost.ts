@@ -19,7 +19,8 @@ import { useMessageQueue } from '@/stores/message-queue-store'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { createPatientModel } from '@/lib/model/patientFor'
-import { runUtilityAgent } from '@/lib/utilityAgents'
+import { statedContextWindow } from '@/lib/knownContextWindow'
+import { runUtilityAgentWithin } from '@/lib/utilityWindow'
 import { getServiceHub } from '@/hooks/useServiceHub'
 import { sessionMailbox } from '@/lib/sessionMailbox'
 import { pushNotice } from '@/lib/coworkRunNotices'
@@ -217,7 +218,11 @@ export function createRunnerHost(): RunnerHost {
       if (!provider || !modelId) {
         throw new Error('no model is selected to verify with')
       }
-      const text = await runUtilityAgent({
+      const window = statedContextWindow(
+        provider.models?.find((m) => m.id === modelId),
+        provider
+      )
+      const { text } = await runUtilityAgentWithin(window, {
         kind: 'classify',
         session: campaign.coordinatorSession,
         model: await createPatientModel(modelId, provider),

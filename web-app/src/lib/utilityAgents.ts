@@ -16,6 +16,7 @@
  */
 import { generateText, type LanguageModel, type ModelMessage } from 'ai'
 import { invokeCommand as invoke } from '@/lib/backend'
+import { estimateTokens } from '@/lib/context-manager'
 import { stripSummaryScaffolding } from '@/lib/summaryText'
 
 export type UtilityKind = 'title' | 'summary' | 'classify' | 'describe' | 'btw'
@@ -36,8 +37,20 @@ export type UtilityRequest = {
   onTruncated?: () => void
 }
 
-/** Models that have used up a limit with thinking, before they wrote a word. */
+/** Models whose thinking has left no room for the answer under a limit. */
 export const thinksFirst = new Set<string>()
+
+/** Whether an answer that was cut off lacks what thinking took of its limit. */
+function thoughtTooLong(
+  { text, reasoningText, usage }: Awaited<ReturnType<typeof generateText>>,
+  limit: number
+): boolean {
+  const answer = stripSummaryScaffolding(text)
+  if (!answer) return true
+  const thought =
+    reasoningText || usage?.outputTokenDetails?.reasoningTokens || answer !== text.trim()
+  return !!thought && estimateTokens(answer) < limit
+}
 
 let seq = 0
 const nextId = () => `util-${Date.now().toString(36)}-${(seq++).toString(36)}`
@@ -103,16 +116,16 @@ export async function runUtilityAgent(req: UtilityRequest): Promise<string> {
   }
   try {
     // Most servers count thinking toward the limit, and a model that thinks
-    // first can use all of it before it writes a word. Asked without one, it
-    // has the room its server gives any reply. A title is not worth that: its
-    // caller makes one up from the conversation.
+    // first can use it up before it has written all of its answer, or any.
+    // Asked without one, it has the room its server gives any reply. A title is
+    // not worth that: its caller makes one up from the conversation.
     const free = req.kind !== 'title' && thinksFirst.has(req.modelId)
     let result = await ask(free ? undefined : req.maxOutputTokens)
     if (
       !free &&
       req.kind !== 'title' &&
       result.finishReason === 'length' &&
-      stripSummaryScaffolding(result.text) === ''
+      thoughtTooLong(result, req.maxOutputTokens)
     ) {
       thinksFirst.add(req.modelId)
       result = await ask()

@@ -1,10 +1,10 @@
 /**
  * `/btw <question>`: a one-shot answer from a snapshot of the open thread.
- * No tools (`runUtilityAgent` has none to give), nothing written back to the
+ * No tools (a utility request has none to give), nothing written back to the
  * thread, and it only reads a copy, so it works while a reply streams.
  */
 import type { LanguageModel, UIMessage } from 'ai'
-import { runUtilityAgent } from '@/lib/utilityAgents'
+import { runUtilityAgentWithin } from '@/lib/utilityWindow'
 import { transcriptForSummary } from '@/lib/compaction'
 
 const SNAPSHOT_CHARS = 48_000
@@ -35,9 +35,11 @@ export async function askSideQuestion(input: {
   session: string
   messages: UIMessage[]
   question: string
+  /** What the model has room for, when that is known. */
+  window?: number | null
   signal?: AbortSignal
 }): Promise<string> {
-  return runUtilityAgent({
+  const { text } = await runUtilityAgentWithin(input.window, {
     kind: 'btw',
     session: input.session,
     model: input.model,
@@ -49,4 +51,5 @@ export async function askSideQuestion(input: {
     maxOutputTokens: 1024,
     abortSignal: input.signal,
   })
+  return text
 }

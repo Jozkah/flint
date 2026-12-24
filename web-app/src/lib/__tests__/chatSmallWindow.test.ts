@@ -3,7 +3,7 @@
  * model with 4,096 tokens unless told otherwise.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Chat, net, offers, room, selects } from '@/test/surfaces'
+import { Chat, net, offers, room, says, selects } from '@/test/surfaces'
 import { EVERYTHING, OWN_TOOLS, textOf } from '@/test/ownTools'
 import {
   answers,
@@ -203,6 +203,33 @@ describe.each([
     for (let n = 0; n < 12; n++) await chat.say(`Question ${n}?`)
     expect(chat.error).toBeUndefined()
     expect(s.summaries).toEqual([])
+  })
+})
+
+describe('a question on the side of a chat that is longer than the window', () => {
+  const long = [
+    'The code word is amber heron.',
+    ...Array.from({ length: 40 }, (_, i) => `${i}: ${words(1_000)}`),
+    'The last thing said is teal.',
+  ]
+
+  it.each([
+    ['nobody knows', false],
+    ['is known', true],
+  ])('is answered from its beginning and its end where that %s', async (_, known) => {
+    selects(own)
+    if (known) knows(4_096)
+    const server = serve(4_096, [completes('Teal.')])
+    const chat = new Chat()
+    chat.messages = long.map((said) => says(said))
+    expect(await chat.aside('What was said last?')).toBe('Teal.')
+    const asked = text(server.sent.at(-1)!)
+    expect(asked).toContain('amber heron')
+    expect(asked).toContain('The last thing said is teal.')
+    expect(asked).toContain('Side question: What was said last?')
+    expect(asked).toContain('left out')
+    if (known) expect(server.refusals).toBe(0)
+    else expect(server.refusals).toBeLessThan(5)
   })
 })
 

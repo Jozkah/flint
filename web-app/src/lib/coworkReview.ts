@@ -9,7 +9,8 @@
 import { invokeCommand as invoke } from '@/lib/backend'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { createPatientModel } from '@/lib/model/patientFor'
-import { runUtilityAgent } from '@/lib/utilityAgents'
+import { statedContextWindow } from '@/lib/knownContextWindow'
+import { runUtilityAgentWithin } from '@/lib/utilityWindow'
 
 export type ReviewSeverity = 'high' | 'medium' | 'low'
 
@@ -63,8 +64,12 @@ export async function runDiffReview(
   if (!provider || !modelId) throw new Error('no model is selected')
   const model = await createPatientModel(modelId, provider)
 
+  const window = statedContextWindow(
+    provider.models?.find((m) => m.id === modelId),
+    provider
+  )
   const ask = (prompt: ReviewPrompt, maxOutputTokens: number) =>
-    runUtilityAgent({
+    runUtilityAgentWithin(window, {
       kind: 'classify',
       session: opts.sessionId,
       model,
@@ -82,7 +87,7 @@ export async function runDiffReview(
     base: opts.base ?? null,
     security: opts.security ?? false,
   })
-  const reply = await ask(prepared.prompt, 6000)
+  const { text: reply, shortened } = await ask(prepared.prompt, 6000)
   const candidates = await invoke<ReviewFinding[]>('agent_review_parse', { reply })
 
   const kept: ReviewFinding[] = []
@@ -98,7 +103,7 @@ export async function runDiffReview(
           finding,
         })
         confirmed = await invoke<boolean | null>('agent_review_verdict', {
-          reply: await ask(prompt, 600),
+          reply: (await ask(prompt, 600)).text,
         })
       } catch (e) {
         // A cancelled review stops; a flaky second call leaves the finding
@@ -118,7 +123,7 @@ export async function runDiffReview(
   return {
     findings,
     refuted,
-    truncated: prepared.input.truncated,
+    truncated: prepared.input.truncated || shortened,
     files: prepared.input.files.length,
   }
 }

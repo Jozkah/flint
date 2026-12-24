@@ -872,17 +872,75 @@ pub(crate) fn text_written(completion: &Value) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
-/// The same request without its length limit, when thinking used all of that
-/// up: most servers count thinking toward the limit, and one sized for the
-/// answer leaves a reasoning model no room to write it.
+/// Whether a model thought before it answered, by what it showed of that or by
+/// what its server counted.
+fn has_thought(completion: &Value) -> bool {
+    let message = &completion["choices"][0]["message"];
+    let shown = |text: &str| !text.trim().is_empty();
+    message["reasoning_content"].as_str().is_some_and(shown)
+        || message["content"].as_str().is_some_and(|text| text.contains("</think"))
+        || completion["usage"]["completion_tokens_details"]["reasoning_tokens"].as_u64() > Some(0)
+}
+
+/// The same request without its length limit, when thinking took so much of
+/// that that the answer is missing or half written: most servers count thinking
+/// toward the limit, and one sized for the answer leaves a reasoning model no
+/// room to write it.
 pub(crate) fn with_room_to_answer(request: &Value, completion: &Value) -> Option<Value> {
-    let finish = completion.pointer("/choices/0/finish_reason").and_then(Value::as_str);
-    if finish != Some("length") || text_written(completion).is_some() {
+    if completion.pointer("/choices/0/finish_reason").and_then(Value::as_str) != Some("length") {
         return None;
+    }
+    if let Some(answer) = text_written(completion) {
+        let said = super::compaction_policy::estimate_tokens_str(&answer);
+        if !has_thought(completion) || said >= request.get("max_tokens")?.as_u64()? {
+            return None;
+        }
     }
     let mut request = request.clone();
     request.as_object_mut()?.remove("max_tokens")?;
     Some(request)
+}
+
+/// `request` again with half of its longest message left out of the middle, or
+/// `None` when that message is not what makes it long. What it opens and ends
+/// with stays, so nothing cut before is cut twice.
+fn with_half_to_read(request: &Value) -> Option<Value> {
+    let mut request = request.clone();
+    let texts = request.get_mut("messages")?.as_array_mut()?.iter_mut().filter_map(|m| m.get_mut("content"));
+    let longest = texts.filter(|c| c.is_string()).max_by_key(|c| c.as_str().map(str::len))?;
+    let chars: Vec<char> = longest.as_str()?.chars().collect();
+    let half = chars.len() / 2;
+    if half < MIN_SUMMARY_INPUT_CHARS / 2 {
+        return None;
+    }
+    let (head, tail) = (&chars[..half / 2], &chars[chars.len() - (half - half / 2)..]);
+    *longest = json!(format!(
+        "{}\n[... the middle is left out here to make it fit, not in the original ...]\n{}",
+        head.iter().collect::<String>(),
+        tail.iter().collect::<String>()
+    ));
+    Some(request)
+}
+
+/// Send a request that carries something to read. How long that is has nothing
+/// to do with the model that is to read it, so where it is refused for its
+/// length, less of it is sent. Also says whether anything was left out.
+pub(crate) async fn ask_within(
+    model: &dyn ModelInvoker,
+    request: &Value,
+) -> Result<(Value, bool), HarnessError> {
+    // The call's own tokens are not a user-facing stream.
+    let (sink, _rx) = mpsc::unbounded_channel();
+    let mut shorter = None;
+    loop {
+        let asked = shorter.as_ref().unwrap_or(request);
+        match model.invoke(asked, &sink).await {
+            Err(e) if e.kind() == ErrorKind::ContextOverflow => {
+                shorter = Some(with_half_to_read(asked).ok_or(e)?);
+            }
+            answered => return answered.map(|completion| (completion, shorter.is_some())),
+        }
+    }
 }
 
 /// Ask for a summary, discarding its streamed tokens.
@@ -1253,6 +1311,22 @@ mod tests {
         // not cut has nothing to add.
         assert_eq!(with_room_to_answer(&request, &ended("length", json!("half an ans"))), None);
         assert_eq!(with_room_to_answer(&request, &ended("stop", json!(null))), None);
+        // Of what thinking cut short, only half is there.
+        let mut shown = ended("length", json!("half an ans"));
+        shown["choices"][0]["message"]["reasoning_content"] = json!("Well, first");
+        let mut counted = ended("length", json!("half an ans"));
+        counted["usage"] = json!({ "completion_tokens_details": { "reasoning_tokens": 6 } });
+        let written = ended("length", json!("<think>Well, first</think>half an ans"));
+        for spent in [shown.clone(), counted, written] {
+            assert!(with_room_to_answer(&request, &spent).is_some(), "{spent}");
+        }
+        // It said as much as it was to say.
+        shown["choices"][0]["message"]["content"] = json!("half an answer, and then the other half");
+        assert_eq!(with_room_to_answer(&request, &shown), None);
+        let mut none = ended("length", json!("half an ans"));
+        none["usage"] = json!({ "completion_tokens_details": { "reasoning_tokens": 0 } });
+        none["choices"][0]["message"]["reasoning_content"] = json!("");
+        assert_eq!(with_room_to_answer(&request, &none), None);
         // Without a limit there is none to lift.
         assert_eq!(with_room_to_answer(&json!({ "model": "m" }), &ended("length", json!(null))), None);
     }

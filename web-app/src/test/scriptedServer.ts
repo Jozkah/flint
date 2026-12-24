@@ -112,7 +112,12 @@ export const refuses =
 
 /** A whole, non-streamed reply; `length` for one that ran out of room. */
 export const completes =
-  (text: string, finish: 'stop' | 'length' = 'stop'): Reply =>
+  (
+    text: string,
+    finish: 'stop' | 'length' = 'stop',
+    thought?: string,
+    { usage }: Partial<ReturnType<typeof used>> = {}
+  ): Reply =>
   () =>
     new Response(
       JSON.stringify({
@@ -121,8 +126,13 @@ export const completes =
         created: 1,
         model: 'm',
         choices: [
-          { index: 0, message: { role: 'assistant', content: text }, finish_reason: finish },
+          {
+            index: 0,
+            message: { role: 'assistant', content: text, reasoning_content: thought },
+            finish_reason: finish,
+          },
         ],
+        usage,
       }),
       { headers: { 'content-type': 'application/json' } }
     )

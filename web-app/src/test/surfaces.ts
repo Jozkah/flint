@@ -244,6 +244,11 @@ export class Chat {
     return settled(this.transport.compactNow('t', this.messages))
   }
 
+  /** `/btw`: asks about what was said so far, beside the conversation. */
+  async aside(question: string) {
+    return settled(this.transport.sideQuestion('t', this.messages, question))
+  }
+
   /** The reply once Continue was pressed on it, when it had got as far as `partial`. */
   async resume(partial: string): Promise<string> {
     this.partial = partial

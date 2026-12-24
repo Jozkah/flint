@@ -15,6 +15,7 @@ import {
   settled,
   slowly,
   unreachable,
+  within,
   type Reply,
 } from '@/test/scriptedServer'
 
@@ -24,21 +25,25 @@ vi.mock('@/lib/model-factory', () => ({
 }))
 
 import { createRunnerHost } from '../campaignHost'
+import { forgetAllServerLimits, rememberServerLimit } from '../contextLimitRecovery'
 import { forgetServers } from '../model/patientModel'
+import { thinksFirst } from '../utilityAgents'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import type { Campaign } from '../campaignModel'
 
 const VERDICT = 'VERDICT: PASS\nEVIDENCE: the tests pass'
 const MINUTE = 60_000
 
-const check = (...replies: Reply[]) => {
+const check = (...replies: Reply[]) => checkOf('Here is the change.', ...replies)
+
+const checkOf = (change: string, ...replies: Reply[]) => {
   const server = serverOf(replies)
   h.model = server.model
   const verdict = createRunnerHost().askVerifier?.(
     {
       messages: [
         { role: 'system', content: 'You verify finished work.' },
-        { role: 'user', content: 'Here is the change.' },
+        { role: 'user', content: change },
       ],
     },
     { model: 'gateway/main', coordinatorSession: 'boss' } as Campaign
@@ -56,6 +61,8 @@ beforeEach(() => {
   })
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   forgetServers()
+  forgetAllServerLimits()
+  thinksFirst.clear()
   useModelProvider.setState({
     providers: [
       {
@@ -95,6 +102,42 @@ describe('checking a finished campaign task', () => {
     const { server, verdict } = check(completes('', 'length'), completes(VERDICT))
     expect((await verdict)?.text).toBe(VERDICT)
     expect(server.sent.map((s) => s.limit)).toEqual([3000, undefined])
+  })
+
+  it('hears it out when thinking left the verdict half said', async () => {
+    const { server, verdict } = check(
+      completes('VERDICT: FAIL\nEVIDENCE: the mig', 'length', 'Let me see.'),
+      completes(VERDICT)
+    )
+    expect((await verdict)?.text).toBe(VERDICT)
+    expect(server.sent).toHaveLength(2)
+  })
+
+  it.each([4_096, 8_192, 16_384])('shows a model with a window of %i what it can read', async (tokens) => {
+    const change = `BEGIN the task\n${'+ a line of the change\n'.repeat(3_000)}the claims END`
+    const { server, verdict } = checkOf(change, within(tokens - 3_000, completes(VERDICT)))
+    expect((await verdict)?.text).toBe(VERDICT)
+    const read = String(server.sent.at(-1)!.messages.at(-1)!.content)
+    expect(read).toMatch(/^BEGIN the task\n/)
+    expect(read).toMatch(/\nthe claims END$/)
+    expect(read).toMatch(/[\d,]+ characters .*left out/)
+    // About half of what fits, or more.
+    expect(read.length).toBeGreaterThan((tokens - 3_000) * 3.5 * 0.45)
+  })
+
+  it('is not refused first where the window is known', async () => {
+    const gateway = { provider: 'gateway', baseUrl: 'https://llm-host/v1', model: 'main' }
+    rememberServerLimit(gateway, { contextTokens: 8_192 } as never)
+    const change = '+ a line of the change\n'.repeat(3_000)
+    const { server, verdict } = checkOf(change, within(8_192 - 3_000, completes(VERDICT)))
+    expect((await verdict)?.text).toBe(VERDICT)
+    expect(server.sent).toHaveLength(1)
+  })
+
+  it('says why when nothing it could leave out would help', async () => {
+    const { server, verdict } = check(within(10, completes(VERDICT)))
+    await expect(verdict).rejects.toThrow('exceeds the available context size')
+    expect(server.sent).toHaveLength(1)
   })
 
   it('does not wait for ever on a server that never answers', async () => {

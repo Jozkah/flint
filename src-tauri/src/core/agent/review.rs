@@ -456,11 +456,11 @@ pub fn render(review: &Review) -> String {
 // a separate, ordinary agent run whose edits go through the usual approvals.
 // ---------------------------------------------------------------------------
 
+use crate::core::agent::compaction::ask_within;
 use crate::core::agent::r#loop::ModelInvoker;
 use crate::core::agent::verification::strip_reasoning;
 use serde_json::{json, Value};
-use tauri_plugin_agent_tools::harness_error::HarnessError;
-use tokio::sync::mpsc;
+use tauri_plugin_agent_tools::harness_error::{ErrorKind, HarnessError};
 
 /// Most characters of diff sent to the reviewer; the rest is cut with a note.
 pub const MAX_DIFF_CHARS: usize = 120_000;
@@ -733,24 +733,21 @@ fn text_of(completion: &Value) -> String {
 
 /// The findings in a reviewer reply: the first JSON array in it, tolerant of
 /// reasoning blocks and code fences. Entries without a file or a problem are
-/// dropped; a reply with no array is no findings.
-pub fn parse_findings(reply: &str) -> Vec<Finding> {
-    parse_findings_checked(reply).unwrap_or_default()
-}
-
-/// [`parse_findings`], but `None` when the reply holds no readable JSON array,
-/// so "nothing found" is not confused with "could not read the answer". The
-/// first `[` that starts a valid array wins, so prose such as `[high] ...`
-/// before the array does not hide it.
-pub fn parse_findings_checked(reply: &str) -> Option<Vec<Finding>> {
+/// dropped. The first `[` that starts a valid array wins, so prose such as
+/// `[high] ...` before the array does not hide it. A reply without one is an
+/// error: "nothing found" is not to be confused with "could not read the answer".
+pub fn read_findings(reply: &str) -> Result<Vec<Finding>, String> {
     let text = strip_reasoning(reply);
     let items = text.match_indices('[').find_map(|(start, _)| {
         match serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>().next() {
             Some(Ok(Value::Array(items))) => Some(items),
             _ => None,
         }
-    })?;
-    Some(findings_from(&items))
+    });
+    items.map(|items| findings_from(&items)).ok_or_else(|| {
+        let excerpt: String = reply.trim().chars().take(200).collect();
+        format!("the reviewer's answer could not be read as a list of findings: {excerpt}")
+    })
 }
 
 fn findings_from(items: &[Value]) -> Vec<Finding> {
@@ -826,11 +823,11 @@ pub fn rank(findings: &mut [Finding]) {
     });
 }
 
+/// The answer, and whether the model was shown all of `request`.
 #[cfg_attr(not(feature = "cli"), allow(dead_code))]
-async fn ask(model: &dyn ModelInvoker, request: &Value) -> Result<String, HarnessError> {
-    // The call's own tokens are not a user-facing stream.
-    let (sink, _rx) = mpsc::unbounded_channel();
-    Ok(text_of(&model.invoke(request, &sink).await?))
+async fn ask(model: &dyn ModelInvoker, request: &Value) -> Result<(String, bool), HarnessError> {
+    let (completion, shortened) = ask_within(model, request).await?;
+    Ok((text_of(&completion), !shortened))
 }
 
 /// Run the reviewer pass, then try to refute each finding, and rank what
@@ -843,21 +840,14 @@ pub(crate) async fn review_diff(
     security: bool,
     model: &dyn ModelInvoker,
 ) -> Result<DiffReview, HarnessError> {
-    let reply = ask(model, &build_review_request(model_id, input, security)).await?;
-    let Some(mut candidates) = parse_findings_checked(&reply) else {
-        use tauri_plugin_agent_tools::harness_error::ErrorKind;
-        let excerpt: String = reply.trim().chars().take(200).collect();
-        return Err(HarnessError::new(
-            ErrorKind::Upstream,
-            format!("the reviewer's answer could not be read as a list of findings: {excerpt}"),
-        ));
-    };
+    let (reply, whole) = ask(model, &build_review_request(model_id, input, security)).await?;
+    let mut candidates = read_findings(&reply).map_err(|why| HarnessError::new(ErrorKind::Upstream, why))?;
     let mut kept = Vec::new();
     let mut refuted = 0usize;
     for (i, mut finding) in candidates.drain(..).enumerate() {
         let verdict = if i < MAX_VERIFIED {
             match ask(model, &build_verify_request(model_id, input, &finding)).await {
-                Ok(text) => parse_verdict(&text),
+                Ok((text, _)) => parse_verdict(&text),
                 Err(_) => None,
             }
         } else {
@@ -876,7 +866,7 @@ pub(crate) async fn review_diff(
         }
     }
     rank(&mut kept);
-    Ok(DiffReview { findings: kept, refuted, truncated: input.truncated, files: input.files.len() })
+    Ok(DiffReview { findings: kept, refuted, truncated: input.truncated || !whole, files: input.files.len() })
 }
 
 /// The ranked list for a terminal.
@@ -1135,6 +1125,7 @@ mod diff_review_tests {
     use crate::core::agent::events::StreamEvent;
     use async_trait::async_trait;
     use std::sync::Mutex;
+    use tokio::sync::mpsc;
 
     struct Scripted(Mutex<Vec<String>>);
 
@@ -1163,20 +1154,18 @@ mod diff_review_tests {
     fn findings_parse_through_fences_and_reasoning_and_drop_empty_entries() {
         let reply = "<think>hm</think>\n```json\n[{\"severity\":\"High\",\"file\":\"a.rs\",\"line\":\"7\",\"problem\":\"p\",\"fix\":\"f\"},\
             {\"severity\":\"low\",\"file\":\"\",\"problem\":\"no file\"},{\"file\":\"b.rs\",\"problem\":\"q\"}]\n```";
-        let f = parse_findings(reply);
+        let f = read_findings(reply).unwrap();
         assert_eq!(f.len(), 2);
         assert_eq!((f[0].severity, f[0].line), (Severity::High, Some(7)));
         assert_eq!(f[1].severity, Severity::Low);
-        assert!(parse_findings("nothing wrong").is_empty());
-        assert!(parse_findings("[]").is_empty());
     }
 
     #[test]
     fn prose_before_the_array_and_unreadable_replies_are_told_apart() {
         let reply = r#"[high] first thing. [{"file":"a.rs","problem":"p"}] done"#;
-        assert_eq!(parse_findings_checked(reply).map(|f| f.len()), Some(1));
-        assert!(parse_findings_checked("no findings here").is_none());
-        assert_eq!(parse_findings_checked("[]").map(|f| f.len()), Some(0));
+        assert_eq!(read_findings(reply).map(|f| f.len()), Ok(1));
+        assert!(read_findings("no findings here").is_err());
+        assert_eq!(read_findings("[]").map(|f| f.len()), Ok(0));
     }
 
     #[test]

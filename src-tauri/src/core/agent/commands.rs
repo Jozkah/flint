@@ -3491,8 +3491,8 @@ pub async fn agent_review_prepare(
 
 /// The findings in a reviewer reply.
 #[tauri::command]
-pub fn agent_review_parse(reply: String) -> Vec<crate::core::agent::review::Finding> {
-    crate::core::agent::review::parse_findings(&reply)
+pub fn agent_review_parse(reply: String) -> Result<Vec<crate::core::agent::review::Finding>, String> {
+    crate::core::agent::review::read_findings(&reply)
 }
 
 /// The prompt that asks a verifier to refute one finding.
