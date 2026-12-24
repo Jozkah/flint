@@ -28,7 +28,7 @@ import {
   waitFor,
   type FailureFacts,
 } from '@/lib/runRetry'
-import { recoverToolArgs } from '@/lib/toolCallRepair'
+import { isWholeObject, recoverToolArgs } from '@/lib/toolCallRepair'
 
 /**
  * A model that does not give up on a server that falters.
@@ -413,7 +413,8 @@ async function patientStream(
   let ranItself = false
   const thinking = new Set<string>()
   const writing = new Set<string>()
-  const calling = new Set<string>()
+  /** Tool calls still on their way, and what there is of them. */
+  const calling = new Map<string, Extract<Part, { type: 'tool-input-start' }> & { input: string }>()
   /**
    * Tool calls whose arguments are of no use, until what comes next shows
    * whether they were cut off: the SDK passes on what there is of one.
@@ -462,7 +463,7 @@ async function patientStream(
 
   /** Tool calls that will never be whole are left out of the reply. */
   const abandon = () => {
-    for (const id of calling) hooks.onAbandoned?.(id)
+    for (const id of calling.keys()) hooks.onAbandoned?.(id)
     calling.clear()
     halves.length = 0
   }
@@ -559,6 +560,13 @@ async function patientStream(
     ) {
       return { failure }
     }
+    // The SDK hands calls over when the reply has ended, however long they have
+    // been whole.
+    for (const { id, toolName, input, providerExecuted } of calling.values()) {
+      if (!providerExecuted && isWholeObject(input)) {
+        hand({ type: 'tool-call', toolCallId: id, toolName, input })
+      }
+    }
     if (wholeCalls > 0) {
       void source.cancel().catch(() => {})
       ending = null
@@ -634,8 +642,13 @@ async function patientStream(
         return { ...part, id }
       }
       case 'tool-input-start':
-        calling.add(part.id)
+        calling.set(part.id, { ...part, input: '' })
         return part
+      case 'tool-input-delta': {
+        const call = calling.get(part.id)
+        if (call) call.input += part.delta
+        return part
+      }
       case 'tool-call':
         calling.delete(part.toolCallId)
         if (part.providerExecuted) ranItself = true
@@ -691,7 +704,7 @@ async function patientStream(
           }
           part = next.value
         } catch (failure) {
-          const lost = failed ? { failure } : await recover(failure)
+          const lost = failed ? { failure } : await recover(inItsOwnWords(failure))
           if (!lost) continue
           if (halt.signal.aborted) {
             release()

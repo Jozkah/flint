@@ -480,7 +480,8 @@ describe('createCustomFetch — named SSE event filtering scope', () => {
     const text = await res.text()
     expect(text).toContain('list_allowed_directories')
     expect(text).not.toContain('"name":null')
-    expect((text.match(/list_allowed_directories/g) ?? []).length).toBe(2)
+    expect((text.match(/list_allowed_directories/g) ?? []).length).toBe(1)
+    expect((text.match(/"tool_calls":\[\{/g) ?? []).length).toBe(1)
   })
 })
 

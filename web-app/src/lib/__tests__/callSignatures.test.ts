@@ -101,7 +101,7 @@ describe('a call without a signature', () => {
   })
 
   it('is learned of a name that gives nothing away', async () => {
-    selects({ ...gemini, model: 'gemini-flash-latest' })
+    selects({ ...gemini, model: 'house-helper' })
     const server = serve([calls('look')], [says('done')])
     const { outcome } = await cowork(underWay)
     expect(outcome.errorText).toBeUndefined()

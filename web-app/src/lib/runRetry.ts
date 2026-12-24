@@ -147,8 +147,9 @@ type FailureRecord = {
   responseHeaders?: unknown
   headers?: unknown
   responseBody?: unknown
-  /** The event of a stream that the SDK could not read. */
+  /** The event of a stream that the SDK could not read, or could not parse. */
   value?: unknown
+  text?: unknown
   retryAfter?: unknown
   cause?: unknown
   errors?: unknown
@@ -176,12 +177,22 @@ export function markRetried(failure: unknown): Error {
   return error
 }
 
-/** The failure itself, out of the SDK's "failed after N attempts" wrapper. */
+/** What broke off an answer that had begun: the SDK says it "failed to process" it. */
+function brokenOffBy(failure: unknown): unknown {
+  const { statusCode, responseBody, cause } = recordOf(failure) ?? {}
+  return typeof statusCode === 'number' && statusCode < 400 && !responseBody
+    ? cause
+    : undefined
+}
+
+/** The failure itself, out of the SDK's wrappers. */
 function unwrapped(failure: unknown): unknown {
   const attempts = recordOf(failure)?.errors
-  return Array.isArray(attempts) && attempts.length > 0
-    ? unwrapped(attempts[attempts.length - 1])
-    : failure
+  const inner =
+    Array.isArray(attempts) && attempts.length > 0
+      ? attempts[attempts.length - 1]
+      : brokenOffBy(failure)
+  return inner ? unwrapped(inner) : failure
 }
 
 function messageOf(failure: unknown): string {
@@ -229,12 +240,18 @@ export function wordsOf(body: unknown, depth = 0): string {
  * The AI SDK reads an error body in one shape, `{"error":{"message":…}}`. Of
  * LM Studio's `{"error":"…"}`, vLLM's `{"message":"…"}` or FastAPI's
  * `{"detail":"…"}` it keeps the status line alone: "Bad Request" told neither
- * the user what was wrong nor the app that the prompt was too long.
+ * the user what was wrong nor the app that the prompt was too long. Of a
+ * connection that dropped it says less still.
  */
 export function inItsOwnWords(failure: unknown): unknown {
+  failure = brokenOffBy(failure) ?? failure
+  // Told in the stream, it is the server's record of it and no error at all.
+  if (!(failure instanceof Error) && recordOf(failure)) {
+    return Object.assign(new Error(wordsOf(failure) || messageOf(failure)), failure)
+  }
   const inner = unwrapped(failure)
-  const { responseBody, value } = recordOf(inner) ?? {}
-  const words = wordsOf(responseBody ?? value)
+  const { responseBody, value, text } = recordOf(inner) ?? {}
+  const words = wordsOf(responseBody ?? value ?? text)
   if (words && inner instanceof Error) inner.message = words
   return failure
 }

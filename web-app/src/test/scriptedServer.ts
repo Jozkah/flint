@@ -1,7 +1,8 @@
 import { vi } from 'vitest'
-import type { LanguageModel } from 'ai'
+import { wrapLanguageModel, type LanguageModel } from 'ai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { createCustomFetch } from '@/lib/model/customFetch'
+import { endsWithoutAWord } from '@/lib/model/unendedReplies'
 
 /**
  * An OpenAI-compatible server that answers from a script.
@@ -203,6 +204,8 @@ export type Sent = {
   choice: unknown
   /** The most the reply may run to, when the request said. */
   limit: number | undefined
+  /** Whether the reply was asked for piece by piece. */
+  stream: boolean
   signal: AbortSignal | null | undefined
 }
 
@@ -238,6 +241,7 @@ export function scripted(replies: Reply[], objection?: (sent: Sent) => Reply | u
       tools: body.tools ?? [],
       choice: body.tool_choice,
       limit: body.max_tokens,
+      stream: body.stream === true,
       signal: init?.signal,
     }
     const turnedAway = objection?.(request)
@@ -258,7 +262,8 @@ export function serverOf(replies: Reply[]): { model: LanguageModel; sent: Sent[]
     baseURL: 'https://llm-host/v1',
     fetch: createCustomFetch(fetch, {}, false, undefined, true),
   })
-  return { model: provider('m'), sent }
+  const model = wrapLanguageModel({ model: provider('m'), middleware: endsWithoutAWord() })
+  return { model, sent }
 }
 
 /** Runs `work` on fake timers until it settles, so waits cost no real time. */

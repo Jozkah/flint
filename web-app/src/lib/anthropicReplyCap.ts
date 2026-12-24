@@ -10,9 +10,9 @@ const OTHER_REPLY_TOKENS = 32_000
  * SDK.
  *
  * Anthropic's protocol makes the caller name a length. The SDK takes it from a
- * table that ends at Claude 4.7, so every newer model, and every other model
- * served behind the protocol, was held to 4,096 tokens, thinking included: long
- * answers stopped in the middle, and so did the files Cowork wrote.
+ * table of Claude's models, and holds every other model served behind the
+ * protocol to 4,096 tokens, thinking included: long answers stopped in the
+ * middle, and so did the files Cowork wrote.
  */
 export function anthropicReplyCap(
   modelId: string,

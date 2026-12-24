@@ -54,6 +54,7 @@ import {
   type LanguageModel,
   type LanguageModelMiddleware,
 } from 'ai'
+import type { LanguageModelV3 } from '@ai-sdk/provider'
 import { createOpenAI } from '@ai-sdk/openai'
 import { isGenuineOpenAIHost, resolveApiFormat, type ApiFormat } from '@/lib/apiFormat'
 import { withApiFormatFallback } from '@/lib/apiFormatFallback'
@@ -67,6 +68,7 @@ import { plainContents } from '@/lib/model/refusedContents'
 import { refusedSettings } from '@/lib/model/refusedSettings'
 import { selfContainedHistory } from '@/lib/model/selfContainedHistory'
 import { withQuirks } from '@/lib/model/serverQuirks'
+import { endsWithoutAWord } from '@/lib/model/unendedReplies'
 import {
   pastCallsNeedTools,
   toolsStayInView,
@@ -654,6 +656,19 @@ export class ModelFactory {
     modelId: string,
     provider: ProviderObject,
     parameters: Record<string, unknown> = {},
+    streamThreadId?: string
+  ): Promise<LanguageModel> {
+    const model = await this.createFor(modelId, provider, parameters, streamThreadId)
+    return wrapLanguageModel({
+      model: model as LanguageModelV3,
+      middleware: endsWithoutAWord(),
+    })
+  }
+
+  private static async createFor(
+    modelId: string,
+    provider: ProviderObject,
+    parameters: Record<string, unknown>,
     streamThreadId?: string
   ): Promise<LanguageModel> {
     const providerName = provider.provider.toLowerCase()
