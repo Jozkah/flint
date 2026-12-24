@@ -27,6 +27,8 @@ use crate::core::agent::campaign::{
 use crate::core::agent::verification::{self, RepairBudget, Verdict, VerificationInput, VerificationReport};
 use crate::core::agent::worktree::{self, EnsureOptions, RepoIdentity, WorktreeRecord, WorktreeState};
 
+mod ran;
+
 /// One verification may repair once; the retry cap of `campaign` bounds the rest.
 pub const REPAIR_ROUNDS: u32 = 1;
 const MAX_DIFF: usize = 60_000;
@@ -631,7 +633,10 @@ pub fn verify_prepare(
 
     // The objective check is evidence for the verifier and also a signal of
     // its own: a PASS cannot stand against a check that failed.
-    let (tests, check) = task_check_evidence(&c, &record, run_checks);
+    let (mut tests, check) = task_check_evidence(&c, &record, run_checks);
+    if let Some(ran) = t.session_id.as_deref().and_then(|session| ran::commands_of(data_folder, session)) {
+        tests.push_str(&format!("\n\n{ran}"));
+    }
     let is_empty = evidence.diff.trim().is_empty() && evidence.fresh_chars == 0 && !evidence.has_leftover;
     let markers = resolver_markers(&t, dir, &evidence.changed, &evidence.fresh);
     let facts = TaskEvidence { empty: is_empty, markers: markers.clone(), check: check.clone(), at: campaign::now() };
@@ -808,7 +813,10 @@ fn task_check_evidence(c: &Campaign, record: &WorktreeRecord, run_checks: bool) 
                 Err(e) => (format!("the check `{command}` could not be run: {}", e.message), None),
             }
         }
-        _ => ("no build or test command is configured or detectable; nothing was run".to_string(), None),
+        _ => (
+            "no build or test command is configured or detectable, so Flint ran no check of its own".to_string(),
+            None,
+        ),
     }
 }
 
@@ -3294,5 +3302,111 @@ two
         let d = campaign_diff(&f.data, &f.roots, &f.id, false).unwrap();
         assert_eq!((d.files.len(), d.added, d.removed), (2, 3, 0));
         assert!(d.files.iter().all(|x| x.patch.is_none()));
+    }
+
+    // --- what the worker ran --------------------------------------------------
+
+    use tauri_plugin_agent_tools::activity::{self, FileChange, Phase, ToolActivityEvent};
+
+    /// One event of a call the worker of `task` made, as it is recorded.
+    fn recorded(f: &Fx, task: &str, call: &str, tool: &str, phase: Phase, set: impl FnOnce(&mut ToolActivityEvent)) {
+        let mut e = ToolActivityEvent::new(call, tool, phase);
+        e.session = format!("sess-{task}");
+        e.run = "r1".into();
+        set(&mut e);
+        activity::append(&f.data, &e.redacted());
+    }
+
+    /// A command as the app records it: named in `resource`, with an exit code.
+    fn app_ran(f: &Fx, task: &str, call: &str, command: &str, code: i32, output: &str) {
+        recorded(f, task, call, "bash", Phase::Requested, |e| e.resource = command.into());
+        recorded(f, task, call, "bash", if code == 0 { Phase::Succeeded } else { Phase::Failed }, |e| {
+            e.resource = command.into();
+            e.exit_code = Some(code);
+            e.output = Some(output.into());
+        });
+    }
+
+    /// What the checker reads under `[TEST AND BUILD OUTPUT]`.
+    fn tests_shown(f: &Fx, task: &str, run_checks: bool) -> String {
+        let req = verify_prepare(&f.data, &f.roots, &f.id, task, "m", run_checks).unwrap();
+        let user = req.request["messages"][1]["content"].as_str().unwrap().to_string();
+        let from = user.find("[TEST AND BUILD OUTPUT]").unwrap();
+        user[from..user.find("[WORKER CLAIMS]").unwrap()].to_string()
+    }
+
+    /// Seen live: a task ran its tests, both passed, and the checker still
+    /// could not decide, because it was told "nothing was run". The project
+    /// declared no check, so all it had was the worker's word.
+    #[test]
+    fn the_checker_sees_what_the_worker_ran() {
+        let f = fixture("ran", vec![task_with_acceptance("a", &["node tests/a.js passes"])]);
+        start(&f);
+        finished(&f, "a", Some(("a.js", "x\n")));
+        app_ran(&f, "a", "c1", "node tests/a.js", 1, "expected 3\n[exit 1]");
+        recorded(&f, "a", "c2", "edit", Phase::Succeeded, |e| {
+            e.change = Some(FileChange {
+                path: "a.js".into(),
+                kind: "edited".into(),
+                from: None,
+                added: Some(1),
+                removed: Some(1),
+                diff_stored: false,
+                oversized: false,
+            })
+        });
+        app_ran(&f, "a", "c3", "node tests/a.js", 0, "a ok\n[exit 0]");
+        // The terminal agent names the command in the call's arguments only,
+        // and the exit code in the output.
+        recorded(&f, "a", "c4", "bash", Phase::Requested, |e| {
+            e.input = Some(r#"{"command":"node tests/b.js"}"#.into())
+        });
+        recorded(&f, "a", "c4", "bash", Phase::Succeeded, |e| e.output = Some("b ok\n[exit 0]".into()));
+        recorded(&f, "a", "c5", "host_wsl", Phase::Requested, |e| {
+            e.input = Some(r#"{"command":"make test"}"#.into())
+        });
+        recorded(&f, "a", "c5", "host_wsl", Phase::Refused, |e| e.output = Some("the user said no".into()));
+
+        let shown = tests_shown(&f, "a", true);
+        let at = |what: &str| shown.find(what).unwrap_or_else(|| panic!("{what:?} is missing in:\n{shown}"));
+        assert!(at("expected 3") < at("a.js]"), "{shown}");
+        assert!(at("a.js]") < at("a ok"), "a change between two runs stands between them: {shown}");
+        assert!(at("a ok") < at("$ node tests/b.js"), "{shown}");
+        assert!(at("$ node tests/b.js") < at("b ok"), "{shown}");
+        assert!(at("exit: 1") < at("exit: 0"), "{shown}");
+        assert!(at("$ make test") < at("did not run"), "{shown}");
+        assert!(!shown.contains("nothing was run"), "{shown}");
+    }
+
+    #[test]
+    fn the_newest_commands_are_kept_where_they_do_not_all_fit() {
+        let f = fixture("ranlong", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("a.js", "x\n")));
+        for i in 0..40 {
+            // The later ones say little, so more of them fit than of the first.
+            let output = format!("start-{i}\n{}\nend-{i}", "x".repeat(if i < 25 { 4_000 } else { 10 }));
+            app_ran(&f, "a", &format!("c{i}"), &format!("node run.js {i}"), 0, &output);
+        }
+        let shown = tests_shown(&f, "a", false);
+        assert!(shown.contains("$ node run.js 39") && shown.contains("end-39"), "{shown}");
+        assert!(shown.contains("$ node run.js 25\n") && shown.contains("end-24"), "all that fit are shown: {shown}");
+        assert!(!shown.contains("start-24"), "of one long output the end is shown: {shown}");
+        assert!(!shown.contains("$ node run.js 0\n"), "{shown}");
+        assert!(shown.contains("earlier commands are left out"), "{shown}");
+        assert!(shown.chars().count() < 11_000, "{}", shown.chars().count());
+    }
+
+    #[test]
+    fn a_worker_that_ran_no_command_is_not_taken_at_its_word() {
+        let f = fixture("ranno", vec![task_with_acceptance("a", &[]), task_with_acceptance("b", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("a.js", "x\n")));
+        finished(&f, "b", Some(("b.js", "x\n")));
+        recorded(&f, "a", "c1", "read", Phase::Succeeded, |e| e.resource = "a.js".into());
+        assert!(tests_shown(&f, "a", false).contains("ran no command"));
+        // Nothing recorded at all is a record that is missing, not a worker
+        // that did nothing.
+        assert!(!tests_shown(&f, "b", false).contains("ran no command"));
     }
 }
