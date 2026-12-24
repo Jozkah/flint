@@ -73,7 +73,7 @@
     "typecheck:e2e": "cd e2e && yarn install && yarn typecheck"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.11.4",
+    "@tauri-apps/cli": "2.12.6",
     "@vitest/coverage-v8": "^3.2.7",
     "cpx": "^1.5.0",
     "cross-env": "^7.0.3",
