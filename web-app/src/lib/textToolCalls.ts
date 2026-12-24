@@ -359,10 +359,12 @@ function headedCalls(text: string): Found {
   const calls: TextToolCall[] = []
   let rest = text
   for (;;) {
-    const head = /^\[TOOL_CALLS\]\s*([A-Za-z_][\w.-]*)(?:\[CALL_ID\][\w-]*)?\s*(?:\[ARGS\])?\s*(?=\{)/.exec(rest)
+    const head =
+      /^\[TOOL_CALLS\]\s*([A-Za-z_][\w.-]*)(?:\[CALL_ID\][\w-]*)?\s*(?:\[ARGS\]\s*(?=\{|\[TOOL_CALLS\]|$)|(?=\{))/.exec(rest)
     if (!head) return { calls, rest }
     const written = rest.slice(head[0].length)
-    const object = firstJsonObject(written) ?? written
+    // Nothing at all is written for a call that passes nothing.
+    const object = written.startsWith('{') ? firstJsonObject(written) ?? written : ''
     calls.push({ name: head[1], args: argsOf(object) })
     rest = written.slice(object.length).replace(/^[\s}]+/, '')
   }

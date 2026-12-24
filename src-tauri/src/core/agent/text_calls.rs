@@ -377,10 +377,14 @@ fn headed_calls(text: &str) -> Found {
     let mut rest = text;
     while let Some(head) = captures(&HEAD, rest) {
         let written = &rest[head[0].len()..];
-        if !written.starts_with('{') {
+        let object = if written.starts_with('{') {
+            first_json_object(written).unwrap_or(written)
+        } else if head[0].contains("[ARGS]") && (written.is_empty() || written.starts_with("[TOOL_CALLS]")) {
+            // Nothing at all is written for a call that passes nothing.
+            ""
+        } else {
             break;
-        }
-        let object = first_json_object(written).unwrap_or(written);
+        };
         calls.push(Call { name: head[1].to_string(), args: args_of(object) });
         rest = written[object.len()..].trim_start_matches(|c: char| c.is_whitespace() || c == '}');
     }

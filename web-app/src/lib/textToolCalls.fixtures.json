@@ -155,6 +155,32 @@
       ]
     },
     {
+      "name": "Mistral, with nothing to pass",
+      "text": "[TOOL_CALLS]look[ARGS]",
+      "calls": [
+        {
+          "name": "look",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "name": "Mistral, with nothing to pass at first",
+      "text": "[TOOL_CALLS]look[ARGS][TOOL_CALLS]look[ARGS]{\"q\": \"x\"}",
+      "calls": [
+        {
+          "name": "look",
+          "args": {}
+        },
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
       "name": "MiniMax",
       "text": "<minimax:tool_call>\n<invoke name=\"look\">\n<parameter name=\"q\">x</parameter>\n</invoke>\n</minimax:tool_call>",
       "calls": [
