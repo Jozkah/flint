@@ -6,6 +6,16 @@ import { resetApp } from './helpers'
 
 const copy = vi.hoisted(() => vi.fn(async (_text: string) => true))
 vi.mock('@/lib/clipboard', () => ({ copyToClipboard: copy }))
+const parses = vi.hoisted(() => ({ count: 0 }))
+vi.mock('react-markdown', async (original) => {
+  const { default: Markdown } = await original<typeof import('react-markdown')>()
+  return {
+    default: (props: Parameters<typeof Markdown>[0]) => {
+      parses.count++
+      return Markdown(props)
+    },
+  }
+})
 
 const show = (text: string, streaming = false) =>
   render(<Prose text={text} streaming={streaming} />).container.querySelector('.prose') as HTMLElement
@@ -39,6 +49,11 @@ describe('a reply on the phone', () => {
     expect(show('first\nsecond').querySelectorAll('p br')).toHaveLength(1)
   })
 
+  it('keeps the lines of raw markup apart, and formats what follows it', () => {
+    expect(show('<div>\n<p>a</p>\n</div>').querySelectorAll('br')).toHaveLength(2)
+    expect(show('<br>\n**Bold** after').querySelector('strong')).toHaveTextContent('Bold')
+  })
+
   it('does not mistake indented text for code, as on the desktop', () => {
     const el = show('Note:\n\n    four spaces in')
     expect(el.querySelector('pre')).toBeNull()
@@ -68,10 +83,30 @@ describe('links and pictures', () => {
     ['an app route', '[x](#/settings/remote)'],
     ['a path on the computer', '[x](internal/client.go)'],
     ['another origin without a scheme', '[x](//evil.example/m/)'],
+    ['this app under its full address', `[x](${location.origin}/m/#pair=abc)`],
   ])('leaves %s as plain text', (_, text) => {
     const el = show(text)
     expect(el.querySelector('a')).toBeNull()
     expect(el).toHaveTextContent('x')
+  })
+
+  // `https:/m/` names the host m when read alone, but a path of this app when
+  // a page on https resolves it.
+  it('writes a web link out in full, so this page cannot resolve it to itself', () => {
+    const el = show('[x](https:/m/#pair=abc) [x](#webcite-https%3A%2Fm%2F%23pair%3Dabc)')
+    const links = [...el.querySelectorAll('a')].map((a) => a.getAttribute('href'))
+    expect(links).toEqual(['https://m/#pair=abc', 'https://m/#pair=abc'])
+  })
+
+  it('keeps underscores and brackets in an address', () => {
+    const url = 'https://en.wikipedia.org/wiki/Rust_(programming_language)'
+    expect(show(`[Rust](${url})`).querySelector('a')).toHaveAttribute('href', url)
+  })
+
+  it('makes a linked picture one link, to where it leads', () => {
+    const links = show('[![build](https://img.example/b.svg)](https://ci.example/run)').querySelectorAll('a')
+    expect([...links].map((a) => a.getAttribute('href'))).toEqual(['https://ci.example/run'])
+    expect(links[0]).toHaveTextContent('build')
   })
 
   it('never turns markup in a reply into elements', () => {
@@ -120,6 +155,13 @@ describe('while a reply is being written', () => {
     expect(show('', true).querySelectorAll('.caret')).toHaveLength(1)
   })
 
+  it('reads each new piece once', () => {
+    const { rerender } = render(<Prose text="one" streaming />)
+    parses.count = 0
+    rerender(<Prose text="one two" streaming />)
+    expect(parses.count).toBe(1)
+  })
+
   it('has no caret once finished', () => {
     expect(show('done').querySelector('.caret')).toBeNull()
   })
@@ -131,10 +173,35 @@ describe('math', () => {
     await waitFor(() => expect(el.querySelectorAll('.katex')).toHaveLength(2))
   })
 
+  it('keeps a formula from covering the screen', async () => {
+    const el = show('$\\rule{500em}{500em}$')
+    await waitFor(() => expect(el.querySelector('.katex-html')).not.toBeNull())
+    expect(el.querySelector('.katex-html')!.innerHTML).not.toContain('500em')
+  })
+
   it('leaves prices alone', async () => {
     const el = show('It costs $5 now and $10 later.')
     expect(el).toHaveTextContent('It costs $5 now and $10 later.')
     expect(el.querySelector('.katex')).toBeNull()
+  })
+})
+
+describe('a reply that cannot be drawn', () => {
+  const deep = '>'.repeat(5000) + ' deep'
+
+  it('is shown as typed instead of taking the app down', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const el = show(deep)
+    expect(el).toHaveTextContent('deep')
+    quiet.mockRestore()
+  })
+
+  it('is drawn again once its text can be', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { rerender, container } = render(<Prose text={deep} streaming />)
+    rerender(<Prose text="**fine**" streaming />)
+    expect(container.querySelector('strong')).toHaveTextContent('fine')
+    quiet.mockRestore()
   })
 })
 

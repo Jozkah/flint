@@ -8,18 +8,28 @@ const ZWSP = '​'
 // render literally; a ZWSP just inside restores flanking (U+200B is treated as
 // non-punctuation). Runs after math/code are masked, so '_'/'*' subscripts never
 // get a ZWSP — that made KaTeX warn "Unrecognized Unicode character 8203".
+const fixFlanking = (s: string): string =>
+  s
+    .replace(/([\p{L}\p{N}])(\*\*?|__?)(?=[^\s\p{L}\p{N}*_])/gu, `$1$2${ZWSP}`)
+    .replace(/([^\s\p{L}\p{N}*_])(\*\*?|__?)(?=[\p{L}\p{N}])/gu, `$1${ZWSP}$2`)
+
+// An underscore in an address is part of it: `Rust_(language)` with a ZWSP in it
+// is a dead link. Ends before closing punctuation, which `**[a](url)**b` needs.
+const ADDRESS = /(https?:\/\/[^\s<>*]*[^\s<>*\p{P}]|\[\[cite:[^\]\s]*)/u
+
 const fixEmphasisFlanking = (s: string): string =>
   s.includes('*') || s.includes('_')
     ? s
-        .replace(/([\p{L}\p{N}])(\*\*?|__?)(?=[^\s\p{L}\p{N}*_])/gu, `$1$2${ZWSP}`)
-        .replace(/([^\s\p{L}\p{N}*_])(\*\*?|__?)(?=[\p{L}\p{N}])/gu, `$1${ZWSP}$2`)
+        .split(ADDRESS)
+        .map((part, i) => (i % 2 ? part : fixFlanking(part)))
+        .join('')
     : s
 
 // Placeholder-protection pipeline (adapted from llama.cpp's webui / LibreChat):
 // remark-math only parses $…$/$$…$$, so brackets need converting — but converting,
 // escaping currency, and fixing emphasis would corrupt each other unless code and
-// math are first lifted out as opaque tokens. PUA-delimited tokens can't occur in
-// model output and are inert to every transform here.
+// math are first lifted out as opaque tokens. PUA-delimited tokens are inert to
+// every transform here; one that was in the text already stays as it is.
 // A fence owns its contents through a matching (or longer) closing fence, or
 // EOF for an unfinished response; a shorter nested fence is literal code.
 // ~~~ fences, longer fences and multi-backtick spans are all kept verbatim
@@ -171,20 +181,21 @@ export const normalizeLatex = (input: string): string => {
   // remark-math reads it as inline math, which shrinks fractions and sums.
   s = s.replace(/^([ \t]*)\uE000L(\d+)\uE000[ \t]*$/gm, (whole, indent, n) => {
     const expr = math[Number(n)]
-    if (!expr.startsWith('$$') || expr.includes('\n')) return whole
+    if (!expr?.startsWith('$$') || expr.includes('\n')) return whole
     return `${indent}$$\n${expr.slice(2, -2).trim()}\n${indent}$$`
   })
 
   // Restore math, converting bracket delimiters to $… / $$… for remark-math.
-  s = s.replace(/\uE000L(\d+)\uE000/g, (_, n) => {
+  s = s.replace(/\uE000L(\d+)\uE000/g, (whole, n) => {
     const expr = math[Number(n)]
+    if (expr === undefined) return whole
     if (expr.startsWith('\\[')) return `$$\n${expr.slice(2, -2).trim()}\n$$`
     if (expr.startsWith('\\(')) return `$${inlineFractions(expr.slice(2, -2).trim())}$`
     if (!expr.startsWith('$$') && expr.length > 2)
       return `$${inlineFractions(expr.slice(1, -1))}$`
     return expr
   })
-  s = s.replace(/\uE000C(\d+)\uE000/g, (_, n) => code[Number(n)])
+  s = s.replace(/\uE000C(\d+)\uE000/g, (whole, n) => code[Number(n)] ?? whole)
 
   if (latexCache.size > 100) {
     const firstKey = latexCache.keys().next().value || ''

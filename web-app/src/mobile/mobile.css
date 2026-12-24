@@ -103,7 +103,8 @@ svg.i{width:16px;height:16px;flex:none}
 .ah b{color:var(--foreground);font-weight:600}
 .prose{font-size:14px;line-height:1.6;color:var(--foreground)}
 .prose p{margin:0 0 8px}.prose p:last-child{margin:0}
-.prose{overflow-wrap:anywhere}
+/* Clipped: a formula can place its parts far outside the reply, over an approval. */
+.prose{overflow-wrap:anywhere;overflow:hidden}.prose.typed{white-space:pre-wrap}
 .prose>:first-child{margin-top:0}.prose>:last-child{margin-bottom:0}
 .prose code{background:var(--accent);border-radius:5px;padding:1px 5px;font-size:12.5px}
 .prose :is(h1,h2,h3,h4,h5,h6){font-weight:600;line-height:1.35;margin:18px 0 6px;font-size:14px}
