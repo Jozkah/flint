@@ -392,6 +392,58 @@ async fn when_the_whole_chain_fails_the_top_error_is_kept() {
     assert!(chain.search("q", 1).await.unwrap_err().contains("Exa"));
 }
 
+/// Backends that read a page from its own site.
+fn site_readers() -> [(&'static str, Box<dyn SearchProvider>); 4] {
+    use crate::provider::{BraveProvider, DuckDuckGoProvider, SearxngProvider, SerperProvider};
+    let key = || Some("key".to_string());
+    [
+        ("DuckDuckGo", Box::new(DuckDuckGoProvider::new().unwrap())),
+        ("Brave", Box::new(BraveProvider::new(key()).unwrap())),
+        ("Serper", Box::new(SerperProvider::new(key()).unwrap())),
+        ("SearXNG", Box::new(SearxngProvider::new(Some("https://searx.test".into())).unwrap())),
+    ]
+}
+
+/// A page on this machine: refused before anything is sent.
+const LOCAL_PAGE: &str = "http://127.0.0.1/docs/rate-limits";
+
+#[tokio::test]
+async fn a_page_is_read_from_its_site_while_searches_are_limited() {
+    for (name, inner) in site_readers() {
+        let gate = Arc::new(RateGate::new(FakeClock::new()));
+        gate.record_limit(name, None);
+        let g = Gated::new(name, name.into(), false, inner, gate);
+        let page = g.fetch(LOCAL_PAGE).await.unwrap_err();
+        assert!(page.contains("local or private address"), "{name}: {page}");
+        let search = g.search("q", 1).await.unwrap_err();
+        assert!(is_gate_message(&search), "{name}: {search}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_about_rate_limits_does_not_limit_the_searches() {
+    for (name, inner) in site_readers() {
+        let gate = Arc::new(RateGate::new(FakeClock::new()));
+        let g = Gated::new(name, name.into(), false, inner, gate.clone());
+        let page = g.fetch(LOCAL_PAGE).await.unwrap_err();
+        assert!(page.contains("local or private address"), "{name}: {page}");
+        assert_eq!(gate.wait_left(name), None, "{name}");
+    }
+}
+
+/// Whoever reads pages through a provider waits for it, and is not seen by the
+/// page's site instead. You.com without a key reads it there when refused.
+#[test]
+fn only_a_provider_that_reads_the_pages_itself_holds_them_up() {
+    use crate::provider::{TavilyProvider, YouComProvider};
+    let key = || Some("key".to_string());
+    assert!(YouComProvider::new(None).unwrap().reads_from_site());
+    assert!(!YouComProvider::new(key()).unwrap().reads_from_site());
+    assert!(!ExaProvider::new(None).unwrap().reads_from_site());
+    assert!(!ExaProvider::new(key()).unwrap().reads_from_site());
+    assert!(!TavilyProvider::new(key()).unwrap().reads_from_site());
+}
+
 #[test]
 fn a_chain_skips_entries_missing_their_key() {
     use crate::provider::{create_chain, ChainEntry};
