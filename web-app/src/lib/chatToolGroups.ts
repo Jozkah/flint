@@ -126,6 +126,12 @@ function groupOf(name: string): ChatToolGroupId | undefined {
   return undefined
 }
 
+/** The groups that tools of these names belong to. */
+export const groupsAmong = (names: readonly string[]): ChatToolGroupId[] => {
+  const present = new Set(names.map(groupOf))
+  return GROUP_IDS.filter((id) => present.has(id))
+}
+
 type PartLike = {
   type?: string
   text?: string
@@ -232,7 +238,7 @@ export function fitChatTools<T>(
     name === ENABLE_TOOLS_NAME || isExternal(name) ? undefined : groupOf(name)
   const sizes = new Map<ChatToolGroupId, number>()
   const heldSizes = new Map<ChatToolGroupId, number>()
-  let fixed = estimateToolSchemaTokens({ [ENABLE_TOOLS_NAME]: chatEnableToolsTool(GROUP_IDS) })
+  let fixed = 0
   const weigh = (into: typeof sizes, id: ChatToolGroupId, name: string, tool: unknown) =>
     into.set(id, (into.get(id) ?? 0) + estimateToolSchemaTokens({ [name]: tool as Tool }))
   for (const [name, tool] of Object.entries(split.tools)) {
@@ -242,6 +248,8 @@ export function fitChatTools<T>(
       fixed += estimateToolSchemaTokens({ [name]: tool as Tool })
   }
   for (const { name, group, tool } of split.held) weigh(heldSizes, group, name, tool)
+  const all = GROUP_IDS.filter((id) => sizes.has(id) || heldSizes.has(id))
+  fixed += estimateToolSchemaTokens({ [ENABLE_TOOLS_NAME]: chatEnableToolsTool(all) })
 
   const called = chatGroupsToOffer(messages)
   const inUse = groupsInUse(messages)

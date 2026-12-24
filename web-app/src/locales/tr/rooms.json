@@ -624,6 +624,7 @@
     "modelUnavailable": "\"{{model}}\" modeli \"{{provider}}\" tarafından sunulmuyor.",
     "contextTooSmall": "Modelin bağlam penceresi ({{window}} token), oda istemi ve yanıtı için ({{minimum}} token) çok küçük.",
     "noTools": "{{name}} adlı modelin araç desteği yok, bu yüzden {{name}} araçsız çalışıyor.",
+    "noToolRoom": "{{name}} adlı modelin bağlam penceresi araçlar için çok küçük, bu yüzden {{name}} araçsız çalışıyor.",
     "breachCeiling": "Oda, tek çalıştırmada model çağrıları için üst sınıra ulaştı.",
     "breachTurns": "Oda, tur sınırına ulaştı.",
     "breachRounds": "Oda, tur sayısı sınırına ulaştı.",

@@ -127,6 +127,8 @@ export type StreamReplyResult = {
   reasoning?: string
   /** The tools the participant used, in call order. */
   toolActivity?: RoomToolActivity[]
+  /** What the definitions of its tools took of the request, in tokens. */
+  toolTokens?: number
   /** The tool budget the turn ran into, when it did. */
   budgetHit?: RoomBudgetHit
 }
@@ -140,6 +142,9 @@ export type RoomCallErrorKind =
   | 'unavailable'
   | 'provider'
   | 'busy'
+
+/** The code of a turn that was not sent: its window has no room for any of its tools. */
+export const NO_TOOL_ROOM = 'no-tool-room'
 
 /**
  * A local engine refused because every model slot is taken ("all N model slots

@@ -654,6 +654,7 @@
     "modelUnavailable": "Model „{{model}}“ není u poskytovatele „{{provider}}“ dostupný.",
     "contextTooSmall": "Kontextové okno modelu ({{window}} tokenů) je příliš malé pro zadání místnosti a odpověď ({{minimum}} tokenů).",
     "noTools": "Model účastníka {{name}} nepodporuje nástroje, proto {{name}} běží bez nástrojů.",
+    "noToolRoom": "Kontextové okno modelu účastníka {{name}} je na nástroje příliš malé, proto {{name}} běží bez nástrojů.",
     "breachCeiling": "Místnost dosáhla pevného stropu volání modelu pro jedno spuštění.",
     "breachTurns": "Místnost dosáhla limitu tahů.",
     "breachRounds": "Místnost dosáhla limitu kol.",

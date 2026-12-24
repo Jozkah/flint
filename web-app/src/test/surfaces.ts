@@ -15,6 +15,8 @@ const hoisted = vi.hoisted(() => {
     fetch: (async () => {
       throw new Error('no network in this test')
     }) as unknown as typeof globalThis.fetch,
+    /** The tools a room's participants have. */
+    roomTools: (() => ({})) as () => Record<string, unknown>,
   }
   globalThis.fetch = ((...args: Parameters<typeof fetch>) =>
     net.fetch(...args)) as typeof fetch
@@ -46,16 +48,7 @@ vi.mock('sonner', () => ({
 }))
 vi.mock('@/lib/rooms/roomTools', async (orig) => ({
   ...(await orig<typeof import('@/lib/rooms/roomTools')>()),
-  buildRoomTools: vi.fn(async () => ({
-    look: tool({
-      description: 'look something up',
-      inputSchema: jsonSchema<{ q: string }>({
-        type: 'object',
-        properties: { q: { type: 'string' } },
-      }),
-      execute: async () => 'found',
-    }),
-  })),
+  buildRoomTools: vi.fn(async () => hoisted.roomTools()),
 }))
 
 import { CustomChatTransport } from '@/lib/custom-chat-transport'
@@ -67,7 +60,7 @@ import { modelSummarizer } from '@/lib/compactionSummarizer'
 import { runSubagent } from '@/lib/coworkSubagent'
 import { runRoom } from '@/lib/rooms/engine'
 import { streamParticipantReply } from '@/lib/rooms/participantModel'
-import { DEFAULT_ROOM_LIMITS } from '@/lib/rooms/types'
+import { DEFAULT_ROOM_LIMITS, type ToolAccess } from '@/lib/rooms/types'
 import {
   engineDeps,
   makeProvider,
@@ -405,7 +398,27 @@ export async function subagent(service: Service) {
 }
 
 /** A room in which two participants on `service` speak `turns` times in all. */
-export async function room(service: Service, turns = 4) {
+export async function room(
+  service: Service,
+  turns = 4,
+  opts: {
+    access?: ToolAccess
+    tools?: () => Record<string, ReturnType<typeof offers>>
+    /** The window of the model, where its provider says it. */
+    window?: number
+    /** What a call comes back with. */
+    result?: string
+    /** The most a turn may write. */
+    replyTokens?: number
+  } = {}
+) {
+  net.roomTools = () =>
+    Object.fromEntries(
+      Object.entries(opts.tools?.() ?? { look: offers() }).map(([name, offered]) => [
+        name,
+        { ...offered, execute: async () => opts.result ?? 'found' },
+      ])
+    )
   const { provider, model, base_url, over } = service
   const lookup = providerLookup([
     makeProvider(provider, [{ id: model, capabilities: ['tools'] } as never], {
@@ -419,9 +432,16 @@ export async function room(service: Service, turns = 4) {
     p,
     makeRoom({
       participants: ['Alice', 'Bob'].map((name, order) =>
-        participant(`p-${order}`, name, provider, model, { order, toolAccess: 'read' } as never)
+        participant(`p-${order}`, name, provider, model, {
+          order,
+          toolAccess: opts.access ?? 'read',
+        } as never)
       ),
-      limits: { ...DEFAULT_ROOM_LIMITS, maxTurns: turns },
+      limits: {
+        ...DEFAULT_ROOM_LIMITS,
+        maxTurns: turns,
+        maxOutputTokensPerTurn: opts.replyTokens ?? DEFAULT_ROOM_LIMITS.maxOutputTokensPerTurn,
+      },
     })
   )
   await settled(
@@ -430,7 +450,7 @@ export async function room(service: Service, turns = 4) {
       engineDeps(p, (input) => streamParticipantReply(input, { lookup }), {
         now: Date.now,
         lookupProvider: lookup,
-        contextWindow: undefined,
+        contextWindow: opts.window ? () => opts.window! : undefined,
         sleep: undefined,
         random: Math.random,
       }),

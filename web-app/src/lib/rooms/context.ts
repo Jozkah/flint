@@ -12,6 +12,7 @@ import {
   compactionTriggerTokens,
 } from '@/lib/compaction'
 import { replyReserveFor } from '@/lib/coworkBudget'
+import { roomToTalk } from '@/lib/toolRoom'
 import { useWebSearchConfig } from '@/hooks/useWebSearchConfig'
 import { resolveExtensions, type SkillMeta } from '@/lib/extensionsStore'
 import { addressLabel } from './addressing'
@@ -559,7 +560,10 @@ ${input.memoryBlock}`
   // the request is expected to grow by (tool results) is left free as well.
   const trigger = roomTriggerTokens(window, input.maxOutputTokens, input.threshold)
   const available = Math.max(0, trigger - fixed)
-  const headroom = Math.min(Math.max(0, input.headroomTokens ?? 0), Math.floor(available / 2))
+  const headroom = Math.min(
+    Math.max(0, input.headroomTokens ?? 0),
+    Math.max(Math.floor(available / 2), available - roomToTalk(window))
+  )
   let budget = Math.max(0, available - headroom)
   if (input.shrink) budget = Math.floor(budget / 2)
 

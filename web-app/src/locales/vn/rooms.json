@@ -639,6 +639,7 @@
     "modelUnavailable": "Mô hình \"{{model}}\" không khả dụng từ \"{{provider}}\".",
     "contextTooSmall": "Cửa sổ ngữ cảnh của mô hình ({{window}} token) quá nhỏ cho lời nhắc và phản hồi của phòng ({{minimum}} token).",
     "noTools": "Mô hình của {{name}} không hỗ trợ công cụ, nên {{name}} chạy không có công cụ.",
+    "noToolRoom": "Cửa sổ ngữ cảnh của mô hình của {{name}} quá nhỏ cho công cụ, nên {{name}} chạy không có công cụ.",
     "breachCeiling": "Phòng đã đạt giới hạn cứng về số lần gọi mô hình trong một lượt chạy.",
     "breachTurns": "Phòng đã đạt giới hạn số lượt.",
     "breachRounds": "Phòng đã đạt giới hạn số vòng.",

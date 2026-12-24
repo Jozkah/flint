@@ -25,20 +25,14 @@ import { listening, RUN_PATIENCE_MS } from '@/lib/model/patientModel'
 import { mostTools } from '@/lib/model/refusedDefinitions'
 import { unloadLlamaModel } from '@janhq/tauri-plugin-llamacpp-api'
 import { defaultProviderLookup, type ProviderLookup } from './availability'
-import { buildRoomTools, roomMcpServerOf } from './roomTools'
-import { useMCPServers } from '@/hooks/useMCPServers'
-import {
-  MCP_FIND_TOOLS_NAME,
-  budgetMcpTools,
-  resetMcpDeck,
-  runMcpFindTools,
-} from '@/lib/mcp-orchestrator/tool-budget'
+import { buildRoomTools } from './roomTools'
+import { planStepTools, type StepTools } from './stepTools'
 import { applyToolBudget, dropDisabledTools, resolveToolBudget } from './toolBudget'
 import type { RoomBudgetHit } from './types'
 import { buildParticipantReasoningRequest } from './participantReasoning'
-import { estimateTokens } from '@/lib/context-manager'
 import { NO_ROOM_NOTICE, estimateToolTokens, guardStepMessages } from './stepContext'
 import {
+  NO_TOOL_ROOM,
   RoomCallError,
   cleanErrorMessage,
   isSlotBusyMessage,
@@ -223,40 +217,25 @@ export async function streamParticipantReply(
     })
     if (Object.keys(tools).length === 0) tools = undefined
   }
-  // MCP tools past a share of the window wait behind `mcp_find_tools`; the
-  // SDK's `activeTools` decides what each step sends, so a found tool is
-  // offered from the next step without rebuilding the set.
-  let mcpDeckKey: string | undefined
-  let activeToolNames: (() => string[]) | undefined
+  // What a step has no room for waits. The SDK's `activeTools` decides what each
+  // step sends, so a tool is offered from the next one without rebuilding the set.
+  let plan: StepTools | undefined
   if (tools) {
-    const most = mostTools(provider, input.model.id)
-    const key = `room:${input.model.id}:${Date.now()}:${Math.random().toString(36).slice(2)}`
-    const all = tools
-    const sent = () =>
-      budgetMcpTools(all, roomMcpServerOf, key, contextWindow, input.messages, {
-        routed: useMCPServers.getState().settings.enableSmartToolRouting,
-        most,
-        prompt: () => estimateTokens(input.system ?? ''),
-      })
-    const finder = sent()[MCP_FIND_TOOLS_NAME]
-    if (finder) {
-      mcpDeckKey = key
-      tools = {
-        ...all,
-        [MCP_FIND_TOOLS_NAME]: {
-          ...finder,
-          execute: async (i: unknown) => runMcpFindTools(key, i).output,
-        } as Tool,
-      }
-      // Worked out for every step: a tool the model asked for takes the place of others.
-      const own = Object.keys(all).filter((name) => !roomMcpServerOf(name))
-      activeToolNames = () => [...new Set([...own, ...Object.keys(sent())])].slice(0, most)
-    } else {
-      resetMcpDeck(key)
+    plan = planStepTools(tools, {
+      window: contextWindow,
+      system: input.system,
+      messages: input.messages,
+      maxOutputTokens: input.maxOutputTokens,
+      most: mostTools(provider, input.model.id),
+    })
+    if (!plan) {
+      throw new RoomCallError('overflow', NO_TOOL_ROOM, 'The context window has no room for tools.')
     }
+    tools = plan.tools
   }
   const tokensOf = (names?: string[]) =>
     estimateToolTokens(names ? Object.fromEntries(names.map((n) => [n, tools![n]])) : tools)
+  const toolTokens = tokensOf(plan?.active())
   try {
     const result = stream({
       model: listening(languageModel, { onWait: input.onWait, wantsWords: true }),
@@ -285,7 +264,7 @@ export async function streamParticipantReply(
               messages?: ModelMessage[]
               steps?: Array<{ usage?: { inputTokens?: number; outputTokens?: number } }>
             }) => {
-              const activeTools = activeToolNames?.()
+              const activeTools = plan?.active()
               const lastStep = steps?.[steps.length - 1]
               // Every tool result is added to the next request, and the request
               // is not looked at between steps by anything else: keep it inside
@@ -427,11 +406,12 @@ ${outOfSteps ? OUT_OF_STEPS_NOTICE : NO_ROOM_NOTICE}`,
       finishReason,
       ...(reasoningText.trim() ? { reasoning: reasoningText } : {}),
       toolActivity: toolActivity.length ? toolActivity : undefined,
+      ...(tools ? { toolTokens } : {}),
       ...(budgetHit ? { budgetHit } : {}),
     }
   } catch (e) {
     throw toRoomCallError(e, input.signal)
   } finally {
-    if (mcpDeckKey) resetMcpDeck(mcpDeckKey)
+    plan?.done()
   }
 }

@@ -618,6 +618,7 @@
     "modelUnavailable": "모델 \"{{model}}\"을(를) \"{{provider}}\"에서 사용할 수 없습니다.",
     "contextTooSmall": "모델의 컨텍스트 창({{window}}토큰)이 룸 프롬프트와 응답에 필요한 크기({{minimum}}토큰)보다 작습니다.",
     "noTools": "{{name}}의 모델은 도구를 지원하지 않으므로 {{name}}은(는) 도구 없이 실행됩니다.",
+    "noToolRoom": "{{name}}의 모델은 컨텍스트 창이 도구를 쓰기에 너무 작아 {{name}}은(는) 도구 없이 실행됩니다.",
     "breachCeiling": "룸이 한 번의 실행에서 허용되는 모델 호출 최대 한도에 도달했습니다.",
     "breachTurns": "룸이 턴 한도에 도달했습니다.",
     "breachRounds": "룸이 라운드 한도에 도달했습니다.",

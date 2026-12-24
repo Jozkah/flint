@@ -624,6 +624,7 @@
     "modelUnavailable": "Das Modell „{{model}}“ ist bei „{{provider}}“ nicht verfügbar.",
     "contextTooSmall": "Das Kontextfenster des Modells ({{window}} Tokens) ist zu klein für den Raum-Prompt und die Antwort ({{minimum}} Tokens).",
     "noTools": "Das Modell von {{name}} unterstützt keine Werkzeuge, daher läuft {{name}} ohne Werkzeuge.",
+    "noToolRoom": "Das Kontextfenster des Modells von {{name}} ist zu klein für Werkzeuge, daher läuft {{name}} ohne Werkzeuge.",
     "breachCeiling": "Der Raum hat die feste Obergrenze für Modellaufrufe pro Durchlauf erreicht.",
     "breachTurns": "Der Raum hat sein Zuglimit erreicht.",
     "breachRounds": "Der Raum hat sein Rundenlimit erreicht.",

@@ -35,7 +35,7 @@ import {
   measureCall,
   pricingForModel,
 } from './limits'
-import { toRoomCallError } from './callError'
+import { NO_TOOL_ROOM, RoomCallError, toRoomCallError } from './callError'
 import { isRoomPersistenceError, toRoomPersistenceError } from './persistence'
 import { stripConclusion } from './consensus'
 import { changesFromToolCalls } from './turnChanges'
@@ -213,7 +213,7 @@ export class RoomRunTurns extends RoomRunBase {
         : {}),
       instruction,
       contextWindow: window,
-      maxOutputTokens: this.maxOutputTokens(model),
+      maxOutputTokens: this.maxOutputTokens(model, !!tools),
       shrink,
       threshold: compaction.threshold,
       headroomTokens: tools ? this.growthHeadroom(tools.id, tools.access, window) : 0,
@@ -284,7 +284,11 @@ export class RoomRunTurns extends RoomRunBase {
    */
   private async withToolsItTakes(args: ModelTurnArgs): Promise<ModelTurnArgs> {
     const { participant, speaker } = args
-    const note = participant && effectiveToolAccess(participant, this.lookup).note
+    const note =
+      participant &&
+      (this.noToolRoom.has(participant.id)
+        ? rt('noToolRoom', { name: participant.name })
+        : effectiveToolAccess(participant, this.lookup).note)
     if (!participant || !note) return args
     if (!this.toolNoted.has(participant.id)) {
       this.toolNoted.add(participant.id)
@@ -394,8 +398,12 @@ export class RoomRunTurns extends RoomRunBase {
           this.downProviders.delete(args.model.provider)
           // What a tool turn grew past its prompt (definitions and results), as
           // the provider counted it, sizes the room left for the next one.
+          if (args.participant && res.toolTokens !== undefined) {
+            this.toolSizes.set(args.participant.id, res.toolTokens)
+          }
           if (args.participant && res.toolActivity?.length && !usage.estimated) {
-            const sample = Math.max(0, usage.inputTokens - estimateTokens(st.built.promptText))
+            const sent = estimateTokens(st.built.promptText) + (res.toolTokens ?? 0)
+            const sample = Math.max(0, usage.inputTokens - sent)
             const samples = this.toolGrowth.get(args.participant.id) ?? []
             this.toolGrowth.set(args.participant.id, [...samples, sample].slice(-GROWTH_SAMPLES))
           }
@@ -427,12 +435,16 @@ export class RoomRunTurns extends RoomRunBase {
           // error, never a provider error to classify or retry.
           completed = { raw, message }
         } catch (e) {
-          // The server refused the tools, not the turn.
-          if (toolContext && !live.text && refusesTools(e)) {
-            noteToolsRefused({
-              baseUrl: this.lookup(args.model.provider)?.base_url,
-              modelId: args.model.id,
-            })
+          // The server refused the tools, or its window has no room for any: not the turn.
+          const cramped = e instanceof RoomCallError && e.code === NO_TOOL_ROOM
+          if (toolContext && !live.text && (cramped || refusesTools(e))) {
+            if (cramped && args.participant) this.noToolRoom.add(args.participant.id)
+            else {
+              noteToolsRefused({
+                baseUrl: this.lookup(args.model.provider)?.base_url,
+                modelId: args.model.id,
+              })
+            }
             args = await this.withToolsItTakes(args)
             toolContext = undefined
             toolsInfo = null
@@ -555,7 +567,7 @@ export class RoomRunTurns extends RoomRunBase {
         : {}),
       system: built.system,
       messages: built.messages,
-      maxOutputTokens: this.maxOutputTokens(args.model),
+      maxOutputTokens: this.maxOutputTokens(args.model, !!toolContext),
       ...(toolContext
         ? { contextBudget: { window: this.contextWindow(args.model) } }
         : {}),

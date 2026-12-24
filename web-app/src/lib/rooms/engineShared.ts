@@ -150,7 +150,7 @@ export const DEFAULT_TOOL_GROWTH_TOKENS: Record<ToolAccess, number> = {
   none: 0,
   read: 3_000,
   edit: 4_000,
-  full: 6_000,
+  full: 18_000,
 }
 /** Tool turns kept per participant to estimate how much the next one grows. */
 export const GROWTH_SAMPLES = 4

@@ -131,11 +131,11 @@ describe('fitChatTools', () => {
   it('does not take a group away again for a few tokens', () => {
     const { offered: before } = fit(2300)
     expect([...before].sort()).toEqual(['edit', 'files'])
-    expect(names(2000)).toEqual(['read', ENABLE_TOOLS_NAME])
-    expect(names(2000, 'hi', { before })).toEqual(['read', 'edit', ENABLE_TOOLS_NAME])
-    expect(names(1800, 'hi', { before })).toEqual(['read', ENABLE_TOOLS_NAME])
+    expect(names(1800)).toEqual(['read', ENABLE_TOOLS_NAME])
+    expect(names(1800, 'hi', { before })).toEqual(['read', 'edit', ENABLE_TOOLS_NAME])
+    expect(names(1600, 'hi', { before })).toEqual(['read', ENABLE_TOOLS_NAME])
     // And does not add one there is no room for.
-    expect(names(2000, 'hi', { before: new Set(['files']) })).toEqual(['read', ENABLE_TOOLS_NAME])
+    expect(names(1800, 'hi', { before: new Set(['files']) })).toEqual(['read', ENABLE_TOOLS_NAME])
   })
 
   it('knows which held groups would fit', () => {

@@ -618,6 +618,7 @@
     "modelUnavailable": "Model \"{{model}}\" tidak tersedia dari \"{{provider}}\".",
     "contextTooSmall": "Jendela konteks model ({{window}} token) terlalu kecil untuk prompt dan balasan room ({{minimum}} token).",
     "noTools": "Model {{name}} tidak mendukung alat, jadi {{name}} berjalan tanpa alat.",
+    "noToolRoom": "Jendela konteks model {{name}} terlalu kecil untuk alat, jadi {{name}} berjalan tanpa alat.",
     "breachCeiling": "Room mencapai batas maksimum panggilan model untuk satu kali proses.",
     "breachTurns": "Room mencapai batas giliran.",
     "breachRounds": "Room mencapai batas ronde.",

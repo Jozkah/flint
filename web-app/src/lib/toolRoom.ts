@@ -23,9 +23,12 @@ export const ROOM_TO_WORK = 1600
  */
 export const KEPT_FOR = 256
 
+/** What the conversation is sure to get of `window`, however many tools there are. */
+export const roomToTalk = (window: number): number => Math.floor(window * CONVERSATION_SHARE)
+
 /** Tokens of `window` there are for tools beside instructions of `prompt` tokens. */
 export function roomForTools(window: number, prompt: number): number {
-  return window - Math.floor(window * CONVERSATION_SHARE) - replyReserveFor(window) - prompt
+  return window - roomToTalk(window) - replyReserveFor(window) - prompt
 }
 
 /**

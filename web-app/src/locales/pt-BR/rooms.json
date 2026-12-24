@@ -639,6 +639,7 @@
     "modelUnavailable": "O modelo \"{{model}}\" não está disponível em \"{{provider}}\".",
     "contextTooSmall": "A janela de contexto do modelo ({{window}} tokens) é pequena demais para o prompt e a resposta da sala ({{minimum}} tokens).",
     "noTools": "O modelo de {{name}} não oferece suporte a ferramentas, então {{name}} roda sem ferramentas.",
+    "noToolRoom": "A janela de contexto do modelo de {{name}} é pequena demais para ferramentas, então {{name}} roda sem ferramentas.",
     "breachCeiling": "A sala atingiu o limite máximo de chamadas ao modelo por execução.",
     "breachTurns": "A sala atingiu o limite de turnos.",
     "breachRounds": "A sala atingiu o limite de rodadas.",

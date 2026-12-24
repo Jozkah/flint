@@ -63,7 +63,7 @@ async function turn(
   await streamParticipantReply(
     {
       model: { provider: 'provider-a', id: 'model-1' },
-      system: 's'.repeat(6_000 * 3.5),
+      system: 's'.repeat(3_000 * 3.5),
       messages: [{ role: 'user', content: 'What is the weather like?' }],
       maxOutputTokens: 512,
       signal: new AbortController().signal,
@@ -99,7 +99,7 @@ describe('MCP tools of a participant in a small window', () => {
 
   it('is reckoned with when the next step is made to fit', async () => {
     await turn({ look: toolOf(50), list_issues: toolOf(3_000), get_time: toolOf(1_000) }, async ({ find, step }) => {
-      const long = ran(7_000)
+      const long = ran(14_000)
       expect(step(long)?.messages).toBeUndefined()
       await find('list issues')
       expect(JSON.stringify(step(long)?.messages)).toContain('Earlier tool output cleared')

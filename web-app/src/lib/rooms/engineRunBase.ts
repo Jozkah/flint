@@ -26,6 +26,7 @@ import {
   type ToolAccess,
 } from './types'
 import { modelKey, truncate } from './engineText'
+import { roomForResults } from './stepContext'
 import {
   type EngineUpdate,
   type EngineDeps,
@@ -66,6 +67,10 @@ export class RoomRunBase {
   readonly downProviders = new Set<string>()
   /** Per participant: how far recent tool turns grew past their prompt. */
   readonly toolGrowth = new Map<string, number[]>()
+  /** What the definitions of a participant's tools took of its last request. */
+  readonly toolSizes = new Map<string, number>()
+  /** Participants whose window has no room for any tool. */
+  readonly noToolRoom = new Set<string>()
   droppedNoted = false
   /** Compare rooms: participant id -> the question its current turn answers. */
   readonly compareTargets = new Map<string, string>()
@@ -179,12 +184,13 @@ export class RoomRunBase {
    * The reply cap for one call: the room's per-turn limit, held to the most the
    * model itself can write when its entry says (Edit Model), and to half of its
    * window: a server counts the cap with the prompt and refuses the two together.
+   * Beside tools it is a quarter, or a long reply would leave them no room.
    */
-  maxOutputTokens(model?: RoomModelRef): number {
+  maxOutputTokens(model?: RoomModelRef, tools = false): number {
     const room = clampLimits(this.room.limits).maxOutputTokensPerTurn
     if (!model) return room
     const own = modelMaxOutputTokens(resolveModel(model, this.lookup).model)
-    return Math.min(room, own ?? room, Math.floor(this.contextWindow(model) / 2))
+    return Math.min(room, own ?? room, Math.floor(this.contextWindow(model) / (tools ? 4 : 2)))
   }
 
   contextWindow(model: RoomModelRef): number {
@@ -246,11 +252,11 @@ export class RoomRunBase {
 
   /** How much the next tool turn of this participant is expected to add. */
   growthHeadroom(participantId: string, access: ToolAccess, window: number): number {
-    const samples = this.toolGrowth.get(participantId)
-    return compactionHeadroom(
-      samples?.length ? samples : [DEFAULT_TOOL_GROWTH_TOKENS[access] / 1.25],
-      window
-    )
+    const results = compactionHeadroom(this.toolGrowth.get(participantId) ?? [], window)
+    const size = this.toolSizes.get(participantId)
+    // Not known before its first turn.
+    if (size === undefined) return results || DEFAULT_TOOL_GROWTH_TOKENS[access]
+    return size + Math.max(results, roomForResults(window))
   }
 
   // ---- lifecycle -----------------------------------------------------------

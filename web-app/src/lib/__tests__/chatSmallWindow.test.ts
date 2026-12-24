@@ -1,9 +1,9 @@
 /**
- * Chats on a server with little room: Ollama and LM Studio start a model with
- * 4,096 tokens unless told otherwise.
+ * Chats and rooms on a server with little room: Ollama and LM Studio start a
+ * model with 4,096 tokens unless told otherwise.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Chat, net, offers, selects } from '@/test/surfaces'
+import { Chat, net, offers, room, selects } from '@/test/surfaces'
 import { EVERYTHING, OWN_TOOLS, textOf } from '@/test/ownTools'
 import {
   answers,
@@ -24,6 +24,7 @@ import { MCP_FIND_TOOLS_NAME, resetMcpDeck } from '@/lib/mcp-orchestrator/tool-b
 import { useAgentToolsConfig } from '@/hooks/useAgentToolsConfig'
 import { AGENT_TOOL_NAMES } from '@/lib/agentTools'
 import { ENABLE_TOOLS_NAME, runChatEnableTools } from '@/lib/chatToolGroups'
+import { withheld } from '@/lib/rooms/toolCatalog'
 import { SESSION_MESSAGING_TOOLS } from '@/lib/sessionMessagingTools'
 
 const own = { provider: 'my-server', base_url: 'http://192.168.1.20:1234/v1', model: 'house-model' }
@@ -254,5 +255,73 @@ describe('a chat in a small window with Agent tools on', () => {
     expect(third).toEqual(second)
     expect(text(s.requests[2])).toContain('Not loaded: browser')
     expect(last).toEqual(['web_search', 'web_fetch', ENABLE_TOOLS_NAME])
+  })
+})
+
+// Full access is forty tools, more than a window of 16,384 tokens: every turn
+// was refused twice, and after three of them the room gave up.
+describe('a room in a small window', () => {
+  /** Something new every time: a room ends when its participants repeat themselves. */
+  const point = (n: number, length: number) =>
+    Array.from({ length: length / 6 }, (_, i) => `w${(n * 7_919 + i * 104_729) % 99_991}`)
+      .join(' ')
+      .slice(0, length)
+  const talk = (length: number) =>
+    Array.from({ length: 40 }, (_, n) => answers(point(n, length)))
+  const names = (sent: Sent) =>
+    ((sent.tools ?? []) as { function: { name: string } }[]).map((t) => t.function.name)
+  const tools = (only: (name: string) => boolean) => () =>
+    Object.fromEntries(
+      Object.entries(OWN_TOOLS)
+        .filter(([name]) => !withheld(name) && only(name))
+        .map(([name, tokens]) => [name, offers(textOf(tokens))])
+    )
+  const all = tools(() => true)
+  const reads = tools((name) => /^(read|ls|find|grep|web_.*|skill_read)$/.test(name))
+  const spoken = (turns: number) => Array.from({ length: turns }, () => 'complete')
+
+  beforeEach(() => selects(own))
+
+  it.each([
+    ['full', 6_144, 1_024, all],
+    ['full', 8_192, 1_024, all],
+    ['full', 16_384, 1_024, all],
+    ['full', 24_576, 1_024, all],
+    ['read', 6_144, 1_024, reads],
+    ['read', 8_192, 1_024, reads],
+    // The longest reply a room can be set to gives way to the tools.
+    ['read', 8_192, 8_192, reads],
+    ['read', 16_384, 8_192, reads],
+  ] as const)('goes on with %s access in %i tokens, replies up to %i', async (access, window, replyTokens, own_) => {
+    const s = serve(window, talk(3_000))
+    const said = await room(own, 12, { access, tools: own_, window, replyTokens })
+    expect(said.map(([status]) => status)).toEqual(spoken(12))
+    expect(s.refusals).toBe(0)
+    const turns = s.sent.filter((sent) => names(sent).length > 0)
+    expect(turns.length).toBeGreaterThanOrEqual(12)
+    for (const sent of turns) expect(names(sent)).toContain('read')
+  })
+
+  it('goes on without tools where not even the first have room', async () => {
+    const s = serve(4_096, talk(1_500))
+    const said = await room(own, 12, { tools: reads, window: 4_096 })
+    expect(said.map(([status]) => status)).toEqual(spoken(12))
+    expect(s.refusals).toBe(0)
+    expect(s.sent.flatMap(names)).toEqual([])
+    expect(text(s.sent[0])).toContain('You have no tools in this discussion')
+  })
+
+  it('gives a participant the tools it asks for in the place of others', async () => {
+    const asks = (id: string, group: string): Reply =>
+      sends(calls(id, ENABLE_TOOLS_NAME, JSON.stringify({ groups: [group] })), delta({}, 'tool_calls'))
+    const s = serve(8_192, [asks('c1', 'shell'), asks('c2', 'computer'), answers('done')])
+    expect(await room(own, 1, { access: 'full', tools: all, window: 8_192 })).toEqual([
+      ['complete', 'done'],
+    ])
+    const [first, second, third] = s.sent.map(names)
+    expect(first).toEqual(['read', 'ls', 'find', 'grep', 'write', 'edit', ENABLE_TOOLS_NAME])
+    expect(second).toContain('bash')
+    expect(third).toEqual(expect.arrayContaining(['computer', 'clipboard']))
+    expect(s.refusals).toBe(0)
   })
 })

@@ -27,6 +27,9 @@ export const CLEARED_TOOL_OUTPUT =
 export const NO_ROOM_NOTICE =
   'The conversation has no room left for more tool output. Do not call any more tools: write your reply now from what you already have, saying what is still open and who should act next.'
 
+/** What a turn keeps free for the results of its tools before it is known what they bring back. */
+export const roomForResults = (window: number): number => Math.min(3_000, Math.floor(window / 8))
+
 export type StepGuardInput = {
   messages: ModelMessage[]
   /** The system prompt as sent. */
