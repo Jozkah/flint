@@ -5,7 +5,15 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Chat, net, selects, type Service } from '@/test/surfaces'
-import { answers, httpError, scripted, type Sent } from '@/test/scriptedServer'
+import {
+  answers,
+  calls,
+  delta,
+  httpError,
+  scripted,
+  sends,
+  type Sent,
+} from '@/test/scriptedServer'
 
 const own: Service = {
   provider: 'my-vllm',
@@ -67,5 +75,38 @@ describe('a chat with a server that takes', () => {
     expect(rest).toEqual([])
     expect(await chat.say('more')).toBe('two')
     expect(server.refused).toHaveLength(1)
+  })
+
+  it.each([
+    ['said something first', 'Let me look.'],
+    ['said nothing first', ''],
+  ])('no tool messages is told what a model before it did (it %s)', async (_, first) => {
+    selects({ ...own, model: 'the-model-before' })
+    net.fetch = scripted([
+      sends(
+        ...(first ? [delta({ content: first })] : []),
+        calls('c1', 'look', '{"q":"x"}'),
+        delta({}, 'tool_calls')
+      ),
+      answers('It is in the shed.'),
+    ]).fetch
+    const chat = new Chat()
+    await chat.say('where is it?')
+
+    selects(own)
+    const inTurns = ({ messages }: Sent) =>
+      messages.some((m, i) => m.role !== (i % 2 ? 'assistant' : 'user'))
+        ? httpError(400, 'Conversation roles must alternate user/assistant/user/assistant/...')
+        : undefined
+    const server = scripted([answers('one'), answers('two')], inTurns)
+    net.fetch = server.fetch
+    expect(await chat.say('and the key?')).toBe('one')
+    expect(chat.error).toBeUndefined()
+    const { messages } = server.sent.at(-1)!
+    const told = JSON.stringify(messages)
+    for (const words of ['where is it?', first, 'look', 'found', 'It is in the shed.', 'and the key?'])
+      expect(told).toContain(words)
+    expect(told).not.toContain('tool_calls')
+    expect(await chat.say('more')).toBe('two')
   })
 })
