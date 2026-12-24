@@ -124,7 +124,7 @@ svg.i{width:16px;height:16px;flex:none}
 .prose .cblk{margin:0 0 10px;border:.8px solid var(--border);border-radius:10px;background:var(--card);overflow:hidden}
 .prose .cbh{display:flex;align-items:center;justify-content:space-between;padding-inline-start:10px;font:11.5px/1 var(--mono);color:var(--muted-foreground)}
 .prose .cbh .ib{width:40px;height:36px;color:inherit}.prose .cbh .ib svg.i{width:15px;height:15px}
-.prose .cblk pre{margin:0;padding:2px 10px 10px;overflow-x:auto;font:12.5px/1.6 var(--mono);white-space:pre}
+.prose .cblk pre{margin:0;tab-size:4;padding:2px 10px 10px;overflow-x:auto;font:12.5px/1.6 var(--mono);white-space:pre}
 .prose :is(.tblw,.cblk pre,.katex-display){scrollbar-width:thin;scrollbar-color:var(--subtle-foreground) transparent}
 .prose .cblk code{background:none;padding:0;font:inherit;overflow-wrap:normal}
 /* A formula KaTeX cannot read stays as typed, not as a wall of red. */
