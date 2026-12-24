@@ -3,6 +3,7 @@
 //! and real bytes, over each of the formats the agent speaks.
 
 use super::*;
+use crate::core::agent::refusals;
 use std::sync::{Arc, Mutex};
 
 /// A server that turns down each request `objects` has something to say about,
@@ -330,6 +331,100 @@ async fn requests_refused_at_the_same_time_are_all_answered() {
     let server = Fussy { addr, heard: Default::default() };
     let body = step();
     tokio::join!(server.answers(None, &body), server.answers(None, &body));
+}
+
+// -- What the model thought before.
+
+/// A run's history: a call, which the model thought about, and an answer
+/// another model gave without a thought.
+fn thoughtful() -> Value {
+    let mut body = step();
+    body["messages"] = json!([
+        { "role": "user", "content": "read it" },
+        { "role": "assistant", "content": null, "reasoning_content": "I need the file.", "tool_calls": [
+            { "id": "call_1", "type": "function", "function": { "name": "read", "arguments": "{}" } },
+        ] },
+        { "role": "tool", "tool_call_id": "call_1", "content": "text" },
+        { "role": "assistant", "content": "It is short." },
+        { "role": "user", "content": "and now?" },
+    ]);
+    body
+}
+
+fn thoughts(body: &Value) -> Vec<Value> {
+    let messages = body["messages"].as_array().expect("messages");
+    messages.iter().filter(|m| m["role"] == "assistant").map(|m| m["reasoning_content"].clone()).collect()
+}
+
+#[tokio::test]
+async fn thinking_goes_back_to_a_server_that_asks_for_it() {
+    for words in [
+        "The `reasoning_content` in the thinking mode must be passed back to the API.",
+        "thinking is enabled but reasoning_content is missing in assistant tool call message at index 3",
+    ] {
+        let server = Fussy::new(move |body| {
+            let missing = thoughts(body).iter().any(|t| t.as_str().unwrap_or_default().is_empty());
+            missing.then(|| (400, openai(words)))
+        })
+        .await;
+        server.answers(None, &thoughtful()).await;
+        server.answers(None, &thoughtful()).await;
+        let sent = server.sent();
+        assert_eq!(sent.len(), 3, "{words}");
+        for body in &sent[1..] {
+            assert_eq!(thoughts(body), ["I need the file.", " "], "{words}");
+            assert_eq!(body["reasoning_effort"], "medium", "{words}");
+        }
+    }
+}
+
+/// Gateways do not always pass on why a request was refused.
+#[test]
+fn makers_that_ask_for_thinking_get_it_from_the_start() {
+    let body = |model: &str| {
+        let mut body = thoughtful();
+        body["model"] = json!(model);
+        body
+    };
+    let sent = |url: &str, model: &str| thoughts(&refusals::fit(url, &body(model)));
+    let whole = [json!("I need the file."), json!(" ")];
+    let as_it_is = [json!("I need the file."), Value::Null];
+    assert_eq!(sent("https://api.deepseek.com/v1/chat/completions", "some-model"), whole);
+    assert_eq!(sent("https://gateway.example/v1/chat/completions", "moonshotai/kimi-k3"), whole);
+    assert_eq!(sent("https://gateway.example/v1/chat/completions", "house-model"), as_it_is);
+    // There the model's template decides, and asks for nothing.
+    assert_eq!(sent("http://192.168.1.4:8000/v1/chat/completions", "deepseek-v4"), as_it_is);
+
+    // Only a request with tools has to bring it.
+    let mut plain = body("deepseek-v4");
+    plain.as_object_mut().expect("a body").remove("tools");
+    plain["messages"] = json!([
+        { "role": "assistant", "content": "Hello." }, { "role": "user", "content": "hi" },
+    ]);
+    let url = "https://api.deepseek.com/v1/chat/completions";
+    assert_eq!(thoughts(&refusals::fit(url, &plain)), [Value::Null]);
+}
+
+#[tokio::test]
+async fn thinking_stays_out_where_the_server_does_not_take_it() {
+    for (status, refusal) in [
+        (400, openai("'messages.1' : for 'role:assistant' the following must be satisfied[('messages.1.reasoning_content' : property 'reasoning_content' is unsupported)]")),
+        // Every reading of the message that was tried, with what each misses.
+        (422, json!({ "detail": [
+            { "type": "extra_forbidden", "loc": ["body", "messages", 1, "assistant", "reasoning_content"], "msg": "Extra inputs are not permitted" },
+            { "type": "missing", "loc": ["body", "messages", 1, "tool", "content"], "msg": "Field required" },
+        ] })),
+    ] {
+        let server = Fussy::new(move |body| {
+            thoughts(body).iter().any(|t| !t.is_null()).then(|| (status, refusal.clone()))
+        })
+        .await;
+        server.answers(None, &thoughtful()).await;
+        server.answers(None, &thoughtful()).await;
+        let sent = server.sent();
+        assert_eq!(sent.len(), 3);
+        assert_eq!([&sent[1]["reasoning_effort"], &sent[2]["reasoning_effort"]], ["medium", "medium"]);
+    }
 }
 
 // -- What is left as it is.

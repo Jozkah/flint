@@ -2102,22 +2102,7 @@ pub(crate) fn is_context_overflow_error(err: &str) -> bool {
 /// Requires both the field name and a rejection phrase: a body that merely
 /// echoes the request must not be read as a rejection of it.
 pub(crate) fn is_reasoning_field_error(err: &str) -> bool {
-    let e = err.to_lowercase();
-    e.contains("reasoning_content")
-        && [
-            "unsupported",
-            "unrecognized",
-            "unknown",
-            "not permitted",
-            "not allowed",
-            "unexpected",
-            "additional",
-            "extra input",
-            "extra field",
-            "invalid",
-        ]
-        .iter()
-        .any(|phrase| e.contains(phrase))
+    super::refusals::takes_no_thinking(err)
 }
 
 /// Every message in an error's `source()` chain, outermost cause first.
@@ -4698,6 +4683,10 @@ mod tests {
         }
         assert!(!is_reasoning_field_error(
             "Upstream returned HTTP 500: reasoning_content was truncated"
+        ));
+        // DeepSeek asks for it, in an error of the type "invalid request".
+        assert!(!is_reasoning_field_error(
+            r#"Upstream returned HTTP 400: {"error":{"message":"The `reasoning_content` in the thinking mode must be passed back to the API.","type":"invalid_request_error"}}"#
         ));
         assert!(!is_reasoning_field_error(
             "Upstream returned HTTP 400: property 'audio' is unsupported"

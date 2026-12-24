@@ -7,11 +7,15 @@
 //! for its own requests (`web-app/src/lib/model/serverQuirks.ts`).
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 
+use regex::Regex;
 use serde_json::Value;
 
 mod settings;
+mod thinking;
+
+pub(super) use thinking::is_not_taken as takes_no_thinking;
 
 /// How often one reply is asked for in another way. Each time follows a refusal
 /// that taught something; this only ends a server that is never content.
@@ -21,6 +25,21 @@ pub(super) const MAX_ROUNDS: u32 = 20;
 #[derive(Default)]
 struct Known {
     settings: settings::Settings,
+    thinking: thinking::Thinking,
+}
+
+impl Known {
+    fn fit(&self, url: &str, body: &mut Value) {
+        self.settings.fit(body);
+        self.thinking.fit(url, body);
+    }
+
+    fn learn(&mut self, refused: &Refused<'_>, complaint: &str) {
+        // Each reads it: one refusal can name more than one thing.
+        let mut understood = self.thinking.learn(complaint, refused.sent);
+        understood |= self.settings.learn(complaint, refused);
+        self.settings.suspect(understood, complaint, refused.sent);
+    }
 }
 
 /// By address and model.
@@ -39,8 +58,11 @@ fn model_of(body: &Value) -> &str {
 pub(super) fn fit(url: &str, body: &Value) -> Value {
     let mut body = body.clone();
     settings::without_tools_no_choice(&mut body);
-    if let Some(known) = known().get(&(url.to_string(), model_of(&body).to_string())) {
-        known.settings.fit(&mut body);
+    let key = (url.to_string(), model_of(&body).to_string());
+    match known().get(&key) {
+        Some(known) => known.fit(url, &mut body),
+        // Some makers' wishes are known beforehand.
+        None => Known::default().fit(url, &mut body),
     }
     body
 }
@@ -59,12 +81,11 @@ pub(super) struct Refused<'a> {
 /// goes out differently from now on.
 pub(super) fn learn(refused: &Refused<'_>, said: &str) -> bool {
     let Refused { url, sent, .. } = *refused;
-    let complaint = Complaint::of(said, model_of(sent));
+    let complaint = complaint(said, model_of(sent));
     known()
         .entry((url.to_string(), model_of(sent).to_string()))
         .or_default()
-        .settings
-        .learn(&complaint, refused);
+        .learn(refused, &complaint);
     let learned = fit(url, sent) != *sent;
     if learned {
         log::warn!("agent: {url} refused a request to {} and is asked in another way: {said}", model_of(sent));
@@ -74,23 +95,27 @@ pub(super) fn learn(refused: &Refused<'_>, said: &str) -> bool {
 
 /// A refusal without what it quotes of the request: a conversation about the
 /// temperature says nothing about the setting.
-struct Complaint(String);
-
-impl Complaint {
-    fn of(said: &str, model: &str) -> Self {
-        let mut text = match serde_json::from_str::<Value>(said) {
-            Ok(mut json) => {
-                forget_quotes(&mut json);
-                json.to_string()
-            }
-            Err(_) => said.to_string(),
-        };
-        // It may have a date in it, which reads like a limit.
-        if model.len() > 3 {
-            text = text.replace(model, "");
+fn complaint(said: &str, model: &str) -> String {
+    let text = match serde_json::from_str::<Value>(said) {
+        Ok(mut json) => {
+            forget_quotes(&mut json);
+            json.to_string()
         }
-        Self(text)
-    }
+        Err(_) => said.to_string(),
+    };
+    // It may have a date in it, which reads like a limit.
+    if model.len() > 3 { text.replace(model, "") } else { text }
+}
+
+/// What is looked for in a refusal, whatever its case.
+type Pattern = LazyLock<Option<Regex>>;
+
+fn pattern(words: &str) -> Option<Regex> {
+    Regex::new(&format!("(?i){words}")).ok()
+}
+
+fn says(said: &str, pattern: &Pattern) -> bool {
+    pattern.as_ref().is_some_and(|re| re.is_match(said))
 }
 
 /// FastAPI servers repeat the part of the request they object to.

@@ -2,12 +2,11 @@
 //! is worth failing over one of those.
 
 use std::collections::BTreeSet;
-use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::{json, Value};
 
-use super::{Complaint, Refused};
+use super::{pattern, says, Pattern, Refused};
 
 /// What a request is about. Everything else in it is a setting.
 const ESSENTIAL: &[&str] = &["model", "stream", "messages", "tools", "response_format"];
@@ -18,27 +17,21 @@ const LIMIT: &str = "max_tokens";
 const COMPLETION_LIMIT: &str = "max_completion_tokens";
 
 /// `max_tokens` in any of its spellings.
-static NAMES_LIMIT: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"(?i)max[ _]?(output|completion|new)?[ _]?tokens|maximum tokens you requested").ok()
+static NAMES_LIMIT: Pattern = Pattern::new(|| {
+    pattern("max[ _]?(output|completion|new)?[ _]?tokens|maximum tokens you requested")
 });
-static WANTS_COMPLETION_LIMIT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?i)\buse\b.{0,3}max_completion_tokens").ok());
-static NUMBER: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"\d{1,3}(?:,\d{3})+\b|\d+").ok());
+static WANTS_COMPLETION_LIMIT: Pattern =
+    Pattern::new(|| pattern(r"\buse\b.{0,3}max_completion_tokens"));
+static NUMBER: Pattern = Pattern::new(|| pattern(r"\d{1,3}(?:,\d{3})+\b|\d+"));
 /// What a refused effort is called where it is not called by its name.
-static ABOUT_THINKING: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)reasoning|effort|thinking|unknown (parameter|field)|unrecognized (request )?(argument|parameter|field)|unsupported (parameter|value)|extra inputs",
+static ABOUT_THINKING: Pattern = Pattern::new(|| {
+    pattern(
+        "reasoning|effort|thinking|unknown (parameter|field)|unrecognized (request )?(argument|parameter|field)|unsupported (parameter|value)|extra inputs",
     )
-    .ok()
 });
 
 /// Below this a number in a refusal is not a limit on a reply.
 const LEAST_LIMIT: u64 = 256;
-
-fn says(pattern: &LazyLock<Option<Regex>>, said: &str) -> bool {
-    pattern.as_ref().is_some_and(|re| re.is_match(said))
-}
 
 /// What one model at one address does not take.
 #[derive(Default)]
@@ -46,8 +39,7 @@ pub(super) struct Settings {
     without: BTreeSet<String>,
     /// One by one: a model may take some efforts and not others.
     efforts: BTreeSet<String>,
-    /// An effort that is left out on a guess. Refused without it as well, the
-    /// request had something else wrong with it.
+    /// An effort that is left out on a guess.
     suspect: Option<String>,
     /// The longest reply it gives.
     most: Option<u64>,
@@ -109,25 +101,29 @@ impl Settings {
         }
     }
 
-    pub(super) fn learn(&mut self, Complaint(said): &Complaint, refused: &Refused<'_>) {
-        let suspect = self.suspect.take();
-        if self.learn_limit(said, refused) || self.learn_names(said, refused.sent) {
-            self.efforts.extend(suspect);
+    /// Whether the refusal is about one of them.
+    pub(super) fn learn(&mut self, said: &str, refused: &Refused<'_>) -> bool {
+        self.learn_limit(said, refused) || self.learn_names(said, refused.sent)
+    }
+
+    /// Puts it down to the effort, when nothing else was `understood` in what
+    /// was `said` and it reads that way. Refused without one as well, a request
+    /// has something else wrong with it, and the effort is cleared.
+    pub(super) fn suspect(&mut self, understood: bool, said: &str, sent: &Value) {
+        if understood {
             return;
         }
-        let effort = effort_of(refused.sent).map(str::to_string);
-        if effort.is_some() && says(&ABOUT_THINKING, said) {
-            self.suspect = effort;
-        }
+        self.suspect =
+            effort_of(sent).filter(|_| says(said, &ABOUT_THINKING)).map(str::to_string);
     }
 
     fn learn_limit(&mut self, said: &str, refused: &Refused<'_>) -> bool {
         let sent = refused.sent;
         let asked = [LIMIT, COMPLETION_LIMIT].into_iter().find(|key| sent[*key].is_u64());
-        let Some(limit) = refused.reply_limit.filter(|_| says(&NAMES_LIMIT, said)) else {
+        let Some(limit) = refused.reply_limit.filter(|_| says(said, &NAMES_LIMIT)) else {
             return false;
         };
-        if asked == Some(LIMIT) && says(&WANTS_COMPLETION_LIMIT, said) {
+        if asked == Some(LIMIT) && says(said, &WANTS_COMPLETION_LIMIT) {
             self.completion_limit = true;
         } else if let Some(most) = most_allowed(said, limit) {
             self.most = Some(most);
