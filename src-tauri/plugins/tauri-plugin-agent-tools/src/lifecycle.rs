@@ -413,6 +413,11 @@ impl Timeouts {
             // Starting a browser, loading a page and letting it settle.
             "browser" => self.default_secs.max(90),
             "computer" => self.default_secs.max(120), // portal consent can require user interaction
+            // They wait for another session and end that wait themselves, so
+            // like `bash` they need the outer bound to come after it.
+            "send_message" | "wait_for_reply" => {
+                self.default_secs.max(crate::session_mailbox::MAX_WAIT_SECS + 10)
+            }
             _ => self.default_secs,
         };
         Duration::from_secs(secs)
@@ -758,6 +763,8 @@ mod tests {
         assert_eq!(t.for_tool("read"), Duration::from_secs(30));
         assert_eq!(t.for_tool("web_fetch"), Duration::from_secs(60));
         assert_eq!(t.for_tool("some.mcp.tool"), Duration::from_secs(120));
+        assert_eq!(t.for_tool("send_message"), Duration::from_secs(130));
+        assert_eq!(t.for_tool("wait_for_reply"), Duration::from_secs(130));
         // The one that matters: an unknown tool is bounded, not unbounded.
         assert_eq!(
             t.for_tool("a_tool_added_next_year"),
