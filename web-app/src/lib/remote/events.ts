@@ -13,6 +13,7 @@ import { useMessageQueue } from '@/stores/message-queue-store'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { watchChatRuns } from './chatRuns'
 import { coworkLiveReply, type LiveReply } from './live'
+import { watchChatReplies } from './chatReplies'
 import { reportLiveReply, setStreamSink } from './streams'
 import { threadTopic, type RemoteEvent, type SessionKind } from './protocol'
 import { asksIn } from './appAsks'
@@ -190,6 +191,7 @@ export function startRemoteEventForwarding(emit: RemoteEmit): () => void {
     emit({ type: 'thread.updated', kind, id }, threadTopic(id))
   let liveRoom: string | null = null
   const stops = [
+    watchChatReplies(),
     // A Cowork run's live lane, per session.
     watchRecord(
       useCoworkRun,
