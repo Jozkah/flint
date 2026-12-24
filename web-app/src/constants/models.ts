@@ -18,11 +18,16 @@ export const JAN_V2_VL_QUANTIZATIONS = ['q4_k_m', 'q4_k_s', 'q4_0', 'q3_k_m']
  * The first model of a provider is the default for a new chat, so it is the
  * balanced one (speed, price and intelligence), then the rest from newest. Each provider's own docs are the source
  * of truth; a provider with a live `/models` endpoint can still refresh the
- * list from the Providers settings.
+ * list from the Providers settings. Services drop models within months: check
+ * every list against their deprecation pages before a release (see
+ * `builtInModels.test.ts`).
  */
 const ANTHROPIC_MODELS = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-haiku-4-5', 'claude-opus-4-8', 'claude-sonnet-4-6']
-const OPENAI_MODELS = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-5', 'gpt-5-mini']
-const GEMINI_MODELS = ['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.1-pro-preview', 'gemini-3-flash-preview', 'gemini-2.5-pro', 'gemini-2.5-flash']
+const OPENAI_MODELS = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-astra']
+const GEMINI_MODELS = ['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.1-pro-preview', 'gemini-3-flash-preview']
+// Amazon's own ids. Its Fable models answer only accounts that changed their
+// data retention setting, so they never come first.
+const BEDROCK_MODELS = ['anthropic.claude-sonnet-5-5', 'anthropic.claude-opus-5-5', 'anthropic.claude-haiku-5-5', 'anthropic.claude-fable-5-1', 'anthropic.claude-haiku-4-5-20251001-v1:0', 'mistral.mistral-large-2402-v1:0']
 
 /**
  * Provider model capabilities - copied from token.js package
@@ -74,12 +79,12 @@ export const providerModels = {
     supportsN: true,
   },
   bedrock: {
-    models: ['anthropic.claude-fable-5-1', 'anthropic.claude-opus-5-5', 'anthropic.claude-sonnet-5-5', 'anthropic.claude-haiku-4-5', 'cohere.command-r-plus-v1:0', 'cohere.command-r-v1:0', 'meta.llama3-70b-instruct-v1:0', 'meta.llama3-8b-instruct-v1:0', 'mistral.mistral-large-2402-v1:0', 'amazon.titan-text-express-v1'],
+    models: BEDROCK_MODELS,
     supportsCompletion: true,
-    supportsStreaming: ['anthropic.claude-fable-5-1', 'anthropic.claude-opus-5-5', 'anthropic.claude-sonnet-5-5', 'anthropic.claude-haiku-4-5', 'cohere.command-r-plus-v1:0', 'cohere.command-r-v1:0', 'meta.llama3-70b-instruct-v1:0', 'meta.llama3-8b-instruct-v1:0', 'mistral.mistral-large-2402-v1:0', 'amazon.titan-text-express-v1'],
+    supportsStreaming: BEDROCK_MODELS,
     supportsJSON: [],
-    supportsImages: ['anthropic.claude-fable-5-1', 'anthropic.claude-opus-5-5', 'anthropic.claude-sonnet-5-5', 'anthropic.claude-haiku-4-5'],
-    supportsToolCalls: ['anthropic.claude-fable-5-1', 'anthropic.claude-opus-5-5', 'anthropic.claude-sonnet-5-5', 'anthropic.claude-haiku-4-5', 'cohere.command-r-plus-v1:0', 'cohere.command-r-v1:0', 'mistral.mistral-large-2402-v1:0'],
+    supportsImages: BEDROCK_MODELS.filter((id) => id.startsWith('anthropic.')),
+    supportsToolCalls: BEDROCK_MODELS,
     supportsN: true,
   },
   mistral: {
@@ -92,12 +97,12 @@ export const providerModels = {
     supportsN: true,
   },
   groq: {
-    models: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'meta-llama/llama-4-maverick-17b-128e-instruct', 'meta-llama/llama-4-scout-17b-16e-instruct', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'moonshotai/kimi-k2-instruct-0905', 'whisper-large-v3-turbo'],
+    models: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'whisper-large-v3-turbo'],
     supportsCompletion: true,
-    supportsStreaming: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'meta-llama/llama-4-maverick-17b-128e-instruct', 'meta-llama/llama-4-scout-17b-16e-instruct', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'moonshotai/kimi-k2-instruct-0905'],
-    supportsJSON: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
-    supportsImages: ['meta-llama/llama-4-maverick-17b-128e-instruct', 'meta-llama/llama-4-scout-17b-16e-instruct'],
-    supportsToolCalls: [],
+    supportsStreaming: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'],
+    supportsJSON: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+    supportsImages: ['qwen/qwen3.8-27b'],
+    supportsToolCalls: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'],
     supportsN: true,
   },
   xai: {
@@ -149,11 +154,11 @@ export const providerModels = {
     supportsN: true,
   },
   nvidia: {
-    models: ['deepseek/deepseek-v4.1-flash', 'google/gemma-4-31b-it', 'moonshotai/kimi-k2.5', 'minimaxai/minimax-m2.5', 'z-ai/glm5'],
+    models: ['z-ai/glm-5.3-flash', 'moonshotai/kimi-k3.1-pro', 'minimaxai/minimax-m3.1-flash', 'nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-lightning-30b-a3b', 'qwen/qwen4-35b-a3b'],
     supportsCompletion: true,
     supportsStreaming: true,
     supportsJSON: true,
-    supportsImages: true,
+    supportsImages: ['z-ai/glm-5.3-flash', 'moonshotai/kimi-k3.1-pro', 'minimaxai/minimax-m3.1-flash', 'qwen/qwen4-35b-a3b'],
     supportsToolCalls: true,
     supportsN: true,
   },
@@ -167,25 +172,25 @@ export const providerModels = {
     supportsN: true,
   },
   moonshot: {
-    models: ['kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3', 'kimi-k2.6'],
+    models: ['kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3'],
     supportsCompletion: true,
     supportsStreaming: true,
     supportsJSON: true,
-    supportsImages: ['kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3', 'kimi-k2.6'],
+    supportsImages: ['kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3'],
     supportsToolCalls: true,
     supportsN: true,
   },
   together: {
-    models: ['deepseek-ai/DeepSeek-V4-Pro-0813', 'zai-org/GLM-5.2', 'Qwen/Qwen3.6-Plus', 'MiniMaxAI/MiniMax-M3', 'openai/gpt-oss-120b', 'meta-llama/Llama-3.3-70B-Instruct-Turbo'],
+    models: ['zai-org/GLM-5.3-Flash', 'zai-org/GLM-5.3', 'moonshotai/Kimi-K3.1-Pro', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'MiniMaxAI/MiniMax-M3.1-Flash', 'zai-org/GLM-5.2'],
     supportsCompletion: true,
     supportsStreaming: true,
     supportsJSON: true,
-    supportsImages: [],
+    supportsImages: ['moonshotai/Kimi-K3.1-Pro'],
     supportsToolCalls: true,
     supportsN: true,
   },
   fireworks: {
-    models: ['accounts/fireworks/models/glm-5p3', 'accounts/fireworks/models/glm-5p3-flash', 'accounts/fireworks/models/kimi-k3', 'accounts/fireworks/models/deepseek-v3p1'],
+    models: ['accounts/fireworks/models/glm-5p3', 'accounts/fireworks/models/glm-5p3-flash', 'accounts/fireworks/models/kimi-k3'],
     supportsCompletion: true,
     supportsStreaming: true,
     supportsJSON: true,
@@ -203,11 +208,11 @@ export const providerModels = {
     supportsN: true,
   },
   sambanova: {
-    models: ['DeepSeek-V3.2', 'DeepSeek-V3.1', 'MiniMax-M3', 'gpt-oss-120b', 'Meta-Llama-3.3-70B-Instruct', 'gemma-4-31B-it'],
+    models: ['GLM-5.3', 'MiniMax-M3.1-Flash', 'gpt-oss-120b', 'gemma-4-31B-it'],
     supportsCompletion: true,
     supportsStreaming: true,
     supportsJSON: true,
-    supportsImages: [],
+    supportsImages: ['MiniMax-M3.1-Flash', 'gemma-4-31B-it'],
     supportsToolCalls: true,
     supportsN: true,
   },

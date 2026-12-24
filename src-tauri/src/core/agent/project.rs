@@ -781,7 +781,7 @@ const AGENT_TOML_TEMPLATE: &str = r#"[agent]
 # compaction_reserve_tokens = 16384  # headroom before auto-compaction; defaults to 16K
 # max_tokens = 4096  # cap on tokens the model generates per response (OpenAI max_tokens); omitted if unset
 # max_parallel_subagents = 10  # max concurrently-running subagents per run; extra dispatches queue FIFO
-# compaction_model = "gpt-5-mini"  # model that writes compaction summaries; defaults to the run's own model
+# compaction_model = "gpt-6-luna"  # model that writes compaction summaries; defaults to the run's own model
 # max_subagent_depth = 1  # how deep subagents may nest (1 = only the top-level run dispatches; max 3)
 # Checks a run must pass before it hands back a final answer: files that must
 # exist and commands that must exit 0 (commands run only in a trusted folder).
