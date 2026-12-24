@@ -12,6 +12,7 @@ import {
   sanitizeOpenAiToolCallSseEvents,
 } from '@/lib/sseEventTypeFilter'
 import { wordsOf } from '@/lib/runRetry'
+import { callsIn } from './callIds'
 import { notifySamplingStripped } from './refusedSettings'
 import {
   cleanUpstreamErrorMessage,
@@ -51,6 +52,8 @@ export function createCustomFetch(
   filterNamedSseEvents = false
 ): typeof globalThis.fetch {
   const dispatch = parameters[DISPATCH_PARAM_KEY] as DispatchIdentity | undefined
+  // Told apart here already: what OpenRouter says of a call is kept by its id.
+  const callIds = new Set<string>()
 
   const prepareResponse = (res: Response): Response => {
     // OpenAI-compatible servers may interleave custom named SSE events (e.g.
@@ -65,7 +68,7 @@ export function createCustomFetch(
       contentType.includes('text/event-stream')
     ) {
       return new Response(
-        sanitizeOpenAiToolCallSseEvents(filterDefaultSseEvents(res.body)),
+        sanitizeOpenAiToolCallSseEvents(filterDefaultSseEvents(res.body), callIds),
         {
           status: res.status,
           statusText: res.statusText,
@@ -98,6 +101,7 @@ export function createCustomFetch(
           `Failed to parse request body as JSON: ${e instanceof Error ? e.message : String(e)}`
         )
       }
+      for (const id of callsIn(rawBody!)) callIds.add(id)
       init = { ...init, body: JSON.stringify(buildRequestBody(rawBody!, true, parameters, keepLlamacppOnly)) }
     }
 

@@ -58,6 +58,7 @@ import type { LanguageModelV3 } from '@ai-sdk/provider'
 import { createOpenAI } from '@ai-sdk/openai'
 import { isGenuineOpenAIHost, resolveApiFormat, type ApiFormat } from '@/lib/apiFormat'
 import { withApiFormatFallback } from '@/lib/apiFormatFallback'
+import { distinctCallIds, plainCallIds } from '@/lib/model/callIds'
 import { callSignatures, keepsCallSignatures } from '@/lib/model/callSignatures'
 import {
   chatThinking,
@@ -661,7 +662,7 @@ export class ModelFactory {
     const model = await this.createFor(modelId, provider, parameters, streamThreadId)
     return wrapLanguageModel({
       model: model as LanguageModelV3,
-      middleware: endsWithoutAWord(),
+      middleware: [distinctCallIds(), endsWithoutAWord()],
     })
   }
 
@@ -1026,6 +1027,7 @@ export class ModelFactory {
     const sendFetch = withQuirks(getRuntimeFetch(), [
       thinking,
       pastCallsNeedTools(server),
+      plainCallIds(server),
       refusedSettings({ ...server, capRequired: true }),
     ])
     const fetchImpl =
@@ -1082,6 +1084,7 @@ export class ModelFactory {
     const server = { baseUrl: provider.base_url, modelId }
     const sendFetch = withQuirks(getRuntimeFetch(), [
       sealedThinking(server),
+      plainCallIds(server),
       refusedSettings(server),
     ])
     const baseFetch = withReasoningRejectionRetry(
@@ -1150,6 +1153,7 @@ export class ModelFactory {
     const fetchImpl = createCustomFetch(
       withQuirks(createBedrockSigningFetch(getRuntimeFetch()), [
         sealedThinking({ baseUrl: baseURL, modelId }),
+        plainCallIds({ baseUrl: baseURL, modelId }),
       ]),
       dispatchOnly
     )
@@ -1183,6 +1187,7 @@ export class ModelFactory {
 
     const keyChain = providerRemoteApiKeyChain(provider)
     const sendFetch = withQuirks(getRuntimeFetch(), [
+      plainCallIds({ baseUrl: provider.base_url, modelId }),
       refusedSettings({ baseUrl: provider.base_url, modelId }),
     ])
     const fetchImpl =
@@ -1333,6 +1338,7 @@ export class ModelFactory {
         callSignatures(server),
         pastCallsNeedTools(server),
         plainContents(server),
+        plainCallIds(server),
         refusedSettings(server),
       ]),
       () => rememberReasoningRejected(provider.provider, modelId)

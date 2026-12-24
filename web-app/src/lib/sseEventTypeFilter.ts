@@ -13,6 +13,7 @@
  * `error` is kept, as an event like any other: LM Studio tells a failure so, and
  * without it the reply just ended, empty, and nobody knew the prompt was too long.
  */
+import { distinct } from '@/lib/model/callIds'
 import { isWholeObject } from '@/lib/toolCallRepair'
 
 const FRAME_SEPARATOR = /\r\n\r\n|\n\n|\r\r/
@@ -120,7 +121,7 @@ const textOf = (args: unknown): string =>
 
 /**
  * Puts the pieces of a reply's tool calls in order for the SDK: each call under
- * a number of its own, named once, its arguments as text.
+ * a number and an id of its own, named once, its arguments as text.
  *
  * Servers leave the number out, give two calls the same one, file the end of a
  * call under the next, or announce one that never gets a name (vLLM). The SDK
@@ -132,6 +133,9 @@ class OpenAiToolCallSseSanitizer {
   private readonly calls: Call[] = []
   /** The call the server means by each of its numbers. */
   private readonly numbered = new Map<number, Call>()
+
+  /** `used`: the ids of the conversation's calls so far, to which these are added. */
+  constructor(private readonly used: Set<string>) {}
 
   /** The call a piece belongs to, and whether it is the first of it. */
   private callOf({ index, id }: Piece, name: string, args: string): [Call | undefined, boolean] {
@@ -172,7 +176,7 @@ class OpenAiToolCallSseSanitizer {
       {
         ...piece,
         index: call.index,
-        id: first ? piece.id : undefined,
+        id: first ? distinct(piece.id ?? '', this.used) : undefined,
         function: { name: first ? call.name : undefined, arguments: args },
       },
     ]
@@ -221,9 +225,10 @@ class OpenAiToolCallSseSanitizer {
 
 /** Puts the tool calls of an OpenAI-compatible reply in order before the SDK reads it. */
 export function sanitizeOpenAiToolCallSseEvents(
-  body: ReadableStream<Uint8Array>
+  body: ReadableStream<Uint8Array>,
+  used = new Set<string>()
 ): ReadableStream<Uint8Array> {
-  const sanitizer = new OpenAiToolCallSseSanitizer()
+  const sanitizer = new OpenAiToolCallSseSanitizer(used)
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
   const emit = (text: string, controller: TransformStreamDefaultController<Uint8Array>) => {
