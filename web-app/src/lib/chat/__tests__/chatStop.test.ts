@@ -21,6 +21,7 @@ vi.mock('@/lib/chat/threadHelpers', () => ({
   serverForTool: () => undefined,
 }))
 vi.mock('@/lib/chatLoopGuard', () => ({
+  beginChatStep: () => 1,
   chatLoopStop: () => null,
   chatTurnId: () => 'turn',
   noteChatToolCall: () => {},
@@ -189,6 +190,7 @@ function loopDeps(
       toolCallAbortController,
       toolApprovalPromises,
       getAddToolOutput: () => addToolOutput,
+      setChatMessagesRef: { current: null },
     },
     addToolOutput,
     toolCallAbortController,

@@ -8,6 +8,8 @@ import { runTurn, type ToolOutcome } from '../coworkRunner'
 import {
   classifyShellFailure,
   detectLoop,
+  MAX_LOOP_RECOVERIES,
+  SHELL_STREAK_LIMIT,
   SHELL_FAILURE_BUDGET,
   type ObservedCall,
 } from '../runLoopGuard'
@@ -42,6 +44,9 @@ const notFound = async (): Promise<ToolOutcome> => ({
     "python : The term 'python' is not recognized as the name of a cmdlet, function, script file, or operable program.",
   isError: true,
 })
+
+/** Failing steps before the run is stopped: every recovery is used first. */
+const FAILING_STEPS = SHELL_STREAK_LIMIT * (MAX_LOOP_RECOVERIES + 1)
 
 const sink = () => ({
   onText: vi.fn(),
@@ -89,10 +94,10 @@ describe('closing turn after the loop guard', () => {
       'for the same reason (program not available)'
     )
     expect(out.errorText).not.toContain('the same way')
-    // Three failing steps, then exactly one text-only step.
+    // The failing steps, then exactly one text-only step.
     const textOnly = sendStep.mock.calls.filter((c) => c[2]?.textOnly)
     expect(textOnly).toHaveLength(1)
-    expect(sendStep).toHaveBeenCalledTimes(4)
+    expect(sendStep).toHaveBeenCalledTimes(FAILING_STEPS + 1)
     // The model saw the note on the last tool result.
     expect(JSON.stringify(textOnly[0][0])).toContain('Flint stopped tool use')
     // Its explanation is the run's last message.
@@ -119,7 +124,7 @@ describe('closing turn after the loop guard', () => {
       },
     })
     expect(out.stoppedBy).toBe('loop')
-    expect(dispatch).toHaveBeenCalledTimes(3)
+    expect(dispatch).toHaveBeenCalledTimes(FAILING_STEPS)
   })
 })
 
