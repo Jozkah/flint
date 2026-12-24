@@ -32,6 +32,7 @@ import { filterToolsByServers, threadMcpAllowList } from '@/lib/projectMcpServer
 import { chatWithholdsUnresolved, gateUnresolvedTools, threadMcpVars } from '@/lib/mcpSessionScope'
 import { isValidToolName, normalizeToolInputSchema } from '@/lib/chat/transport/toolSchema'
 import type { ServiceHub } from '@/lib/custom-chat-transport'
+import type { ServerSummary } from '@/services/mcp/types'
 
 // Tool listing for the chat transport, moved out of `CustomChatTransport`
 // unchanged. The class state it reads and writes goes through
@@ -54,8 +55,8 @@ export interface ToolRefreshHost {
   frozenRoutedTools: MCPTool[] | null
   frozenRoutedSig: string
   mcpStartingText: string | null
-  /** What the servers offered on this request say about using them. */
-  mcpInstructionsText: string | null
+  /** The servers offered on this request, for what they say about using them. */
+  mcpInstructions: ServerSummary[]
   mcpChangeText: string | null
   getModelSelection(): {
     selectedModel?: { id?: string; capabilities?: string[] } | null
@@ -177,7 +178,7 @@ export async function refreshTools(
   }
 
   // Set again below, once the servers that offer tools are known.
-  host.mcpInstructionsText = null
+  host.mcpInstructions = []
 
   // Only load tools if model supports them
   if (modelSupportsTools) {
@@ -343,7 +344,7 @@ export async function refreshTools(
             .join(' ') || null
         announceMcpWithheld(availability.withheld)
       }
-      host.mcpInstructionsText = await mcpInstructionsFor(mcpService, toolServers.values())
+      host.mcpInstructions = await mcpInstructionsFor(mcpService, toolServers.values())
       recordMcpSet(host, 
         [...toolServers].map(([name, server]) => ({ name, server })),
         fullListing ? ungated : undefined

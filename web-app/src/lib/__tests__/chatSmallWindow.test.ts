@@ -136,6 +136,23 @@ describe.each([
     expect(JSON.stringify(s.requests[0].tools)).toContain(MCP_FIND_TOOLS_NAME)
   })
 
+  // Each says up to 4,096 characters, on every request.
+  it('leaves room for it beside what those servers say about their tools', async () => {
+    knows(4_096, service)
+    const s = serve(4_096, [answers(words(600))])
+    const chat = new Chat(words(3_000))
+    for (const name of ['alpha', 'beta', 'gamma']) {
+      chat.tools[`${name}_ping`] = offers('Ping it.')
+      chat.servers[`${name}_ping`] = name
+      chat.guides[name] = `${name} goes first. ${words(4_000)}`
+    }
+    await chat.say('The code word is amber heron. Ping them all.')
+    for (let n = 0; n < 5; n++) await chat.say(`Question ${n}?`)
+    expect(chat.error).toBeUndefined()
+    expect(s.requests.filter((sent) => !text(sent).includes('amber heron'))).toEqual([])
+    expect(text(s.requests[0])).toContain('alpha goes first.')
+  })
+
   it('answers once more when asked to, however full the window is', async () => {
     knows(4_096, service)
     const s = serve(4_096, [answers(words(400))])

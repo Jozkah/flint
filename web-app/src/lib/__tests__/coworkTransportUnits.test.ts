@@ -104,7 +104,7 @@ describe('loadCoworkMcpOverlay', () => {
       starting: (s) => calls.push(`starting:${s.join(',')}`),
       withheldLabels: (l) => calls.push(`withheld:${l.join(',')}`),
       startingText: (t) => calls.push(`text:${t ?? ''}`),
-      instructionsText: (t) => calls.push(`instructions:${t ?? ''}`),
+      instructions: (said) => calls.push(`instructions:${said.map((s) => s.name).join(',')}`),
       record: (offered) => calls.push(`record:${offered.map((o) => o.name).join(',')}`),
     }
   }

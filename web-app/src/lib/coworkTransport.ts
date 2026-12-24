@@ -362,6 +362,10 @@ export class CoworkChatTransport extends CustomChatTransport {
     this.fitTools(messages, windowTokens)
   }
 
+  protected override get smallWindow(): number | null {
+    return this.fitted && this.fitted.window
+  }
+
   /** Why `groups` cannot be loaded, where that would leave the run no room to work in. */
   lacksRoomFor(groups: readonly ToolGroupId[]): string | undefined {
     if (!this.fitted) return undefined
@@ -597,9 +601,11 @@ export class CoworkChatTransport extends CustomChatTransport {
     messages: UIMessage[],
     configuredContextTokens?: number | null
   ): ContextAccounting {
+    // The tools first: what the servers say goes along only with their tools.
+    const toolSchemas = this.toolsFor(messages, configuredContextTokens)
     return measureContextPack({
       systemPrompt: this.buildSystemPrompt(messages),
-      toolSchemas: this.toolsFor(messages, configuredContextTokens),
+      toolSchemas,
       messages,
       configuredContextTokens,
     })
@@ -638,7 +644,7 @@ export class CoworkChatTransport extends CustomChatTransport {
     const base = this.frozenTools ?? this.tools
     this.mcpStarting = []
     this.mcpStartingText = null
-    this.mcpInstructionsText = null
+    this.mcpInstructions = []
     this.mcpWithheldLabels = []
     this.mcpRead = true
     const { overlay, servers } = await loadCoworkMcpOverlay(base, this.config.planMode, {
@@ -651,8 +657,8 @@ export class CoworkChatTransport extends CustomChatTransport {
       startingText: (text) => {
         this.mcpStartingText = text
       },
-      instructionsText: (text) => {
-        this.mcpInstructionsText = text
+      instructions: (said) => {
+        this.mcpInstructions = said
       },
       record: (offered, listed) => this.recordMcpSet(offered, listed),
     }, this.threadId)

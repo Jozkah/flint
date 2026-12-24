@@ -16,10 +16,10 @@ const SIZES = {
   list_sessions: 248, read_messages: 135, send_message: 707, stop_session: 245, wait_for_reply: 147,
 }
 
-const h = vi.hoisted(() => ({ mcpTools: [] as unknown[] }))
+const h = vi.hoisted(() => ({ mcpTools: [] as unknown[], servers: [] as unknown[] }))
 vi.mock('@/hooks/useServiceHub', () => {
   const serviceHub = {
-    mcp: () => ({ getTools: async () => h.mcpTools, getServerSummaries: async () => [] }),
+    mcp: () => ({ getTools: async () => h.mcpTools, getServerSummaries: async () => h.servers }),
     rag: () => ({ getTools: async () => [] }),
   }
   return {
@@ -71,9 +71,13 @@ async function start(window: number, text: string, over: object = {}) {
   })
   await transport.refreshTools()
   transport.fitTools([user(text)], window)
+  const measured = transport.measureContext([user(text)], window)
   const tools = transport.toolsFor([user(text)], window)
-  const sent = transport.forkSystemPrompt([user(text)]) + JSON.stringify(tools)
-  return { names: Object.keys(tools), left: window - Math.ceil(sent.length / 4) }
+  const prompt = transport.forkSystemPrompt([user(text)])
+  // The run plans with what it is about to send.
+  expect(measured).toEqual(transport.measureContext([user(text)], window))
+  const sent = prompt + JSON.stringify(tools)
+  return { names: Object.keys(tools), prompt, left: window - Math.ceil(sent.length / 4) }
 }
 
 describe('what a small window has left for the work itself', () => {
@@ -81,6 +85,7 @@ describe('what a small window has left for the work itself', () => {
     resetMcpDeck('s1')
     bumpMcpGeneration()
     h.mcpTools = []
+    h.servers = []
   })
 
   it.each([8192, 10_500, 12_288])('is enough to go on in at %i tokens', async (window) => {
@@ -111,6 +116,24 @@ describe('what a small window has left for the work itself', () => {
       expect(names).toContain(MCP_FIND_TOOLS_NAME)
       expect(left).toBeGreaterThan(Math.max(ROOM_TO_WORK, replyReserveFor(window) + window / 16))
     }
+  })
+
+  // 1,200 tokens for each of them, on every request.
+  it.each([8192, 16_384])('is no less with servers that have much to say, at %i', async (window) => {
+    const names = ['alpha', 'beta', 'gamma']
+    h.mcpTools = names.map((server) => ({
+      name: `${server}_ping`,
+      server,
+      description: 'Ping it.',
+      inputSchema: { type: 'object', properties: {} },
+    }))
+    h.servers = names.map((name) => ({ name, capabilities: [], description: '', instructions: name.repeat(800) }))
+    const { names: tools, prompt, left } = await start(window, PLAIN)
+    expect(tools).toContain('bash')
+    expect(left).toBeGreaterThan(window / 4)
+    // Only those whose tools are on offer need to say how to use them.
+    for (const name of names)
+      expect(prompt.includes(`server="${name}"`)).toBe(tools.includes(`${name}_ping`))
   })
 
   it('has more of them the larger it is', async () => {

@@ -146,6 +146,8 @@ export class Chat {
   tools: Record<string, ReturnType<typeof offers>> = { look: offers() }
   /** The MCP server each tool comes from; one that is not here is Flint's own. */
   servers: Record<string, string> = {}
+  /** What those servers say about using their tools, by name. */
+  guides: Record<string, string> = {}
   /** Called when the calls of a reply have been run. */
   ran: () => void = () => {}
   /** What a call comes back with. */
@@ -167,8 +169,15 @@ export class Chat {
   private connect() {
     const offered = () => ({ ...this.tools })
     const servers = this.servers
+    const guides = Object.entries(this.guides).map(([name, instructions]) => ({
+      name,
+      capabilities: [],
+      description: '',
+      instructions,
+    }))
     return new (class extends CustomChatTransport {
       protected override toolServers = new Map(Object.entries(servers))
+      protected override mcpInstructions = guides
       override async refreshTools() {
         this.tools = offered()
       }

@@ -13,13 +13,14 @@ import { collectMcpOverlay } from '@/lib/coworkTransportTools'
 import { gateUnresolvedTools } from '@/lib/mcpSessionScope'
 import { mcpInstructionsFor } from '@/lib/mcpInstructions'
 import { coworkMcpVars, coworkWithholdsUnresolved } from '@/lib/coworkMcpVars'
+import type { ServerSummary } from '@/services/mcp/types'
 
 /** Where `loadCoworkMcpOverlay` reports what it learns, as soon as it learns it. */
 export type CoworkMcpSink = {
   starting: (servers: string[]) => void
   withheldLabels: (labels: string[]) => void
   startingText: (text: string | null) => void
-  instructionsText: (text: string | null) => void
+  instructions: (said: ServerSummary[]) => void
   /** The transport's `recordMcpSet`: compare with the last request's set. */
   record: (
     offered: { name: string; server: string }[],
@@ -75,7 +76,7 @@ export async function loadCoworkMcpOverlay(
           .filter((s): s is string => Boolean(s))
           .join(' ') || null
       )
-      sink.instructionsText(await mcpInstructionsFor(mcp, servers.values()))
+      sink.instructions(await mcpInstructionsFor(mcp, servers.values()))
       announceMcpWithheld(availability.withheld)
       // The shared tool store keeps a withheld template's tools.
       sink.record(offered, listed.tools)

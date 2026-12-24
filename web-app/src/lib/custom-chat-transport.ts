@@ -179,6 +179,8 @@ import {
   splitChatTools,
   type ChatToolSplit,
 } from '@/lib/chatToolGroups'
+import { formatMcpInstructions, mcpInstructionRoom } from '@/lib/mcpInstructions'
+import type { ServerSummary } from '@/services/mcp/types'
 import { SMALL_CONTEXT_MEMORY_CHARS, smallContextActive } from '@/lib/smallContext'
 import { ROOM_TO_WORK } from '@/lib/toolRoom'
 import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
@@ -473,7 +475,9 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     messages: UIMessage[]
   ): Record<string, Tool> {
     const { selectedProvider, selectedModel } = this.getModelSelection()
-    return budgetMcpTools(
+    // Weighed with what every server says, so that the choice does not hang on the last one.
+    this.serversOffered = null
+    const sent = budgetMcpTools(
       tools,
       (name) => this.mcpServerOf(name),
       this.threadId ?? '',
@@ -489,6 +493,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         upTo: Math.floor((windowTokens - ROOM_TO_WORK) / this.seenRatio()),
       }
     )
+    this.serversOffered = new Set(Object.keys(sent).map((name) => this.mcpServerOf(name)))
+    return sent
   }
   /**
    * Whether this transport compacts a conversation at the threshold itself.
@@ -634,7 +640,9 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   /** Kept until the set changes again, so the prompt prefix stays stable. */
   private mcpChangeText: string | null = null
   protected mcpStartingText: string | null = null
-  protected mcpInstructionsText: string | null = null
+  protected mcpInstructions: ServerSummary[] = []
+  /** The servers with a tool on offer; null before that is worked out. */
+  private serversOffered: ReadonlySet<string | undefined> | null = null
   // Smart tool routing selects tools from the latest user message, which would
   // change the tool set (and thus the cached prompt prefix) every turn. Freeze
   // the routed set for the thread's lifetime so the prefix stays stable;
@@ -663,6 +671,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   protected memorySelection: ScopedMemoryRetrieved | null = null
   /** Small-context mode is on for the request being built (`lib/smallContext.ts`). */
   protected smallContext = false
+  /** The window that request is planned for; 0 where nobody knows it. */
+  private plannedWindow = 0
+  /** The window the prompt has to be short for; null where there is room enough. */
+  protected get smallWindow(): number | null {
+    return this.smallContext ? this.plannedWindow : null
+  }
   /** Tokens small-context mode saved on the request being built (prompt and tool schemas). */
   protected smallContextSaved: number | (() => number) = 0
   /**
@@ -1306,8 +1320,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       set frozenRoutedSig(v) { self.frozenRoutedSig = v },
       get mcpStartingText() { return self.mcpStartingText },
       set mcpStartingText(v) { self.mcpStartingText = v },
-      get mcpInstructionsText() { return self.mcpInstructionsText },
-      set mcpInstructionsText(v) { self.mcpInstructionsText = v },
+      get mcpInstructions() { return self.mcpInstructions },
+      set mcpInstructions(v) { self.mcpInstructions = v },
       get mcpChangeText() { return self.mcpChangeText },
       set mcpChangeText(v) { self.mcpChangeText = v },
       getModelSelection: () => self.getModelSelection(),
@@ -1330,8 +1344,17 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   }
 
   protected mcpPromptNotes(): string[] {
+    const small = this.smallWindow
+    const instructions =
+      small === null
+        ? formatMcpInstructions(this.mcpInstructions)
+        : formatMcpInstructions(
+            // Of no use while none of the server's tools is on offer.
+            this.mcpInstructions.filter((s) => this.serversOffered?.has(s.name) ?? true),
+            mcpInstructionRoom(small)
+          )
     // The instructions change least, so they come first.
-    return [this.mcpInstructionsText, this.mcpChangeText, this.mcpStartingText].filter(
+    return [instructions, this.mcpChangeText, this.mcpStartingText].filter(
       (s): s is string => typeof s === 'string' && s.length > 0
     )
   }
@@ -2202,6 +2225,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     // A small window is not spent on tools a small model rarely needs (the
     // plugin list, image search, widgets), unless the user keeps them on.
     // Before the prompt is built: the prompt only teaches what is offered.
+    this.plannedWindow = maxContextTokens
     this.smallContext = smallContextActive(
       useLeanToolsConfig.getState().smallContextMode,
       maxContextTokens
