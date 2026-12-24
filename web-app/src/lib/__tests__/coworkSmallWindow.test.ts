@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cowork, net, offers, says, selects } from '@/test/surfaces'
+import { cowork, net, offers, says, selects, subagent } from '@/test/surfaces'
 import {
   answers,
   calls,
@@ -232,6 +232,26 @@ it.each([4, 8, 16])('goes on when %i tools bring back a lot at once', async (man
   expect(outcome.stoppedBy).toBe('done')
   expect(ran).toHaveLength(5 * many)
   expect(refused).toBe(0)
+})
+
+it.each([4, 8, 16])('goes on in a subagent as well when %i tools bring back a lot', async (many) => {
+  const result = 'a line of what it found. '.repeat(360)
+  const first = scripted([answers('done')])
+  net.fetch = first.fetch
+  await subagent(SERVICE, { tools })
+  const window = size(first.sent[0]) + 3000
+
+  const steps = Array.from({ length: 5 }, (_, n) => step(n, many))
+  const last = (prompt: number) =>
+    sends(delta({ content: 'all done' }), delta({}, 'stop'), used(20, prompt))
+  const server = scripted(
+    [...steps, last].map((reply) => inRoomFor(window, 1, reply)),
+    (sent) => (forSummary(sent) ? completes('it went on') : undefined)
+  )
+  net.fetch = server.fetch
+  const { output, isError } = await subagent(SERVICE, { tools, window, result })
+  expect([output, isError]).toEqual(['all done', undefined])
+  expect(server.sent.filter((sent) => !forSummary(sent))).toHaveLength(6)
 })
 
 describe('an answer longer than the room there is for it', () => {
