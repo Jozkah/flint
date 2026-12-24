@@ -7,6 +7,8 @@ use crate::core::agent::refusals;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[path = "refusals_tests/conversation.rs"]
+mod conversation;
 #[path = "refusals_tests/definitions.rs"]
 mod definitions;
 #[path = "refusals_tests/signatures.rs"]

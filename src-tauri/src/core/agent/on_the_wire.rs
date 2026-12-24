@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::tool_name_cap::{cap_function_name, stable_hash, MAX_FUNCTION_NAME};
 
 /// The names of the functions in a list of tools or calls.
-fn names(list: Option<&Value>) -> impl Iterator<Item = &str> {
+pub(super) fn names(list: Option<&Value>) -> impl Iterator<Item = &str> {
     let list = list.and_then(Value::as_array).into_iter().flatten();
     list.filter_map(|one| one.pointer("/function/name")?.as_str())
 }

@@ -15,10 +15,14 @@ use serde_json::Value;
 use crate::core::openai_schema::normalize_openai_tools_in_chat_body;
 
 mod beside_tools;
+mod call_ids;
 mod definitions;
+mod past_calls;
+mod pictures;
 mod settings;
 mod signatures;
 mod thinking;
+mod turns;
 
 pub(super) use beside_tools::goes_over_responses;
 pub(super) use signatures::{sign, signature_of};
@@ -31,7 +35,11 @@ pub(super) const MAX_ROUNDS: u32 = 20;
 /// What is known of one model at one address.
 #[derive(Default)]
 struct Known {
+    turns: turns::Turns,
+    call_ids: call_ids::CallIds,
+    pictures: pictures::Pictures,
     definitions: definitions::Definitions,
+    past_calls: past_calls::PastCalls,
     settings: settings::Settings,
     thinking: thinking::Thinking,
     beside_tools: beside_tools::BesideTools,
@@ -40,8 +48,12 @@ struct Known {
 
 impl Known {
     fn fit(&self, url: &str, body: &mut Value) {
+        self.pictures.fit(body);
+        self.turns.fit(body);
+        self.call_ids.fit(body);
         self.definitions.fit(body);
         settings::without_tools_no_choice(body);
+        self.past_calls.fit(body);
         self.settings.fit(body);
         self.thinking.fit(url, body);
         self.beside_tools.fit(body);
@@ -57,6 +69,10 @@ impl Known {
         let mut understood = self.thinking.learn(complaint, refused.sent);
         understood |= self.settings.learn(complaint, refused);
         understood |= self.signatures.learn(complaint, refused.sent);
+        understood |= self.turns.learn(complaint, refused.sent);
+        understood |= self.call_ids.learn(complaint);
+        understood |= self.pictures.learn(complaint, refused.sent);
+        understood |= self.past_calls.learn(complaint, refused.sent);
         understood = understood || self.definitions.learn(words, refused.sent);
         if !understood && !self.beside_tools.turned_away(refused.sent) {
             self.settings.suspect(complaint, refused);

@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 
 use super::{model_of, pattern, says, Pattern};
+use crate::core::agent::on_the_wire::calls_of;
 
 /// Where a call has what Google adds to it, in the format of chat/completions.
 const ADDED: &str = "extra_content";
@@ -33,10 +34,6 @@ pub(in crate::core::agent) fn signature_of(call: &Value) -> Option<&str> {
 
 pub(in crate::core::agent) fn sign(call: &mut Value, signature: &str) {
     call[ADDED] = json!({ "google": { "thought_signature": signature } });
-}
-
-fn calls_of(message: &mut Value) -> &mut [Value] {
-    message.get_mut("tool_calls").and_then(Value::as_array_mut).map_or(&mut [], Vec::as_mut_slice)
 }
 
 /// What one model at one address wants of them.
@@ -72,7 +69,9 @@ impl Signatures {
             if required && turn < Some(at) && (foreign || signature_of(first).is_none()) {
                 sign(first, STAND_IN);
             } else if foreign {
-                first.as_object_mut().map(|first| first.remove(ADDED));
+                if let Some(first) = first.as_object_mut() {
+                    first.remove(ADDED);
+                }
             }
         }
     }
