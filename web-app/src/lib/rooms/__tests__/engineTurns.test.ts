@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { contextSafetyMargin, estimateTokens } from '@/lib/context-manager'
+import { forgetAllServerLimits } from '@/lib/contextLimitRecovery'
+import { learnServerLimit } from '@/lib/runningWindow'
 import { thinksFirst } from '@/lib/utilityAgents'
 import type { StreamReplyInput, StreamReplyResult } from '../callError'
 import { outputReserveTokens } from '../context'
 import { runRoom } from '../engine'
+import type { EngineDeps } from '../engineShared'
 import type { ToolAccess } from '../types'
 import {
   engineDeps,
@@ -42,11 +45,12 @@ async function turns(
     access = 'full',
     replyTokens = REPLY,
     reply = () => ({}),
+    ...over
   }: {
     access?: ToolAccess
     replyTokens?: number
     reply?: (sent: number) => Partial<StreamReplyResult>
-  } = {}
+  } & Partial<EngineDeps> = {}
 ) {
   const p = memoryPersistence()
   await seedRoom(
@@ -73,7 +77,7 @@ async function turns(
         sent.push({ prompt, talk, reply: input.maxOutputTokens })
         return { text: uniqueText(), ...reply(prompt) }
       },
-      { contextWindow: () => window, compaction: () => ({ enabled: false }) }
+      { contextWindow: () => window, compaction: () => ({ enabled: false }), ...over }
     ),
     new AbortController().signal
   )
@@ -120,6 +124,51 @@ describe('the discussion a participant with tools is sent', () => {
     expect(beside.talk).toBeGreaterThan(8_192 / 7)
     const [alone] = await turns(8_192, { access: 'none', replyTokens: 8_192 })
     expect(alone.reply).toBe(4_096)
+  })
+})
+
+describe('the window a model runs in', () => {
+  beforeEach(() => forgetAllServerLimits())
+
+  const longest = async (over: Parameters<typeof turns>[1], described = 32_768) =>
+    Math.max(...(await turns(described, { access: 'none', ...over })).map((s) => s.prompt + s.reply))
+
+  it('is what whoever runs it says, whatever is known of the model', async () => {
+    expect(await longest({})).toBeGreaterThan(20_000)
+    const asked: string[] = []
+    const runningWindow = async (model: { id: string }) => {
+      asked.push(model.id)
+      return 8_192
+    }
+    expect(await longest({ runningWindow })).toBeLessThan(8_192)
+    // Before each turn: it may have been started anew with another one since.
+    expect(asked).toEqual(['model-1', 'model-2', 'model-1', 'model-2'])
+    expect(await longest({ runningWindow }, 4_096)).toBeGreaterThan(5_000)
+  })
+
+  it('is no more than the user has set for the model', async () => {
+    const compaction = () => ({ enabled: false, window: 6_000 })
+    expect(await longest({ compaction, runningWindow: async () => 16_384 })).toBeLessThan(6_000)
+    expect(await longest({ compaction, runningWindow: async () => 4_096 })).toBeLessThan(4_096)
+  })
+
+  it('is what is known of the model where nobody says', async () => {
+    expect(await longest({ runningWindow: async () => null })).toBeGreaterThan(20_000)
+    const answers: (number | null)[] = [8_192, 8_192]
+    const runningWindow = async () => answers.shift() ?? null
+    expect(await longest({ runningWindow })).toBeLessThan(8_192)
+  })
+
+  it('does not have a reply written again that was done before it was found out', async () => {
+    const learns = (finishReason: string) => () => {
+      const binding = { provider: 'provider-a', baseUrl: '', model: 'model-1' }
+      learnServerLimit(binding, { contextTokens: 8_192, requestTokens: null, via: 'full-window' })
+      return { finishReason }
+    }
+    expect(await turns(32_768, { reply: learns('stop') })).toHaveLength(4)
+    forgetAllServerLimits()
+    // Alice's first one broke off there. By the next she fits it.
+    expect(await turns(32_768, { reply: learns('length') })).toHaveLength(5)
   })
 })
 

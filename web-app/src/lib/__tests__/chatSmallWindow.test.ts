@@ -10,6 +10,7 @@ import {
   calls,
   completes,
   delta,
+  fills,
   scripted,
   sends,
   within,
@@ -351,6 +352,26 @@ describe('a room in a small window', () => {
     const turns = s.sent.filter((sent) => names(sent).length > 0)
     expect(turns.length).toBeGreaterThanOrEqual(12)
     for (const sent of turns) expect(names(sent)).toContain('read')
+  })
+
+  it('says again what broke off where the window ends, and from then on fits it', async () => {
+    const window = 20_480
+    const s = serve(window, Array.from({ length: 40 }, (_, n) => fills(window, `${point(n, 3_000)} END`)))
+    const said = await room(own, 12, { access: 'full', tools: all, window: 200_000 })
+    expect(said.filter(([status, one]) => status !== 'complete' || !one.endsWith('END'))).toEqual([])
+    expect(said).toHaveLength(12)
+    expect(s.refusals).toBe(0)
+    const turns = s.sent.filter((sent) => !text(sent).includes('You summarise discussions'))
+    expect(turns).toHaveLength(13)
+  })
+
+  it('is refused for it once, not at every message to the room', async () => {
+    const s = serve(8_192, talk(1_500))
+    for (let message = 0; message < 3; message++) {
+      const said = await room(own, 4, { access: 'full', tools: all, window: 200_000 })
+      expect(said.map(([status]) => status)).toEqual(spoken(4))
+    }
+    expect(s.refusals).toBe(1)
   })
 
   it('goes on without tools where not even the first have room', async () => {

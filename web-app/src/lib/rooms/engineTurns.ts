@@ -335,6 +335,7 @@ export class RoomRunTurns extends RoomRunBase {
     const base = { turnId, author: args.author, kind: args.kind, round }
 
     try {
+      await this.askWindow(args.model)
       args = await this.withToolsItTakes(args)
 
       // Read-only tools for this turn, when the participant has tool access.
@@ -393,6 +394,7 @@ export class RoomRunTurns extends RoomRunBase {
         st.priorTools = [...st.priorTools, ...(((live as LiveTurn).tools ?? []) as ToolRun[])]
         live.tools = undefined
         live.activity = undefined
+        const planned = this.contextWindow(args.model)
         try {
           const { res, streamedMs } = await this.streamOnce(args, st.built, live, toolContext)
           if (this.signal.aborted) throw new RunAborted()
@@ -403,6 +405,11 @@ export class RoomRunTurns extends RoomRunBase {
             replyText: raw,
           })
           this.room = { ...this.room, usage: addCallUsage(this.room.usage, usage, pricing) }
+          // It broke off where the window ends, which is sooner than was thought.
+          if (res.finishReason === 'length' && this.contextWindow(args.model) < planned) {
+            await this.planAgain({ args, live, toolsInfo, st })
+            continue
+          }
           if (args.participant) this.errorStreaks.set(args.participant.id, 0)
           this.downProviders.delete(args.model.provider)
           // What a tool turn grew past its prompt (definitions and results), as
@@ -667,17 +674,7 @@ export class RoomRunTurns extends RoomRunBase {
       // send it once more, planning against the window it named.
       st.shrink = true
       this.learnWindow(args.model, err.contextLimit)
-      // Tools that already ran lost their results with the request. Say
-      // so, so the retry does not repeat work that changed something.
-      const ranTools = [...st.priorTools, ...(((live as LiveTurn).tools ?? []) as ToolRun[])]
-      if (ranTools.length) {
-        st.instruction = ranToolsInstruction(
-          st.instruction,
-          ranTools,
-          rt('ranToolsDropped')
-        )
-      }
-      st.built = await this.prompt(args.speaker, args.model, st.instruction, true, toolsInfo, live)
+      await this.planAgain(t)
       return 'retry'
     }
 
@@ -777,6 +774,27 @@ export class RoomRunTurns extends RoomRunBase {
     )
     await this.noteError(args.participant)
     return { kind: 'failed', message }
+  }
+
+  /** Plan the turn's request afresh, for the window as it is known now. */
+  async planAgain({
+    args,
+    live,
+    toolsInfo,
+    st,
+  }: {
+    args: ModelTurnArgs
+    live: LiveTurn
+    toolsInfo: { id: string; access: ToolAccess } | null
+    st: TurnAttempts
+  }) {
+    // Tools that already ran lost their results with the request. Say so, so
+    // the retry does not repeat work that changed something.
+    const ranTools = [...st.priorTools, ...((live.tools ?? []) as ToolRun[])]
+    if (ranTools.length) {
+      st.instruction = ranToolsInstruction(st.instruction, ranTools, rt('ranToolsDropped'))
+    }
+    st.built = await this.prompt(args.speaker, args.model, st.instruction, st.shrink, toolsInfo, live)
   }
 
   recordPartialUsage(built: BuiltPrompt, text: string, pricing: Participant['pricing']) {

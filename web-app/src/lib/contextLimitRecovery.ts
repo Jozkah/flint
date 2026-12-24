@@ -33,7 +33,7 @@ export type ServerContextLimit = {
   /** What the refused request measured, when the server said. */
   requestTokens: number | null
   /** Which shape it was read from, for the capability's provenance. */
-  via: 'structured-field' | 'known-message'
+  via: 'structured-field' | 'known-message' | 'full-window'
 }
 
 /**

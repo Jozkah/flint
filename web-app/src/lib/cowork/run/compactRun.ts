@@ -17,7 +17,7 @@ import {
 } from '@/lib/compactionPolicy'
 import { contextSafetyMargin } from '@/lib/context-manager'
 import { isLocalChatServer } from '@/lib/chat/transport/localServer'
-import { parseServerContextLimit } from '@/lib/contextLimitRecovery'
+import { parseServerContextLimit, serverReportedLimit } from '@/lib/contextLimitRecovery'
 import { learnServerLimit } from '@/lib/runningWindow'
 import { accountedTotal, type ContextAccounting } from '@/lib/coworkReadiness'
 import { replyReserveFor } from '@/lib/coworkBudget'
@@ -62,6 +62,12 @@ export function createCompactRun(ctx: CompactRunContext) {
     headroom?: number
   ): Promise<UIMessage[] | null> => {
     const { runWindow, compactionPolicy } = ctx
+    const planned = effectiveWindow(runWindow, ctx.getLearnedWindow())
+    const endpoint = {
+      provider: ctx.selectedProvider ?? '',
+      baseUrl: baseUrlOf(ctx.selectedProvider),
+      model: ctx.selectedModelId,
+    }
     // Fewer tools are sent to a smaller window. When that is all it takes, the
     // conversation goes out again as it is.
     let fewerTools = false
@@ -76,21 +82,17 @@ export function createCompactRun(ctx: CompactRunContext) {
       // smaller one than the run planned against: a provider can list 262,144
       // for a model its server runs at 200,000, and only the refusal says so.
       if (limit && (runWindow == null || limit.contextTokens < runWindow)) {
-        const planned = effectiveWindow(runWindow, ctx.getLearnedWindow())
         const sent = toolCount(ctx, msgs, planned)
         const before = sizeOf(ctx.transport.measureContext(msgs, planned), msgs).size
         short = Math.max(1, (limit.requestTokens ?? limit.contextTokens) / before)
         ctx.setLearnedWindow(limit.contextTokens, msgs)
         fewerTools = toolCount(ctx, msgs, limit.contextTokens) < sent
-        learnServerLimit(
-          {
-            provider: ctx.selectedProvider ?? '',
-            baseUrl: baseUrlOf(ctx.selectedProvider),
-            model: ctx.selectedModelId,
-          },
-          limit
-        )
+        learnServerLimit(endpoint, limit)
       }
+    } else {
+      // The last reply may have ended because the window was full.
+      const found = serverReportedLimit(endpoint)?.contextTokens
+      if (found && found < (planned ?? Infinity)) ctx.setLearnedWindow(found, msgs)
     }
     if (!ctx.autoCompact) return fewerTools ? msgs : null
     const refused = why === 'context-error'

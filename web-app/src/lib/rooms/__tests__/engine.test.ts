@@ -3,6 +3,7 @@ import { runRoom, type EngineUpdate } from '../engine'
 import { RoomCallError, cleanErrorMessage, type StreamReplyInput } from '../callError'
 import { HARD_CALL_CEILING, clampLimits } from '../limits'
 import { useToolApproval } from '@/hooks/useToolApproval'
+import { forgetAllServerLimits } from '@/lib/contextLimitRecovery'
 import {
   abortError,
   defaultProviders,
@@ -60,6 +61,8 @@ async function setup(room: Room) {
   await seedRoom(p, room)
   return p
 }
+
+beforeEach(() => forgetAllServerLimits())
 
 describe('engine: mixed providers', () => {
   it('alternates two providers and estimates usage for the one without reporting', async () => {

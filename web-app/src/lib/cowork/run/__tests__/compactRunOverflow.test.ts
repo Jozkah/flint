@@ -16,6 +16,7 @@ import { createCompactRun } from '../compactRun'
 import { isUnfittableRequest } from '../unfittable'
 import { DEFAULT_COMPACTION_POLICY } from '@/lib/compactionPolicy'
 import { forgetAllServerLimits, serverReportedLimit } from '@/lib/contextLimitRecovery'
+import { learnServerLimit } from '@/lib/runningWindow'
 
 // vLLM's standard refusal for a 205.6K prompt against a 200K server.
 const REFUSAL_BODY = {
@@ -44,6 +45,9 @@ function setup(
 ) {
   let learned: number | null = null
   let calls = 0
+  const learn = vi.fn((tokens: number) => {
+    learned = tokens
+  })
   const summarize = vi.fn(async () => 'summary')
   const run = createCompactRun({
     sid: 's',
@@ -71,13 +75,11 @@ function setup(
     },
     summarize,
     getLearnedWindow: () => learned,
-    setLearnedWindow: (t) => {
-      learned = t
-    },
+    setLearnedWindow: learn,
     setCompacting: () => {},
     pushLive: () => {},
   })
-  return { run, summarize, learnedWindow: () => learned }
+  return { run, summarize, learn, learnedWindow: () => learned }
 }
 
 describe('a context-length refusal in a Cowork run', () => {
@@ -154,6 +156,21 @@ describe('a context-length refusal in a Cowork run', () => {
     expect(
       serverReportedLimit({ provider: 'other', baseUrl: 'http://x/v1', model: 'qwen3' })
     ).toBeNull()
+  })
+
+  it('takes over a window learned below it, once, and never a larger one', async () => {
+    const endpoint = { provider: 'vllm', baseUrl: 'http://127.0.0.1:8000/v1', model: 'qwen3' }
+    const found = (contextTokens: number) =>
+      learnServerLimit(endpoint, { contextTokens, requestTokens: null, via: 'full-window' })
+    const { run, learn } = setup(10_000, 3_000)
+    const boundary = () => run(msgs, 'threshold', new AbortController().signal)
+    found(300_000)
+    await boundary()
+    expect(learn).not.toHaveBeenCalled()
+    found(200_000)
+    await boundary()
+    await boundary()
+    expect(learn.mock.calls).toEqual([[200_000, msgs]])
   })
 
   it('compacts early when the next step is expected to cross the trigger', async () => {

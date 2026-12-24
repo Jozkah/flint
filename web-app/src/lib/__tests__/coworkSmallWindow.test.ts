@@ -5,6 +5,7 @@ import {
   calls,
   completes,
   delta,
+  fills,
   httpError,
   scripted,
   sends,
@@ -252,6 +253,41 @@ it.each([4, 8, 16])('goes on in a subagent as well when %i tools bring back a lo
   const { output, isError } = await subagent(SERVICE, { tools, window, result })
   expect([output, isError]).toEqual(['all done', undefined])
   expect(server.sent.filter((sent) => !forSummary(sent))).toHaveLength(6)
+})
+
+describe('a window nobody told of', () => {
+  /** Something new at every step: a model that repeats itself is not asked to go on. */
+  const words = (n: number) =>
+    Array.from({ length: 400 }, (_, i) => `w${(n * 7_919 + i * 104_729) % 99_991}`).join(' ')
+  /** So many steps on a server with `window` tokens, and what it refused of them. */
+  const steps = (window: number, count: number) => {
+    const refused: Sent[] = []
+    const server = scripted(
+      Array.from({ length: count + 10 }, (_, n) => (sent) => {
+        if (size(sent) > window) refused.push(sent)
+        const over = told(sent).length >= count || n >= count
+        const call = calls(`c${n}`, 'look', JSON.stringify({ q: `part ${n}` }))
+        return fills(window, over ? 'all done' : words(n), over ? undefined : call)(sent)
+      }),
+      (sent) => (forSummary(sent) ? completes('it went on') : undefined)
+    )
+    net.fetch = server.fetch
+    return { server, refused }
+  }
+
+  it('is learned from a reply that ended where it is full', async () => {
+    const { refused } = steps(12_288, 16)
+    const { outcome } = await cowork([says('go')], { tools, window: 200_000 })
+    expect(outcome.stoppedBy).toBe('done')
+    expect(outcome.answer).toContain('all done')
+    expect(refused).toEqual([])
+  })
+
+  it('is learned by a subagent as well', async () => {
+    const { refused } = steps(8_000, 16)
+    expect(await subagent(SERVICE, { window: 200_000 })).toMatchObject({ output: 'all done' })
+    expect(refused).toEqual([])
+  })
 })
 
 describe('an answer longer than the room there is for it', () => {

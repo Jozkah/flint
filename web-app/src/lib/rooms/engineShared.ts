@@ -50,6 +50,8 @@ export type EngineDeps = {
   summarize?: SummarizeFn
   lookupProvider?: ProviderLookup
   contextWindow?: (model: RoomModelRef) => number
+  /** The window a model runs in right now, as whoever runs it says; null when nobody does. */
+  runningWindow?: (model: RoomModelRef, signal: AbortSignal) => Promise<number | null>
   /**
    * The compaction settings in force (`lib/compaction.ts`): whether older
    * history is summarized (off: it is left out, as a trim), the threshold, and

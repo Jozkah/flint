@@ -23,6 +23,13 @@ import type { RoomWorkspaceDeps } from '../isolation'
 // it to return no skills rather than pulling in a real invoke bridge.
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }))
 
+const running = vi.hoisted(() => ({ window: null as number | null }))
+vi.mock('@/lib/runningWindow', async (orig) => ({
+  ...(await orig<typeof import('@/lib/runningWindow')>()),
+  runningWindow: async (provider: string, model: string) =>
+    provider === 'provider-a' && model === 'model-1' ? running.window : null,
+}))
+
 const initialStore = useRoomsStore.getState()
 
 function setup(streamReply: StreamReply, workspace?: RoomWorkspaceDeps) {
@@ -74,8 +81,26 @@ function blockingStream() {
 }
 
 beforeEach(() => {
+  running.window = null
   useRoomsStore.setState(initialStore, true)
   vi.restoreAllMocks()
+})
+
+describe('a server that runs its model in less than the model takes', () => {
+  it('is asked, and the room keeps to what it says', async () => {
+    running.window = 8_192
+    const longest: Record<string, number> = {}
+    const { ctl } = setup(async ({ model, maxOutputTokens }) => {
+      longest[model.id] = maxOutputTokens
+      return { text: uniqueText() }
+    })
+    const room = await createDefault(ctl, {
+      limits: { maxTurns: 2, maxOutputTokensPerTurn: 8_192 },
+    })
+    await ctl.start(room.id)
+    await ctl.whenIdle(room.id)
+    expect(longest).toEqual({ 'model-1': 2_048, 'model-2': 8_192 })
+  })
 })
 
 describe('room editor', () => {

@@ -7,6 +7,7 @@ import { isLocalChatServer } from '@/lib/chat/transport/localServer'
 import { isRecoverableLocalProvider } from '@/lib/chat/turnRecovery'
 import { engineFailure } from '@/lib/engineError'
 import { ModelFactory } from '@/lib/model-factory'
+import { learnServerLimit } from '@/lib/runningWindow'
 import { RUN_PATIENCE_MS, withPatience, type Patience } from './patientModel'
 
 /**
@@ -22,16 +23,27 @@ export function patientFor(
   provider: ProviderObject,
   over: Pick<Patience, 'forMs' | 'fallback' | 'revive'> = {}
 ): LanguageModel {
-  if (isAcpProvider(provider.provider)) return model
+  if (isAcpProvider(provider.provider) || typeof model === 'string') return model
+  const engine = isRecoverableLocalProvider(provider.provider)
   return withPatience(model, {
     server: provider.base_url || provider.provider,
     local: isLocalChatServer(provider.provider, provider.base_url),
-    engine: isRecoverableLocalProvider(provider.provider),
+    engine,
     // Only Flint's own engines are known to go on from a prefill. Another server
     // may take the reply for finished and end it there, where it broke off.
-    resume: isRecoverableLocalProvider(provider.provider)
-      ? continuationStrategy(provider)
-      : 'user-turn',
+    resume: engine ? continuationStrategy(provider) : 'user-turn',
+    // Flint started its own engines, and knows what they have room for.
+    onFullWindow: engine
+      ? undefined
+      : (contextTokens) =>
+          learnServerLimit(
+            {
+              provider: provider.provider,
+              baseUrl: provider.base_url ?? '',
+              model: model.modelId,
+            },
+            { contextTokens, requestTokens: null, via: 'full-window' }
+          ),
     ...over,
   })
 }

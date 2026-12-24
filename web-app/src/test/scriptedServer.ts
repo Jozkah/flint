@@ -171,11 +171,15 @@ export const readsPromptFor =
     )
   }
 
+/** What a request gives the model to read, as these servers count it. */
+export const sizeOf = (sent: Sent): number =>
+  Math.ceil(JSON.stringify([sent.messages, sent.tools]).length / 3.5)
+
 /** The same reply from a server that has room for `tokens`, and by default says so as llama-server does. */
 export const within =
   (tokens: number, reply: Reply, refusal?: Reply): Reply =>
   (sent) => {
-    const size = Math.ceil(JSON.stringify([sent.messages, sent.tools]).length / 3.5)
+    const size = sizeOf(sent)
     if (size <= tokens) return reply(sent)
     const refuses =
       refusal ??
@@ -185,6 +189,25 @@ export const within =
       )
     return refuses(sent)
   }
+
+/**
+ * A model that says `text`, and then makes `call`, on a server with a window of
+ * `tokens`, of which all it shows is that a reply ends where the window does.
+ */
+export const fills =
+  (tokens: number, text: string, call?: unknown): Reply =>
+  within(tokens, (sent) => {
+    const read = sizeOf(sent)
+    const room = Math.min(sent.limit ?? Infinity, tokens - read)
+    const said = text.slice(0, room * 4)
+    const whole = said === text
+    return sends(
+      ...(said ? [says(said)] : []),
+      ...(whole && call ? [call] : []),
+      delta({}, whole ? (call ? 'tool_calls' : 'stop') : 'length'),
+      used(whole ? Math.ceil(text.length / 4) : room, read)
+    )(sent)
+  })
 
 /**
  * A server that ends a reply after 1,024 tokens, at `begun`, unless the request

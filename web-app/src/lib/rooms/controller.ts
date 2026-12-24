@@ -32,6 +32,7 @@ import {
   DEFAULT_COMPACTION_POLICY,
   type CompactionPolicy,
 } from '@/lib/compactionPolicy'
+import { runningWindow } from '@/lib/runningWindow'
 import type { StreamReply } from './callError'
 import type { RoomWorkspaceDeps } from './isolation'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
@@ -254,6 +255,7 @@ export function createRoomController(deps: ControllerDeps = {}): RoomControllerA
     newId,
     lookupProvider: lookup,
     contextWindow: deps.contextWindow,
+    runningWindow: (model, signal) => runningWindow(model.provider, model.id, signal),
     compaction:
       deps.compaction ??
       ((model) => roomCompactionSettingsFor(model, lookup, compactionPolicy)),

@@ -91,6 +91,11 @@ export type Patience = {
   revive?: (signal: AbortSignal | undefined) => Promise<LanguageModel>
   /** How a reply cut off part-way is picked up. Absent, it is not. */
   resume?: ContinuationStrategy
+  /**
+   * A reply ended because the window was full, which holds `tokens`. A server that
+   * ends one there may never say how much it has room for.
+   */
+  onFullWindow?: (tokens: number) => void
 }
 
 export type Waiting = {
@@ -199,6 +204,31 @@ function endedByDefault({ inputTokens, outputTokens }: Finish['usage']): boolean
     (wrote % 128 === 0 || wrote % 100 === 0) &&
     (!read || (read + wrote) % 1024 !== 0)
   )
+}
+
+/** The multiple of one of `steps` that `tokens` is, give or take the one a server stopped at. */
+const roundAt = (tokens: number, ...steps: number[]): number | undefined =>
+  steps
+    .map((step) => Math.round(tokens / step) * step)
+    .find((round) => Math.abs(round - tokens) <= 1)
+
+/**
+ * Whether a reply ended because the window was full, which is then passed on. It
+ * is shorter than asked for and not cut at a length servers choose, and what was
+ * read and written comes to a window.
+ */
+function filledWindow(
+  { onFullWindow }: Patience,
+  { finishReason, usage }: Pick<Finish, 'finishReason' | 'usage'>,
+  limit = Infinity
+): boolean {
+  const read = usage.inputTokens.total
+  const wrote = usage.outputTokens.total
+  if (finishReason.unified !== 'length' || !read || !wrote) return false
+  if (wrote >= limit || roundAt(wrote, 128, 100)) return false
+  const window = roundAt(read + wrote, 1024, 1000)
+  if (window) onFullWindow?.(window)
+  return !!window
 }
 
 const stopped = (signal: AbortSignal | undefined): unknown =>
@@ -508,9 +538,12 @@ async function patientStream(
   }
   /** The request at hand was given that room. */
   let mayThink = false
+  /** What the reply at hand may run to. */
+  let most: number | undefined
   const send = async (ask: CallOptions) => {
-    const upTo = (maxOutputTokens: number | undefined) =>
-      persevere(request, (model) =>
+    const upTo = (maxOutputTokens: number | undefined) => {
+      most = maxOutputTokens
+      return persevere(request, (model) =>
         model.doStream({
           ...toldOf(ask, request.fault, ask !== options),
           maxOutputTokens,
@@ -518,6 +551,7 @@ async function patientStream(
           abortSignal: halt.signal,
         })
       )
+    }
     const limit = ask.maxOutputTokens
     let room = limit == null ? brief.get(finisher) : raised(limit, roomFor(ask, limit))
     let refused = false
@@ -1005,7 +1039,13 @@ async function patientStream(
           } else if (raw !== undefined || (unified !== 'other' && unified !== 'error')) {
             finishers.add(finisher)
             if (garbled) console.warn('[model] skipped an unreadable event', garbled)
-            if (unified === 'length' && ((await goOnPast(part)) || (await goOnThinking(part)))) continue
+            if (
+              unified === 'length' &&
+              !filledWindow(patience, part, most) &&
+              ((await goOnPast(part)) || (await goOnThinking(part)))
+            ) {
+              continue
+            }
             if ((unified === 'stop' || unified === 'tool-calls') && (await askForWords())) continue
           } else if (
             // It just stopped. A model that never says it is done may well have
@@ -1062,11 +1102,13 @@ export function withPatience(
         if (prop === 'doGenerate') {
           return (options: CallOptions) => {
             const request = fresh({ line, patience, hooks, signal: options.abortSignal })
-            return withinCredit(request, options.maxOutputTokens, (maxOutputTokens) =>
-              persevere(request, (current) =>
+            return withinCredit(request, options.maxOutputTokens, async (maxOutputTokens) => {
+              const reply = await persevere(request, (current) =>
                 current.doGenerate({ ...toldOf(options, request.fault), maxOutputTokens })
               )
-            )
+              filledWindow(patience, reply, maxOutputTokens)
+              return reply
+            })
           }
         }
         return Reflect.get(target, prop, receiver)

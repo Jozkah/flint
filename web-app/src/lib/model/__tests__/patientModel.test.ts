@@ -24,7 +24,9 @@ import {
 import { continuePrompt } from '@/lib/chat/transport/continuation'
 import { isContextLengthError } from '@/lib/compaction'
 import { estimateTokens } from '@/lib/context-manager'
+import { serverReportedLimit } from '@/lib/contextLimitRecovery'
 import { failureFacts } from '@/lib/runRetry'
+import { patientFor } from '../patientFor'
 import {
   forgetServers,
   listening,
@@ -993,6 +995,86 @@ describe('a conversation that is longer than the window', () => {
     await send(s.model, 'go', 1_000)
     expect(await send(s.model, near, 1_000)).toBe('yes')
     expect(s.sent.slice(2).map((r) => r.limit)).toEqual([9_000, 5_000, 3_000])
+  })
+})
+
+describe('a reply that ends where the window does', () => {
+  /** What the server of a reply of `wrote` tokens to `read` is taken to have a window of. */
+  const learned = async (wrote: number, read: number, limit?: number, thought = false) => {
+    const told: number[] = []
+    const s = serverOf([
+      sends(thought ? thinks('hm') : says('one two'), delta({}, 'length'), used(wrote, read)),
+      answers('three'),
+    ])
+    const result = streamText({
+      model: listening(patient(s.model, { onFullWindow: (tokens) => told.push(tokens) }), {
+        roomToThink: { upTo: 8_000 },
+      }),
+      prompt: 'go',
+      maxOutputTokens: limit,
+      maxRetries: 0,
+    })
+    await settled(Promise.resolve(result.text))
+    return { told, asked: s.sent.length }
+  }
+
+  it.each([
+    ['as a live server did', 323, 16_061, 8_192, 16_384],
+    ['with no limit asked for', 323, 16_061, undefined, 16_384],
+    ['one that keeps a token back', 323, 16_060, 8_192, 16_384],
+    ['one that counts a token more', 323, 16_062, 8_192, 16_384],
+    ['a window in thousands', 323, 31_677, 8_192, 32_000],
+  ])('says what that window is: %s', async (_, wrote, read, limit, window) => {
+    expect(await learned(wrote, read, limit)).toEqual({ told: [window], asked: 1 })
+  })
+
+  it('is not asked for again with more room to think in', async () => {
+    expect(await learned(323, 16_061, 1_000, true)).toEqual({ told: [16_384], asked: 1 })
+  })
+
+  it.each([
+    ['was as long as asked for', 323, 16_061, 323],
+    ['was cut at a length of the server itself', 4_096, 12_288, 8_192],
+    ['was cut at a length in hundreds', 500, 15_884, 8_192],
+    ['ended anywhere', 323, 16_100, 8_192],
+    ['ended near a round number', 323, 16_063, 8_192],
+    ['is of a server that does not count', 0, 0, 8_192],
+  ])('says nothing of a window where the reply %s', async (_, wrote, read, limit) => {
+    expect((await learned(wrote, read, limit)).told).toEqual([])
+  })
+
+  it('says so of one that comes in one piece too', async () => {
+    const told: number[] = []
+    const s = serverOf([completes('one two', 'length', undefined, used(323, 16_061))])
+    await settled(
+      generateText({
+        model: patient(s.model, { onFullWindow: (tokens) => told.push(tokens) }),
+        prompt: 'go',
+        maxOutputTokens: 8_192,
+      })
+    )
+    expect(told).toEqual([16_384])
+  })
+
+  it('says nothing of one in one piece that was done', async () => {
+    const told: number[] = []
+    const s = serverOf([completes('one two', 'stop', undefined, used(323, 16_061))])
+    const model = patient(s.model, { onFullWindow: (tokens) => told.push(tokens) })
+    await settled(generateText({ model, prompt: 'go' }))
+    expect(told).toEqual([])
+  })
+
+  it.each([
+    ['gateway', 16_384],
+    // What Flint loaded itself is asked, not guessed at.
+    ['llamacpp', undefined],
+  ])('is held to from then on, at a server that is not Flint’s own: %s', async (provider, window) => {
+    const at = { provider, base_url: 'http://127.0.0.1:8080/v1' }
+    const s = serverOf([sends(says('one two'), delta({}, 'length'), used(323, 16_061))])
+    const model = patientFor(s.model, at as unknown as ProviderObject)
+    await settled(Promise.resolve(streamText({ model, prompt: 'go', maxRetries: 0 }).text))
+    const binding = { provider, baseUrl: at.base_url, model: (s.model as LanguageModelV3).modelId }
+    expect(serverReportedLimit(binding)?.contextTokens).toBe(window)
   })
 })
 
