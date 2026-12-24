@@ -727,19 +727,38 @@ function boundedToolCall(
     }
     const stop = () => finish({ output: 'Tool stopped before it returned.', isError: true })
     // "Stop this tool": ends the wait for this call only; the run goes on.
-    const stoppedByUser = () =>
+    const stoppedByUser = () => {
       finish({
         output: `${call.toolName} was stopped by the user before it finished. No result is available; carry on without it or try another approach.`,
         isError: true,
       })
+      dropQuestions()
+    }
+    // A call that ended without its answer takes its question with it. Left
+    // open, the question held the clock of every later call, was counted as
+    // waiting with no card to answer it on, and answering it still ran the
+    // call after the model was told it did not run.
+    const dropQuestions = () => {
+      const approvals = useToolApprovalRequests.getState()
+      for (const asked of allApprovalRequests(approvals)) {
+        if (
+          asked.toolCallId === call.toolCallId &&
+          (asked.threadId === ctx.sessionId || asked.threadId === ctx.approvalThreadId)
+        ) {
+          approvals.withdrawApproval(asked.requestId)
+        }
+      }
+    }
     const unregisterStop = registerToolCallStop(call.toolCallId, stoppedByUser)
     // Time spent waiting for the user is not the tool being slow: while a
     // question of this session is open the clock is held, and only a question
     // left unanswered for a long time ends the call, saying so.
-    const waitingOn = () =>
-      allApprovalRequests(useToolApprovalRequests.getState()).find(
+    const waitingOn = () => {
+      const open = allApprovalRequests(useToolApprovalRequests.getState()).filter(
         (a) => a.threadId === ctx.sessionId
       )
+      return open.find((a) => a.toolCallId === call.toolCallId) ?? open[0]
+    }
     const startedAt = Date.now()
     const limit = limitFor(call.toolName)
     const arm = (ms: number): ReturnType<typeof setTimeout> =>
@@ -762,6 +781,7 @@ function boundedToolCall(
               : `ERROR: ${call.toolName} timed out after ${seconds} seconds`,
           isError: true,
         })
+        dropQuestions()
       }, ms)
     let timer: ReturnType<typeof setTimeout> | undefined =
       limit !== undefined ? arm(limit) : undefined

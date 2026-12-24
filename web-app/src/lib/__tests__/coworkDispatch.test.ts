@@ -134,6 +134,95 @@ describe('dispatchCoworkTool', () => {
     }
   })
 
+  describe('a question nobody answered', () => {
+    // As the run's own hook asks: under the call's id, in the session.
+    const asking = async () => {
+      const { useToolApprovalRequests, allApprovalRequests } = await import(
+        '@/hooks/useToolApprovalRequests'
+      )
+      useToolApprovalRequests.setState({ pending: {}, queued: {} })
+      return {
+        open: () => allApprovalRequests(useToolApprovalRequests.getState()),
+        allow: (id: string) =>
+          useToolApprovalRequests.getState().resolveApproval(id, 'allow-once'),
+        ctx: ctx({
+          mode: 'ask' as CoworkMode,
+          onApprove: (id: string, name: string, input: unknown) =>
+            useToolApprovalRequests
+              .getState()
+              .requestApproval(id, name, 's1', undefined, { input, alwaysAsk: true }),
+        }),
+      }
+    }
+
+    it('goes away with the call that gave up on it, and can no longer run it', async () => {
+      vi.useFakeTimers()
+      try {
+        const ask = await asking()
+        const pending = dispatchCoworkTool(call('bash', { command: 'git restore .' }), ask.ctx)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(ask.open()).toHaveLength(1)
+        await vi.advanceTimersByTimeAsync(10 * 60_000)
+        expect((await pending).output).toMatch(/approval \(bash\) and the approval was never answered/)
+        expect(ask.open()).toHaveLength(0)
+        ask.allow('c1')
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(executeAgentTool).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('does not hold the calls that come after it', async () => {
+      vi.useFakeTimers()
+      try {
+        const ask = await asking()
+        const first = dispatchCoworkTool(call('bash', { command: 'x' }), ask.ctx)
+        await vi.advanceTimersByTimeAsync(10 * 60_000 + 1000)
+        await first
+        executeAgentTool.mockImplementationOnce(() => new Promise(() => {}))
+        const read = dispatchCoworkTool({ ...call('read', { path: 'a' }), toolCallId: 'c2' }, ask.ctx)
+        await vi.advanceTimersByTimeAsync(45_000)
+        await expect(read).resolves.toMatchObject({
+          output: 'ERROR: read timed out after 45 seconds',
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('goes away when the waiting call is stopped by the user', async () => {
+      const ask = await asking()
+      const pending = dispatchCoworkTool(call('bash', { command: 'x' }), ask.ctx)
+      await vi.waitFor(() => expect(ask.open()).toHaveLength(1))
+      const { stopToolCall } = await import('@/lib/toolCallStop')
+      stopToolCall('s1', 'c1')
+      expect((await pending).output).toMatch(/stopped by the user/)
+      expect(ask.open()).toHaveLength(0)
+      expect(executeAgentTool).not.toHaveBeenCalled()
+    })
+
+    it('leaves the question of another call open, and names its own', async () => {
+      vi.useFakeTimers()
+      try {
+        const ask = await asking()
+        const other = dispatchCoworkTool(
+          { ...call('write', { path: 'a', content: 'x' }), toolCallId: 'c0' },
+          ask.ctx
+        )
+        await vi.advanceTimersByTimeAsync(1000)
+        const pending = dispatchCoworkTool(call('bash', { command: 'x' }), ask.ctx)
+        await vi.advanceTimersByTimeAsync(10 * 60_000)
+        expect((await pending).output).toMatch(/approval \(bash\)/)
+        expect(ask.open().map((a) => a.toolCallId)).toEqual(['c0'])
+        ask.allow('c0')
+        await expect(other).resolves.toMatchObject({ output: 'ok' })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
   // The trailing 'session' is load-bearing: under the default 'thread' scope a
   // session's files land where the thread sweep's keep-list can never mention
   // them, and the sweep deletes the only copy of the agent's work.
