@@ -557,6 +557,63 @@ describe('a run belongs to the session that started it', () => {
   })
 })
 
+describe('a turn the app was closed under', () => {
+  /** What the last checkpoint of a session's first run kept of it. */
+  const cutOff = {
+    runId: 'gone',
+    startedAt: 1,
+    checkpointAt: 2,
+    baseCount: 0,
+    turns: [
+      { role: 'user', content: 'write the report' },
+      { role: 'tool', content: '', callId: 'c1', name: 'read', status: 'done', args: { path: 'a.md' }, result: 'notes' },
+      { role: 'assistant', content: 'The first half' },
+    ],
+  }
+  const only = (over: Record<string, unknown>) =>
+    act(() => {
+      useCoworkSessions.setState({ sessions: [seed('C', { turns: [], ...over })], currentId: 'C' })
+    })
+
+  it('is offered in a session that has nothing else yet', async () => {
+    await only({ inFlight: cutOff })
+    expect(screen.getByTestId('cowork-interrupted-turn')).toHaveTextContent('write the report')
+    expect(screen.queryByText('common:coworkEmpty.title')).toBeNull()
+  })
+
+  it('leaves the start screen to a session where nothing happened', async () => {
+    await only({})
+    expect(screen.getByText('common:coworkEmpty.title')).toBeInTheDocument()
+  })
+
+  it('does not hide input that was held back before anything ran', async () => {
+    await only({})
+    await act(() =>
+      useMessageQueue.getState().enqueue('C', { id: 'm1', text: 'and the tests', createdAt: 1, held: true })
+    )
+    expect(screen.getByTestId('cowork-held-input')).toHaveTextContent('and the tests')
+  })
+
+  // The new run's first checkpoint took its place, and its work was gone.
+  it('stays part of the conversation when the user just writes on', async () => {
+    await only({ inFlight: cutOff })
+    const run = await startRunIn('C')
+    const sent = JSON.stringify(run.opts.messages)
+    expect(sent).toContain('write the report')
+    expect(sent).toContain('notes')
+    expect(sent).toContain('The first half')
+    expect(JSON.stringify(run.opts.messages.at(-1))).toContain('do the thing')
+    // What to do next is for the user to say, and that is what they just did.
+    expect(sent).toContain('was interrupted')
+    expect(sent).not.toContain('Continue the task')
+    const session = useCoworkSessions.getState().sessions[0]
+    expect(session.turns.map((t) => t.content)).toEqual(
+      expect.arrayContaining(['write the report', 'The first half'])
+    )
+    expect(session.inFlight?.runId).not.toBe('gone')
+  })
+})
+
 describe('a session’s model', () => {
   it('runs each session on its own model', async () => {
     useCoworkSessions.getState().setModel('A', { provider: 'llamacpp', id: 'model-a' })

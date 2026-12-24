@@ -127,6 +127,7 @@ import { createRunState } from '@/lib/cowork/run/runState'
 import { childRunnerOptions } from '@/lib/cowork/run/childRunnerOptions'
 import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
 import { DEFAULT_SESSION_TITLE } from '@/lib/coworkSessionStart'
+import { isInterrupted } from '@/lib/coworkInflight'
 import { recordEvents } from '@/lib/eventLog'
 import { getSandboxStatus, getSandboxToolchains } from '@/lib/agentTools'
 import { coworkWebSearchScope, webSearchOnFor } from '@/hooks/useWebSearchChoice'
@@ -293,6 +294,13 @@ export async function runCoworkRequest(
   // message and mirrors the events (lib/remoteCowork.ts).
   if (isRemoteSession(sid)) {
     return sendRemoteRequest({ sid, text, attachmentInput, onRefused, t, serviceHub })
+  }
+  // What a run did that the app was closed under comes before this message.
+  // Left where it is, this run's first checkpoint would take its place.
+  if (text !== null) {
+    const { sessions, recoverInFlight } = useCoworkSessions.getState()
+    const cutOff = sessions.find((s) => s.id === sid)?.inFlight
+    if (isInterrupted(cutOff, undefined)) recoverInFlight(sid, 'continue', false)
   }
   // The mail this run takes in (the message that woke it, and anything that
   // reaches it at a step boundary), so the run's final answer can go back to

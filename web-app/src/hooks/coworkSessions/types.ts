@@ -334,9 +334,10 @@ export type CoworkSessionsState = {
   setInFlight: (id: string, record: InFlightRecord | null) => void
   /**
    * Take an interrupted turn back into the session, as the user chose, so the
-   * next run continues from it. AH-026.
+   * next run continues from it. AH-026. `goOn` is false when a message of the
+   * user's comes next and says what to do.
    */
-  recoverInFlight: (id: string, choice: InterruptedChoice) => boolean
+  recoverInFlight: (id: string, choice: InterruptedChoice, goOn?: boolean) => boolean
   setAccess: (id: string, access: AccessMode) => void
   /** Record the user's confirmation to edit `folder` in this session. */
   grantEditConsent: (id: string, folder: string) => void

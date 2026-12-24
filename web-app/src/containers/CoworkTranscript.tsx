@@ -51,7 +51,8 @@ import { stopToolCall } from '@/lib/toolCallStop'
 import { isMarkerRow, runGoesOnBelow } from '@/lib/transcriptRows'
 import { transcriptWindowStart } from '@/lib/transcriptWindow'
 import { type WidgetHost, WidgetHostContext } from '@/lib/visualize/hostContext'
-import { type QueuedMessageSender } from '@/stores/message-queue-store'
+import { useMessageQueue, type QueuedMessageSender } from '@/stores/message-queue-store'
+import { isInterrupted } from '@/lib/coworkInflight'
 import { type AskAnswer, type AskRecord, type CoworkTurn, type SessionStopNotice as SessionStopNoticeData, type TurnMemory, type Usage } from '@/types/coworkSession'
 import { type UIMessage } from 'ai'
 import { Fragment } from 'react'
@@ -204,12 +205,17 @@ export function CoworkTranscript({
   // A reopened session keeps no pixels; the made pictures come back from the gallery.
   const uiMessages = useRestoredMadePictures(savedMessages, session?.id)
   const lastRow = (role: CoworkTurn['role']) => displayedTurns.map((turn) => turn.role).lastIndexOf(role)
+  // A session whose first run the app was closed under has no turns of its own
+  // yet. What waits for the user there must not look like nothing happened.
+  const heldBack = useMessageQueue((s) => !!session && s.getQueue(session.id).some((m) => m.held))
+  const nothingYet =
+    displayedTurns.length === 0 && !heldBack && !isInterrupted(session?.inFlight, undefined)
   return (
     <div
         ref={transcriptRef}
         className="relative flex-1 [mask-image:linear-gradient(to_bottom,transparent,#000_14px)]"
       >
-        {displayedTurns.length === 0 ? (
+        {nothingYet ? (
           <CoworkEmptyState
             folder={folder}
             access={effective.access}

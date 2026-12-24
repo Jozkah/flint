@@ -79,6 +79,16 @@ describe('coworkInflight (AH-026)', () => {
     expect(messages.some((m) => textOf(m).includes('I read the file and will now'))).toBe(false)
   })
 
+  it('leaves what comes next to the user when a message of theirs follows', () => {
+    const record = checkpoint('run-1', 1, base.length, liveTurns(), 5)
+    const cut = recover(base, record, 'continue', 's1', false).turns.at(-1)!.content
+    expect(cut).toContain('may be incomplete')
+    expect(cut).not.toContain('Continue')
+    const whole = checkpoint('run-1', 1, base.length, liveTurns().slice(0, 2), 5)
+    expect(recover(base, whole, 'continue', 's1', false).turns.at(-1)!.content).not.toContain('Continue')
+    expect(recover(base, whole, 'continue', 's1').turns.at(-1)!.content).toContain('Continue the task.')
+  })
+
   it('closes a call left waiting for approval, and leaves a finished one alone', () => {
     const turns: CoworkTurn[] = [
       { role: 'tool', content: '', callId: 'w1', name: 'write', toolState: 'awaiting-permission' } as CoworkTurn,
