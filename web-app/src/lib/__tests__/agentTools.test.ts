@@ -290,6 +290,21 @@ describe('agentTools', () => {
     )
   })
 
+  it('keeps the tools meant for children out of what an agent is offered', async () => {
+    advertisedToolSchemas.mockResolvedValue({
+      ...advertising(['read', 'git']),
+      childSchemas: [schemaFor('git_read')],
+    })
+    const { getAgentToolSchemas, AGENT_TOOL_NAMES } = await import('../agentTools')
+    const { withGitRead } = await import('../gitRead')
+    const offered = (await getAgentToolSchemas('/p')).map((s) => s.function.name)
+    expect(offered).toEqual(expect.arrayContaining(['read', 'git']))
+    expect(offered).not.toContain('git_read')
+    expect(Object.keys(withGitRead({ git: {} as never }))).toEqual(['git', 'git_read'])
+    // Known by name, so a child's call is run and shown as Flint's own tool.
+    expect(AGENT_TOOL_NAMES.has('git_read')).toBe(true)
+  })
+
   it('advertises the workspace tools including writes and bash', async () => {
     const { AGENT_TOOL_NAMES } = await import('../agentTools')
     for (const name of ['read', 'ls', 'find', 'grep', 'bash']) {

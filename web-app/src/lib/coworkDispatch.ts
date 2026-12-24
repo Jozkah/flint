@@ -76,6 +76,7 @@ import {
   commandProgram,
   nullRerunApprovalScope,
 } from '@/lib/nullDeviceRetry'
+import { GIT_READ_TOOL_NAME } from '@/lib/gitRead'
 import { STOP_SESSION_TOOL_NAME } from '@/lib/sessionMessagingTools'
 import { SPAWN_SESSION_TOOL_NAME, runSpawnSession } from '@/lib/spawnSession'
 import {
@@ -697,7 +698,11 @@ const BOUNDED_READ_TOOLS = new Set([
  */
 const SHELL_TOOL_LIMIT_MS = 10 * 60_000
 const isShellTool = (name: string) =>
-  name === 'bash' || name === 'git' || name === 'git_clone' || name.startsWith('host_')
+  name === 'bash' ||
+  name === 'git' ||
+  name === GIT_READ_TOOL_NAME ||
+  name === 'git_clone' ||
+  name.startsWith('host_')
 
 /** The wall clock for one call, or none. */
 function limitFor(name: string): number | undefined {

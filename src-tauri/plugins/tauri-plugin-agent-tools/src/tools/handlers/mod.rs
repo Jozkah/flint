@@ -597,6 +597,7 @@ pub(crate) async fn execute_text(
         "docker" => crate::tools::docker_tool::docker(args, project_root).await,
         "git_clone" => crate::tools::git_native::git_clone(args, ctx).await,
         "git" => crate::tools::git_tool::run(args, ctx).await,
+        "git_read" => crate::tools::git_read::run(args, ctx).await,
         // The interactive confined browser; its screenshot image travels only
         // through `execute_builtin`, so this text-only path drops it.
         "browser" => crate::tools::browser_tool::run(args, ctx).await.0,

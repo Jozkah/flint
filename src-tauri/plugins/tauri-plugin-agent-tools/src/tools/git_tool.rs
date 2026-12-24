@@ -2193,7 +2193,7 @@ impl GitIdentity {
 
 /// Run a short helper command and return its stdout and stderr, or `None`
 /// when it did not start, timed out or failed.
-async fn quiet_output(bin: &Path, args: &[&str], cwd: &Path) -> Option<String> {
+pub(super) async fn quiet_output(bin: &Path, args: &[&str], cwd: &Path) -> Option<String> {
     let mut cmd = tokio::process::Command::new(bin);
     jan_process::HostProcessEnv::host_env(&mut cmd);
     cmd.args(args)
@@ -2394,6 +2394,17 @@ async fn pr_preflight(plan: &GitPlan, cwd: &Path) -> Result<(), String> {
 /// Run a planned call in `cwd`. Returns the tool result text; a failure starts
 /// with `ERROR:`.
 pub async fn execute(plan: &GitPlan, cwd: &Path) -> String {
+    execute_with(plan, argv_for(plan), cwd, false).await
+}
+
+/// [`execute`] with the caller's own `argv`, for a read that must not become a
+/// network call: in a partial clone Git fetches an object it is missing by
+/// itself.
+pub(super) async fn execute_offline(plan: &GitPlan, argv: Vec<String>, cwd: &Path) -> String {
+    execute_with(plan, argv, cwd, true).await
+}
+
+async fn execute_with(plan: &GitPlan, argv: Vec<String>, cwd: &Path, offline: bool) -> String {
     if plan.program == Program::Gh && plan.args.first().map(String::as_str) == Some("pr")
         && plan.args.get(1).map(String::as_str) == Some("create") {
         if let Err(reason) = pr_preflight(plan, cwd).await {
@@ -2414,8 +2425,13 @@ pub async fn execute(plan: &GitPlan, cwd: &Path) -> String {
     jan_process::HostProcessEnv::host_env(&mut cmd);
     harden_git(&mut cmd, plan);
     let (identity, url) = network_identity(&mut cmd, &bin, plan, cwd).await;
-    cmd.args(argv_for(plan));
+    cmd.args(argv);
     isolate_env(&mut cmd, cwd);
+    if offline {
+        // The first is newer Git's own switch; the second allows no transport
+        // at all, which stops the fetch in an older one.
+        cmd.env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "none");
+    }
     let secs = if plan.reaches_remote {
         REMOTE_TIMEOUT_SECS
     } else {

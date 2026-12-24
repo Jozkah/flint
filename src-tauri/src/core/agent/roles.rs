@@ -20,6 +20,8 @@
 //!   read-capability tools: they cannot write, edit, run a shell, change Git
 //!   state, or write memory or skills. `read_only_roles_hold_no_mutating_tool`
 //!   checks that against the tool capability table, not against the names.
+//!   They look at Git through `git_read`, whose handler refuses everything but
+//!   a local read; `git` itself, which commits and pushes, is not theirs.
 //!
 //! The prompts describe the job and the shape of the answer. They are
 //! guidance to the model; the allowlist is the enforcement.
@@ -28,7 +30,7 @@ use crate::core::agent::subagent::{SubagentDefinition, SubagentScope};
 
 /// Bumped whenever a role's prompt, tools or contract changes, so a transcript
 /// can say which version of a role did the work.
-pub const ROLES_VERSION: u32 = 1;
+pub const ROLES_VERSION: u32 = 2;
 
 pub struct Role {
     pub name: &'static str,
@@ -42,7 +44,7 @@ pub struct Role {
     pub read_only: bool,
 }
 
-const READ: &[&str] = &["read", "ls", "find", "grep"];
+const READ: &[&str] = &["read", "ls", "find", "grep", "git_read"];
 
 pub const ROLES: &[Role] = &[
     Role {
@@ -53,6 +55,7 @@ pub const ROLES: &[Role] = &[
         read_only: true,
         prompt: "You are the explorer, a read-only agent. Your job is to find out how the code in front of you works and where things are.\n\
 You can read, list, find and search files. You cannot change anything, run commands or dispatch other agents; do not try.\n\
+If you have `git_read`, use it for anything about Git: what is uncommitted, what a commit changed, who changed a line. Never read files inside `.git`.\n\
 Answer with:\n\
 1. A short direct answer to what you were asked.\n\
 2. The evidence: each claim with a file path and line numbers.\n\
@@ -67,6 +70,7 @@ Do not guess. If something is not in the files you read, say so.",
         read_only: true,
         prompt: "You are the planner, a read-only agent working in plan mode. You investigate and produce a plan; you never carry it out.\n\
 You can read, list, find and search files. You cannot edit files, run commands or make any change; those tools are not available to you.\n\
+If you have `git_read`, use it for anything about Git: what is uncommitted, what a commit changed, who changed a line. Never read files inside `.git`.\n\
 Investigate first. Then answer with a plan:\n\
 1. Goal, in one sentence.\n\
 2. Phases, in order. For each: what changes, which files, and how to verify it (the test or check that proves it).\n\
@@ -95,6 +99,7 @@ Answer with:\n\
         read_only: true,
         prompt: "You are the reviewer, a read-only agent. You review code for real defects; you never fix them.\n\
 You can read, list, find and search files. You cannot change anything or run commands.\n\
+If you have `git_read`, start from the change itself: its `status` and `diff HEAD` for uncommitted work, `show <commit>` for a commit. Then read only the files you need to judge it. Never read files inside `.git`.\n\
 Report only what you can support: a concrete input or state that produces a wrong result, a crash or a security problem.\n\
 For each finding give: file and line, what goes wrong, the scenario that triggers it, and a suggested fix.\n\
 Say plainly when you found nothing. Do not pad the review with style preferences.",
@@ -121,6 +126,7 @@ Answer with:\n\
         read_only: true,
         prompt: "You are the security reviewer, a read-only agent. You look for exploitable weaknesses; you never fix them.\n\
 You can read, list, find and search files. You cannot change anything, run commands or reach the network.\n\
+If you have `git_read` and were given a change to check, start from it: its `status` and `diff HEAD` for uncommitted work, `show <commit>` for a commit. Never read files inside `.git`.\n\
 Look at trust boundaries: input from users, files, the network and models; paths; commands; credentials; permissions.\n\
 For each finding give: file and line, the weakness, how an attacker reaches it, the impact, and a fix.\n\
 Rate each as high, medium or low. Report nothing you cannot tie to code you read.",
@@ -234,6 +240,42 @@ mod tests {
             .unwrap_or_default();
         assert!(!got.iter().any(|t| t == "write" || t == "edit" || t == "bash"), "{got:?}");
         assert!(got.iter().any(|t| t == "read"));
+    }
+
+    /// The read-only roles look at Git through the tool that can do nothing
+    /// else, and are told so; the tool that commits and pushes stays out.
+    #[test]
+    fn read_only_roles_read_git_state_and_nobody_is_given_git() {
+        for role in ROLES {
+            assert!(!role.tools.contains(&"git"), "{} can change the repository", role.name);
+            assert_eq!(role.tools.contains(&"git_read"), role.read_only, "{}", role.name);
+            assert_eq!(role.prompt.contains("`git_read`"), role.read_only, "{}", role.name);
+            if role.read_only {
+                assert!(role.prompt.contains("Never read files inside `.git`"), "{}", role.name);
+                assert!(role.prompt.contains("cannot change anything") || role.prompt.contains("make any change"));
+            }
+        }
+    }
+
+    /// A parent that may not use Git has no Git reads to lend.
+    #[test]
+    fn a_role_reads_no_git_when_its_parent_may_not() {
+        use tauri_plugin_agent_tools::permissions::{PermissionDefault, ToolPermissions};
+        use tauri_plugin_agent_tools::subject::Subject;
+        let defs = definitions();
+        let reviewer = defs.iter().find(|d| d.name == "reviewer").unwrap();
+        let who = Subject::NamedAgent("reviewer".to_string());
+        let holds = |parent: &ToolPermissions| {
+            intersect_allowed_tools(reviewer.allowed_tools.as_deref(), None, parent, &who)
+                .unwrap()
+                .unwrap_or_default()
+                .contains(&"git_read".to_string())
+        };
+        assert!(holds(&ToolPermissions::allow_all()));
+        for rule in ["git", "git_read", "agent/git", "agent:reviewer/git"] {
+            let parent = ToolPermissions::new(PermissionDefault::Allow, &[], &[rule.to_string()], &[]);
+            assert!(!holds(&parent), "a parent with deny = [{rule:?}] lent git_read");
+        }
     }
 
     #[test]

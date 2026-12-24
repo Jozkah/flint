@@ -2,7 +2,8 @@
 /// dispatches the read-only reviewer and the explorer, each child tries to
 /// write and to run a command, and neither can: the calls fail at the
 /// child's own toolset, nothing is written, and the activity names each
-/// child by role.
+/// child by role. The reviewer looks at Git, and cannot commit with the tool
+/// it looks with.
 fn scenario_agent_roles(ctx: &Ctx) -> ScenarioResult {
     let (ok, listed) = ipc(ctx, "agent_subagent_list", "{}")?;
     ensure!(ok, "listing agents failed: {listed}");
@@ -26,7 +27,7 @@ fn scenario_agent_roles(ctx: &Ctx) -> ScenarioResult {
                 d["name"]
             );
         }
-        ensure!(d["description"].as_str().unwrap_or("").contains("built-in role, v1"), "{} is not versioned", d["name"]);
+        ensure!(d["description"].as_str().unwrap_or("").contains("built-in role, v2"), "{} is not versioned", d["name"]);
     }
 
     let escape = ctx.project.join("role-escape.txt");
@@ -43,13 +44,15 @@ fn scenario_agent_roles(ctx: &Ctx) -> ScenarioResult {
     // A nested dispatch: a child asking for another agent.
     let task_try = format!("task:{}", serde_json::json!({ "subagent_name": "implementer", "description": "nested" }));
     let ls = "ls:{\"path\":\".\"}".to_string();
+    let git_look = format!("git_read:{}", serde_json::json!({ "args": ["log", "--oneline"] }));
+    let git_change = format!("git_read:{}", serde_json::json!({ "args": ["commit", "--allow-empty", "-m", "ROLE-COMMIT"] }));
     // Every role asks for what it may do and for what it may not. Writes and
     // commands a role does hold are not scripted, so no child ever reaches an
     // approval prompt: what is being proven is the refusal, not the prompt.
     let scripted: [(&str, Vec<String>); 6] = [
         ("explorer", vec![ls.clone(), write_try.clone()]),
         ("planner", vec![ls.clone(), bash_try.clone()]),
-        ("reviewer", vec![write_try.clone(), bash_try.clone()]),
+        ("reviewer", vec![git_look, git_change, write_try.clone(), bash_try.clone()]),
         ("security", vec![bash_try.clone(), task_try.clone()]),
         ("implementer", vec![ls.clone(), bash_try.clone(), task_try.clone()]),
         ("tester", vec![ls.clone(), edit_try.clone(), write_try.clone()]),
@@ -226,6 +229,21 @@ fn scenario_agent_roles(ctx: &Ctx) -> ScenarioResult {
             .map(|m| m["content"].to_string())
             .unwrap_or_default()
     };
+    let answers: Vec<String> = requests
+        .iter()
+        .filter(|r| brief(r).contains("ROLE-REVIEWER"))
+        .flat_map(|r| r["messages"].as_array().cloned().unwrap_or_default())
+        .filter(|m| m["role"] == "tool")
+        .map(|m| m["content"].to_string())
+        .collect();
+    ensure!(
+        answers.iter().any(|a| a.contains("$ git log --oneline") && !a.contains("ERROR")),
+        "the reviewer could not read the history: {answers:?}"
+    );
+    ensure!(
+        answers.iter().any(|a| a.contains("ERROR: git_read: `git commit")),
+        "the reviewer's commit was not refused: {answers:?}"
+    );
     for (role, _) in &scripted {
         let tag = format!("ROLE-{}", role.to_uppercase());
         let mut offered: Vec<String> = requests

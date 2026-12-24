@@ -406,7 +406,7 @@ impl Timeouts {
             "bash" => self.bash_secs,
             // A clone is a long network operation, but the limit is the
             // documented 120s, not bash's longer outer bound.
-            "git_clone" | "git" => self.git_secs,
+            "git_clone" | "git" | "git_read" => self.git_secs,
             "web_search" | "web_fetch" => self.net_secs,
             "read" | "ls" | "find" | "grep" | "write" | "edit" => self.filesystem_secs,
             name if name.starts_with("mcp") || name.contains('.') => self.mcp_secs,
@@ -427,7 +427,7 @@ impl Timeouts {
     pub fn with_tool_override(mut self, tool: &str, secs: u64) -> Self {
         match tool {
             "bash" => self.bash_secs = secs,
-            "git_clone" | "git" => self.git_secs = secs,
+            "git_clone" | "git" | "git_read" => self.git_secs = secs,
             "web_search" | "web_fetch" => self.net_secs = secs,
             "read" | "ls" | "find" | "grep" | "write" | "edit" => self.filesystem_secs = secs,
             _ => self.default_secs = secs,
@@ -760,6 +760,7 @@ mod tests {
         assert_eq!(t.for_tool("bash"), Duration::from_secs(150));
         assert_eq!(t.for_tool("git"), Duration::from_secs(120));
         assert_eq!(t.for_tool("git_clone"), Duration::from_secs(120));
+        assert_eq!(t.for_tool("git_read"), Duration::from_secs(120));
         assert_eq!(t.for_tool("read"), Duration::from_secs(30));
         assert_eq!(t.for_tool("web_fetch"), Duration::from_secs(60));
         assert_eq!(t.for_tool("some.mcp.tool"), Duration::from_secs(120));
