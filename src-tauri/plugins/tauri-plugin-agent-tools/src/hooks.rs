@@ -845,7 +845,7 @@ pub struct HookInput {
 /// Scrub every string leaf of `value` in place.
 fn scrub_strings(value: &mut serde_json::Value) {
     match value {
-        serde_json::Value::String(s) => *s = crate::harness_error::scrub(s),
+        serde_json::Value::String(s) => *s = crate::harness_error::redact(s),
         serde_json::Value::Array(items) => items.iter_mut().for_each(scrub_strings),
         serde_json::Value::Object(map) => map.values_mut().for_each(scrub_strings),
         _ => {}
@@ -866,18 +866,18 @@ impl HookInput {
                     while !text.is_char_boundary(cut) {
                         cut -= 1;
                     }
-                    let kept = crate::harness_error::scrub(&text[..cut]);
+                    let kept = crate::harness_error::redact(&text[..cut]);
                     *input = format!("{kept}\n[tool_input truncated]").into();
                 } else {
                     scrub_strings(input);
                 }
             }
             if let Some(serde_json::Value::String(text)) = map.get_mut("last_assistant_message") {
-                *text = crate::harness_error::scrub(text);
+                *text = crate::harness_error::redact(text);
             }
             if let Some(resp) = map.get_mut("tool_response") {
                 if let Some(text) = resp.as_str() {
-                    *resp = bound(&crate::harness_error::scrub(text)).into();
+                    *resp = bound(&crate::harness_error::redact(text)).into();
                 }
             }
         }
@@ -1234,7 +1234,7 @@ fn hook_outcome(
         None
     };
     text.push_str(&String::from_utf8_lossy(&out.stderr));
-    let text = bound(&crate::harness_error::scrub(&text));
+    let text = bound(&crate::harness_error::redact(&text));
     if out.status.success() {
         return (true, text, None, parsed);
     }
@@ -1538,6 +1538,18 @@ tools = [1]
         let out = input.to_stdin(Event::PreTool, Path::new("."));
         assert!(!out.contains("hunter2"), "{out}");
         assert!(!out.contains("abc123"), "{out}");
+    }
+
+    /// A hook that checks what is being written sees all of it, up to the
+    /// limit for a hook's input.
+    #[test]
+    fn a_long_argument_reaches_the_hook_whole() {
+        let input = HookInput {
+            tool_input: serde_json::json!({ "content": format!("{}the end", "a line. ".repeat(200)) }),
+            ..HookInput::default()
+        };
+        let out = input.to_stdin(Event::PreTool, Path::new("."));
+        assert!(out.contains("the end"), "{out}");
     }
 
     use super::*;
