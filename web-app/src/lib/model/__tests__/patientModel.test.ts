@@ -779,10 +779,10 @@ describe('a reply that ends at a length nobody asked for', () => {
   })
 
   it.each([
-    [400, "This model's maximum context length is 8192 tokens. However, you requested 32010 tokens (10 in the messages, 32000 in the completion)."],
-    [402, 'This request requires more credits, or fewer max_tokens. You requested up to 32000 tokens, but can only afford 900.'],
-    [413, 'Request too large for model `m` on tokens per minute (TPM): Limit 8000, Requested 32010'],
-  ])('goes on without that room where it is refused (%s)', async (status, refusal) => {
+    [400, "This model's maximum context length is 16384 tokens. However, you requested 32010 tokens (10 in the messages, 32000 in the completion).", 8_000],
+    [402, 'This request requires more credits, or fewer max_tokens. You requested up to 32000 tokens, but can only afford 900.', undefined],
+    [413, 'Request too large for model `m` on tokens per minute (TPM): Limit 8000, Requested 32010', 8_000],
+  ])('goes on with less room where that much is refused (%s)', async (status, refusal, less) => {
     const s = serverOf([
       cut(1024, 10, says('one two ')),
       httpError(status, refusal),
@@ -793,7 +793,18 @@ describe('a reply that ends at a length nobody asked for', () => {
       finishReason: 'stop',
       error: undefined,
     })
-    expect(s.sent.map((r) => r.limit)).toEqual([undefined, 32_000, undefined])
+    expect(s.sent.map((r) => r.limit)).toEqual([undefined, 32_000, less])
+  })
+
+  it('goes on without any where none is to be had, and asks for less from then on', async () => {
+    const full = httpError(
+      400,
+      "This model's maximum context length is 8192 tokens. However, you requested more."
+    )
+    const s = serverOf([cut(1024, 10, says('one two ')), full, full, answers('three'), full, answers('four')])
+    expect((await settled(read(patient(s.model)))).text).toBe('one two three')
+    expect((await settled(read(patient(s.model)))).text).toBe('four')
+    expect(s.sent.map((r) => r.limit)).toEqual([undefined, 32_000, 8_000, undefined, 8_000, undefined])
   })
 
   it('stays what it is when the rest cannot be had', async () => {

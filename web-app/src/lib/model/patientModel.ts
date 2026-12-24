@@ -138,14 +138,19 @@ const LONGEST_REASON = 300
 const ALIVE_EVERY_MS = 5000
 /** What a reply may run to where the server would end it sooner by itself. */
 const ROOM = 32_000
+/** The same where a window has no room for that. */
+const LESS_ROOM = 8_000
 /** The requests such a reply may take when the server never writes that much at once. */
 const MAX_PIECES = 8
 
 /** Servers that have answered, and models seen to say when they are done. */
 const answered = new Set<string>()
 const finishers = new Set<string>()
-/** Models whose server ends a reply early unless it is told how long it may be. */
-const brief = new Set<string>()
+/**
+ * Models whose server ends a reply early unless it is told how long it may be,
+ * and what it is told.
+ */
+const brief = new Map<string, number>()
 
 /** Test seam. */
 export function forgetServers(): void {
@@ -475,22 +480,25 @@ async function patientStream(
           abortSignal: halt.signal,
         })
       )
-    if (ask.maxOutputTokens != null || !brief.has(finisher)) {
-      return withinCredit(request, ask.maxOutputTokens, upTo)
-    }
-    try {
-      return await upTo(ROOM)
-    } catch (refusal) {
-      // It may be more than the window, the plan or the credit has left.
-      if (
-        halt.signal.aborted ||
-        (!isContextLengthError(refusal) &&
-          isRetryable(classifyFailure(failureFacts(refusal))))
-      ) {
-        throw refusal
+    let room = ask.maxOutputTokens == null ? brief.get(finisher) : undefined
+    while (room) {
+      try {
+        return await upTo(room)
+      } catch (refusal) {
+        const facts = failureFacts(refusal)
+        if (
+          halt.signal.aborted ||
+          (!isContextLengthError(refusal) && isRetryable(classifyFailure(facts)))
+        ) {
+          throw refusal
+        }
+        // It may be more than the window or the plan has left. What the credit
+        // pays for is looked into below.
+        room = room > LESS_ROOM && facts.status !== 402 ? LESS_ROOM : undefined
+        if (room) brief.set(finisher, room)
       }
-      return withinCredit(request, undefined, upTo)
     }
+    return withinCredit(request, ask.maxOutputTokens, upTo)
   }
 
   let first: LanguageModelV3StreamResult
@@ -652,7 +660,7 @@ async function patientStream(
       return false
     }
     const hadRoom = brief.has(finisher)
-    brief.add(finisher)
+    if (!hadRoom) brief.set(finisher, ROOM)
     if (wholeCalls > 0) {
       abandon()
       hand({ ...end, finishReason: { ...end.finishReason, unified: 'tool-calls' } })
