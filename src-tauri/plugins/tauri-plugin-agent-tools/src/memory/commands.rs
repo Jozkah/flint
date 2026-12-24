@@ -493,6 +493,17 @@ pub async fn memory_record_propose_inferred(
             },
         );
 
+        // A repeat confirms what is already there rather than adding, or asking
+        // about, a second copy of it.
+        let repeated =
+            inferred::confirm_repeated(&store_root, &decision, |r| access.may_see(r), now())
+                .map_err(AgentToolsError::from)?;
+        if let Some(id) = repeated {
+            return Ok(InferredOutcome::Saved {
+                memory: Box::new(service::get(&access, scope, &id)?),
+            });
+        }
+
         let mut proposal = match decision {
             // A credential, an empty body, something absurdly long, or a temporary
             // chat. Refused whatever the setting says: automatic saving is
@@ -530,39 +541,6 @@ pub async fn memory_record_propose_inferred(
         proposal.record.provenance.session_id = source_session_id;
         proposal.record.provenance.message_id = source_message_id;
 
-        // A duplicate confirms what is already there rather than adding a second
-        // copy of it. The new record's id embeds the clock, so `commit` would not
-        // match the old row; touch the existing one instead (visible to this
-        // caller only, never another chat's or project's).
-        let now_ts = now();
-        let mut confirmed: Option<MemoryId> = None;
-        for dup in &proposal.duplicates {
-            let id = dup.clone();
-            let touched = super::store::update(&store_root, scope, |records| {
-                let Some(r) = records
-                    .iter_mut()
-                    .find(|r| r.id == id && matches!(r.status, super::record::Status::Active))
-                else {
-                    return Ok((false, false));
-                };
-                if !access.may_see(r) {
-                    return Ok((false, false));
-                }
-                r.last_confirmed_at = Some(now_ts);
-                r.updated_at = now_ts;
-                Ok((true, true))
-            })
-            .map_err(AgentToolsError::from)?;
-            if touched {
-                confirmed = Some(id);
-                break;
-            }
-        }
-        if let Some(id) = confirmed {
-            return Ok(InferredOutcome::Saved {
-                memory: Box::new(service::get(&access, scope, &id)?),
-            });
-        }
         create::commit(&store_root, &proposal).map_err(AgentToolsError::from)?;
         Ok(InferredOutcome::Saved {
             memory: Box::new(service::get(&access, scope, &proposal.record.id)?),
@@ -2238,6 +2216,37 @@ mod inferred_tests {
             .filter(|r| r.content.contains("tabs"))
             .count();
         assert_eq!(rows, 1, "a late duplicate must confirm, not add a row");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The default flow: automatic saving off, the user approves the fact, the
+    /// agent proposes it again later. Asking again, and being approved again,
+    /// would leave two identical memories.
+    #[tokio::test]
+    async fn a_repeat_of_an_approved_proposal_is_not_asked_again() {
+        let dir = root("dupe-approved");
+        let content = "The user prefers tabs over spaces.";
+        assert!(matches!(propose(&dir, content).await, InferredOutcome::NeedsApproval { .. }));
+        let store = crate::workspace::permanent_store(&dir);
+        let id = crate::memory::store::load(&store, Scope::User).records[0].id.to_string();
+        memory_proposal_resolve(at(&dir), "user".to_string(), id, true)
+            .await
+            .expect("approve");
+        // Move it to an earlier second, id included.
+        crate::memory::store::update(&store, Scope::User, |records| {
+            records[0].id = MemoryId::new("mem-1000-earlier");
+            Ok((true, ()))
+        })
+        .expect("backdate");
+
+        let again = propose(&dir, content).await;
+        let records = crate::memory::store::load(&store, Scope::User).records;
+        assert_eq!(records.len(), 1, "a repeat must confirm, not ask again");
+        assert!(records[0].last_confirmed_at.is_some());
+        match again {
+            InferredOutcome::Saved { memory } => assert_eq!(memory.id, "mem-1000-earlier"),
+            other => panic!("expected the saved memory, got {other:?}"),
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
