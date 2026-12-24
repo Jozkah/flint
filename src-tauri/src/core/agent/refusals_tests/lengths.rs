@@ -167,6 +167,36 @@ async fn room_a_server_does_not_have_is_given_up() {
     }
 }
 
+/// Whatever its reply may take, such a conversation is refused. Asked again for
+/// shorter ones, it was so three times over, and later replies were kept short
+/// for it.
+#[tokio::test]
+async fn a_conversation_longer_than_its_window_is_refused_once() {
+    let mut long = step();
+    long["messages"][1]["content"] = json!("It said more. ".repeat(6_000));
+    for format in [None, Some("anthropic")] {
+        let server = Fussy::giving(vec![cut(&[thinks("Hm, ")], 2_048)], |body| {
+            (body.to_string().len() > 80_000).then(|| {
+                let asked = limit(body).unwrap_or_default();
+                (400, openai(&format!("This model's maximum context length is 16384 tokens. However, you requested {} tokens (21000 in the messages, {asked} in the completion). Please reduce the length of the messages or completion.", 21_000 + asked)))
+            })
+        })
+        .await;
+        if format.is_none() {
+            server.answers(format, &step()).await;
+        }
+        server.answers(format, &step()).await;
+        let usual = limit(server.sent().last().expect("asked"));
+        assert!(usual > Some(8_000), "{format:?}: {usual:?}");
+        let asked = server.sent().len();
+        let refusal = server.asked(format, &long).await.expect_err("it does not fit");
+        assert!(refusal.contains("16384"), "{format:?}: {refusal}");
+        assert_eq!(server.sent().len(), asked + 1, "{format:?}");
+        server.answers(format, &step()).await;
+        assert_eq!(limit(server.sent().last().expect("asked")), usual, "{format:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_server_that_ends_every_reply_early_is_not_asked_forever() {
     let numbers = ["one, ", "two, ", "three, ", "four, ", "five, ", "six, ", "seven, ", "eight, ", "nine, ", "ten, "];

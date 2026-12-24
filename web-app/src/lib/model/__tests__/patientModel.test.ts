@@ -23,6 +23,7 @@ import {
 } from '@/test/scriptedServer'
 import { continuePrompt } from '@/lib/chat/transport/continuation'
 import { isContextLengthError } from '@/lib/compaction'
+import { estimateTokens } from '@/lib/context-manager'
 import { failureFacts } from '@/lib/runRetry'
 import {
   forgetServers,
@@ -932,11 +933,66 @@ describe('a limit that is for what is said', () => {
     expect(limits(s)).toEqual([1_000, 9_000, 5_000, 3_000, 2_000, 1_500, 1_000, 9_000])
   })
 
+  it('does not count a picture by the length of its file', async () => {
+    const s = serverOf([ponders(1_500, 'All of it.')])
+    const image = 'iVBORw0KGgo'.padEnd(80_000, 'A')
+    const result = streamText({
+      model: listening(patient(s.model), { roomToThink: { upTo: 8_000, window: 16_384 } }),
+      messages: [{ role: 'user', content: [{ type: 'image', image, mediaType: 'image/png' }] }],
+      maxOutputTokens: 1_000,
+    })
+    expect(await settled(Promise.resolve(result.text))).toBe('All of it.')
+    expect(limits(s)).toEqual([1_000, 9_000])
+  })
+
   it('is the limit of everything where nobody said otherwise', async () => {
     const s = serverOf([ponders(1_500, 'All of it.')])
     const result = streamText({ model: patient(s.model), prompt: 'go', maxOutputTokens: 1_000 })
     expect(await settled(Promise.resolve(result.finishReason))).toBe('length')
     expect(limits(s)).toEqual([1_000])
+  })
+})
+
+describe('a conversation that is longer than the window', () => {
+  const refusal = httpError(
+    400,
+    "This model's maximum context length is 8192 tokens. However, your messages resulted in 14522 tokens."
+  )
+  const long = 'some words of a long talk '.repeat(2_300)
+  const send = (model: LanguageModel, prompt: string, maxOutputTokens?: number) => {
+    const roomToThink = { upTo: 8_000 }
+    const result = streamText({
+      model: listening(patient(model), maxOutputTokens ? { roomToThink } : {}),
+      prompt,
+      maxOutputTokens,
+      maxRetries: 0,
+      onError: () => {},
+    })
+    return settled(Promise.resolve(result.text).then(String, (e) => String(e)))
+  }
+
+  // It asked for less and less of a reply first, up to six times.
+  it.each([
+    ['thinks', 1_000, ponders(1_500, 'yes'), 9_000],
+    ['ends a reply early', undefined, brief([says('y')], answers('es')), 32_000],
+  ])('is refused once by a server whose model %s', async (_, limit, reply, room) => {
+    const s = serverOf([reply, reply, refusal])
+    await send(s.model, 'go', limit)
+    const before = s.sent.length
+    await send(s.model, long, limit)
+    expect(s.sent.slice(before).map((r) => r.limit)).toEqual([room])
+  })
+
+  it('may still fit when it is longer only by our own count', async () => {
+    const near = long.slice(0, Math.floor((long.length * 8_600) / estimateTokens(long)))
+    const reply = ponders(1_500, 'yes')
+    const s = serverOf([
+      ...repeat(2, reply),
+      (sent) => (sent.limit! > 3_000 ? refusal : reply)(sent),
+    ])
+    await send(s.model, 'go', 1_000)
+    expect(await send(s.model, near, 1_000)).toBe('yes')
+    expect(s.sent.slice(2).map((r) => r.limit)).toEqual([9_000, 5_000, 3_000])
   })
 })
 

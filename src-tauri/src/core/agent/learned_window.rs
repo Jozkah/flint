@@ -16,6 +16,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use regex::Regex;
+use serde_json::Value;
+
+use super::compaction_policy::{estimate_message_tokens, estimate_tokens_str};
 
 /// Smallest window worth learning. Below this the number is something else.
 const MIN_WINDOW: u64 = 1_024;
@@ -74,6 +77,18 @@ pub(crate) fn parse_context_limit(message: &str) -> Option<u64> {
     })
 }
 
+/// Whether `refusal` names a window that the request `sent` is too long for,
+/// however short its reply. An eighth is left for what the estimate gets wrong.
+pub(crate) fn is_outgrown_by(sent: &Value, refusal: &str) -> bool {
+    let Some(window) = parse_context_limit(refusal) else {
+        return false;
+    };
+    let list = |key: &str| sent.get(key).and_then(Value::as_array).into_iter().flatten();
+    let messages: u64 = list("messages").map(estimate_message_tokens).sum();
+    let tools: u64 = list("tools").map(|tool| estimate_tokens_str(&tool.to_string())).sum();
+    messages + tools > window + window / 8
+}
+
 /// Remember `tokens` as the window of `model`. A smaller number replaces a
 /// larger one (a limit only ever turns out lower than assumed); a larger one
 /// never replaces a smaller one the provider has already confirmed.
@@ -95,6 +110,7 @@ pub(crate) fn lookup(model: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn reads_the_limit_from_each_provider_wording() {
@@ -143,6 +159,22 @@ mod tests {
         assert_eq!(parse_context_limit("context length exceeded"), None);
         assert_eq!(parse_context_limit("maximum context length is 12 tokens"), None);
         assert_eq!(parse_context_limit("maximum context length is 99999999999 tokens"), None);
+    }
+
+    #[test]
+    fn a_request_is_too_long_itself_only_where_it_is_clearly_so() {
+        let refusal = "maximum context length is 8000 tokens";
+        let asking = |said: usize, tools: usize| {
+            json!({
+                "messages": [{ "role": "user", "content": "word".repeat(said) }],
+                "tools": [{ "function": { "name": "look", "description": "word".repeat(tools) } }],
+            })
+        };
+        assert!(is_outgrown_by(&asking(9_200, 0), refusal));
+        assert!(is_outgrown_by(&asking(4_000, 5_200), refusal), "tools count as well");
+        assert!(!is_outgrown_by(&asking(8_500, 0), refusal), "the estimate may be off");
+        assert!(!is_outgrown_by(&asking(9_200, 0), "context length exceeded"));
+        assert!(!is_outgrown_by(&json!({ "model": "m" }), refusal));
     }
 
     #[test]

@@ -12,6 +12,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use regex::Regex;
 use serde_json::Value;
 
+use super::learned_window::is_outgrown_by;
 use super::unreadable;
 use crate::core::openai_schema::normalize_openai_tools_in_chat_body;
 
@@ -142,9 +143,13 @@ pub(super) fn learn(refused: &Refused<'_>, said: &str) -> bool {
 
 /// A request was refused because the conversation and the reply do not fit into
 /// the model's window together. True when nobody had asked for a reply that
-/// long, and a shorter one is asked for from now on.
+/// long, and a shorter one is asked for from now on. A conversation that is too
+/// long by itself is not helped by that.
 pub(super) fn make_room(refused: &Refused<'_>, said: &str) -> bool {
     let Refused { url, sent, .. } = *refused;
+    if is_outgrown_by(sent, said) {
+        return false;
+    }
     known()
         .entry((url.to_string(), model_of(sent).to_string()))
         .or_default()

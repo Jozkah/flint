@@ -15,6 +15,7 @@ use super::brief::{Length, MAX_PIECES};
 use super::continuation::{ask_for_the_rest, whole_len, whole_words, Rest};
 use super::events::StreamEvent;
 use super::genai_bridge::{next_delay, request, ChatPlan};
+use super::learned_window::is_outgrown_by;
 use super::r#loop::ModelInvoker;
 use super::on_the_wire::OnTheWire;
 use super::refusals;
@@ -85,7 +86,8 @@ pub(super) async fn see_through<'a>(
             refused += 1;
             continue;
         }
-        if ended.refused && length.gives_way() {
+        // No shorter reply makes room for a conversation that is too long itself.
+        if ended.refused && !is_outgrown_by(&sent, &ended.error) && length.gives_way() {
             continue;
         }
         if ended.affordable.is_some_and(|most| reply.shorten(most)) {

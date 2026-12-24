@@ -16,6 +16,7 @@ import { i18n } from '@/i18n/react-i18next-compat'
 import { isEngineGoneError } from '@/lib/chat/turnRecovery'
 import { isContextLengthError } from '@/lib/compaction'
 import { contextSafetyMargin, estimateTokens } from '@/lib/context-manager'
+import { parseServerContextLimit } from '@/lib/contextLimitRecovery'
 import {
   classifyFailure,
   failureFacts,
@@ -465,6 +466,20 @@ function resuming(
   }
 }
 
+/** What a request gives the model to read. A picture's length in bytes says nothing of its tokens. */
+const sizeOf = ({ prompt, tools }: CallOptions): number =>
+  estimateTokens(
+    JSON.stringify([prompt, tools], (key, value) => (key === 'data' ? undefined : value))
+  )
+
+/** Whether a refusal names a window that `ask` is too long for whatever its reply may take. */
+function hasOutgrown(ask: CallOptions, refusal: unknown): boolean {
+  const { data } = refusal as { data?: unknown }
+  const named = parseServerContextLimit(data, failureFacts(refusal).message)
+  const window = named?.contextTokens ?? Infinity
+  return sizeOf(ask) > window + contextSafetyMargin(window)
+}
+
 async function patientStream(
   line: Line,
   patience: Patience,
@@ -484,13 +499,12 @@ async function patientStream(
   const raised = (limit: number, extra: number) =>
     extra >= limit / 2 ? limit + Math.floor(extra) : undefined
   /** How far `ask` may run over its limit, by what is known of its server and its window. */
-  const roomFor = ({ prompt, tools }: CallOptions, limit: number): number => {
+  const roomFor = (ask: CallOptions, limit: number): number => {
     const most = thinkers.get(finisher)
     if (!hooks.roomToThink || !most) return 0
     const { upTo, window } = hooks.roomToThink
     if (!window) return Math.min(upTo, most)
-    const asked = estimateTokens(JSON.stringify([prompt, tools]))
-    return Math.min(upTo, most, window - contextSafetyMargin(window) - asked - limit)
+    return Math.min(upTo, most, window - contextSafetyMargin(window) - sizeOf(ask) - limit)
   }
   /** The request at hand was given that room. */
   let mayThink = false
@@ -517,6 +531,7 @@ async function patientStream(
         const facts = failureFacts(refusal)
         if (
           halt.signal.aborted ||
+          hasOutgrown(ask, refusal) ||
           (!isContextLengthError(refusal) && isRetryable(classifyFailure(facts)))
         ) {
           throw refusal
