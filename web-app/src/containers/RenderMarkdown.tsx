@@ -82,10 +82,17 @@ const REMARK_PLUGINS = [
   // plain text) wherever no code-panel opener is provided, e.g. the chat route.
   remarkFileRefs,
 ]
+// A link that may not be followed is shown as the text it is. By itself the
+// plugin puts "[blocked]" behind it, which reads as if something had failed.
+const [harden, hardenOptions] = defaultRehypePlugins.harden as [never, object]
+const HARDEN = [
+  harden,
+  { ...hardenOptions, linkBlockPolicy: 'text-only' },
+] as typeof defaultRehypePlugins.harden
 const REHYPE_PLUGINS_USER = [
   rehypeStripFlankingZwsp,
   rehypeKatex,
-  defaultRehypePlugins.harden,
+  HARDEN,
   rehypeBlockDir,
 ]
 // Model output may carry inline HTML (e.g. <span style="color:...">); it is
@@ -96,7 +103,7 @@ const REHYPE_PLUGINS_MODEL = [
   rehypeSafeInlineHtml,
   rehypeStripFlankingZwsp,
   rehypeKatex,
-  defaultRehypePlugins.harden,
+  HARDEN,
   rehypeBlockDir,
 ]
 const STREAMDOWN_PLUGINS = { code: guardCodePlugin(code), mermaid, cjk }

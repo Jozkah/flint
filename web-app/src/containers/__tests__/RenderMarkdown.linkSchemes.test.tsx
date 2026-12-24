@@ -13,10 +13,11 @@ describe('RenderMarkdown link schemes', () => {
     expect(a.getAttribute('target')).toBe('_blank')
   })
 
-  it('keeps mailto as a link', async () => {
-    renderLink('mailto:a@b.com')
+  // The last two end like a file's name.
+  it.each(['mailto:a@b.com', 'mailto:a@b.rs', '#readme.md'])('keeps %s as a link', async (href) => {
+    renderLink(href)
     const a = await screen.findByRole('link', { name: 'here' })
-    expect(a.getAttribute('href')).toBe('mailto:a@b.com')
+    expect(a.getAttribute('href')).toBe(href)
   })
 
   it.each([
@@ -26,11 +27,16 @@ describe('RenderMarkdown link schemes', () => {
     'file:///C:/x.exe',
     '/relative/page',
     '//evil.com/x',
+    'example.com',
+    'README.md',
+    'src/a.ts',
+    'F:\\work\\a.ts',
   ])('renders %s as plain text', async (href) => {
     const { container } = renderLink(href)
     await screen.findByText(/here/)
-    expect(container.querySelector('a')).toBeNull()
-    expect(container.textContent).toContain('here')
+    expect(container.querySelector('a, button')).toBeNull()
+    // Nothing added: "here [blocked]" reads as if something had gone wrong.
+    expect(container.textContent?.trim()).toBe('go here now')
   })
 
   it('keeps a web citation as a chip, not a raw link', async () => {

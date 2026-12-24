@@ -164,6 +164,7 @@ type MdNode = {
   type: string
   value?: string
   url?: string
+  alt?: string | null
   children?: MdNode[]
 }
 
@@ -182,11 +183,43 @@ function refNode(ref: FileRef): MdNode {
   }
 }
 
+/** `mailto:` and the like, but not the `C:` of a path or the `a.ts:` of a line. */
+const HAS_SCHEME = /^[a-z][a-z0-9+.-]+:(?!\d+(?:-\d+)?$)/i
+
+/** The file a link or picture points to, with its line; null for any address. */
+function linkedPath(url: string): string | null {
+  const bare = url
+    // `file:///C:/a.ts` and `/C:/a.ts` are the path behind the slash.
+    .replace(/^(?:file:\/\/(?=\/))?(?:\/(?=[A-Za-z]:))?/i, '')
+    // `a.ts#L7-L9` is how GitHub names lines.
+    .replace(
+      /#L(\d+)(?:-L?(\d+))?$/,
+      (_, from: string, to?: string) => `:${from}${to ? `-${to}` : ''}`
+    )
+  if (bare.startsWith('#') || HAS_SCHEME.test(bare)) return null
+  try {
+    const path = decodeURIComponent(bare)
+    return parseInlinePath(path) ? path : null
+  } catch {
+    return null
+  }
+}
+
 function transform(node: MdNode): void {
   if (!node.children || OPAQUE.has(node.type)) return
   const next: MdNode[] = []
   for (const child of node.children) {
-    if (child.type === 'text' && typeof child.value === 'string') {
+    const path =
+      child.type === 'link' || child.type === 'image'
+        ? linkedPath(child.url ?? '')
+        : null
+    if (path) {
+      next.push({
+        type: 'link',
+        url: pathHref(path),
+        children: child.children ?? [{ type: 'text', value: child.alt || path }],
+      })
+    } else if (child.type === 'text' && typeof child.value === 'string') {
       const segments = parseFileRefs(child.value)
       for (const seg of segments) {
         if (seg.type === 'ref') {
@@ -219,9 +252,10 @@ function transform(node: MdNode): void {
 }
 
 /**
- * remark plugin: rewrite `@path` references in text nodes into link nodes that
- * the `a` renderer turns into clickable Code/Preview openers. Inert wherever no
- * opener is provided (e.g. the chat surface), where they render as plain text.
+ * remark plugin: rewrite `@path` references in text nodes, and links to files,
+ * into link nodes that the `a` renderer turns into clickable Code/Preview
+ * openers. Inert wherever no opener is provided (e.g. the chat surface), where
+ * they render as plain text.
  */
 export function remarkFileRefs() {
   return (tree: MdNode) => {

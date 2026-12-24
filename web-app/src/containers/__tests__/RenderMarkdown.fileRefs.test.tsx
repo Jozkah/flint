@@ -88,6 +88,24 @@ describe('RenderMarkdown file references', () => {
       expect(core.invoke).toHaveBeenCalledTimes(2)
     })
 
+    // Seen live: a model sums up its work with links to the files, and each
+    // came out as "README.md [blocked]".
+    it.each([
+      ['[name](README.md)', 'README.md', undefined],
+      ['[name](README.md:3)', 'README.md', 3],
+      ['[name](src/a.ts:7)', 'src/a.ts', 7],
+      ['[name](./src/a.ts#L7-L9)', 'src/a.ts', 7],
+      ['[name](C:\\work\\proj\\src\\a.ts)', 'C:/work/proj/src/a.ts', undefined],
+      ['[name](file:///C:/work/proj/src/a%2Db.ts)', 'C:/work/proj/src/a-b.ts', undefined],
+      ['![name](out/chart.png)', 'out/chart.png', undefined],
+    ])('opens the file that %s names', async (written, path, line) => {
+      const open = vi.fn()
+      const { container } = withRoots(`See ${written} now`, open)
+      await userEvent.click(await screen.findByRole('button', { name: 'name' }))
+      expect(open).toHaveBeenCalledWith(path, { line, background: false })
+      expect(container.textContent?.trim()).toBe('See name now')
+    })
+
     it('keeps paths outside the folders, relative paths in Chat, and non-paths as plain code', async () => {
       withRoots('`C:\\Windows\\cmd.exe` `C:\\work\\proj2\\a.ts` `src/a.ts` `npm install` `v1.2.3`')
       expect(await screen.findByText('npm install')).toBeInTheDocument()
