@@ -238,6 +238,13 @@ export function resolveModelCapabilities(
     }
   }
 
+  // A setting can ask for less than a server has, never for more.
+  const said = readCapabilityField(inputs.serverReported, CONTEXT_FIELDS)
+  if (source === 'user-override' && said != null && said < (contextTokens ?? 0)) {
+    contextTokens = said
+    source = 'server-response'
+  }
+
   if (contextTokens == null) {
     const bundled = bundledContextFor(inputs.modelId)
     if (bundled != null) {

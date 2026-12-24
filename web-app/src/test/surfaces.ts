@@ -89,14 +89,17 @@ export type Service = {
   model: string
   /** The most its model may write in one reply, when its entry says. */
   cap?: number
+  /** The window the user has set for its model. */
+  window?: number
   /** More of the provider's own record, such as `api_type`. */
   over?: Record<string, unknown>
 }
 
-const entryOf = ({ model, cap }: Service) => ({
+const entryOf = ({ model, cap, window }: Service) => ({
   id: model,
   capabilities: ['tools'],
   ...(cap ? { maxOutputTokens: cap } : {}),
+  ...(window ? { contextWindow: window } : {}),
 })
 
 const recordOf = (service: Service) =>

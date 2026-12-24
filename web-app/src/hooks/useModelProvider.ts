@@ -5,6 +5,8 @@ import { localStorageKey } from '@/constants/localStorage'
 import { getServiceHub } from '@/hooks/useServiceHub'
 import { backendStorage } from '@/lib/backendStorage'
 import { forgetAllServerLimits } from '@/lib/contextLimitRecovery'
+import { CONTEXT_FIELDS, readCapabilityField } from '@/lib/modelCapabilities'
+import { modelOverride } from '@/lib/modelLimits'
 import { predefinedProviders } from '@/constants/providers'
 import { isLocalProvider } from '@/lib/utils'
 import {
@@ -270,11 +272,20 @@ export const useModelProvider = create<ModelProviderState>()(
         const fallbacksChanged =
           'api_key_fallbacks' in data &&
           !sameKeyList(data.api_key_fallbacks, previous?.api_key_fallbacks)
-        if (urlChanged || keyChanged || fallbacksChanged) {
-          // A context window learned from the old endpoint's own refusal would
-          // be enforced silently against the new one. Forgetting returns it to
-          // unknown, which still dispatches; a stale limit does not.
+        const setWindow = (m?: Model) =>
+          readCapabilityField(modelOverride(m), CONTEXT_FIELDS)
+        const windowChanged = data.models?.some((m) => {
+          const before = previous?.models.find((b) => b.id === m.id)
+          return !!before && setWindow(m) !== setWindow(before)
+        })
+        // A context window learned from the old endpoint's own refusal would
+        // be enforced silently against the new one, or against a new setting.
+        // Forgetting returns it to unknown, which still dispatches; a stale
+        // limit does not.
+        if (urlChanged || keyChanged || fallbacksChanged || windowChanged) {
           forgetAllServerLimits()
+        }
+        if (urlChanged || keyChanged || fallbacksChanged) {
           for (const url of [previous?.base_url, data.base_url]) {
             const origin = originOf(url)
             if (origin) useProviderReachability.getState().forgetOrigin(origin)

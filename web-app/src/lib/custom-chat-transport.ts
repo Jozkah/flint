@@ -45,7 +45,7 @@ import {
   userMessageText,
   withPromptContext,
 } from '@/lib/ccContextHooks'
-import { parseServerContextLimit } from '@/lib/contextLimitRecovery'
+import { parseServerContextLimit, serverReportedLimit } from '@/lib/contextLimitRecovery'
 import { learnServerLimit, serverRunningWindow } from '@/lib/runningWindow'
 import { isOllamaProvider, shouldNoticeOllamaTruncation } from '@/lib/ollamaWindow'
 import {
@@ -2184,7 +2184,13 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       // more, or drops it without a word (janhq/jan#9476), whatever the
       // settings, its model list or an earlier answer say.
       liveContextTokens =
-        (await serverRunningWindow(provider, modelId, options.abortSignal)) ?? undefined
+        (await serverRunningWindow(provider, modelId, options.abortSignal)) ??
+        // One that does not say, or is not asked, may have named it in a refusal.
+        serverReportedLimit({
+          provider: providerId,
+          baseUrl: provider?.base_url ?? '',
+          model: modelId,
+        })?.contextTokens
     }
     this.runningWindow = usableContextValue(liveContextTokens)
     const ollamaWindow = isOllamaProvider(provider) ? this.runningWindow : null

@@ -10,9 +10,10 @@
  * janhq/jan#8760).
  *
  * This resolves the window the same way the capability display does (AH-195):
- * the user's own setting, then what the server said when it last refused a
- * request, then what the provider describes, then the bundled table. A window
- * nobody knows stays null, and a null window is never a context-limit verdict.
+ * the user's own setting, unless the server has since named a smaller window,
+ * then what the server said when it last refused a request, then what the
+ * provider describes, then the bundled table. A window nobody knows stays null,
+ * and a null window is never a context-limit verdict.
  */
 import { resolveModelCapabilities } from '@/lib/modelCapabilities'
 import { serverReportedLimit } from '@/lib/contextLimitRecovery'

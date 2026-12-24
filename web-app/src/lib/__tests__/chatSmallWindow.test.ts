@@ -100,6 +100,29 @@ describe.each([
     expect(s.refusals).toBe(1)
   })
 
+  it('is refused once where the user has set more than there is', async () => {
+    selects({ ...service, window: 32_000 })
+    const s = serve(4_096, [answers(words(900))])
+    const chat = new Chat(words(2_000))
+    for (let n = 0; n < 45; n++) {
+      await chat.say(`Question ${n}?`)
+      expect(chat.error).toBeUndefined()
+    }
+    expect(s.refusals).toBe(1)
+  })
+
+  it('learns of it from a reply that ended where it is full, before anything is refused', async () => {
+    const s = serve(8_192, Array.from({ length: 60 }, () => fills(8_192, `${words(2_400)} END`)))
+    const chat = new Chat(words(4_000))
+    const said: string[] = []
+    for (let n = 0; n < 24; n++) {
+      said.push(await chat.say(`Question ${n}?`))
+      expect(chat.error).toBeUndefined()
+    }
+    expect(said.filter((one) => !one.endsWith('END'))).toHaveLength(1)
+    expect(s.refusals).toBe(0)
+  })
+
   it('still knows what was said first', async () => {
     knows(4_096, service)
     const s = serve(4_096, [answers(words(1_200))])

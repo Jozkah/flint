@@ -57,6 +57,17 @@ describe('discovery order', () => {
   const providerMetadata = { context_length: 32768 }
   const localRuntime = { n_ctx: 8192, n_ctx_train: 32768 }
 
+  it('takes the word of a server that has less than the user has set', () => {
+    const set = (contextWindow: number, n_ctx: number) =>
+      resolveModelCapabilities({
+        modelId: 'house-model',
+        override: { contextWindow },
+        serverReported: { n_ctx },
+      })
+    expect(set(32_000, 8_192)).toMatchObject({ contextTokens: 8_192, source: 'server-response' })
+    expect(set(6_000, 8_192)).toMatchObject({ contextTokens: 6_000, source: 'user-override' })
+  })
+
   it("puts the user's decision above anything discovered", () => {
     const caps = resolveModelCapabilities({
       override: { ctx_len: 4096 },

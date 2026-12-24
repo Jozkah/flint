@@ -55,6 +55,24 @@ describe('updateProvider only resets learned state on a real change', () => {
     expect(forgetAllServerLimits).not.toHaveBeenCalled()
   })
 
+  it('another window set for a model resets what servers said of theirs', () => {
+    const model = (id: string, over: object) => ({ id, ...over }) as unknown as Model
+    const grown = { settings: { ctx_len: { controller_props: { value: 32_768 } } } }
+    const models = [model('a', { contextWindow: 8_192 }), model('b', {})]
+    useModelProvider.setState({ providers: [{ ...base, models }] })
+
+    update({ models: [model('a', { contextWindow: 8_192, name: 'A' }), model('c', { contextWindow: 1 })] })
+    expect(forgetAllServerLimits).not.toHaveBeenCalled()
+
+    update({ models: [model('a', { contextWindow: 16_384 })] })
+    expect(forgetAllServerLimits).toHaveBeenCalledTimes(1)
+    update({ models: [model('a', {})] })
+    expect(forgetAllServerLimits).toHaveBeenCalledTimes(2)
+    update({ models: [model('a', grown)] })
+    expect(forgetAllServerLimits).toHaveBeenCalledTimes(3)
+    expect(forgetOrigin).not.toHaveBeenCalled()
+  })
+
   it('a changed base_url resets and forgets old and new origin', () => {
     update({ base_url: 'https://b.example.com/v1' })
     expect(forgetAllServerLimits).toHaveBeenCalledTimes(1)
