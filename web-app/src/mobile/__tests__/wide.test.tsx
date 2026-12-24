@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { Shell } from '../shell/Shell'
-import { app, go, initialState } from '../state/app'
+import { app, go, initialState, syncRouteFromHash } from '../state/app'
 import { resetApp, useFixtures } from './helpers'
 
 const T = { timeout: 3000 }
@@ -153,5 +153,19 @@ describe('the side panel', () => {
     expect(panel()).not.toHaveClass('open')
     expect(scrims()).toBe(0)
     expect(app.get().drawer).toBeNull()
+  })
+})
+
+describe('the start page in a browser', () => {
+  it('opens on Cowork again after a reload', () => {
+    history.replaceState(null, '', '#/new/cowork')
+    expect(initialState().homeMode).toBe('cowork')
+  })
+
+  it('goes back to Cowork with the browser’s own button', () => {
+    app.set({ homeMode: 'chat' })
+    history.replaceState(null, '', '#/new/cowork')
+    syncRouteFromHash()
+    expect(app.get().homeMode).toBe('cowork')
   })
 })

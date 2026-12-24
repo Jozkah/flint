@@ -105,6 +105,10 @@ function readNavHidden(): boolean {
   }
 }
 
+/** What the start page is for: the address says so, else it stays as it was. */
+const homeModeOf = (route: Route, current: HomeMode): HomeMode =>
+  (route.name === 'home' && route.mode) || current
+
 export const initialState = (): AppState => ({
   auth: 'checking',
   pairing: null,
@@ -120,7 +124,7 @@ export const initialState = (): AppState => ({
   me: null,
   computerName: null,
   theme: readTheme(),
-  homeMode: 'chat',
+  homeMode: homeModeOf(typeof location !== 'undefined' ? hashToRoute(location.hash) : { name: 'home' }, 'chat'),
   compacting: {},
   code: {},
   composer: {
@@ -169,9 +173,8 @@ function appDepth(): number {
 
 export function go(route: Route) {
   closeAll()
-  if (route.name === 'home' && route.mode) app.set({ homeMode: route.mode })
   const hash = routeToHash(route)
-  app.set({ route })
+  app.set((s) => ({ route, homeMode: homeModeOf(route, s.homeMode) }))
   if (typeof location !== 'undefined' && location.hash !== hash) {
     history.pushState({ d: appDepth() + 1 }, '', hash)
   }
@@ -192,8 +195,9 @@ export function back(fallback: Route = { name: 'home' }) {
 export function syncRouteFromHash() {
   if (typeof location === 'undefined') return
   if (location.hash.startsWith('#pair=')) return
+  const route = hashToRoute(location.hash)
   closeAll()
-  app.set({ route: hashToRoute(location.hash) })
+  app.set((s) => ({ route, homeMode: homeModeOf(route, s.homeMode) }))
 }
 
 function setNavHidden(navHidden: boolean) {

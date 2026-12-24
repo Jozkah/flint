@@ -98,6 +98,17 @@
   box-shadow: none;
 }
 
+/* A short note, centred over the page rather than the window. */
+.app:is(.tablet, .laptop):has(> .drawer.l.open) .toast {
+  margin-left: 144px;
+}
+.app.laptop:has(> .drawer.r.open) .toast {
+  margin-left: -170px;
+}
+.app.laptop:has(> .drawer.l.open):has(> .drawer.r.open) .toast {
+  margin-left: -26px;
+}
+
 /* A mouse needs something to hold on to. */
 @media (hover: hover) and (pointer: fine) {
   .app:is(.tablet, .laptop) :is(.scroll, .navs, .rbody, .sheet) {
