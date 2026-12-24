@@ -544,6 +544,8 @@ async function patientStream(
   const queue: Part[] = []
   /** The reply was closed here, whatever the server still says. */
   let over = false
+  /** The server, or its client, said that the reply it is at is over. */
+  let ended = false
   /** A failure was passed on; what follows it is its aftermath. */
   let failed = false
   /** An event the SDK could not read, in case it turns out to be the failure. */
@@ -610,6 +612,7 @@ async function patientStream(
     }
     void source.cancel().catch(() => {})
     source = next.stream.getReader()
+    ended = false
     sentTo = line.model
   }
 
@@ -849,12 +852,16 @@ async function patientStream(
         let part: Part
         try {
           const next = await source.read()
-          if (next.done) {
+          if (next.done && (ended || failed || halt.signal.aborted)) {
             hand(null)
             over = true
             continue
           }
-          part = next.value
+          // Claude's client passes on no end where its server gave none.
+          part = next.done
+            ? { type: 'finish', finishReason: { unified: 'other', raw: undefined }, usage: NO_USAGE }
+            : next.value
+          ended ||= part.type === 'finish'
         } catch (failure) {
           const lost = failed ? { failure } : await recover(inItsOwnWords(failure))
           if (!lost) continue

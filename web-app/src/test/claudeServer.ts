@@ -14,6 +14,7 @@ export type Block =
   | { type: 'thinking'; thinking: string }
   | { type: 'text'; text: string }
   | { type: 'tool_use'; id: string; name: string; input: Json }
+  | { type: 'gone' }
 
 export const thinks = (thinking = ''): Block => ({ type: 'thinking', thinking })
 export const says = (text: string): Block => ({ type: 'text', text })
@@ -23,6 +24,9 @@ export const calls = (id: string, name: string, input: Json = {}): Block => ({
   name,
   input,
 })
+
+/** The stream ends here, inside the block before, without a word about it. */
+export const breaksOff: Block = { type: 'gone' }
 
 export type Sent = {
   model: string
@@ -146,12 +150,14 @@ export function claudeServer(replies: Reply[], rule?: (sent: Sent) => string | u
         headers: { 'content-type': 'application/json' },
       })
     }
-    const events: Json[] = [
+    const all: Json[] = [
       { type: 'message_start', message: { ...message, content: [], stop_reason: null, usage } },
-      ...content.flatMap((block, index) => streamed(block, index)),
+      ...content.flatMap((block, index) => (block.type === 'gone' ? [block] : streamed(block, index))),
       { type: 'message_delta', delta: { stop_reason, stop_sequence: null }, usage },
       { type: 'message_stop' },
     ]
+    const end = all.findIndex((e) => e.type === 'gone')
+    const events = end < 0 ? all : all.slice(0, end - 1)
     return new Response(
       events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''),
       { headers: { 'content-type': 'text/event-stream' } }
