@@ -1335,15 +1335,21 @@ pub(crate) struct ChildCheckout {
 }
 
 /// Whether a child with this toolset can change files: any write or exec
-/// tool, or no allowlist at all.
+/// tool, any tool that is not a built-in one (the Git history tools, an MCP
+/// server's), or no allowlist at all. `message_send` is classed as a write but
+/// reaches only a mailbox, and every child is given it, so counting it would
+/// send each read-only role to a checkout without the uncommitted work.
 fn can_change_files(allowed: Option<&[String]>) -> bool {
     use tauri_plugin_agent_tools::tools::{lookup, Capability};
     match allowed {
         None => true,
-        Some(list) => list.iter().any(|name| {
-            lookup(name)
-                .is_some_and(|t| matches!(t.capability, Capability::Write | Capability::Exec))
-        }),
+        Some(list) => list
+            .iter()
+            .filter(|name| !SUBAGENT_MAILBOX_TOOLS.contains(&name.as_str()))
+            .any(|name| {
+                lookup(name)
+                    .is_none_or(|t| matches!(t.capability, Capability::Write | Capability::Exec))
+            }),
     }
 }
 
@@ -4083,11 +4089,35 @@ allowed_tools = [\"read\"]
             isolate(&root, &data, None, Some(false), "r2").unwrap(),
             None
         );
-        assert!(
-            isolate(&root, &data, Some(vec!["write".into()]), None, "r3")
-                .unwrap()
-                .is_some()
-        );
+        // A tool outside the built-in table (Git history edits, an MCP server's)
+        // may change files, so its holder is treated as a writer.
+        for tool in ["write", "git_history", "github__push_files"] {
+            let tools = Some(vec!["read".into(), tool.to_string()]);
+            assert!(isolate(&root, &data, tools, None, tool).unwrap().is_some(), "{tool}");
+        }
+    }
+
+    /// The same for a read-only role as it is really dispatched, with the
+    /// mailbox every child is given. In a checkout of its own it would be shown
+    /// the last commit, and a review of uncommitted work would find none.
+    #[test]
+    fn a_read_only_role_works_in_the_project_folder() {
+        let root = git_repo("iso-role");
+        let data = unique_root("iso-role-data");
+        let reg = SubagentRegistry { defs: crate::core::agent::roles::definitions() };
+        let checkout = |role: &str| {
+            let resolved =
+                resolve_dispatch(&reg, &req(role, None), &ToolPermissions::allow_all()).unwrap();
+            let tools = resolved.allowed_tools;
+            assert!(tools.as_ref().unwrap().contains(&"message_send".to_string()), "{role}");
+            isolate(&root, &data, tools, None, role).unwrap()
+        };
+        for role in ["explorer", "planner", "reviewer", "security"] {
+            assert_eq!(checkout(role), None, "{role}");
+        }
+        for role in ["implementer", "tester"] {
+            assert!(checkout(role).is_some(), "{role}");
+        }
     }
 
     /// Asking for isolation where it cannot be had is refused with a typed
