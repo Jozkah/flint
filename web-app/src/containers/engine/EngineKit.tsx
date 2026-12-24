@@ -313,7 +313,7 @@ export function SearchField({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="w-full min-w-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none md:text-xs"
+        className="w-full min-w-0 self-stretch bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none md:text-xs"
       />
       {trailing && (
         <div className="flex shrink-0 items-center gap-0.5 border-l border-border pl-1">

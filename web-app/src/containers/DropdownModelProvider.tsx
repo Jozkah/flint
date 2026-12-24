@@ -420,7 +420,8 @@ const DropdownModelProvider = memo(function DropdownModelProvider({
             <PopoverTrigger asChild>
             <button
               type="button"
-              className="relative z-20 flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm font-medium outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
+              // Fills the pill, so a tap on its padding opens it too.
+              className="relative z-20 -ml-2 flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 self-stretch rounded-sm pl-2 font-medium outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               {provider && selectedModel?.id ? (
                 <ModelAvatar
@@ -515,7 +516,7 @@ const DropdownModelProvider = memo(function DropdownModelProvider({
               value={searchValue}
               onChange={(e) => setSearchValue(e.target.value)}
               placeholder={t('common:searchModels')}
-              className="min-w-0 flex-1 bg-transparent text-base font-normal text-foreground outline-0 placeholder:text-muted-foreground md:text-[length:calc(var(--ui-font-base)*0.8125)]"
+              className="min-w-0 flex-1 self-stretch bg-transparent text-base font-normal text-foreground outline-0 placeholder:text-muted-foreground md:text-[length:calc(var(--ui-font-base)*0.8125)]"
             />
             {searchValue.length > 0 && (
               <button

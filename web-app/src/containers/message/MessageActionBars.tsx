@@ -168,11 +168,16 @@ export function AssistantMessageActions({
   t: TranslateFn
 }) {
   return (
-    <div className="mt-1.5 flex h-7 flex-nowrap items-center gap-x-0.5 overflow-hidden text-muted-foreground text-xs pointer-coarse:h-11">
+    <div
+      data-testid="reply-actions"
+      // Touch buttons are larger and always shown: on a phone they need a
+      // second line, where a single one cut the last of them off.
+      className="mt-1.5 flex h-7 flex-nowrap items-center gap-x-0.5 overflow-hidden text-muted-foreground text-xs pointer-coarse:h-auto pointer-coarse:min-h-11 pointer-coarse:flex-wrap"
+    >
       {/* The time is on the header line above. */}
       <div
         className={cn(
-          'flex items-center gap-0.5',
+          'flex items-center gap-0.5 pointer-coarse:flex-wrap',
           // Every reply shows only its speed and tokens until hovered;
           // the actions then take their room and the figures move
           // right. Touch has no hover, so it always shows them.

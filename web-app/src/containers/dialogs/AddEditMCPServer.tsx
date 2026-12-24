@@ -489,7 +489,7 @@ export default function AddEditMCPServer({
       >
         <DialogHeader>
           {/* Room on the right for the dialog's own close button. */}
-          <DialogTitle className="flex items-center justify-between gap-2 pr-8">
+          <DialogTitle className="flex items-center justify-between gap-2 pr-8 pointer-coarse:pr-10">
             <span>
               {editingKey
                 ? t('mcp-servers:editServer')
@@ -498,7 +498,7 @@ export default function AddEditMCPServer({
             <button
               type="button"
               className={cn(
-                'inline-flex h-7 items-center gap-1.5 rounded-md border-[0.8px] border-border px-2 text-xs font-normal text-muted-foreground transition-colors hover:bg-hover-btn hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring pointer-coarse:size-11',
+                'inline-flex h-7 items-center gap-1.5 rounded-md border-[0.8px] border-border px-2 text-xs font-normal text-muted-foreground transition-colors hover:bg-hover-btn hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring pointer-coarse:h-11',
                 isToggled && 'bg-accent text-foreground ring-1 ring-border'
               )}
               title={t('integrations:mcpDialog.jsonToggle')}

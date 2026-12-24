@@ -6,7 +6,7 @@ vi.mock('@/i18n/react-i18next-compat', () => ({
   useTranslation: () => ({ t: (key: string) => `t(${key})` }),
 }))
 
-import { CapabilityChips, TBox, TBOX_ROW } from '../EngineKit'
+import { CapabilityChips, SearchField, TBox, TBOX_ROW } from '../EngineKit'
 
 describe('TBox', () => {
   it('is a table whose header cells are column headers, not hidden from assistive tech', () => {
@@ -35,6 +35,13 @@ describe('TBox', () => {
     )
     expect(screen.queryByRole('table')).toBeNull()
     expect(screen.getByRole('list')).toBeInTheDocument()
+  })
+})
+
+describe('SearchField', () => {
+  it('takes a tap anywhere in its box, not only on the line of text', () => {
+    render(<SearchField value="" onChange={() => {}} placeholder="Find" />)
+    expect(screen.getByRole('searchbox', { name: 'Find' })).toHaveClass('self-stretch')
   })
 })
 

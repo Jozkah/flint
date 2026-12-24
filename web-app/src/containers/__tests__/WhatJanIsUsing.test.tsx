@@ -464,6 +464,6 @@ describe('WhatJanIsUsingToggle', () => {
   it('drops its label to screen readers in a narrow header', () => {
     render(<WhatJanIsUsingToggle open={false} onToggle={() => {}} />)
     const label = screen.getByText('context:details')
-    expect(label.className).toContain('@max-[24rem]/hslot:sr-only')
+    expect(label.className).toContain('@max-[56rem]/bar:sr-only')
   })
 })

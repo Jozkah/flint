@@ -5,6 +5,22 @@ import '@testing-library/jest-dom'
 import { Button } from '../button'
 
 describe('Button', () => {
+  // The look stays; on a touch screen the button answers in 44px around itself.
+  it('is easy to hit with a finger at every size', () => {
+    const sizes = ['default', 'xs', 'sm', 'lg', 'icon', 'icon-xs', 'icon-sm', 'icon-lg'] as const
+    render(<>{sizes.map((s) => <Button key={s} size={s} variant="outline">{s}</Button>)}</>)
+    for (const s of sizes) expect(screen.getByRole('button', { name: s })).toHaveClass('touch-target', 'relative')
+  })
+
+  // The primary button clips its overflow, and with it any larger hit area.
+  it('makes a primary button itself 44px tall on touch', () => {
+    render(<><Button>Save</Button><Button size="sm">Small</Button><Button size="xs">Tiny</Button><Button variant="outline">Other</Button></>)
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveClass('pointer-coarse:min-h-11')
+    expect(screen.getByRole('button', { name: 'Small' })).toHaveClass('pointer-coarse:min-h-11')
+    expect(screen.getByRole('button', { name: 'Tiny' })).not.toHaveClass('pointer-coarse:min-h-11')
+    expect(screen.getByRole('button', { name: 'Other' })).not.toHaveClass('pointer-coarse:min-h-11')
+  })
+
   it('renders button with children', () => {
     render(<Button>Click me</Button>)
 

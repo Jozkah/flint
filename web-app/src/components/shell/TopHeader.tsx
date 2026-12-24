@@ -167,7 +167,7 @@ export function TopHeader() {
       {...dragRegion}
       data-testid="context-bar"
       className={cn(
-        'flex h-[52px] w-full shrink-0 items-center gap-3 px-3',
+        '@container/bar flex h-[52px] w-full shrink-0 items-center gap-3 px-3',
         inset.macLeftPad && 'pl-24'
       )}
       style={{
@@ -199,8 +199,7 @@ export function TopHeader() {
         )
       )}
 
-      {/* The breadcrumb takes the title's full width first; the page slot
-          beside it gives way (it clips) before the title truncates. */}
+      {/* The title takes what the page's own controls leave, and truncates. */}
       <nav
         aria-label={t('common:shell.breadcrumb')}
         className="flex min-w-0 flex-[0_1_auto] items-center gap-2 text-sm leading-none"
@@ -208,7 +207,7 @@ export function TopHeader() {
       >
         <Link
           to={crumb.parentTo}
-          className="group/bc flex shrink-0 items-center gap-2 rounded-md text-muted-foreground transition-colors outline-hidden hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40"
+          className="group/bc touch-target relative flex shrink-0 items-center gap-2 rounded-md text-muted-foreground transition-colors outline-hidden hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40"
         >
           <Icon name="hd-dashboard" />
           <span className="hidden sm:inline">{t(crumb.parentKey)}</span>
@@ -232,13 +231,12 @@ export function TopHeader() {
         ref={headerSlot?.setSlot}
         {...dragRegion}
         data-testid="header-slot"
-        // Wraps rather than clips: a control that does not fit drops to a
-        // hidden second line whole, never shown cut in half at the edge. A
-        // size container, so page controls can compact themselves first. On a
-        // phone it keeps room for its widest control (the 44px More button),
-        // so the breadcrumb truncates instead of the slot running under the
-        // header's own buttons (U06).
-        className="@container/hslot flex h-full min-w-0 flex-[1_1_0%] flex-wrap items-center gap-x-2 overflow-hidden pl-0.5 [align-content:safe_center] max-sm:min-w-fit"
+        // Never narrower than the controls in it, so a long title truncates
+        // instead of pushing them out of sight or under the header's own
+        // buttons (U06). It must not be a size container itself: that would
+        // make its contents count for nothing here. Controls that compact
+        // themselves ask the header (`@container/bar`).
+        className="flex h-full min-w-min flex-[1_1_0%] flex-wrap items-center gap-x-2 overflow-hidden pl-0.5 [align-content:safe_center]"
       />
 
       <div className="flex shrink-0 items-center gap-1.5">

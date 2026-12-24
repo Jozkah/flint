@@ -287,6 +287,21 @@
   }
 }
 
+/* On a touch screen, an already positioned control answers in at least 44px
+   around itself without looking any larger. Sideways it grows by 4px at most, so
+   neighbours in a row keep their own taps; one that is 44px already grows by
+   nothing. */
+@utility touch-target {
+  @media (pointer: coarse) {
+    &::after {
+      content: '';
+      position: absolute;
+      inset-inline: clamp(-4px, (100% - 44px) / 2, 0px);
+      inset-block: min(0px, (100% - 44px) / 2);
+    }
+  }
+}
+
 @utility hit-y {
   position: relative;
   &::after {
