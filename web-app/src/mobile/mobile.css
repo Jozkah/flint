@@ -103,8 +103,30 @@ svg.i{width:16px;height:16px;flex:none}
 .ah b{color:var(--foreground);font-weight:600}
 .prose{font-size:14px;line-height:1.6;color:var(--foreground)}
 .prose p{margin:0 0 8px}.prose p:last-child{margin:0}
+.prose{overflow-wrap:anywhere}
+.prose>:first-child{margin-top:0}.prose>:last-child{margin-bottom:0}
 .prose code{background:var(--accent);border-radius:5px;padding:1px 5px;font-size:12.5px}
-.prose ul{margin:0 0 8px;padding-left:18px}
+.prose :is(h1,h2,h3,h4,h5,h6){font-weight:600;line-height:1.35;margin:18px 0 6px;font-size:14px}
+.prose h1{font-size:18px}.prose h2{font-size:16px}.prose h3{font-size:15px}
+.prose strong{font-weight:600}.prose em{font-style:italic}.prose del{color:var(--muted-foreground)}
+.prose a{color:var(--info);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+.prose a.cite{display:inline-block;padding:0 6px;border-radius:6px;background:var(--accent);color:var(--fg-2);font-size:11.5px;line-height:18px;text-decoration:none}
+.prose :is(ul,ol){margin:0 0 8px;padding-inline-start:22px}
+.prose ul{list-style:disc}.prose ol{list-style:decimal}
+.prose li{margin:2px 0}.prose li>:is(ul,ol){margin-bottom:0}
+.prose li:has(>input){list-style:none;margin-inline-start:-20px}.prose li>input{margin-inline-end:6px;vertical-align:-2px}
+.prose blockquote{margin:0 0 8px;padding-inline-start:12px;border-inline-start:2px solid var(--border);color:var(--muted-foreground)}
+.prose hr{border:0;border-top:1px solid var(--border);margin:14px 0}
+.prose .tblw{overflow-x:auto;margin:0 0 10px;border:.8px solid var(--border);border-radius:10px}
+.prose table{border-collapse:collapse;width:max-content;min-width:100%;font-size:13px;overflow-wrap:normal}
+.prose :is(th,td){max-width:260px;padding:7px 10px;text-align:start;vertical-align:top;border-bottom:.8px solid var(--border)}
+.prose th{font-weight:600;background:var(--accent);white-space:nowrap}.prose tr:last-child td{border-bottom:0}
+.prose .cblk{margin:0 0 10px;border:.8px solid var(--border);border-radius:10px;background:var(--card);overflow:hidden}
+.prose .cbh{display:flex;align-items:center;justify-content:space-between;padding-inline-start:10px;font:11.5px/1 var(--mono);color:var(--muted-foreground)}
+.prose .cbh .ib{width:40px;height:36px;color:inherit}.prose .cbh .ib svg.i{width:15px;height:15px}
+.prose .cblk pre{margin:0;padding:2px 10px 10px;overflow-x:auto;font:12.5px/1.6 var(--mono);white-space:pre}
+.prose .cblk code{background:none;padding:0;font:inherit;overflow-wrap:normal}
+.prose .katex-display{overflow-x:auto;overflow-y:hidden;margin:8px 0;padding:2px 0}
 .caret{display:inline-block;width:7px;height:14px;background:var(--foreground);vertical-align:-2px;animation:ping 1s infinite;border-radius:1px}
 .macts{display:flex;align-items:center;gap:0;margin-top:6px;color:var(--muted-foreground)}
 .macts .ib{width:30px;height:30px;color:var(--muted-foreground)}

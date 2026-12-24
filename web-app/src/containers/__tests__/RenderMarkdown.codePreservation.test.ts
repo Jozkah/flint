@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalizeLatex } from '../RenderMarkdown'
+import { normalizeLatex } from '@/lib/normalizeLatex'
 
 describe('normalizeLatex keeps code verbatim', () => {
   it.each([
