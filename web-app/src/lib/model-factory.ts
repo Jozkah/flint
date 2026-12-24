@@ -69,6 +69,7 @@ import { plainContents } from '@/lib/model/refusedContents'
 import { refusedSettings } from '@/lib/model/refusedSettings'
 import { selfContainedHistory } from '@/lib/model/selfContainedHistory'
 import { withQuirks } from '@/lib/model/serverQuirks'
+import { withoutSilentTurns } from '@/lib/model/silentTurns'
 import { endsWithoutAWord } from '@/lib/model/unendedReplies'
 import {
   pastCallsNeedTools,
@@ -662,7 +663,7 @@ export class ModelFactory {
     const model = await this.createFor(modelId, provider, parameters, streamThreadId)
     return wrapLanguageModel({
       model: model as LanguageModelV3,
-      middleware: [distinctCallIds(), endsWithoutAWord()],
+      middleware: [withoutSilentTurns(), distinctCallIds(), endsWithoutAWord()],
     })
   }
 
@@ -1187,6 +1188,7 @@ export class ModelFactory {
 
     const keyChain = providerRemoteApiKeyChain(provider)
     const sendFetch = withQuirks(getRuntimeFetch(), [
+      plainContents({ baseUrl: provider.base_url, modelId }),
       plainCallIds({ baseUrl: provider.base_url, modelId }),
       refusedSettings({ baseUrl: provider.base_url, modelId }),
     ])

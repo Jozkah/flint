@@ -38,6 +38,10 @@ export function geminiServer(replies: Part[][]) {
   const signed = new Set<string>()
 
   const complaint = ({ contents }: Sent): string | undefined => {
+    const empty = contents.findIndex(({ parts }) => !parts.some((p) => !p.thought))
+    if (empty >= 0) {
+      return `* GenerateContentRequest.contents[${empty}].parts: contents.parts must not be empty.`
+    }
     const turn = contents
       .map(({ role, parts }) => role === 'user' && parts.some((p) => !p.functionResponse))
       .lastIndexOf(true)

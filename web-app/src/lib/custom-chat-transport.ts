@@ -489,6 +489,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    */
   protected goesOnWithoutTools = true
 
+  /**
+   * Whether a message of the user's that was never answered still goes with the
+   * next one. Cowork turns this on, where it is the task.
+   */
+  protected keepsUnanswered = false
+
   /** The server and model the last request offered tools to, if it did. */
   private toolsWentTo: { baseUrl: string | undefined; modelId: string } | null = null
 
@@ -2409,7 +2415,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
               )
             )
           )
-        )
+        ),
+        { keepUnanswered: this.keepsUnanswered }
       )
     )
 

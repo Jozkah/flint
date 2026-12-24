@@ -283,12 +283,15 @@ export function splitAssistantToolWaves(messages: UIMessage[]): UIMessage[] {
  *    were never answered; merging their text would resend a failed question
  *    inside the next one while the UI shows them as separate bubbles. Their
  *    attachments are carried forward (see carryAttachmentsForward).
+ *    With `keepUnanswered` they become one message instead: in Cowork the
+ *    earlier one is the task, and the later one may be Flint's own reminder.
  *
  * Adjacent assistant messages are intentionally left alone: the Anthropic
  * serial-tool-use wave-split in `sendMessages` deliberately produces them.
  */
 export function coalesceMessagesForAlternation(
-  messages: UIMessage[]
+  messages: UIMessage[],
+  { keepUnanswered = false } = {}
 ): UIMessage[] {
   const filtered = messages.filter((m) => !isAssistantMessageEmpty(m))
   if (filtered.length <= 1) return filtered
@@ -304,7 +307,7 @@ export function coalesceMessagesForAlternation(
         ?.continuedFrom
       out[out.length - 1] = {
         ...cur,
-        parts: seed
+        parts: seed || keepUnanswered
           ? [...(prev.parts ?? []), ...(cur.parts ?? [])]
           : carryAttachmentsForward(prev.parts, cur.parts),
       }
