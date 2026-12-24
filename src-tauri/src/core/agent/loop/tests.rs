@@ -1282,6 +1282,38 @@ async fn a_third_empty_reply_ends_the_turn_instead_of_looping() {
     assert!(result["choices"][0]["message"]["content"].is_null());
 }
 
+/// A model that declines has answered. Asked again it declines again, and
+/// every time is paid for.
+#[tokio::test]
+async fn a_model_that_declines_is_not_asked_again() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let declined = json!({
+        "choices": [{ "message": { "content": serde_json::Value::Null }, "finish_reason": "content_filter" }]
+    });
+    let model = MockModel::new(vec![declined.clone(), declined.clone(), declined]);
+    let result = run_turn_cycle(
+        &tx,
+        &json!({}),
+        "m",
+        &[],
+        vec![json!({ "role": "user", "content": "hi" })],
+        8,
+        &mut SessionBudget::new(None),
+        &model,
+        &MockTool::default(),
+        crate::core::agent::plan::RunMode::Normal,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(model.requests.lock().unwrap().len(), 1);
+    assert_eq!(result["choices"][0]["finish_reason"], "content_filter");
+}
+
 /// AH-026, found by the forced-kill exercise's first attempt: the loop
 /// published its conversation only at a natural stop, so a run killed
 /// between a completed tool step and its next request left no record of

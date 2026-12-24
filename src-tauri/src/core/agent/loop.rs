@@ -5652,7 +5652,9 @@ async fn run_turn_cycle(
             // than asking again until a budget runs out.
             // Twice, not once: a model whose tool call was just denied is
             // often silent on the first nudge too.
-            if final_text.trim().is_empty() && empty_retries < MAX_EMPTY_REPLY_RETRIES {
+            // Not where the model declined: that is its answer.
+            let declined = stop_reason_of(&completion) == "content_filter";
+            if final_text.trim().is_empty() && !declined && empty_retries < MAX_EMPTY_REPLY_RETRIES {
                 empty_retries += 1;
                 crate::core::agent::reminder::attach(
                     &mut conversation_messages,
