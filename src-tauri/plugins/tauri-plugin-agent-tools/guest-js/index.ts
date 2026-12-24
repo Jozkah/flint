@@ -1113,6 +1113,8 @@ export type OmittedTool = {
 
 export type AdvertisedTools = {
   schemas: ToolSchema[]
+  /** Tools for a subagent whose allowlist names them, not for the agent `schemas` is for. */
+  childSchemas: ToolSchema[]
   omitted: OmittedTool[]
 }
 

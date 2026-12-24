@@ -14,6 +14,7 @@ vi.mock('@/lib/coworkTools', async (orig) => ({
 }))
 
 import { CoworkChatTransport } from '../coworkTransport'
+import { recordChildSchemas } from '../gitRead'
 import { CHAT_SLOT_ID, COWORK_SLOT_ID } from '@/constants/models'
 import { useModelProvider } from '@/hooks/useModelProvider'
 
@@ -439,6 +440,23 @@ describe('lean Cowork tool set', () => {
     await t.refreshTools()
     expect(Object.keys(t.childToolSet).sort()).toEqual(Object.keys(full()).sort())
     expect(Object.keys(t.childToolSet)).not.toContain('enable_tools')
+  })
+
+  it('lends a subagent git_read when the run holds git, and never offers it itself', async () => {
+    recordChildSchemas([
+      { type: 'function', function: { name: 'git_read', description: 'reads', parameters: {} } },
+    ])
+    const t = new CoworkChatTransport('s1', config({ offerGroups: [] }))
+    await t.refreshTools()
+    expect(Object.keys(t.childToolSet)).not.toContain('git_read')
+
+    buildCoworkTools.mockImplementation(async () => ({ ...full(), git: {} }))
+    const withGit = new CoworkChatTransport('s2', config({ offerGroups: [] }))
+    await withGit.refreshTools()
+    expect(Object.keys(withGit.childToolSet)).toContain('git_read')
+    expect(names(withGit)).not.toContain('git_read')
+    expect(withGit.heldBackTools.map((h) => h.name)).not.toContain('git_read')
+    recordChildSchemas([])
   })
 
   it('reports the held-back tools for the context popover', async () => {

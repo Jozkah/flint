@@ -427,7 +427,7 @@ pub fn required_capabilities(tool: &str) -> Vec<&'static str> {
         | "skill_list" | "skill_read" | "message_check" | "git_inspect" | "windows_events" | "host_query" | "local_http" | "docker" | "host_action" | "host_build" | "clipboard" | "open_path" | "computer" | "host_powershell" | "host_package" | "host_wsl" | "host_ssh" | "notify_user" => vec![capability::FS_READ],
         // Runs the host's git/gh directly (no shell, no sandbox); each call is
         // confined and classified by the tool itself and the gate.
-        "git" => vec![capability::FS_READ],
+        "git" | "git_read" => vec![capability::FS_READ],
         // Runs an installed browser against a local app with a temporary
         // profile: no project file is read or written, and whether a browser
         // is installed is answered by the tool itself, with how to fix it.

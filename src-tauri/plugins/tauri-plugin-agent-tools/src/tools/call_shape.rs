@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 fn schema_of(tool: &str) -> Option<Value> {
     super::schema::builtin_tool_schemas()
         .into_iter()
+        .chain(super::schema::subagent_only_schemas())
         .find(|s| s.pointer("/function/name").and_then(Value::as_str) == Some(tool))
         .and_then(|s| s.pointer("/function/parameters").cloned())
 }

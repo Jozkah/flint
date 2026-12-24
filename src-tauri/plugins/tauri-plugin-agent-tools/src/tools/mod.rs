@@ -16,6 +16,7 @@ pub mod fuzzy_edit;
 pub mod gate;
 pub mod git_attribution;
 pub mod git_native;
+pub mod git_read;
 pub mod git_tool;
 pub mod host_action;
 pub mod host_build;
@@ -884,6 +885,15 @@ pub const BUILTIN_TOOLS: &[BuiltinTool] = &[
         capability: Capability::Write,
         path_args: &[],
     },
+    // The local reads of `git` and nothing else (tools/git_read.rs), for the
+    // subagent roles that may change nothing. `Read` because the handler
+    // refuses every other call before Git starts, whoever makes it. Not in the
+    // list surfaces advertise from (`schema::subagent_only_schemas`).
+    BuiltinTool {
+        name: "git_read",
+        capability: Capability::Read,
+        path_args: &[],
+    },
     // Cross-session messaging (docs/SESSION_MESSAGING.md). They touch only the
     // mailbox under the Jan data folder -- no project file, no network -- so
     // they are `Read` with no path arguments, and always allowed by the gate.
@@ -1222,7 +1232,16 @@ mod tests {
         // + ocr, text out of an image or PDF with the OS engine.
         // + apply_patch, a multi-file patch gated path by path.
         // + studio_list_generations, studio_generate_image and studio_open_in_editor, which the desktop answers itself.
-        assert_eq!(BUILTIN_TOOLS.len(), 62);
+        // + git_read, the local reads of `git` for roles that may change nothing.
+        assert_eq!(BUILTIN_TOOLS.len(), 63);
+    }
+
+    /// `Read` is what lets a read-only role hold it, so the handler has to
+    /// earn it: see `git_read`'s own tests.
+    #[test]
+    fn git_read_is_a_read_and_git_is_not() {
+        assert_eq!(lookup("git_read").map(|t| t.capability), Some(Capability::Read));
+        assert_eq!(lookup("git").map(|t| t.capability), Some(Capability::Write));
     }
 
     #[test]
