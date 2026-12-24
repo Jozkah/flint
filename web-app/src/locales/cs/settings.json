@@ -1061,6 +1061,7 @@
           "noOutput": "Nic nebylo zapsáno.",
           "stoppedPlain": "Zastaveno bez dokončení.",
           "finishedNoFiles": "Dokončeno bez změny jakéhokoli souboru.",
+          "checkFailed": "Kontrolou neprošlo.",
           "working_one": "Pracuje se na tom: zatím {{count}} krok.",
           "working_few": "Pracuje se na tom: zatím {{count}} kroky.",
           "working_many": "Pracuje se na tom: zatím kroků: {{count}}.",

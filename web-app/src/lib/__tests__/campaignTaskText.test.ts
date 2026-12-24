@@ -42,6 +42,9 @@ describe('campaignTaskText', () => {
     expect(headlineTextOf(t, 'wrote', params({ counted: false }))).toContain('wroteUncounted')
     const stopped = headlineTextOf(t, 'wroteStopped', params({ failures: 1 }))
     expect(stopped).toContain('. settings:campaigns.board.story.stop.one')
+    expect(headlineTextOf(t, 'wroteCheckFailed', params({ failures: 1 }))).toMatch(
+      /story\.wrote\{.*\. settings:campaigns\.board\.story\.headline\.checkFailed$/
+    )
     expect(headlineTextOf(t, 'working', params())).toContain('headline.working{"count":3}')
     expect(headlineTextOf(t, 'waiting', params())).toContain('"tasks":"A, B"')
     expect(headlineTextOf(t, 'skipped', params())).toBe('settings:campaigns.board.story.headline.skipped')

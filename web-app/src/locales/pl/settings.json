@@ -1061,6 +1061,7 @@
           "noOutput": "Nic nie zapisano.",
           "stoppedPlain": "Zatrzymano bez ukończenia.",
           "finishedNoFiles": "Zakończono bez zmian w plikach.",
+          "checkFailed": "Nie przeszło kontroli.",
           "working_one": "W trakcie pracy, dotąd kroków: {{count}}.",
           "working_other": "W trakcie pracy, dotąd kroków: {{count}}.",
           "working_few": "W trakcie pracy, dotąd kroków: {{count}}.",

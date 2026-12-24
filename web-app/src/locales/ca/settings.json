@@ -1058,6 +1058,7 @@
           "noOutput": "No s'ha escrit res.",
           "stoppedPlain": "Aturada sense acabar.",
           "finishedNoFiles": "Acabada sense canviar cap fitxer.",
+          "checkFailed": "No ha superat la comprovació.",
           "working_one": "Treballant-hi: {{count}} pas fins ara.",
           "working_other": "Treballant-hi: {{count}} passos fins ara.",
           "working_many": "Treballant-hi: {{count}} passos fins ara.",

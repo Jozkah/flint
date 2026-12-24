@@ -1085,6 +1085,7 @@
           "noOutput": "Nada foi escrito.",
           "stoppedPlain": "Parou sem terminar.",
           "finishedNoFiles": "Concluiu sem alterar nenhum arquivo.",
+          "checkFailed": "Não passou na verificação.",
           "working_one": "Em andamento: {{count}} etapa até agora.",
           "working_other": "Em andamento: {{count}} etapas até agora.",
           "working_many": "Em andamento: {{count}} etapas até agora.",

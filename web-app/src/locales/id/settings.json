@@ -1049,6 +1049,7 @@
           "noOutput": "Tidak ada yang ditulis.",
           "stoppedPlain": "Berhenti tanpa selesai.",
           "finishedNoFiles": "Selesai tanpa mengubah file apa pun.",
+          "checkFailed": "Tidak lolos pemeriksaan.",
           "working_one": "Sedang dikerjakan: sejauh ini {{count}} langkah.",
           "working_other": "Sedang dikerjakan: sejauh ini {{count}} langkah.",
           "starting": "Baru mulai.",

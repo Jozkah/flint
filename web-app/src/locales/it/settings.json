@@ -1056,6 +1056,7 @@
           "noOutput": "Non è stato scritto nulla.",
           "stoppedPlain": "Interrotta senza finire.",
           "finishedNoFiles": "Terminata senza modificare alcun file.",
+          "checkFailed": "Non ha superato il controllo.",
           "working_one": "In corso: {{count}} passaggio finora.",
           "working_other": "In corso: {{count}} passaggi finora.",
           "working_many": "In corso: {{count}} passaggi finora.",

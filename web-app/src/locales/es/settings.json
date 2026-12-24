@@ -1229,6 +1229,7 @@
           "noOutput": "No se escribió nada.",
           "stoppedPlain": "Detenida sin terminar.",
           "finishedNoFiles": "Terminada sin cambiar ningún archivo.",
+          "checkFailed": "No superó la comprobación.",
           "working_one": "En ello: {{count}} paso hasta ahora.",
           "working_other": "En ello: {{count}} pasos hasta ahora.",
           "working_many": "En ello: {{count}} pasos hasta ahora.",

@@ -1056,6 +1056,7 @@
           "noOutput": "Chưa ghi gì cả.",
           "stoppedPlain": "Đã dừng mà chưa hoàn tất.",
           "finishedNoFiles": "Đã xong mà không thay đổi tệp nào.",
+          "checkFailed": "Không vượt qua bước kiểm tra.",
           "working_one": "Đang thực hiện: đã làm {{count}} bước.",
           "working_other": "Đang thực hiện: đã làm {{count}} bước.",
           "working_many": "Đang thực hiện: đã làm {{count}} bước.",

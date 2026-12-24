@@ -1224,6 +1224,7 @@
           "noOutput": "कुछ नहीं लिखा गया।",
           "stoppedPlain": "बिना पूरा हुए रुक गया।",
           "finishedNoFiles": "कोई फ़ाइल बदले बिना पूरा हुआ।",
+          "checkFailed": "यह जाँच में पास नहीं हुआ।",
           "working_one": "काम जारी है: अब तक {{count}} चरण।",
           "working_other": "काम जारी है: अब तक {{count}} चरण।",
           "starting": "अभी शुरू ही हुआ है।",

@@ -1051,6 +1051,7 @@
           "noOutput": "Es wurde nichts geschrieben.",
           "stoppedPlain": "Angehalten, ohne fertig zu werden.",
           "finishedNoFiles": "Fertig, ohne Dateien zu ändern.",
+          "checkFailed": "Hat die Prüfung nicht bestanden.",
           "working_one": "In Arbeit: bisher {{count}} Schritt.",
           "working_other": "In Arbeit: bisher {{count}} Schritte.",
           "starting": "Fängt gerade erst an.",

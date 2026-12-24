@@ -1051,6 +1051,7 @@
           "noOutput": "Hiçbir şey yazılmadı.",
           "stoppedPlain": "Bitirmeden durduruldu.",
           "finishedNoFiles": "Hiçbir dosyayı değiştirmeden bitti.",
+          "checkFailed": "Kontrolden geçemedi.",
           "working_one": "Üzerinde çalışılıyor: şimdiye kadar {{count}} adım.",
           "working_other": "Üzerinde çalışılıyor: şimdiye kadar {{count}} adım.",
           "starting": "Daha yeni başlıyor.",

@@ -1051,6 +1051,7 @@
           "noOutput": "何も書き込まれませんでした。",
           "stoppedPlain": "完了せずに停止しました。",
           "finishedNoFiles": "ファイルを変更せずに完了しました。",
+          "checkFailed": "チェックに合格しませんでした。",
           "working_one": "作業中: これまでに {{count}} ステップ。",
           "working_other": "作業中: これまでに {{count}} ステップ。",
           "starting": "開始したところです。",

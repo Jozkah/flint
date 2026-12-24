@@ -1224,6 +1224,7 @@
           "noOutput": "작성된 내용이 없습니다.",
           "stoppedPlain": "끝내지 못하고 멈췄습니다.",
           "finishedNoFiles": "파일을 변경하지 않고 끝났습니다.",
+          "checkFailed": "검사를 통과하지 못했습니다.",
           "working_one": "작업 중: 지금까지 {{count}}단계",
           "working_other": "작업 중: 지금까지 {{count}}단계",
           "starting": "막 시작했습니다.",

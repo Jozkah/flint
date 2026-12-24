@@ -106,6 +106,14 @@ describe('headlineOf', () => {
     expect(headlineOf(t('failed'), [], story({ files: 0, steps: failing })).kind).toBe('stoppedFailing')
     expect(headlineOf(t('failed'), [], story({ files: 0 })).kind).toBe('stoppedPlain')
   })
+  it('says that the check did not pass, not that a command failed on the way', () => {
+    const steps = [{ kind: 'command' as const, label: 'sh', ok: false }]
+    for (const verdict of ['FAIL', 'PARTIAL'] as const) {
+      const failed = { ...t('failed'), verdict }
+      expect(headlineOf(failed, [], story({ steps })).kind).toBe('wroteCheckFailed')
+      expect(headlineOf(failed, [], story({ files: 0, steps })).kind).toBe('checkFailed')
+    }
+  })
   it('names what a waiting task waits for', () => {
     const h = headlineOf(
       { status: 'pending', dependsOn: ['a'] },

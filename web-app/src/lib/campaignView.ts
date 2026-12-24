@@ -234,6 +234,16 @@ export function isVerificationBlocked(
   return task.status === 'completed' && task.verdict === 'BLOCKED'
 }
 
+/** A task that ran to its end and that the check then turned down. */
+export function isVerificationFailed(
+  task: Pick<CampaignTask, 'status'> & Partial<Pick<CampaignTask, 'verdict'>>
+): boolean {
+  return (
+    task.status === 'failed' &&
+    (task.verdict === 'FAIL' || task.verdict === 'PARTIAL')
+  )
+}
+
 export function dotOf(
   task: Pick<CampaignTask, 'status' | 'dependsOn'> &
     Partial<Pick<CampaignTask, 'verdict'>>,
@@ -802,6 +812,16 @@ export function recoveryOf(
       .map((t) => t.id),
     actions,
   }
+}
+
+/** What a check found wrong with a task it turned down; null for any other task. */
+export function checkFindingsOf(
+  task: Pick<CampaignTask, 'status' | 'detail'> &
+    Partial<Pick<CampaignTask, 'verdict'>>
+): string | null {
+  return isVerificationFailed(task)
+    ? task.detail.replace(/^verification (fail|partial):\s*/i, '').trim()
+    : null
 }
 
 /** Distinct files a session changed, from its recorded tool activity. */

@@ -6,7 +6,7 @@
  */
 import type { Campaign, CampaignTask } from '@/lib/campaignModel'
 import type { ToolActivityItem } from '@/lib/toolActivity'
-import { dotOf, wordOf } from '@/lib/campaignView'
+import { dotOf, isVerificationFailed, wordOf } from '@/lib/campaignView'
 import { formatDuration as formatTime, type TimeTranslate } from '@/lib/time'
 
 // ---------------------------------------------------------------------------
@@ -111,6 +111,8 @@ export type HeadlineKind =
   | 'wroteStopped'
   | 'stoppedFailing'
   | 'stoppedPlain'
+  | 'wroteCheckFailed'
+  | 'checkFailed'
   | 'finishedNoFiles'
   | 'working'
   | 'starting'
@@ -183,6 +185,9 @@ export function headlineOf(
     case 'writing':
       return make(story.steps.length > 0 ? 'working' : 'starting')
     case 'failed':
+      if (isVerificationFailed(task)) {
+        return make(story.files > 0 ? 'wroteCheckFailed' : 'checkFailed')
+      }
       if (story.files > 0) return make('wroteStopped')
       return make(failures > 0 ? 'stoppedFailing' : 'stoppedPlain')
     default:

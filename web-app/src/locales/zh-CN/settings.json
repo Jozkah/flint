@@ -1051,6 +1051,7 @@
           "noOutput": "没有写入任何内容。",
           "stoppedPlain": "未完成就停止了。",
           "finishedNoFiles": "已完成，但没有更改任何文件。",
+          "checkFailed": "未通过检查。",
           "working_one": "正在处理：目前已执行 {{count}} 步。",
           "working_other": "正在处理：目前已执行 {{count}} 步。",
           "starting": "刚刚开始。",

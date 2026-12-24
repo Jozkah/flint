@@ -25,6 +25,7 @@ import {
   type HeadlineKind,
 } from '@/lib/campaignStory'
 import {
+  checkFindingsOf,
   conflictFilesOf,
   isResolving,
   taskCheckOf,
@@ -195,7 +196,8 @@ export function TaskRow({
     ? recovery.reason
     : needsHelp
       ? task.detail
-      : failure?.error || (failed || stuck ? task.detail : '')
+      : (checkFindingsOf(task) ??
+        (failure?.error || (failed || stuck ? task.detail : '')))
   const stuckBox = stuck ? (
     <TaskStuckBox
       task={task}
