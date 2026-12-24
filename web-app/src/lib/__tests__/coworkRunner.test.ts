@@ -595,6 +595,27 @@ describe('runTurn', () => {
     expect(d.sendStep).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ['at once', []],
+    ['half way through', textStep('Well, ')],
+  ])('says so when the provider declined the reply %s, and does not ask again', async (_, said) => {
+    const declined = {
+      type: 'finish',
+      messageMetadata: { finishReason: 'content-filter' },
+    } as unknown as UIMessageChunk
+    const d = deps([[...said, declined]])
+    const out = await runTurn({
+      messages: [user('hi')],
+      deps: d,
+      signal: new AbortController().signal,
+    })
+    expect(d.sendStep).toHaveBeenCalledTimes(1)
+    expect(out).toMatchObject({
+      stoppedBy: 'error',
+      errorText: 'The model declined to answer this. Try rewording the request.',
+    })
+  })
+
   it('keeps stepping while the model asks for tools', async () => {
     const d = deps([toolStep('read'), toolStep('read', 'c2'), textStep('done')])
     const out = await runTurn({

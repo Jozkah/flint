@@ -78,6 +78,12 @@ describe('a turn that wrote no answer', () => {
     expect(screen.getByTestId('empty-reply')).toHaveTextContent(/used tools/i)
   })
 
+  it('says that the model declined to answer', () => {
+    const msg = makeMessage({ text: '', finishReason: 'content-filter' })
+    render(<RoomTranscript room={makeRoom()} journal={asJournal([msg])} liveTurn={null} />)
+    expect(screen.getByTestId('empty-reply')).toHaveTextContent('model-errors:refusal')
+  })
+
   it('stays out of an answered turn', () => {
     render(<RoomTranscript room={makeRoom()} journal={asJournal([makeMessage({ text: 'Done.' })])} liveTurn={null} />)
     expect(screen.queryByTestId('empty-reply')).not.toBeInTheDocument()

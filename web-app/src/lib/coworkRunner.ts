@@ -22,6 +22,8 @@ import {
   type Deadline,
 } from '@/lib/runDeadline'
 import { decideRetry, failureFacts, waitFor } from '@/lib/runRetry'
+import { isRefusal } from '@/lib/chatFinish'
+import { i18n } from '@/i18n/react-i18next-compat'
 import { WEB_TOOL_NAMES } from '@/lib/webSearchTool'
 import { estimateHistoryTokens, isContextLengthError } from '@/lib/compaction'
 import { withToolInputs } from '@/lib/coworkTurns'
@@ -1031,6 +1033,10 @@ async function afterStep(
   if (late.length > 0) {
     st.messages.push(...late)
     return CONTINUE
+  }
+  // Asking again changes nothing about what the provider objected to.
+  if (isRefusal(result.finishReason)) {
+    return finish(st, 'error', i18n.t('model-errors:refusal'))
   }
   if (!st.autoContinued && result.finishReason === 'length' && result.text.trim()) {
     st.autoContinued = true
