@@ -93,6 +93,10 @@
   right: 16px;
   width: 380px;
 }
+/* Parked above the page, its shadow would show along the top edge. */
+.app:is(.tablet, .laptop) .push:not(.on) {
+  box-shadow: none;
+}
 
 /* A mouse needs something to hold on to. */
 @media (hover: hover) and (pointer: fine) {
