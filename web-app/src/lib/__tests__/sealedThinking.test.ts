@@ -147,8 +147,10 @@ describe('when OpenRouter moves Gemini to another host', () => {
   type Details = { reasoning_details?: { data?: string }[] }
   const sealsIn = (sent: chatApi.Sent) =>
     sent.messages.flatMap((m) => ((m as Details).reasoning_details ?? []).map((d) => d.data))
+  const google = '{"error":{"code":400,"message":"Corrupted thought signature.","status":"INVALID_ARGUMENT"}}'
+  const advice = `Gemini models require OpenRouter reasoning details to be preserved in each request. Please refer to our docs: https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#preserving-reasoning-blocks. Upstream error: ${google}`
   /** Answers each request from the next host in line. */
-  const serve = (hosts: string[], replies: ((host: string) => chatApi.Reply)[]) => {
+  const serve = (hosts: string[], replies: ((host: string) => chatApi.Reply)[], raw = advice) => {
     let host = ''
     const server = chatApi.scripted(
       replies.map((reply) => (sent: chatApi.Sent) => reply(host)(sent)),
@@ -162,10 +164,7 @@ describe('when OpenRouter moves Gemini to another host', () => {
                   error: {
                     message: 'Provider returned error',
                     code: 400,
-                    metadata: {
-                      raw: 'Gemini models require OpenRouter reasoning details to be preserved in each request. Please refer to our docs: https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#preserving-reasoning-blocks. Upstream error: {"error":{"code":400,"message":"Corrupted thought signature.","status":"INVALID_ARGUMENT"}}',
-                      provider_name: host,
-                    },
+                    metadata: { raw, provider_name: host },
                   },
                 }),
                 { status: 400, headers: { 'content-type': 'application/json' } }
@@ -206,8 +205,11 @@ describe('when OpenRouter moves Gemini to another host', () => {
     expect(sealsIn(server.sent.at(-1)!)).toEqual(['Studio-c2'])
   })
 
-  it('a chat goes on', async () => {
-    const server = serve(['Vertex', 'Studio', 'Studio'], [looks('c1'), done])
+  it.each([
+    ['its own advice', advice],
+    ['the words of Google alone', google],
+  ])('a chat goes on after %s', async (_, raw) => {
+    const server = serve(['Vertex', 'Studio', 'Studio'], [looks('c1'), done], raw)
     const chat = new Chat()
     expect(await chat.say('hi')).toBe('done')
     expect(chat.error).toBeUndefined()
