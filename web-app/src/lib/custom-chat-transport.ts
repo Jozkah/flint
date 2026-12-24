@@ -560,6 +560,10 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   estimateRatio(): number {
     return this.contextEstimate.ratio(this.estimateKey)
   }
+  /** The same without slack: what the last requests really came to. */
+  protected seenRatio(): number {
+    return this.contextEstimate.seen(this.estimateKey)
+  }
   /** A compaction this request made, announced on its reply's metadata. */
   private announcedCompaction: CompactionRecord | null = null
   /**
@@ -2562,6 +2566,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       assertEstimatedContextFits(dispatchedEstimate, estimateRatio, maxContextTokens, replyNeeds, {
         ...check,
         strict: false,
+        seen: this.seenRatio(),
       })
     } else if (this.overflowRetry) {
       assertEstimatedContextFits(dispatchedEstimate, estimateRatio, maxContextTokens, 0, {

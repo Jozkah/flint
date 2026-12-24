@@ -195,6 +195,20 @@ describe('a Cowork run in a window its tools almost fill', () => {
     expect(summaries).toBeGreaterThan(0)
     expect(refused).toBe(0)
   })
+
+  // Most servers count fewer tokens in these texts than this app does. In 8K the
+  // difference is all the room there is: the run ended by its own estimate.
+  it('sends what the server has room for, whatever its own estimate says', async () => {
+    const { outcome, ran, refused } = await run({
+      room: 2000,
+      steps: 12,
+      result: 'a line of what it found. '.repeat(120),
+      counts: 0.877,
+    })
+    expect(outcome.stoppedBy).toBe('done')
+    expect(ran).toHaveLength(12)
+    expect(refused).toBe(0)
+  })
 })
 
 describe('an answer longer than the room there is for it', () => {

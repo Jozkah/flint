@@ -39,6 +39,8 @@ export type EstimateCheck = {
    * for the resend after such a refusal, which must not be sent blind again.
    */
   strict?: boolean
+  /** What the server was last seen to count for one estimated token, when known. */
+  seen?: number
   /** What gives this model more room, where the caller knows who sets its window. */
   room?: string
 }
@@ -54,7 +56,8 @@ export const PREFLIGHT_CONTEXT_ERROR_PREFIX = 'The estimated request exceeds the
  * `ContextEstimate`); it carries up to 1.6x of uncertainty. Unless `strict`,
  * the request is refused only when the plain heuristic count (ratio 1) plus
  * the reply reserve is already over the window: a request over only by the
- * calibration margin is sent and the provider decides.
+ * calibration margin is sent and the provider decides. Where the server was
+ * seen to count fewer tokens, its count is the one that must be over.
  */
 export function assertEstimatedContextFits(
   estimated: number,
@@ -64,9 +67,9 @@ export function assertEstimatedContextFits(
   check: string | EstimateCheck = {}
 ): void {
   if (window <= 0) return
-  const { source, breakdown, strict = true, room } =
+  const { source, breakdown, strict = true, room, seen = 1 } =
     typeof check === 'string' ? { source: check } : check
-  const plain = Math.ceil(estimated)
+  const plain = Math.ceil(estimated * Math.min(1, seen))
   const need = Math.ceil(estimated * ratio)
   const over = strict ? need + reserve > window : plain + reserve > window
   if (!over) return
@@ -141,12 +144,17 @@ const RATIO_SLACK = 1.1
 export class ContextEstimate {
   private samples = new Map<string, number[]>()
 
-  ratio(key: string): number {
+  /** The median itself: below 1 where the heuristic counts too many. */
+  seen(key: string): number {
     const recent = this.samples.get(key)
     if (!recent?.length) return 1
     const sorted = [...recent].sort((a, b) => a - b)
     const mid = Math.floor(sorted.length / 2)
-    const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+  }
+
+  ratio(key: string): number {
+    const median = this.seen(key)
     const r = median > 1 ? median * RATIO_SLACK : median
     return Math.min(MAX_ESTIMATE_RATIO, Math.max(MIN_ESTIMATE_RATIO, r))
   }
