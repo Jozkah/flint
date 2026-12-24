@@ -112,6 +112,14 @@ async fn a_model_without_a_place_for_calls_is_told_of_them() {
     for part in ["[read({}) returned]\nfound by functions.read:0", "found by functions.read:1", "and the box?"] {
         assert!(words.contains(part), "{words}");
     }
+    // In one message with the request, the results read like a part of it, and
+    // the model made the same calls again.
+    let mut silent = steered();
+    silent["messages"][2]["content"] = Value::Null;
+    server.answers(None, &silent).await;
+    let sent = server.sent().pop().expect("a request");
+    assert_eq!(roles(&sent), ["system", "user", "assistant", "user"]);
+    assert_eq!(said(&sent)[2]["content"], "…");
 }
 
 #[tokio::test]

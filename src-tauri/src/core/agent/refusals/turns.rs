@@ -135,7 +135,10 @@ fn said_by_the_user(messages: Vec<Value>) -> Vec<Value> {
     out
 }
 
-/// Calls and their results, told by the user.
+/// Calls and their results, told by the user. The turn they were made in stays,
+/// or the model takes the results for a part of the request and begins anew. It
+/// does not say what was called, or the model would write its next call into the
+/// text the same way.
 fn told_by_the_user(messages: Vec<Value>) -> Vec<Value> {
     let mut calls = HashMap::new();
     let mut out = Vec::new();
@@ -149,7 +152,10 @@ fn told_by_the_user(messages: Vec<Value>) -> Vec<Value> {
             let what = calls.get(&message["tool_call_id"]).map_or("A tool", String::as_str);
             let content = joined(json!(format!("[{what} returned]")), message["content"].take(), "\n");
             out.push(json!({ "role": "user", "content": content }));
-        } else if made.is_none() || !is_empty(&message["content"]) {
+        } else {
+            if made.is_some() && is_empty(&message["content"]) {
+                message["content"] = json!("…");
+            }
             out.push(message);
         }
     }

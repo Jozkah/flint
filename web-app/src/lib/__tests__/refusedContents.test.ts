@@ -216,9 +216,13 @@ describe('a server that is particular about who speaks after whom', () => {
     expect(sent.messages).toEqual(messages)
     expect(quirk.learn(refusal, sent)).toBe(true)
     const last = quirk.fit({ messages })
+    // In one message with the request, the results read like a part of it, and
+    // the model made the same calls again.
     expect(last.messages).toEqual([
       messages[0],
-      { role: 'user', content: 'one\n\n[look({}) returned]\nfound' },
+      { role: 'user', content: 'one' },
+      { role: 'assistant', content: '…' },
+      { role: 'user', content: '[look({}) returned]\nfound' },
     ])
     expect(quirk.learn(refusal, last)).toBe(false)
   })

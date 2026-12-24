@@ -57,7 +57,12 @@ function saidByTheUser(messages: Message[]): Message[] {
   return out
 }
 
-/** Calls and their results, told by the user: some templates have no place for them. */
+/**
+ * Calls and their results, told by the user: some templates have no place for
+ * them. The turn they were made in stays, or the model takes the results for a
+ * part of the request and begins anew. It does not say what was called, or the
+ * model would write its next call into the text the same way.
+ */
 function toldByTheUser(messages: Message[]): Message[] {
   const calls = new Map<string | undefined, string>()
   const out: Message[] = []
@@ -68,8 +73,7 @@ function toldByTheUser(messages: Message[]): Message[] {
     if (message.role === 'tool') {
       const what = calls.get(message.tool_call_id) ?? 'A tool'
       out.push({ role: 'user', content: `[${what} returned]\n${asText(message.content)}` })
-    } else if (!tool_calls) out.push(message)
-    else if (said.content) out.push(said)
+    } else out.push(tool_calls ? { ...said, content: said.content || '…' } : message)
   }
   return out
 }
