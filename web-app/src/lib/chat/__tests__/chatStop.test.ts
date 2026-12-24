@@ -190,6 +190,7 @@ function loopDeps(
       toolCallAbortController,
       toolApprovalPromises,
       getAddToolOutput: () => addToolOutput,
+      setChatMessagesRef: { current: null },
     },
     addToolOutput,
     toolCallAbortController,

@@ -67,17 +67,16 @@ type TurnMessage = {
   parts?: ReadonlyArray<{ type: string; state?: unknown }>
 }
 
-/** Whether no tool call of the reply to the last user message has ended yet. */
+/** Whether the reply to the last user message has no earlier step with tools. */
 function isFirstStep(messages: ReadonlyArray<TurnMessage>): boolean {
   const asked = messages.map((m) => m.role).lastIndexOf('user')
   if (asked < 0) return false
-  return !messages
-    .slice(asked + 1)
-    .some((m) =>
-      m.parts?.some(
-        (p) => p.state === 'output-available' || p.state === 'output-error'
-      )
-    )
+  const parts = messages.slice(asked + 1).flatMap((m) => m.parts ?? [])
+  // The latest step may hold calls that already failed inside the stream.
+  const latest = parts.map((p) => p.type).lastIndexOf('step-start')
+  return !(latest < 0 ? parts : parts.slice(0, latest)).some(
+    (p) => p.state === 'output-available' || p.state === 'output-error'
+  )
 }
 
 /**
@@ -100,6 +99,8 @@ export type ChatLoopStop = {
   verdict: LoopVerdict & { tripped: true }
   /** What the refused call returns to the model (and shows in its card). */
   errorText: string
+  /** The same word to the model without a refused call. */
+  note: string
   /** The model was already told once this turn: end the turn now. */
   end: boolean
 }
@@ -121,20 +122,24 @@ export function chatLoopStop(
     takeLoopRecovery(turn.recovery, verdict, turn.calls)
   ) {
     turn.calls = []
+    const note = loopSteerNote(verdict)
     return {
       verdict,
       errorText:
-        `This call was not run. ${loopSteerNote(verdict)} ` +
+        `This call was not run. ${note} ` +
         'If this call already was a different approach, send it again.',
+      note,
       end: false,
     }
   }
   // Calls sent together with the refused one came before the model was told.
   const end = turn.stoppedAt !== null && step > turn.stoppedAt
   turn.stoppedAt ??= step
+  const note = `${loopStopMessage(verdict)}\n\n${loopFinalTurnNote(verdict)}`
   return {
     verdict,
-    errorText: `${loopStopMessage(verdict)}\n\n${loopFinalTurnNote(verdict)}`,
+    errorText: note,
+    note,
     end,
   }
 }
