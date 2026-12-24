@@ -30,6 +30,47 @@ const git = (step: number, n: number, error?: string): ObservedCall => ({
 const rateLimited = (n: number) =>
   `ERROR: \`gh search code term-${n}\` exited with 1\nHTTP 403: API rate limit exceeded for user ID 1.`
 
+describe('a check repeated after a change', () => {
+  const status = (step: number): ObservedCall => ({
+    tool: 'git',
+    input: { args: ['status', '--short', '--branch'] },
+    step,
+    failed: false,
+    result: '## main\n M src/hv.cpp',
+  })
+  const edited = (step: number, diff: string): ObservedCall => ({
+    tool: 'edit',
+    input: { path: 'src/hv.cpp', edits: [{ oldText: diff, newText: `${diff}!` }] },
+    step,
+    failed: false,
+    path: 'src/hv.cpp',
+    after: diff,
+  })
+  const round = (diffOf: (n: number) => string) =>
+    Array.from({ length: REPEAT_LIMIT }, (_, n) => [
+      edited(n * 2, diffOf(n)),
+      status(n * 2 + 1),
+    ]).flat()
+
+  // The run this came from: `git status` after each edit always read " M
+  // hv.cpp", so the fifth one ended a run that was getting somewhere.
+  it('is not a loop, even when it answers the same', () => {
+    expect(detectLoop(round((n) => `+line ${n}`))).toEqual({ tripped: false })
+  })
+
+  it('is one when nothing changed in between', () => {
+    const calls = Array.from({ length: REPEAT_LIMIT }, (_, n) => status(n))
+    expect(detectLoop([edited(0, '+line'), ...calls])).toMatchObject({
+      tripped: true,
+      reason: 'repeated-call',
+    })
+  })
+
+  it('is one when the change is the same one over and over', () => {
+    expect(detectLoop(round(() => '+line'))).toMatchObject({ tripped: true })
+  })
+})
+
 describe('failures are counted per step', () => {
   // The run this came from: one step of eight searches, the first five over
   // GitHub's ten-a-minute limit and the last three fine. It was stopped for

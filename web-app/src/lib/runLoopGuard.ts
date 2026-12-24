@@ -575,11 +575,23 @@ function detectLoopCore(calls: ObservedCall[]): LoopVerdict {
 
   const exact = new Map<string, number>()
   const lastResult = new Map<string, string>()
+  const changes = new Set<string>()
   const failures = new Map<string, number>()
   const firstCall = oncePerStep()
   const firstFailure = oncePerStep()
   for (const call of calls) {
     const key = canonicalKey(call)
+    if (call.failed === false && call.path && call.after) {
+      // A new change to a file: looking again at what was looked at before is
+      // checking the work, not repeating it.
+      const change = `${call.path}::${call.after}`
+      if (!changes.has(change)) {
+        const own = exact.get(key)
+        exact.clear()
+        if (own) exact.set(key, own)
+      }
+      changes.add(change)
+    }
     let seen = (exact.get(key) ?? 0) + (firstCall(key, call) ? 1 : 0)
     if (call.failed === false && call.result !== undefined) {
       // A success that answers differently than the last one is progress.
