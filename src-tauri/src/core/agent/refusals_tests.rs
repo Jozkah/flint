@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::core::agent::refusals;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -527,14 +528,19 @@ async fn a_model_that_cannot_do_both_here_is_asked_where_it_can() {
 }
 
 /// OpenAI's pro and codex models are not served over chat/completions at all.
+/// The app reads the same list of wordings.
 #[tokio::test]
 async fn a_model_that_is_only_served_elsewhere_is_asked_there() {
-    for (status, words) in [
-        (404, "This model is only supported in v1/responses and not in v1/chat/completions."),
-        (404, "This is not a chat model and thus not supported in the v1/chat/completions endpoint. Did you mean to use v1/completions?"),
-        (400, "The chatCompletion operation does not work with the specified model, house-model. Please choose different model and try again."),
-    ] {
-        let refuses = move |body: &Value| body.get("messages").map(|_| (status, openai(words)));
+    let list: BTreeMap<&str, Vec<&str>> =
+        serde_json::from_str(include_str!("../../../../web-app/src/lib/model/needsResponses.fixtures.json"))
+            .expect("fixtures");
+    for words in list["other"].iter().copied() {
+        let server = Fussy::new(move |body| body.get("messages").map(|_| (400, openai(words)))).await;
+        let _ = server.asked(None, &step()).await;
+        assert!(!server.paths().contains(&"responses".to_string()), "{words}");
+    }
+    for words in list["needs"].iter().copied() {
+        let refuses = move |body: &Value| body.get("messages").map(|_| (404, openai(words)));
         for body in [step(), without(&step(), "tools")] {
             let server = Fussy::new(refuses).await;
             server.answers(None, &body).await;

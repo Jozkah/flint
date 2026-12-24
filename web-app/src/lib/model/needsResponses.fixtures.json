@@ -1,0 +1,18 @@
+{
+  "needs": [
+    "This model is only supported in v1/responses and not in v1/chat/completions.",
+    "This is not a chat model and thus not supported in the v1/chat/completions endpoint. Did you mean to use v1/completions?",
+    "The chatCompletion operation does not work with the specified model, house-model. Please choose different model and try again.",
+    "model house-model is not accessible via the /chat/completions endpoint",
+    "house-model is not supported on /chat/completions. Please use the Responses API instead.",
+    "This model does not support chat completions.",
+    "house-model is only available via the Responses API."
+  ],
+  "other": [
+    "The model `house-model` does not exist or you do not have access to it.",
+    "max_tokens is too large",
+    "Invalid schema for response_format 'answer'",
+    "Unsupported parameter: 'temperature' is not supported with this model.",
+    "Image input is not supported by this model."
+  ]
+}

@@ -14,9 +14,14 @@ const OVER_RESPONSES: &str = "over_responses";
 
 static WITHOUT_THINKING: Pattern =
     Pattern::new(|| pattern(r#"set reasoning_effort to ['"`]?none"#));
-/// OpenAI's two wordings and Azure's.
+/// As OpenAI, Azure, Copilot and gateways say it. The app's `NEEDS_RESPONSES`
+/// is its twin.
 static ONLY_THERE: Pattern = Pattern::new(|| {
-    pattern(r"model is only supported in /?v1/responses|not a chat model|chatCompletion operation does not work")
+    pattern(concat!(
+        r"only supported (in|on|with|by|via) (the )?/?(v1/)?responses|(only|available) (in|on|via) (the )?/?(v1/)?responses",
+        r"|use (the )?/?(v1/responses|responses api)|not (supported|accessible) (in|on|via) (the )?/?(v1/)?chat/completions",
+        r"|not a chat model|does not support (the )?chat ?completions|chatCompletion operation does not work",
+    ))
 });
 static CANNOT_STOP: Pattern =
     Pattern::new(|| pattern(r#"(does not support|invalid value:?) ['"`]?none"#));
