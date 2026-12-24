@@ -289,6 +289,24 @@ async fn a_window_too_small_for_the_instructions_says_so() {
     }
 }
 
+/// Somebody who switched automatic compaction off is not summed up until a
+/// request was refused.
+#[tokio::test]
+async fn automatic_compaction_can_be_switched_off() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    let policy = Policy { auto: false, ..Policy::default() };
+    for (window, learned) in [(Some(12_000), None), (None, Some(12_000)), (None, None)] {
+        let body = plan_compaction(&json!({ "model": "m-switched-off" }), &policy, window, learned).unwrap();
+        let model = Writer::new(12_000, 24);
+        let (result, _) = run(&model, body, &tools, opening(2_700)).await;
+        assert_eq!(result.unwrap()["choices"][0]["message"]["content"], "done", "{window:?}");
+        let seen = model.seen();
+        assert_told(&seen.sent);
+        assert!(seen.refused > 0, "{window:?} {learned:?}");
+        assert_eq!(seen.summed_up, seen.refused, "{window:?} {learned:?}: only what was refused is summed up");
+    }
+}
+
 /// The control: a window with room to spare is used as before.
 #[tokio::test]
 async fn a_run_with_room_is_neither_refused_nor_summed_up() {

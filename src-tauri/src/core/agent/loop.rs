@@ -4428,7 +4428,10 @@ fn plan_compaction(
             map.insert(BODY_WINDOW.into(), serde_json::json!(window));
         }
         if let Some(t) = resolved {
-            map.insert(BODY_COMPACT_AT.into(), serde_json::json!(t.compact_at));
+            // Switched off, only a refusal has the conversation summed up.
+            if policy.auto {
+                map.insert(BODY_COMPACT_AT.into(), serde_json::json!(t.compact_at));
+            }
             map.insert(BODY_EFFECTIVE_WINDOW.into(), serde_json::json!(t.effective_window));
         }
     }
