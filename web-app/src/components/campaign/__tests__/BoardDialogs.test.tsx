@@ -23,7 +23,7 @@ const setup = (panel: BoardPanel, over: Record<string, unknown> = {}) => {
   })
   const onClose = vi.fn()
   const onPrimary = vi.fn()
-  render(
+  const board = (panel: BoardPanel) => (
     <BoardDialogs
       panel={panel}
       onClose={onClose}
@@ -39,7 +39,8 @@ const setup = (panel: BoardPanel, over: Record<string, unknown> = {}) => {
       {...over}
     />
   )
-  return { actions, run, onClose, onPrimary }
+  const { rerender } = render(board(panel))
+  return { actions, run, onClose, onPrimary, close: () => rerender(board(null)) }
 }
 
 describe('BoardDialogs', () => {
@@ -79,6 +80,16 @@ describe('BoardDialogs', () => {
     expect(screen.getByText(/npm test/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /review/i }))
     expect(actions.finalize).toHaveBeenCalledWith('c1')
+  })
+
+  it('does not say that nothing will be tested while the review dialog fades out', () => {
+    const css = document.head.appendChild(document.createElement('style'))
+    css.textContent = '[data-state="closed"] { animation-name: fade }'
+    const { close } = setup({ kind: 'review', command: 'npm test' })
+    close()
+    expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'closed')
+    expect(screen.queryByText(/will not be built or tested/)).toBeNull()
+    css.remove()
   })
 
   it('takes the work as it is after a failed final check, without running it again', async () => {

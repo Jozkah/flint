@@ -66,7 +66,7 @@ export function CampaignProposalPanel({ campaign }: { campaign: Campaign }) {
       <CoworkProposalReview
         worktree={{
           path: proposal.scope.worktree,
-          sourceRoot: proposal.scope.project,
+          sourceRoot: campaign.sourceRoot,
         }}
         session={campaign.coordinatorSession}
         title={t('settings:campaigns.board.proposal.title')}

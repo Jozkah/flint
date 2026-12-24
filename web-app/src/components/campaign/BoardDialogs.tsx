@@ -211,9 +211,10 @@ export function BoardDialogs({
             </DialogDescription>
           </DialogHeader>
           <p className="text-xs text-muted-foreground">
-            {panel?.kind === 'review' && panel.command
-              ? t('settings:campaigns.board.review.command', { command: panel.command })
-              : t('settings:campaigns.board.review.noCommand')}
+            {panel?.kind === 'review' &&
+              (panel.command
+                ? t('settings:campaigns.board.review.command', { command: panel.command })
+                : t('settings:campaigns.board.review.noCommand'))}
           </p>
           <DialogFooter>
             <Button
