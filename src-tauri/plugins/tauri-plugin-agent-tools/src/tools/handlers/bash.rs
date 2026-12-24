@@ -3,12 +3,44 @@
 
 use super::*;
 
+/// The folder one split git step runs in, checked like the `git` tool's `cwd`.
+fn split_git_cwd(
+    dir: Option<&str>,
+    start: &Path,
+    plan: &crate::tools::git_tool::GitPlan,
+    roots: &crate::tools::git_tool::Roots,
+) -> Result<PathBuf, String> {
+    let named = dir
+        .filter(|d| !d.is_empty())
+        .map(|d| start.join(d).to_string_lossy().into_owned());
+    crate::tools::git_tool::resolve_cwd(named.as_deref(), plan, roots)
+}
+
+/// Whether every folder the git steps name with `-C` is one this run may read.
+/// When one is not, the command keeps its approval instead of failing.
+pub(super) fn split_folders_allowed(
+    ctx: &ToolContext<'_>,
+    start: &Path,
+    pieces: &[super::super::nul_programs::Piece],
+) -> bool {
+    use super::super::nul_programs::Piece;
+    let roots = crate::tools::git_tool::Roots::from_ctx(ctx);
+    pieces.iter().all(|piece| match piece {
+        Piece::Git { args, dir: Some(dir) } => crate::tools::git_tool::plan("git", args)
+            .and_then(|plan| split_git_cwd(Some(dir), start, &plan, &roots))
+            .is_ok(),
+        _ => true,
+    })
+}
+
 /// Run the pieces of a read-only command in order and join what they say.
 /// Shell steps run in the sandbox as the same `bash` call; git steps run by
-/// the host's git, confined to the folders the run may use.
+/// the host's git, confined to the folders the run may use. `start` is where
+/// the shell starts, which a relative `git -C <dir>` is resolved against.
 pub(super) fn run_split_read_only<'a>(
     args: &'a serde_json::Value,
     ctx: &'a ToolContext<'_>,
+    start: &'a Path,
     pieces: Vec<super::super::nul_programs::Piece>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send + 'a>> {
     Box::pin(async move {
@@ -24,12 +56,12 @@ pub(super) fn run_split_read_only<'a>(
                     }
                     bash(&a, ctx).await
                 }
-                Piece::Git(argv) => {
+                Piece::Git { args: argv, dir } => {
                     let plan = match crate::tools::git_tool::plan("git", &argv) {
                         Ok(p) => p,
                         Err(e) => return format!("ERROR: git: {e}"),
                     };
-                    let cwd = match crate::tools::git_tool::resolve_cwd(None, &plan, &roots) {
+                    let cwd = match split_git_cwd(dir.as_deref(), start, &plan, &roots) {
                         Ok(c) => c,
                         Err(e) => return format!("ERROR: git: {e}"),
                     };
