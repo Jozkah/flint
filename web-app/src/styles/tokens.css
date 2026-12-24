@@ -196,3 +196,61 @@
   --diff-del-bg: rgba(248, 113, 113, 0.07);
   --diff-del-ln: rgba(248, 113, 113, 0.12);
 }
+
+/* Warm dark: the same tones as .dark, shifted to soft charcoal with a hint of
+   warmth. Chosen in Settings > Appearance (useTheme darkPalette); the class
+   sits on <html> beside .dark. Accent contrast is checked against these
+   surfaces too (lib/__tests__/accent.test.ts). */
+.dark.warm {
+  --background: #1B1A19;
+  --foreground: #ECEAE5;
+  --fg-2: #D4D1CA;
+  --card: #201F1E;
+  --card-foreground: #ECEAE5;
+  --popover: #282725;
+  --popover-foreground: #ECEAE5;
+  --primary: #ECEAE5;
+  --primary-foreground: #1B1A19;
+  --primary-hover: #FFFFFF;
+  --primary-pressed: #DAD7D0;
+  --grad: linear-gradient(180deg, #FFFFFF 0%, #DAD7D0 64.697%);
+  --on-grad: #1B1A19;
+  --acc: #ECEAE5;
+  --acc-text: #ECEAE5;
+  --acc-soft: #34322F;
+  --acc-tint: #262523;
+  --secondary: #232220;
+  --secondary-foreground: #B8B5AE;
+  --muted: #181716;
+  --muted-foreground: #96938C;
+  --subtle-foreground: #75726C;
+  --cell-fg: #C9C6BF;
+  --accent: #2A2927;
+  --accent-foreground: #ECEAE5;
+  --destructive-foreground: #1B1A19;
+  --border: #2F2E2B;
+  --border-strong: #403E3A;
+  --ring: #75726C;
+  --hover-row: #252422;
+  --hover-btn: #282725;
+  --nav-hover: rgba(255, 255, 255, 0.05);
+  --track: #2D2C29;
+  --knob: #ECEAE5;
+  --sk: #2D2C29;
+  --sk2: #3A3835;
+  --code-bg: #181716;
+  --term-bg: #141312;
+  --term-border: #2F2E2B;
+  --av-bg: #2A2927;
+  --av-border: #3A3835;
+  --cb: #34322F;
+  --cb-h: #403E3A;
+  --bar: #2C2B28;
+  --bar-2: rgba(44, 43, 40, 0.55);
+  --bar-border: #3A3835;
+  --edge-0: rgba(32, 31, 30, 0);
+  --edge: rgba(32, 31, 30, 0.6);
+  --lite-a: #45433F;
+  --lite-b: #383633;
+  --chart-1: #ECEAE5;
+}

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ACCENT_PRESETS,
   ACCENT_SURFACES,
+  ACCENT_WARM_DARK_SURFACES,
   DEFAULT_ACCENT,
   accentBase,
   applyAccentToDocument,
@@ -147,6 +148,26 @@ describe('stylesheet surfaces', () => {
     expect(read(dark, 'background')).toBe(ACCENT_SURFACES.dark.ground)
     expect(read(dark, 'card')).toBe(ACCENT_SURFACES.dark.paper)
     expect(read(dark, 'muted')).toBe(ACCENT_SURFACES.dark.muted)
+  })
+
+  it('keeps derived dark tokens readable on the warm dark surfaces too', () => {
+    const warm = css.match(/\n\.dark\.warm\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''
+    const read = (name: string) =>
+      warm.match(new RegExp(`--${name}:\\s*(#[0-9A-Fa-f]{6})`))![1]
+    const surfaces = [read('background'), read('card'), read('muted')]
+    expect(surfaces).toEqual([
+      ACCENT_WARM_DARK_SURFACES.ground,
+      ACCENT_WARM_DARK_SURFACES.paper,
+      ACCENT_WARM_DARK_SURFACES.muted,
+    ])
+    const extremes = ['#F4F1A0', '#101820', '#FFFFFF', '#000000', '#00FF00', '#FF0000']
+    for (const base of [...ACCENT_PRESETS.flatMap((p) => [p.light, p.dark]), ...extremes]) {
+      const t = deriveAccentTokens(base, 'dark')
+      for (const surface of surfaces) {
+        expect(contrastRatio(t.text, surface)).toBeGreaterThanOrEqual(4.5)
+        expect(contrastRatio(t.indicator, surface)).toBeGreaterThanOrEqual(3)
+      }
+    }
   })
 
   it('keeps the neutral preset equal to the stylesheet primary', () => {

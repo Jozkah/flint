@@ -56,6 +56,15 @@ export const ACCENT_SURFACES: Record<
   dark: { ground: '#0A0B0D', paper: '#131519', muted: '#0F1114' },
 }
 
+/** The warm dark palette's surfaces (`.dark.warm` in styles/tokens.css). Dark
+ * accent text and indicators are checked against these as well, so one set of
+ * derived tokens reads on either dark palette. */
+export const ACCENT_WARM_DARK_SURFACES = {
+  ground: '#1B1A19',
+  paper: '#201F1E',
+  muted: '#181716',
+}
+
 const HEX_RE = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i
 const WHITE = '#FFFFFF'
 const NEAR_BLACK = '#141210'
@@ -191,6 +200,11 @@ export type AccentTokens = {
 
 export function deriveAccentTokens(base: string, theme: AccentTheme): AccentTokens {
   const T = ACCENT_SURFACES[theme]
+  const W = ACCENT_WARM_DARK_SURFACES
+  const readOn =
+    theme === 'dark'
+      ? [T.ground, T.paper, T.muted, W.ground, W.paper, W.muted]
+      : [T.ground, T.paper, T.muted]
   const onFill =
     contrastRatio(base, WHITE) >= contrastRatio(base, NEAR_BLACK)
       ? WHITE
@@ -205,8 +219,8 @@ export function deriveAccentTokens(base: string, theme: AccentTheme): AccentToke
     fillHover: step(0.07),
     fillPressed: step(0.13),
     onFill,
-    indicator: adjustForContrast(base, [T.ground, T.paper, T.muted], 3),
-    text: adjustForContrast(base, [T.ground, T.paper, T.muted], 4.5),
+    indicator: adjustForContrast(base, readOn, 3),
+    text: adjustForContrast(base, readOn, 4.5),
     gradTop: mix(base, WHITE, 0.84),
     tint: mix(base, T.paper, theme === 'light' ? 0.13 : 0.22),
     soft: mix(base, T.paper, theme === 'light' ? 0.3 : 0.4),

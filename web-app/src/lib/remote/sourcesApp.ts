@@ -204,6 +204,6 @@ export const appSourcesMisc: Pick<RemoteSources, 'systemInfo' | 'mcpServers' | '
       fontSize: '',
       reduceMotion: false,
     })
-    return { vars }
+    return { vars, darkPalette: useTheme.getState().darkPalette }
   },
 }
