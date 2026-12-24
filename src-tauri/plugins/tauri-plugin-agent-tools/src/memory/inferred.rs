@@ -157,6 +157,50 @@ pub fn decide(
     }
 }
 
+/// Confirm the memory a proposal repeats, if it repeats one.
+///
+/// Called by both surfaces before they save or ask. A proposal's id embeds the
+/// clock, so `create::commit` would add a second row for the same words rather
+/// than match the first. Asking is no better: approving the question would
+/// leave the same two rows. Nothing new is stored here, only the timestamps of
+/// a memory that is already in force, so this holds whatever the setting says.
+/// A conflict is left alone: confirming one side would be answering it. So is
+/// an expired memory, which reaches no prompt: confirming it would lose the fact.
+///
+/// `may_see` is checked again under the lock, so another chat's or project's
+/// memory is never touched. Returns the memory confirmed, or `None` when the
+/// proposal is new and the caller should carry on.
+pub fn confirm_repeated(
+    store_root: &Path,
+    decision: &Decision,
+    may_see: impl Fn(&super::record::MemoryRecord) -> bool,
+    now: i64,
+) -> Result<Option<MemoryId>, String> {
+    let proposal = match decision {
+        Decision::Save(proposal) => proposal,
+        Decision::Pending { proposal, reason }
+            if *reason != PendingReason::ConflictsWithExisting =>
+        {
+            proposal
+        }
+        _ => return Ok(None),
+    };
+    if proposal.duplicates.is_empty() {
+        return Ok(None);
+    }
+    store::update(store_root, proposal.record.scope, |records| {
+        let Some(record) = records
+            .iter_mut()
+            .find(|r| proposal.duplicates.contains(&r.id) && r.is_usable(now) && may_see(r))
+        else {
+            return Ok((false, None));
+        };
+        record.last_confirmed_at = Some(now);
+        record.updated_at = now;
+        Ok((true, Some(record.id.clone())))
+    })
+}
+
 /// The record to store for a proposal awaiting an answer.
 ///
 /// Persisting the question is what makes it survivable: the user is asked once
