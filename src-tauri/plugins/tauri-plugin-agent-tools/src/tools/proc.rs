@@ -840,6 +840,10 @@ fn powershell_core_prelude() -> String {
 ///   error record from the native program and is not counted either; the
 ///   program's exit code speaks for it. A failing native program's own exit
 ///   code is kept when it is the reason.
+/// - The command's output is printed by an `Out-Default` of its own, which is
+///   done before the script ends. PowerShell holds a table back for a moment
+///   to see how wide its columns get, and `exit` drops what is held: a command
+///   ending in `| Select-Object Name` returned nothing, its errors included.
 pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String {
     match flavor {
         ShellFlavor::PowerShell => {
@@ -856,7 +860,7 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
             // script block the command is compiled in, so it runs plainly.
             let constrained = format!(
                 "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {{ \
-                 Invoke-Expression '{body}'; \
+                 Invoke-Expression '{body}' | Out-Default; \
                  $global:__JanThrown = @($Error | Where-Object {{ \
                  $_.FullyQualifiedErrorId -match 'ConstrainedLanguage|OnlyToCoreTypes' }}).Count\n\
                  {POWERSHELL_EXIT} }}"
@@ -872,7 +876,7 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
                  {files}\n\
                  {node}\n\
                  {nested}\n\
-                 . ([scriptblock]::Create('{body}'))\n\
+                 . ([scriptblock]::Create('{body}')) | Out-Default\n\
                  $global:__JanThrown = @($Error | Select-Object -First ([Math]::Max(0, $Error.Count - $global:__JanErrors)) | \
                  Where-Object {{ $_ -is [System.Management.Automation.ErrorRecord] -and \
                  $_.InvocationInfo.MyCommand -isnot [System.Management.Automation.CmdletInfo] -and \
@@ -1255,6 +1259,9 @@ mod located_tests {
         let (code, out, err) = locked("Set-Content a.txt 'it''s'; Get-Content a.txt; cmd /c echo native");
         assert!(out.contains("it's") && out.contains("native"), "{out} / {err}");
         assert_eq!((code, err.as_str()), (0, ""), "{out}");
+        let (code, out, err) = locked("Set-Content b.txt x; Get-Item b.txt | Select-Object Name,Length");
+        assert!(out.contains("b.txt"), "{out:?} / {err}");
+        assert_eq!(code, 0, "{out} / {err}");
 
         assert_eq!(locked("cmd /c exit 3").0, 3);
         assert_eq!(locked("Get-Item nothere.txt").0, 1);
@@ -1365,6 +1372,31 @@ mod located_tests {
         let (code, out, _) = run_wrapped("Write-Output \"it's\"; Write-Output 'a''b'");
         assert_eq!(code, 0);
         assert!(out.contains("it's") && out.contains("a'b"), "{out}");
+    }
+
+    /// PowerShell holds a table back for a moment to see how wide its columns
+    /// get, and `exit` threw away what it held: a command that ended in
+    /// `| Select-Object Name` came back empty, with exit code 0.
+    #[cfg(windows)]
+    #[test]
+    fn a_table_a_command_ends_in_reaches_the_model() {
+        for command in [
+            "Set-Content one.txt two; Get-Item one.txt | Select-Object Name,Length",
+            "[pscustomobject]@{name='one.txt'}",
+            "'{\"name\":\"one.txt\"}' | ConvertFrom-Json",
+        ] {
+            let (code, out, err) = run_wrapped(command);
+            assert!(out.contains("one.txt"), "{command}: {out:?} / {err}");
+            assert_eq!(code, 0, "{command}: {out} / {err}");
+        }
+        // So did the text behind it, and the error that says what went wrong.
+        let (code, out, err) = run_wrapped("[pscustomobject]@{a='one'}; 'after'; Get-Item nothere.txt");
+        assert!(out.contains("one") && out.contains("after"), "{out:?} / {err}");
+        assert!(err.contains("nothere.txt"), "{err:?}");
+        assert_eq!(code, 1, "{out} / {err}");
+        let (code, out, _) = run_wrapped("[pscustomobject]@{a='one'}; cmd /c exit 3");
+        assert!(out.contains("one"), "{out:?}");
+        assert_eq!(code, 3, "{out}");
     }
 
     #[cfg(windows)]
