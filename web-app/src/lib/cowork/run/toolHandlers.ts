@@ -1,5 +1,9 @@
 import { toast } from 'sonner'
-import { attachAskToTurns, settleAskInTurns } from '@/hooks/useCoworkRun'
+import {
+  attachAskToTurns,
+  settleAskInTurns,
+  useCoworkRun,
+} from '@/hooks/useCoworkRun'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { parseAskRequest, renderAskResult } from '@/lib/coworkAsk'
 import {
@@ -113,7 +117,10 @@ export function createToolHandlers(ctx: ToolHandlersContext) {
       }
       // Held by this run's handle: answered only through this
       // session, and settled by stopping this session alone.
+      // The store's copy is what marks the session as waiting on the user.
+      useCoworkRun.getState().addPendingAsk(sid, callId, parsed)
       handle.pendingAsks.set(callId, (answers) => {
+        useCoworkRun.getState().removePendingAsk(sid, callId)
         const state = answers ? 'answered' : 'cancelled'
         mutateLive((turns) =>
           settleAskInTurns(turns, callId, state, answers ?? undefined)

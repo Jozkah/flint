@@ -229,7 +229,10 @@ vi.mock('@/components/ai-elements/conversation', () => ({
   ConversationContent: ({ children }: any) => <div>{children}</div>,
   ConversationScrollButton: () => null,
 }))
-vi.mock('@/components/PromptProgress', () => ({ PromptProgress: () => null }))
+vi.mock('@/components/PromptProgress', () => ({
+  PromptProgress: ({ waitingLabel }: { waitingLabel?: string }) =>
+    waitingLabel ? <p data-testid="status-waiting">{waitingLabel}</p> : null,
+}))
 vi.mock('@/containers/CoworkCodePanel', () => ({ CoworkCodePanel: () => <div /> }))
 vi.mock('@/containers/CoworkPreviewPanel', () => ({
   CoworkPreviewPanel: () => <div />,
@@ -417,6 +420,37 @@ describe('a run belongs to the session that started it', () => {
       await Promise.resolve()
     })
     expect(answered).toBeUndefined()
+  })
+
+  it('says the run waits for the user while its question is open', async () => {
+    const a = await startRunIn('A')
+    expect(screen.queryByTestId('status-waiting')).toBeNull()
+    act(() => {
+      void a.opts.deps.dispatch(
+        {
+          toolCallId: 'ask-1',
+          toolName: 'ask',
+          input: {
+            questions: [
+              {
+                id: 'q1',
+                question: 'Proceed?',
+                options: [{ label: 'Yes' }, { label: 'No' }],
+              },
+            ],
+          },
+        },
+        new AbortController().signal
+      )
+    })
+    expect(await screen.findByTestId('status-waiting')).toBeInTheDocument()
+    const { answerAsk } = await import('@/lib/cowork/run/runHandles')
+    act(() => {
+      answerAsk('A', 'ask-1', [{ id: 'q1', selected: ['Yes'] }])
+    })
+    await waitFor(() =>
+      expect(screen.queryByTestId('status-waiting')).toBeNull()
+    )
   })
 
   /// janhq/jan#8864. Input typed into a session while its run works is handed
