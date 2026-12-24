@@ -3,7 +3,6 @@
 import { useThreads } from '@/hooks/useThreads'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
-import { useAppState } from '@/hooks/useAppState'
 import { allApprovalRequests, useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { useRoomsStore } from '@/lib/rooms/store'
 import { getRoomPersistence } from '@/lib/rooms/persistence'
@@ -16,6 +15,7 @@ import { sessionPrStatuses, usePrStatusStore } from '@/stores/pr-status-store'
 import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
 import { collectCodeFileDiffs } from '@/lib/coworkDiffs'
 import { formatChangeSummary } from '@/lib/coworkChangeSummary'
+import { runningChats } from './chatRuns'
 import { coworkReplyOf, roomReplyOf } from './events'
 import { streamSnapshot } from './streams'
 import { coworkToolStep } from './live'
@@ -61,11 +61,7 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
     }))
   },
   running: () => ({
-    chat: new Set(
-      Object.entries(useAppState.getState().busyThreads)
-        .filter(([, busy]) => busy)
-        .map(([id]) => id)
-    ),
+    chat: runningChats(),
     cowork: new Set(Object.keys(useCoworkRun.getState().runs)),
     room: new Set(useRoomsStore.getState().runningRoomIds),
   }),

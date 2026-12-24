@@ -450,7 +450,16 @@ export function notYet(what = t('app.this')) {
 let noticeSeq = 0
 let pushTimer: ReturnType<typeof setTimeout> | null = null
 
+/** Whether a notice's conversation is the one being looked at. */
+function onScreen(to?: Route) {
+  const { route } = app.get()
+  if (!to || !('id' in to) || !('id' in route) || document.visibilityState === 'hidden') return false
+  return to.name === route.name && to.id === route.id
+}
+
 export function addNotice(n: Omit<Notice, 'id' | 'at' | 'unread'>, push = true) {
+  // The end of a run needs no word when its result is on the screen.
+  if ((n.kind === 'run' || n.kind === 'room') && onScreen(n.route)) return
   const notice: Notice = { ...n, id: `n${++noticeSeq}`, at: Date.now(), unread: true }
   app.set((s) => ({ notices: [notice, ...s.notices].slice(0, 100) }))
   if (push && app.get().route.name !== 'notifications') {

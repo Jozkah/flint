@@ -3,7 +3,6 @@
 // stores that already hold this state, so no run path needs to know about
 // remote access.
 
-import { useAppState } from '@/hooks/useAppState'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import {
   allApprovalRequests,
@@ -12,6 +11,7 @@ import {
 import { useRoomsStore } from '@/lib/rooms/store'
 import { useMessageQueue } from '@/stores/message-queue-store'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
+import { watchChatRuns } from './chatRuns'
 import { coworkLiveReply, type LiveReply } from './live'
 import { reportLiveReply, setStreamSink } from './streams'
 import { threadTopic, type RemoteEvent, type SessionKind } from './protocol'
@@ -260,17 +260,10 @@ export function startRemoteEventForwarding(emit: RemoteEmit): () => void {
         removed.forEach((id) => emit({ type: 'ask.resolved', requestId: id }))
       }
     ),
-    runWatcher(
-      'chat',
-      useAppState,
-      (s) =>
-        new Set(
-          Object.entries(s.busyThreads)
-            .filter(([, b]) => b)
-            .map(([id]) => id)
-        ),
-      emit
-    ),
+    watchChatRuns({
+      started: (id) => emit({ type: 'run.started', kind: 'chat', id }),
+      finished: (id) => emit({ type: 'run.finished', kind: 'chat', id }),
+    }),
     runWatcher('cowork', useCoworkRun, (s) => new Set(Object.keys(s.runs)), emit),
     runWatcher('room', useRoomsStore, (s) => new Set(s.runningRoomIds), emit),
   ]
