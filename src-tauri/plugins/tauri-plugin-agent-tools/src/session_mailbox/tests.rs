@@ -352,7 +352,21 @@ fn a_final_answer_goes_back_once_and_only_when_the_agent_did_not_reply() {
     let long = "lorem ipsum ".repeat(MAX_TEXT_CHARS / 12 + 50);
     mb.auto_reply("b", &asked.message_id, &long).unwrap().unwrap();
     let last = mb.pending("a").unwrap().pop().unwrap();
-    assert!(last.text.chars().count() <= MAX_TEXT_CHARS);
+    let kept = last.text.chars().count();
+    assert!(kept <= MAX_TEXT_CHARS && kept > MAX_TEXT_CHARS / 2, "{kept}");
+}
+
+/// A message under the limit used to reach the other session cut to 600
+/// characters, with neither side told, so each kept asking for the rest.
+#[test]
+fn a_long_message_arrives_whole() {
+    let fx = Fixture::new("whole");
+    let mb = Mailbox::open(&fx.data);
+    pair(&fx, &mb);
+    let long = format!("{} the last finding", "one finding. ".repeat(500));
+    assert!(long.chars().count() <= MAX_TEXT_CHARS);
+    mb.send("a", "b", &long, None, Origin::Agent).unwrap();
+    assert_eq!(mb.pending("b").unwrap()[0].text, long);
 }
 
 #[test]

@@ -359,7 +359,7 @@ pub fn export(
     // A transcript can hold a credential a model echoed; every format is
     // scrubbed, as the search snippets are.
     if format == Format::Json {
-        return Ok(tauri_plugin_agent_tools::harness_error::scrub(&raw));
+        return Ok(tauri_plugin_agent_tools::harness_error::redact(&raw));
     }
     let mut out = String::new();
     if format == Format::Markdown {
@@ -411,7 +411,7 @@ pub fn export(
             }
         }
     }
-    Ok(tauri_plugin_agent_tools::harness_error::scrub(&out))
+    Ok(tauri_plugin_agent_tools::harness_error::redact(&out))
 }
 
 /// A session id that names one directory entry and nothing else.
@@ -505,6 +505,17 @@ mod tests {
         for format in [Format::Text, Format::Markdown, Format::Json] {
             let out = export(Some(&root), None, "s1", format).unwrap();
             assert!(!out.contains("sk-live-9f8a7b6c5d4e3f2a1b0c"), "{format:?}: {out}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn export_holds_the_whole_transcript() {
+        let long = format!("{}the end of it", "a sentence of the answer. ".repeat(200));
+        let root = project_with("s1", &[serde_json::json!({ "role": "assistant", "content": long })]);
+        for format in [Format::Text, Format::Markdown, Format::Json] {
+            let out = export(Some(&root), None, "s1", format).unwrap();
+            assert!(out.contains("the end of it"), "{format:?}: {} characters", out.len());
         }
         let _ = std::fs::remove_dir_all(&root);
     }

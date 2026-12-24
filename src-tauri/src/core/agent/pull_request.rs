@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri_plugin_agent_tools::harness_error::{scrub, ErrorKind, HarnessError};
+use tauri_plugin_agent_tools::harness_error::{redact, scrub, ErrorKind, HarnessError};
 
 pub const API_ENV: &str = "JAN_FORGE_API";
 pub const TOKEN_ENV: &str = "JAN_FORGE_TOKEN";
@@ -295,7 +295,7 @@ pub fn compose(title: &str, body: &str, change: &Change) -> Result<(String, Stri
     if body.contains(BEGIN) || body.contains(END) {
         return Err(refuse(ErrorKind::InvalidInput, "the description cannot contain Flint's change markers; that section is written from the branch"));
     }
-    if scrub(title) != title || scrub(body) != body {
+    if redact(title) != title || redact(body) != body {
         return Err(refuse(ErrorKind::InvalidInput, "the title or description carries something that looks like a credential"));
     }
     // A description that names a file path the change does not touch
@@ -656,6 +656,7 @@ mod tests {
         assert_eq!(kind("t", "token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"), ErrorKind::InvalidInput, "a credential");
         assert!(compose("t", "see https://example.com/docs/page.html", &change).is_ok(), "a URL is not a file path");
         assert!(compose("t", "Changed: src/app.py.", &change).is_ok(), "punctuation around a real path");
+        assert!(compose("t", &"Caps the retries. ".repeat(100), &change).is_ok(), "a long description is not a credential");
         assert_eq!(kind("t", "Also: src/other.py"), ErrorKind::InvalidInput, "a colon before a wrong path");
 
         // A person's edit around the section survives a sync.
