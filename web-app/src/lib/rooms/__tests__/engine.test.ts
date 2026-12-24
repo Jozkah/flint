@@ -481,11 +481,13 @@ describe('engine: context fitting', () => {
     expect(calls[calls.length - 1].messages[0].content).toContain('MODEL-SUMMARY')
   })
 
-  it('drops the oldest messages with a system note when summarisation fails', async () => {
+  it('leaves the oldest messages out with a system note when summarisation fails', async () => {
     const p = await longRoom()
     const { fn, calls } = scriptedStream(() => ({ text: uniqueText() }))
     await runRoom('room-1', engineDeps(p, fn, { summarize: async () => null, contextWindow: () => 2000 }), signal())
-    expect(calls[0].messages.map((m) => m.content).join('\n')).not.toContain('point 0 ')
+    const sent = calls[0].messages.map((m) => m.content).join('\n')
+    expect(sent).not.toContain(messagesOf(p)[0].text.trim())
+    expect(sent).toContain('No summary could be written')
     expect(messagesOf(p).some((m) => m.kind === 'system' && m.text.includes('were left out'))).toBe(true)
   })
 

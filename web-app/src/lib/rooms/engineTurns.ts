@@ -6,6 +6,7 @@ import { isAbortLike } from '@/lib/coworkRunner'
 import { explainMissingModel } from '@/lib/model/missingModel'
 import { noteToolsRefused, refusesTools } from '@/lib/model/refusedTools'
 import { decideRetry, isOutage, waitFor } from '@/lib/runRetry'
+import { thinksFirst } from '@/lib/utilityAgents'
 import {
   CONSECUTIVE_ERRORS_TO_SUSPEND,
   checkModel,
@@ -115,7 +116,8 @@ export class RoomRunTurns extends RoomRunBase {
         })
       }
       const window = this.contextWindow(model)
-      const maxOut = Math.min(wanted, this.maxOutputTokens(model))
+      const length = Math.min(wanted, this.maxOutputTokens(model))
+      const maxOut = this.summaryCap(model, wanted)
       const system =
         'You summarise discussions faithfully and neutrally. Keep every participant\'s distinct position and any disagreement, ' +
         'what the user asked for or decided, votes and their outcome, open questions and who was asked to act. ' +
@@ -125,7 +127,7 @@ export class RoomRunTurns extends RoomRunBase {
       // instructions, and the summary so far that is read back in. A small
       // window therefore reads the history in several passes instead of being
       // sent all of it at once.
-      const baseTokens = hint?.base ? estimateTokens(hint.base.text) + maxOut : maxOut
+      const baseTokens = hint?.base ? estimateTokens(hint.base.text) + length : length
       const passTokens = Math.max(
         256,
         Math.floor(
@@ -147,7 +149,7 @@ export class RoomRunTurns extends RoomRunBase {
         const lead = summary
           ? `Summary of the discussion so far:\n${summary}\n\nNew messages since then:\n\n`
           : `Summarise this earlier part of the discussion${i === 0 && omitted ? ' (the first part was too long to include and is left out)' : ''}:\n\n`
-        const ask = `\n\nWrite the ${summary ? 'updated ' : ''}summary in at most ${Math.floor(maxOut * 0.75)} tokens.`
+        const ask = `\n\nWrite the ${summary ? 'updated ' : ''}summary in at most ${Math.floor(length * 0.75)} tokens.`
         const prompt = `${lead}${chunks[i]}${summary ? ask : ''}`
         const res = await this.deps.streamReply({
           model,
@@ -174,16 +176,22 @@ export class RoomRunTurns extends RoomRunBase {
             pricingForModel(this.room.participants, model)
           ),
         }
-        summary = res.text.trim()
-        if (!summary) return null
+        summary = res.text.trim().slice(0, length * 4)
+        if (!summary) {
+          if (res.finishReason !== 'length' || thinksFirst.has(model.id)) return null
+          thinksFirst.add(model.id)
+          return await this.summarizeOlder(older, speakerModel, hint, forLive)
+        }
       }
       return summary || null
     } catch (e) {
       if (isAbortLike(e, this.signal)) throw new RunAborted()
       const err = toRoomCallError(e, this.signal)
-      // A summariser refused for length gives the window it really has, for the
-      // next one; the history is then left out rather than summarised.
-      if (err.kind === 'overflow') this.learnWindow(model, err.contextLimit)
+      // A summariser refused for length names the window it really has: the
+      // history is read again, in pieces that fit it.
+      if (err.kind === 'overflow' && this.learnWindow(model, err.contextLimit)) {
+        return this.summarizeOlder(older, speakerModel, hint, forLive)
+      }
       return null
     }
   }

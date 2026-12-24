@@ -9,6 +9,7 @@ import {
   type ProviderLookup,
 } from './availability'
 import { modelMaxOutputTokens } from '@/lib/modelLimits'
+import { thinksFirst } from '@/lib/utilityAgents'
 import { buildSystemPrompt, isProjectable, type SpeakerIdentity } from './context'
 import { checkLimits, clampLimits, breachNote, type LimitBreach } from './limits'
 import { toRoomPersistenceError } from './persistence'
@@ -16,6 +17,7 @@ import { activeParticipants } from './policy'
 import { messagesFromJournal, repairJournal } from './recovery'
 import { compareHistory } from './compareGrid'
 import {
+  ROOM_LIMIT_CEILINGS,
   ROOM_SCHEMA_VERSION,
   type LiveTurn,
   type Room,
@@ -193,6 +195,20 @@ export class RoomRunBase {
     return Math.min(room, own ?? room, Math.floor(this.contextWindow(model) / (tools ? 4 : 2)))
   }
 
+  /**
+   * The cap for a summary of up to `wanted` tokens. Most servers count thinking
+   * toward it, so a model that thinks first is given room for that.
+   */
+  summaryCap(model: RoomModelRef, wanted: number): number {
+    if (!thinksFirst.has(model.id)) return Math.min(wanted, this.maxOutputTokens(model))
+    const own = modelMaxOutputTokens(resolveModel(model, this.lookup).model)
+    return Math.min(
+      ROOM_LIMIT_CEILINGS.maxOutputTokensPerTurn,
+      own ?? Infinity,
+      Math.floor(this.contextWindow(model) / 2)
+    )
+  }
+
   contextWindow(model: RoomModelRef): number {
     // The participant's own model decides: its Max Context Tokens when set.
     const userSet = this.deps.compaction?.(model).window
@@ -210,12 +226,11 @@ export class RoomRunBase {
     return this.downProviders.has(model.provider) ? { patienceMs: BRIEF_PATIENCE_MS } : {}
   }
 
-  /** Remember the window a server named in a refusal for length. */
-  learnWindow(model: RoomModelRef, limit: number | null | undefined) {
-    if (limit == null || !(limit > 0)) return
-    const key = modelKey(model)
-    const current = this.learnedWindows.get(key)
-    if (current == null || limit < current) this.learnedWindows.set(key, Math.floor(limit))
+  /** Remember the window a server named in a refusal for length. Whether it is less than was thought. */
+  learnWindow(model: RoomModelRef, limit: number | null | undefined): boolean {
+    if (limit == null || !(limit > 0) || limit >= this.contextWindow(model)) return false
+    this.learnedWindows.set(modelKey(model), Math.floor(limit))
+    return true
   }
 
   /**

@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
-import { estimateTokens } from '@/lib/context-manager'
-import type { StreamReplyResult } from '../callError'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { contextSafetyMargin, estimateTokens } from '@/lib/context-manager'
+import { thinksFirst } from '@/lib/utilityAgents'
+import type { StreamReplyInput, StreamReplyResult } from '../callError'
 import { outputReserveTokens } from '../context'
 import { runRoom } from '../engine'
 import type { ToolAccess } from '../types'
@@ -23,6 +24,13 @@ const used = (results: number) => (sent: number) => ({
   toolActivity: [{ name: 'read' }] as unknown as StreamReplyResult['toolActivity'],
   usage: { inputTokens: sent + 8_000 + results, outputTokens: 50 },
 })
+
+/** So many messages of 400 tokens. */
+const long = (count: number) =>
+  Array.from({ length: count }, (_, n) => ({
+    author: { kind: 'user' as const },
+    text: `${n} ${uniqueText()} `.padEnd(400 * 3.5, 'lorem ipsum '),
+  }))
 
 /**
  * What a participant is sent, turn by turn, in a discussion longer than its
@@ -53,14 +61,7 @@ async function turns(
       limits: { maxTurns: 4, maxOutputTokensPerTurn: replyTokens } as never,
     })
   )
-  await seedMessages(
-    p,
-    'room-1',
-    Array.from({ length: 120 }, (_, n) => ({
-      author: { kind: 'user' as const },
-      text: `${n} ${uniqueText()} `.padEnd(400 * 3.5, 'lorem ipsum '),
-    }))
-  )
+  await seedMessages(p, 'room-1', long(120))
   const sent: { prompt: number; talk: number; reply: number }[] = []
   await runRoom(
     'room-1',
@@ -119,5 +120,90 @@ describe('the discussion a participant with tools is sent', () => {
     expect(beside.talk).toBeGreaterThan(8_192 / 7)
     const [alone] = await turns(8_192, { access: 'none', replyTokens: 8_192 })
     expect(alone.reply).toBe(4_096)
+  })
+})
+
+describe('the summary of what is no longer sent', () => {
+  beforeEach(() => thinksFirst.clear())
+
+  const size = (input: StreamReplyInput) =>
+    estimateTokens(input.system) + estimateTokens(input.messages.map((m) => m.content).join('\n'))
+
+  /** Ten turns in a window of `window`. `summary` answers each request for one before turn `turn`, or throws. */
+  async function discuss(
+    window: number,
+    summary: (turn: number, input: StreamReplyInput) => Partial<StreamReplyResult>
+  ) {
+    const p = memoryPersistence()
+    await seedRoom(p, makeRoom({ limits: { maxTurns: 10 } as never }))
+    await seedMessages(p, 'room-1', long(12))
+    const summaries: StreamReplyInput[] = []
+    const prompts: string[] = []
+    await runRoom(
+      'room-1',
+      engineDeps(
+        p,
+        async (input) => {
+          if (input.system.startsWith('You summarise')) {
+            summaries.push(input)
+            return { text: '', ...summary(prompts.length + 1, input) }
+          }
+          prompts.push(input.messages.map((m) => m.content).join('\n'))
+          return { text: `${uniqueText()} `.padEnd(300 * 3.5, 'lorem ipsum ') }
+        },
+        { contextWindow: () => window }
+      ),
+      new AbortController().signal
+    )
+    expect(prompts).toHaveLength(10)
+    return { summaries, prompts }
+  }
+
+  it.each([
+    ['comes back empty', () => ({ finishReason: 'length' })],
+    [
+      'fails',
+      () => {
+        throw new Error('the server is on fire')
+      },
+    ],
+  ])('says what the one before it said when it %s', async (_, fail) => {
+    const { prompts } = await discuss(4_096, (turn) =>
+      turn === 1 ? { text: 'The code word is amber heron.' } : fail()
+    )
+    for (const prompt of prompts) expect(prompt).toContain('The code word is amber heron.')
+    expect(prompts.at(-1)).toContain('No summary could be written of the rest.')
+    // What that one covers is not told twice.
+    expect(prompts.at(-1)).not.toContain('[User to room]: 0 ')
+  })
+
+  it.each([4_096, 8_192])('has room in %i tokens for the thoughts of a model that thinks first', async (window) => {
+    // Given that much, it writes until it is stopped.
+    const { summaries, prompts } = await discuss(window, (_, { maxOutputTokens }) =>
+      maxOutputTokens < 1_500
+        ? { finishReason: 'length' }
+        : { text: 'The code word is amber heron. '.padEnd(maxOutputTokens * 3.5, 'And so on. ') }
+    )
+    expect(prompts.at(-1)).toContain('The code word is amber heron.')
+    // Found out once for each of the two.
+    const cut = summaries.filter((s) => s.maxOutputTokens < 1_500).map((s) => s.model.id)
+    expect(cut).toEqual([...new Set(cut)])
+    for (const s of summaries) {
+      expect(size(s) + s.maxOutputTokens).toBeLessThan(window - contextSafetyMargin(window))
+    }
+    // It is asked for no longer a summary than any other.
+    const lengths = summaries.flatMap((s) => s.messages[0].content.match(/at most (\d+) tokens/)?.[1] ?? [])
+    expect(lengths).not.toEqual([])
+    expect(Math.max(...lengths.map(Number))).toBeLessThan(1_024)
+  })
+
+  it('is read in smaller pieces where the server takes less than was thought', async () => {
+    const { prompts } = await discuss(6_000, (_, input) => {
+      if (size(input) > 2_500) {
+        throw new Error("This model's maximum context length is 2500 tokens. However, you requested 4000 tokens")
+      }
+      return { text: 'The code word is amber heron.' }
+    })
+    expect(prompts[0]).toContain('The code word is amber heron.')
   })
 })

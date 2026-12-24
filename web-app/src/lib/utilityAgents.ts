@@ -37,7 +37,7 @@ export type UtilityRequest = {
 }
 
 /** Models that have used up a limit with thinking, before they wrote a word. */
-const thinksFirst = new Set<string>()
+export const thinksFirst = new Set<string>()
 
 let seq = 0
 const nextId = () => `util-${Date.now().toString(36)}-${(seq++).toString(36)}`

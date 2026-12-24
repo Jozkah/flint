@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { estimateTokens } from '@/lib/context-manager'
 
 let resolvedSkills: Array<{ name: string; description: string }> = []
 const resolveExtensions = vi.fn(async () => resolvedSkills)
@@ -329,7 +330,7 @@ describe('context projection', () => {
     expect(built.promptText.length / 3.5 + 256).toBeLessThan(3000)
   })
 
-  it('drops oldest messages when summarisation fails', async () => {
+  it('keeps only the first lines of the oldest messages when summarisation fails', async () => {
     const messages = Array.from({ length: 60 }, (_, i) => m({ text: `message ${i} ${'lorem ipsum '.repeat(20)}` }))
     const built = await buildPrompt({
       room,
@@ -343,7 +344,11 @@ describe('context projection', () => {
     })
     expect(built.trimmed?.kind).toBe('dropped')
     expect(built.trimmed!.count).toBeGreaterThan(0)
-    expect(built.messages.map((x) => x.content).join('\n')).not.toContain('Summary')
+    const sent = built.messages.map((x) => x.content).join('\n')
+    expect(sent).toContain('No summary could be written')
+    expect(sent).toContain('- [Alice (optimist) to room]: message 0 lorem ipsum')
+    expect(sent).not.toContain(messages[0].text.trim())
+    expect(estimateTokens(built.promptText) + 256).toBeLessThan(2000)
   })
 
   it('shrink halves the history budget', async () => {

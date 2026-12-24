@@ -354,17 +354,28 @@ const DIGEST_NOTE =
   '(No summary could be written of the rest. These are its first lines, without what the tools brought back: check again rather than assume.)'
 
 /**
+ * What stands in for a summary no model could write: what an `earlier` one
+ * says, since nothing else holds it, and the `lines` there is room for.
+ */
+export function digest(earlier: string, lines: string[], maxChars: number): string {
+  const kept = earlier.replaceAll(`${DIGEST_NOTE}\n`, '').slice(0, (maxChars * 3) / 4)
+  const rest = [...lines]
+  // Where it began and what came last matter most.
+  let size = rest.reduce((sum, line) => sum + line.length + 1, kept.length + DIGEST_NOTE.length + 3)
+  while (size > maxChars && rest.length > 0) {
+    size -= rest.splice(Math.floor(rest.length / 2), 1)[0].length + 1
+  }
+  if (rest.length === 0) return kept
+  return [...(kept ? [kept, ''] : []), DIGEST_NOTE, ...rest].join('\n')
+}
+
+/**
  * A summary written without a model: the first line of each folded paragraph
  * and every tool call. Used when the model call fails, so compaction still
  * frees the window rather than leaving the run stopped.
  */
 export function fallbackSummary(messages: UIMessage[], maxChars = 4000): string {
-  // Nothing else holds what an earlier summary says, so it is kept as it is.
-  const earlier = messages
-    .flatMap((message) => compactionOf(message)?.summary ?? [])
-    .join('\n\n')
-    .replaceAll(`${DIGEST_NOTE}\n`, '')
-    .slice(0, (maxChars * 3) / 4)
+  const earlier = messages.flatMap((message) => compactionOf(message)?.summary ?? [])
   const lines = messages
     .filter((message) => !isSummaryMessage(message))
     .flatMap((message) =>
@@ -377,13 +388,7 @@ export function fallbackSummary(messages: UIMessage[], maxChars = 4000): string 
         .filter(Boolean)
         .map((line, at) => (at === 0 ? `- ${message.role}: ${line}` : `- ${line}`))
     )
-  // Where it began and what came last matter most.
-  let size = lines.reduce((sum, line) => sum + line.length + 1, earlier.length + DIGEST_NOTE.length + 3)
-  while (size > maxChars && lines.length > 0) {
-    size -= lines.splice(Math.floor(lines.length / 2), 1)[0].length + 1
-  }
-  if (lines.length === 0) return earlier
-  return [...(earlier ? [earlier, ''] : []), DIGEST_NOTE, ...lines].join('\n')
+  return digest(earlier.join('\n\n'), lines, maxChars)
 }
 
 export const SUMMARY_SYSTEM_PROMPT =

@@ -10,6 +10,7 @@ import { contextSafetyMargin, estimateTokens } from '@/lib/context-manager'
 import {
   DEFAULT_COMPACT_THRESHOLD,
   compactionTriggerTokens,
+  digest,
 } from '@/lib/compaction'
 import { replyReserveFor } from '@/lib/coworkBudget'
 import { roomToTalk } from '@/lib/toolRoom'
@@ -462,8 +463,9 @@ export type BuildPromptInput = {
   shrink?: boolean
   /**
    * Summarise messages that do not fit. Returns null on failure, in which
-   * case they are dropped. Called at most once per distinct overflow. The
-   * hint is advice: a summariser that ignores it still gets every message.
+   * case what an earlier summary said and their first lines are all that is
+   * left of them. Called at most once per distinct overflow. The hint is
+   * advice: a summariser that ignores it still gets every message.
    */
   summarize?: (older: RoomMessage[], hint?: SummarizeHint) => Promise<string | null>
   /** Summaries cached for the run, keyed by the newest summarised message. */
@@ -587,11 +589,11 @@ ${input.memoryBlock}`
     const key = dropped[dropped.length - 1].source.id
     let summary = input.summaryCache?.get(key) ?? null
     let fresh = false
+    // An earlier summary of the leading part is built on, not redone: only
+    // what came after it is read again.
+    let base: SummarizeHint['base']
     if (summary == null && input.summarize) {
       fresh = true
-      // An earlier summary of the leading part is built on, not redone: only
-      // what came after it is read again.
-      let base: SummarizeHint['base']
       for (let i = dropped.length - 2; i >= 0 && input.summaryCache; i--) {
         const earlier = input.summaryCache.get(dropped[i].source.id)
         if (earlier) {
@@ -616,7 +618,8 @@ ${input.memoryBlock}`
       }
       if (summary && summary.trim()) input.summaryCache?.set(key, summary)
     }
-    if (summary && summary.trim()) {
+    const written = summary?.trim()
+    if (written || input.summarize) {
       kept = withSummary.kept
       const allowanceChars = Math.max(0, Math.floor(allowance * 3.5))
       // The user's last message, when it was folded: kept word for word, since
@@ -631,18 +634,26 @@ ${input.memoryBlock}`
                 .slice(0, Math.min(LATEST_USER_MESSAGE_CHARS, Math.floor(allowanceChars / 2)))
             )}`
           : ''
-      const body = summary.trim().slice(0, Math.max(0, allowanceChars - verbatim.length))
+      const room = Math.max(0, allowanceChars - verbatim.length)
+      const body = written
+        ? written.slice(0, room)
+        : digest(
+            base?.text ?? '',
+            dropped.slice(base?.count ?? 0).map(({ source }) => {
+              const [first] = source.text.trim().split('\n')
+              return `- ${authorPrefix(input.room, source)} ${kindLabel(source)}${first.slice(0, 200)}`
+            }),
+            room
+          )
       const content = `${framedLine('[Summary of the earlier discussion]:', body)}${verbatim}`
       const tokens = estimateTokens(content) + 4
       const refit = fitNewest(kept, Math.max(0, budget - tokens))
       kept = refit.kept
       summaryMessage = { role: 'user', content }
-      trimmed = {
-        kind: 'summarized',
-        count: dropped.length + refit.dropped.length,
-        summary: summary.trim(),
-        fresh,
-      }
+      const count = dropped.length + refit.dropped.length
+      trimmed = written
+        ? { kind: 'summarized', count, summary: written, fresh }
+        : { kind: 'dropped', count }
     } else {
       trimmed = { kind: 'dropped', count: fitted.dropped.length }
     }
