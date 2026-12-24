@@ -187,6 +187,22 @@ export const brief =
       ? sends(...begun, delta({}, 'length'), used(1024))
       : whole)(sent)
 
+/**
+ * A model that thinks for `tokens` before it says `text`, on a server that counts
+ * both toward the limit of the request, as nearly all do.
+ */
+export const ponders =
+  (tokens: number, text: string): Reply =>
+  (sent) => {
+    const room = (sent.limit ?? Infinity) * 4
+    const said = text.slice(0, Math.max(0, room - tokens * 4))
+    return sends(
+      thinks('hm, '.repeat(Math.min(tokens, room / 4))),
+      ...(said ? [says(said)] : []),
+      delta({}, said === text ? 'stop' : 'length')
+    )(sent)
+  }
+
 export const repeat = (n: number, reply: Reply): Reply[] =>
   Array.from({ length: n }, () => reply)
 

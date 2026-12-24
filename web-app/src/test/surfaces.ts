@@ -446,7 +446,7 @@ export async function room(
     )
   const { provider, model, base_url, over } = service
   const lookup = providerLookup([
-    makeProvider(provider, [{ id: model, capabilities: ['tools'] } as never], {
+    makeProvider(provider, [entryOf(service) as never], {
       base_url,
       api_key: 'k',
       ...over,

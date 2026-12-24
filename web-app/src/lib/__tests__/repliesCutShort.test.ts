@@ -5,12 +5,14 @@
  * chats stopped in the middle of a sentence and Cowork in the middle of a file.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Chat, cowork, net, says as asks, selects, subagent, type Service } from '@/test/surfaces'
+import { Chat, cowork, net, room, says as asks, selects, subagent, type Service } from '@/test/surfaces'
 import {
   answers,
   brief,
   calls,
   delta,
+  httpError,
+  ponders,
   says,
   scripted,
   sends,
@@ -102,5 +104,93 @@ describe('a reply that spent all it was allowed on thinking', () => {
     expect(told).toMatch(/limit/)
     expect(told).toMatch(/[Tt]hink/)
     expect(told).not.toMatch(/denied/)
+  })
+})
+
+describe('a room, which holds each reply to a length of its own', () => {
+  const house: Service = { provider: 'house', base_url: 'http://10.0.0.7:8000/v1', model: 'qwen3' }
+  beforeEach(() => selects(house))
+
+  it('does not take it out of what a participant says that it thought first', async () => {
+    const lines = ['First line.', 'Second line.', 'Third line.']
+    const server = scripted([
+      ponders(1_500, lines[0]),
+      ...lines.map((line) => ponders(1_500, line)),
+    ])
+    net.fetch = server.fetch
+    expect(await room(house, 3)).toEqual(lines.map((line) => ['complete', line]))
+    expect(server.sent.map((r) => r.limit! > 1_024)).toEqual([false, true, true, true])
+  })
+
+  it('does not run its tools again for that', async () => {
+    const server = scripted([
+      looks('it'),
+      ponders(1_500, 'It is there.'),
+      ponders(1_500, 'It is there.'),
+    ])
+    net.fetch = server.fetch
+    expect(await room(house, 1)).toEqual([['complete', 'It is there.']])
+    expect(server.sent).toHaveLength(3)
+    expect(server.sent[2].messages).toEqual(server.sent[1].messages)
+  })
+
+  it('runs the call that is whole rather than ask again', async () => {
+    const server = scripted([
+      sends(
+        thinks('hm'),
+        calls('c1', 'look', '{"q":"it"}'),
+        calls('c2', 'look', '{"q":"mo', 1),
+        delta({}, 'length')
+      ),
+      answers('It is there.'),
+    ])
+    net.fetch = server.fetch
+    expect(await room(house, 1)).toEqual([['complete', 'It is there.']])
+    expect(server.sent).toHaveLength(2)
+    expect(server.sent[1].messages).toContainEqual(expect.objectContaining({ content: 'found' }))
+  })
+
+  it('asks for no more than the credit pays for', async () => {
+    const server = scripted([ponders(1_500, 'Done.')], ({ limit }) =>
+      limit! > 700
+        ? httpError(
+            402,
+            `This request requires more credits, or fewer max_tokens. You requested up to ${limit} tokens, but can only afford 700.`
+          )
+        : undefined
+    )
+    net.fetch = server.fetch
+    await room(house, 1)
+    expect(server.sent.map((r) => r.limit)).toEqual([1_024, expect.any(Number)])
+  })
+
+  it.each([4_096, 8_192, 32_768])('keeps to a window of %s', async (window) => {
+    const lines = Array.from({ length: 6 }, (_, i) => `Point ${i}: ${'reason '.repeat(60)}`.trim())
+    const server = scripted([looks('it'), ...lines.map((line) => ponders(1_100, line))])
+    net.fetch = server.fetch
+    expect((await room(house, 5, { window })).map(([status]) => status)).toEqual(
+      Array(5).fill('complete')
+    )
+    for (const { messages, tools, limit } of server.sent) {
+      const asked = JSON.stringify([messages, tools]).length / 3.5
+      expect(asked + limit!).toBeLessThan(window)
+    }
+  })
+
+  it.each([
+    [1_024, 8_192],
+    [8_192, 16_384],
+  ])('lets a reply of %s run to %s with the thinking in it', async (replyTokens, most) => {
+    const server = scripted([ponders(500, 'Done.')])
+    net.fetch = server.fetch
+    await room(house, 2, { window: 100_000, replyTokens })
+    expect(server.sent.map((r) => r.limit)).toEqual([replyTokens, most])
+  })
+
+  it('gives a model whose longest reply is known no more than that', async () => {
+    const server = scripted([ponders(1_500, 'Done.'), ponders(1_500, 'Done.')])
+    net.fetch = server.fetch
+    expect(await room({ ...house, cap: 2_000 }, 1)).toEqual([['complete', 'Done.']])
+    expect(server.sent[1].limit).toBe(2_000)
   })
 })

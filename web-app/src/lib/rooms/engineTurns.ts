@@ -156,6 +156,7 @@ export class RoomRunTurns extends RoomRunBase {
           system,
           messages: [{ role: 'user', content: prompt }],
           maxOutputTokens: maxOut,
+          contextBudget: { window },
           signal: this.signal,
           ...this.patienceFor(model),
           onText: () => {},
@@ -576,9 +577,7 @@ export class RoomRunTurns extends RoomRunBase {
       system: built.system,
       messages: built.messages,
       maxOutputTokens: this.maxOutputTokens(args.model, !!toolContext),
-      ...(toolContext
-        ? { contextBudget: { window: this.contextWindow(args.model) } }
-        : {}),
+      contextBudget: { window: this.contextWindow(args.model) },
       signal: this.signal,
       ...this.patienceFor(args.model),
       onStreamActivity: tick,

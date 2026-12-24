@@ -190,6 +190,7 @@ describe('the summary of what is no longer sent', () => {
     expect(cut).toEqual([...new Set(cut)])
     for (const s of summaries) {
       expect(size(s) + s.maxOutputTokens).toBeLessThan(window - contextSafetyMargin(window))
+      expect(s.contextBudget).toEqual({ window })
     }
     // It is asked for no longer a summary than any other.
     const lengths = summaries.flatMap((s) => s.messages[0].content.match(/at most (\d+) tokens/)?.[1] ?? [])

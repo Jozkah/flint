@@ -585,7 +585,7 @@ describe('engine: compaction gaps', () => {
     expect(second).toContain('write')
   })
 
-  it('passes a tool participant its own window and keeps room for tool output in the first prompt', async () => {
+  it('passes a participant its own window and keeps room for tool output in the first prompt', async () => {
     const room = makeRoom({
       participants: [
         participant('p-a', 'Alice', 'provider-a', 'model-1', { order: 0, toolAccess: 'edit' }),
@@ -611,7 +611,7 @@ describe('engine: compaction gaps', () => {
     await seedMessages(plain, 'room-1', longHistory(60))
     const other = scriptedStream(() => ({ text: uniqueText() }))
     await runRoom('room-1', engineDeps(plain, other.fn, { summarize: async () => 'S', contextWindow: () => 6000 }), signal())
-    expect(other.calls[0].contextBudget).toBeUndefined()
+    expect(other.calls[0].contextBudget).toEqual({ window: 6000 })
     expect(promptTokens(calls[0])).toBeLessThan(promptTokens(other.calls[0]))
   })
 

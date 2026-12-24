@@ -23,6 +23,7 @@ import { notifyToolBatch } from '@/lib/agentTools'
 import { patientFor, reviving } from '@/lib/model/patientFor'
 import { listening, RUN_PATIENCE_MS } from '@/lib/model/patientModel'
 import { mostTools } from '@/lib/model/refusedDefinitions'
+import { modelMaxOutputTokens } from '@/lib/modelLimits'
 import { unloadLlamaModel } from '@janhq/tauri-plugin-llamacpp-api'
 import { defaultProviderLookup, type ProviderLookup } from './availability'
 import { buildRoomTools } from './roomTools'
@@ -42,6 +43,12 @@ import {
   type StreamReplyInput,
   type StreamReplyResult,
 } from './callError'
+
+/**
+ * What a reply may run to with the thinking in it, whatever the room's limit for
+ * what is said: many models write no more than this at once.
+ */
+const WITH_THINKING = 8_192
 
 const OUT_OF_STEPS_NOTICE =
   'You have used all your tool steps for this turn. Do not call any more tools: write your reply now, saying what you did, what is still open, and who should act next.'
@@ -134,11 +141,14 @@ export async function streamParticipantReply(
     )
   }
 
+  const entry = provider.models?.find((m) => m.id === input.model.id)
+  const longest = modelMaxOutputTokens(entry)
+
   // The participant's own reasoning setting, mapped per provider exactly as
   // chat maps it. Nothing is added for a participant left at the default.
   const reasoning = await buildParticipantReasoningRequest(
     input.model.provider,
-    provider.models?.find((m) => m.id === input.model.id),
+    entry,
     input.model.id,
     input.reasoning,
     input.maxOutputTokens
@@ -147,9 +157,7 @@ export async function streamParticipantReply(
   // The sampling set on the model itself (its sidebar), which a chat with it
   // sends and a room did not: the floor under the assistant's and the
   // participant's own.
-  const modelSampling = extractModelSamplingDefaults(
-    provider.models?.find((m) => m.id === input.model.id)
-  )
+  const modelSampling = extractModelSamplingDefaults(entry)
 
   const load = (signal: AbortSignal = input.signal) =>
     createModelOrAbort(
@@ -239,7 +247,17 @@ export async function streamParticipantReply(
   const toolTokens = tokensOf(plan?.active())
   try {
     const result = stream({
-      model: listening(languageModel, { onWait: input.onWait, wantsWords: true }),
+      model: listening(languageModel, {
+        onWait: input.onWait,
+        wantsWords: true,
+        roomToThink: {
+          upTo: Math.min(
+            Math.max(WITH_THINKING - input.maxOutputTokens, input.maxOutputTokens),
+            (longest ?? Infinity) - input.maxOutputTokens
+          ),
+          window: contextWindow,
+        },
+      }),
       // The model waits for its server itself.
       maxRetries: 0,
       system: input.system,

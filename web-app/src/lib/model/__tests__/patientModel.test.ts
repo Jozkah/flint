@@ -9,6 +9,7 @@ import {
   delta,
   drops,
   httpError,
+  ponders,
   repeat,
   says,
   sends,
@@ -23,7 +24,13 @@ import {
 import { continuePrompt } from '@/lib/chat/transport/continuation'
 import { isContextLengthError } from '@/lib/compaction'
 import { failureFacts } from '@/lib/runRetry'
-import { forgetServers, listening, withPatience, type Patience } from '../patientModel'
+import {
+  forgetServers,
+  listening,
+  withPatience,
+  type Patience,
+  type PatienceHooks,
+} from '../patientModel'
 
 const write = tool({
   description: 'write a file',
@@ -814,6 +821,122 @@ describe('a reply that ends at a length nobody asked for', () => {
       finishReason: 'length',
       error: undefined,
     })
+  })
+})
+
+describe('a limit that is for what is said', () => {
+  const ask = async (
+    model: LanguageModel,
+    room: PatienceHooks['roomToThink'] = { upTo: 8_000 },
+    limit = 1_000
+  ) => {
+    const result = streamText({
+      model: listening(patient(model), { roomToThink: room }),
+      prompt: 'go',
+      maxOutputTokens: limit,
+      maxRetries: 0,
+      onError: () => {},
+    })
+    const [text, finishReason] = await settled(
+      Promise.all([result.text, result.finishReason]).catch(() => [])
+    )
+    return { text, finishReason }
+  }
+  const limits = (s: { sent: { limit?: number }[] }) => s.sent.map((r) => r.limit)
+  const whole = { text: 'All of it.', finishReason: 'stop' }
+
+  it('gives a model that thinks as much as it wants to say, from the start once that is known', async () => {
+    const s = serverOf([ponders(1_500, 'All of it.')])
+    expect(await ask(s.model)).toEqual(whole)
+    expect(await ask(s.model)).toEqual(whole)
+    expect(limits(s)).toEqual([1_000, 9_000, 9_000])
+    // Not told that its reply was empty: it was cut off.
+    expect(said(s.sent[1])).toEqual(said(s.sent[0]))
+  })
+
+  it('goes on with what thinking cut short', async () => {
+    const s = serverOf([
+      sends(thinks('hm'), says('one two '), delta({}, 'length')),
+      answers('three four'),
+    ])
+    expect(await ask(s.model)).toEqual({ text: 'one two three four', finishReason: 'stop' })
+    expect(said(s.sent[1]).at(-1)).toBe(`user: ${continuePrompt('one two')}`)
+    expect(limits(s)).toEqual([1_000, 9_000])
+  })
+
+  it('knows of thinking that is only counted, not shown', async () => {
+    const hidden = {
+      ...used(1_000),
+      usage: { ...used(1_000).usage, completion_tokens_details: { reasoning_tokens: 1_000 } },
+    }
+    const s = serverOf([sends(delta({}, 'length'), hidden), answers('All of it.')])
+    expect(await ask(s.model)).toEqual(whole)
+    expect(limits(s)).toEqual([1_000, 9_000])
+  })
+
+  it.each([
+    ['does not think', [says('字'.repeat(1_000))]],
+    ['said that much', [thinks('hm'), says('word '.repeat(800))]],
+  ])('holds a model to it that %s', async (_, events) => {
+    const s = serverOf([sends(...events, delta({}, 'length')), answers('more')])
+    expect((await ask(s.model)).finishReason).toBe('length')
+    expect(limits(s)).toEqual([1_000])
+  })
+
+  it('makes room once for a reply', async () => {
+    const s = serverOf([ponders(20_000, 'never said')])
+    expect(await ask(s.model)).toEqual({ text: '', finishReason: 'length' })
+    expect(limits(s)).toEqual([1_000, 9_000])
+    // Given it from the start, there is none to add.
+    await ask(s.model)
+    expect(limits(s)).toEqual([1_000, 9_000, 9_000])
+  })
+
+  it('asks for no more than the window has left', async () => {
+    const s = serverOf([ponders(1_500, 'All of it.')])
+    expect(await ask(s.model, { upTo: 8_000, window: 4_096 })).toEqual(whole)
+    const [, more] = limits(s)
+    expect(more).toBeGreaterThan(3_000)
+    expect(more).toBeLessThan(4_096 - 512)
+    // Nothing worth asking for is left in this one.
+    const small = serverOf([ponders(1_500, 'All of it.')])
+    expect(await ask(small.model, { upTo: 8_000, window: 1_700 })).toMatchObject({ text: '' })
+    expect(limits(small)).toEqual([1_000])
+  })
+
+  it.each([
+    [400, 'max_tokens is too large: 9000. This model supports at most 4096 completion tokens'],
+    [400, "This model's maximum context length is 4096 tokens. However, you requested 9010 tokens."],
+    [413, 'Request too large for model `m` on tokens per minute (TPM): Limit 6000, Requested 9010'],
+  ])('takes less where that much is refused, and remembers it (%s)', async (status, refusal) => {
+    const takes = (most: number) =>
+      serverOf([
+        (sent) => (sent.limit! > most ? httpError(status, refusal) : ponders(1_500, 'All of it.'))(sent),
+      ])
+    const some = takes(4_000)
+    for (let i = 0; i < 2; i++) expect(await ask(some.model)).toEqual(whole)
+    expect(limits(some)).toEqual([1_000, 9_000, 5_000, 3_000, 3_000])
+
+    forgetServers()
+    const none = takes(1_000)
+    for (let i = 0; i < 2; i++) expect((await ask(none.model)).finishReason).toBe('length')
+    expect(limits(none)).toEqual([1_000, 9_000, 5_000, 3_000, 2_000, 1_500, 1_000, 1_000])
+  })
+
+  it('does not take a conversation that is too long for a refusal of that room', async () => {
+    const full = httpError(400, 'prompt is too long: 9001 tokens > 8192 maximum')
+    const s = serverOf([ponders(500, 'yes'), ...repeat(6, full), ponders(500, 'yes')])
+    await ask(s.model)
+    expect((await ask(s.model)).finishReason).toBeUndefined()
+    await ask(s.model)
+    expect(limits(s)).toEqual([1_000, 9_000, 5_000, 3_000, 2_000, 1_500, 1_000, 9_000])
+  })
+
+  it('is the limit of everything where nobody said otherwise', async () => {
+    const s = serverOf([ponders(1_500, 'All of it.')])
+    const result = streamText({ model: patient(s.model), prompt: 'go', maxOutputTokens: 1_000 })
+    expect(await settled(Promise.resolve(result.finishReason))).toBe('length')
+    expect(limits(s)).toEqual([1_000])
   })
 })
 

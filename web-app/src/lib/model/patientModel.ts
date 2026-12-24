@@ -15,6 +15,7 @@ import {
 import { i18n } from '@/i18n/react-i18next-compat'
 import { isEngineGoneError } from '@/lib/chat/turnRecovery'
 import { isContextLengthError } from '@/lib/compaction'
+import { contextSafetyMargin, estimateTokens } from '@/lib/context-manager'
 import {
   classifyFailure,
   failureFacts,
@@ -117,6 +118,12 @@ export type PatienceHooks = {
    * asked for again. Absent, that is up to whoever sent the request.
    */
   wantsWords?: boolean
+  /**
+   * The limit of the request is for what the model says. Servers count thinking
+   * toward it, so a model that thinks is let run up to this much over it, as far
+   * as the window it has goes.
+   */
+  roomToThink?: { upTo: number; window?: number }
 }
 
 /** How long a person watching a reply is kept waiting. */
@@ -151,12 +158,15 @@ const finishers = new Set<string>()
  * and what it is told.
  */
 const brief = new Map<string, number>()
+/** Models seen to think, and how far over a limit their server lets them run. */
+const thinkers = new Map<string, number>()
 
 /** Test seam. */
 export function forgetServers(): void {
   answered.clear()
   finishers.clear()
   brief.clear()
+  thinkers.clear()
 }
 
 const CUT_OFF = "the model's reply ended before it finished: the stream was cut off"
@@ -470,6 +480,20 @@ async function patientStream(
 
   const request = fresh({ line, patience, hooks, signal: halt.signal })
   const finisher = `${patience.server ?? ''}|${line.model.modelId}`
+  /** The limit with `extra` for thinking on top, or undefined where that is too little to help. */
+  const raised = (limit: number, extra: number) =>
+    extra >= limit / 2 ? limit + Math.floor(extra) : undefined
+  /** How far `ask` may run over its limit, by what is known of its server and its window. */
+  const roomFor = ({ prompt, tools }: CallOptions, limit: number): number => {
+    const most = thinkers.get(finisher)
+    if (!hooks.roomToThink || !most) return 0
+    const { upTo, window } = hooks.roomToThink
+    if (!window) return Math.min(upTo, most)
+    const asked = estimateTokens(JSON.stringify([prompt, tools]))
+    return Math.min(upTo, most, window - contextSafetyMargin(window) - asked - limit)
+  }
+  /** The request at hand was given that room. */
+  let mayThink = false
   const send = async (ask: CallOptions) => {
     const upTo = (maxOutputTokens: number | undefined) =>
       persevere(request, (model) =>
@@ -480,10 +504,15 @@ async function patientStream(
           abortSignal: halt.signal,
         })
       )
-    let room = ask.maxOutputTokens == null ? brief.get(finisher) : undefined
+    const limit = ask.maxOutputTokens
+    let room = limit == null ? brief.get(finisher) : raised(limit, roomFor(ask, limit))
+    let refused = false
     while (room) {
       try {
-        return await upTo(room)
+        const reply = await upTo(room)
+        if (limit != null && refused) thinkers.set(finisher, room - limit)
+        mayThink = true
+        return reply
       } catch (refusal) {
         const facts = failureFacts(refusal)
         if (
@@ -494,11 +523,20 @@ async function patientStream(
         }
         // It may be more than the window or the plan has left. What the credit
         // pays for is looked into below.
+        if (limit != null) {
+          refused = true
+          room = raised(limit, (room - limit) / 2)
+          continue
+        }
         room = room > LESS_ROOM && facts.status !== 402 ? LESS_ROOM : undefined
         if (room) brief.set(finisher, room)
       }
     }
-    return withinCredit(request, ask.maxOutputTokens, upTo)
+    mayThink = false
+    const reply = await withinCredit(request, limit, upTo)
+    // It takes the rest, so all it has against the request is that room.
+    if (limit != null && refused) thinkers.set(finisher, 0)
+    return reply
   }
 
   let first: LanguageModelV3StreamResult
@@ -680,6 +718,36 @@ async function patientStream(
     return true
   }
 
+  /**
+   * Goes on with a reply whose limit went on thinking, now with room for that
+   * besides: what there is of it stays.
+   */
+  const goOnThinking = async (end: Finish): Promise<boolean> => {
+    const limit = options.maxOutputTokens
+    const thinks = thought.trim() !== '' || !!end.usage.outputTokens.reasoning
+    if (
+      limit == null ||
+      mayThink ||
+      !thinks ||
+      estimateTokens(partial()) >= limit ||
+      wholeCalls > 0 ||
+      ranItself ||
+      request.most !== undefined ||
+      (begun() && !how)
+    ) {
+      return false
+    }
+    if (!thinkers.has(finisher)) thinkers.set(finisher, Infinity)
+    if (raised(limit, roomFor(options, limit)) === undefined) return false
+    try {
+      await askOn()
+    } catch {
+      return false
+    }
+    rejoin()
+    return true
+  }
+
   /** Asks again for a reply in which the model said and did nothing. */
   const askForWords = async (): Promise<boolean> => {
     if (
@@ -771,6 +839,7 @@ async function patientStream(
       case 'reasoning-delta':
         if (!thinking.has(part.id)) return null
         thought += part.delta
+        if (part.delta && !thinkers.has(finisher)) thinkers.set(finisher, Infinity)
         return part
       case 'reasoning-end':
         return thinking.delete(part.id) ? part : null
@@ -921,7 +990,7 @@ async function patientStream(
           } else if (raw !== undefined || (unified !== 'other' && unified !== 'error')) {
             finishers.add(finisher)
             if (garbled) console.warn('[model] skipped an unreadable event', garbled)
-            if (unified === 'length' && (await goOnPast(part))) continue
+            if (unified === 'length' && ((await goOnPast(part)) || (await goOnThinking(part)))) continue
             if ((unified === 'stop' || unified === 'tool-calls') && (await askForWords())) continue
           } else if (
             // It just stopped. A model that never says it is done may well have
