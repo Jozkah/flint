@@ -120,6 +120,7 @@ import { textToolCallMiddleware } from '@/lib/textToolCallMiddleware'
 const httpFetch = providerFetch
 import { isPlatformTauri } from '@/lib/platform/utils'
 import { providerRemoteApiKeyChain } from '@/lib/provider-api-keys'
+import { registersWithoutKey } from '@/lib/providerKeyStatus'
 import { paramsSettings } from '@/lib/predefinedParams'
 import {
   isGroqEndpoint,
@@ -138,7 +139,7 @@ import { anthropicCacheMiddleware } from '@/lib/anthropicCacheMiddleware'
 import { emptyTextMiddleware } from '@/lib/emptyTextMiddleware'
 import { anthropicReplyCap, replyCapMiddleware } from '@/lib/anthropicReplyCap'
 import { modelContextWindow } from '@/lib/modelLimits'
-import { applyCustomHeaders } from '@/lib/customHeaders'
+import { applyCustomHeaders, secretHeaderValues } from '@/lib/customHeaders'
 import { createCustomFetch } from '@/lib/model/customFetch'
 import { createApiKeyRotatingFetch } from '@/lib/model/keyRotation'
 import {
@@ -514,18 +515,29 @@ function withAssistantReasoningStripped(
 
 // An empty apiKey still puts an empty auth header on the wire, which upstreams
 // answer with misleading 401s (e.g. Anthropic's "x-api-key header is
-// required"). Fail here with an actionable message instead.
+// required"). Fail here with an actionable message instead, unless none is
+// needed: on the user's own network, or behind a gateway with a secret header
+// of its own.
 function requireRemoteApiKey(
   provider: ProviderObject,
   keyChain: string[]
 ): string {
-  const key = keyChain[0] ?? provider.api_key?.trim()
-  if (!key) {
-    throw new Error(
-      `No API key configured for ${provider.provider}. Add one in Settings > Model Providers.`
-    )
+  if (keyChain.length > 0) return keyChain[0]
+  if (registersWithoutKey(provider) || secretHeaderValues(provider).length > 0) return ''
+  throw new Error(
+    `No API key configured for ${provider.provider}. Add one in Settings > Model Providers.`
+  )
+}
+
+/** The runtime's fetch, which sends no key where there is none. */
+function fetchWithKey(keyChain: string[]): typeof globalThis.fetch {
+  const inner = getRuntimeFetch()
+  if (keyChain.length > 0) return inner
+  return (input, init) => {
+    const headers = new Headers(init?.headers)
+    for (const name of ['authorization', 'x-api-key', 'x-goog-api-key']) headers.delete(name)
+    return inner(input, { ...init, headers: Object.fromEntries(headers) })
   }
-  return key
 }
 
 /** True for the `/openai/v1` style Azure endpoint (no deployment path or query). */
@@ -1050,7 +1062,7 @@ export class ModelFactory {
     const keyChain = providerRemoteApiKeyChain(provider)
     const server = { baseUrl: provider.base_url, modelId }
     const thinking = sealedThinking(server)
-    const sendFetch = withQuirks(getRuntimeFetch(), [
+    const sendFetch = withQuirks(fetchWithKey(keyChain), [
       thinking,
       pastCallsNeedTools(server),
       plainCallIds(server),
@@ -1109,7 +1121,7 @@ export class ModelFactory {
     const keyChain = providerRemoteApiKeyChain(provider)
     // The shim sits under the parameter merge, so it sees the final body.
     const server = { baseUrl: provider.base_url, modelId }
-    const sendFetch = withQuirks(getRuntimeFetch(), [
+    const sendFetch = withQuirks(fetchWithKey(keyChain), [
       ...(mode === 'chat' ? [thinkingBesideTools(server)] : []),
       sealedThinking(server),
       plainCallIds(server),
@@ -1223,7 +1235,7 @@ export class ModelFactory {
     applyCustomHeaders(headers, provider)
 
     const keyChain = providerRemoteApiKeyChain(provider)
-    const sendFetch = withQuirks(getRuntimeFetch(), [
+    const sendFetch = withQuirks(fetchWithKey(keyChain), [
       plainContents({ baseUrl: provider.base_url, modelId }),
       plainCallIds({ baseUrl: provider.base_url, modelId }),
       refusedDefinitions({ baseUrl: provider.base_url, modelId }),
@@ -1264,7 +1276,7 @@ export class ModelFactory {
     applyCustomHeaders(headers, provider)
 
     const keyChain = providerRemoteApiKeyChain(provider)
-    const sendFetch = withQuirks(getRuntimeFetch(), [
+    const sendFetch = withQuirks(fetchWithKey(keyChain), [
       refusedDefinitions({ baseUrl: provider.base_url, modelId }),
       refusedSettings({ baseUrl: provider.base_url, modelId }),
     ])
@@ -1311,7 +1323,7 @@ export class ModelFactory {
       baseUrl: provider.base_url || 'https://generativelanguage.googleapis.com',
       modelId,
     }
-    const sendFetch = withQuirks(getRuntimeFetch(), [
+    const sendFetch = withQuirks(fetchWithKey(keyChain), [
       callSignatures(server),
       refusedDefinitions({ baseUrl: provider.base_url, modelId }),
       refusedSettings(server),
