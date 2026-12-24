@@ -35,7 +35,12 @@ pub enum Piece {
     Shell(String),
     /// A read-only `git` call: run by the host's git (the `git` tool's path),
     /// which asks nothing because it only reads.
-    Git(Vec<String>),
+    Git {
+        args: Vec<String>,
+        /// The folder of `git -C <dir> ...`, as written. The caller checks it
+        /// like the `git` tool's `cwd` before anything runs there.
+        dir: Option<String>,
+    },
 }
 
 /// Split a command that sequences its steps with `;` or newlines into pieces
@@ -94,12 +99,18 @@ pub fn split_for_host_git(command: &str, extra: &[String]) -> Option<Vec<Piece>>
         if normalize(first) != "git" {
             return None;
         }
-        let args: Vec<String> = words[1..].to_vec();
+        let mut args: Vec<String> = words[1..].to_vec();
         if args.iter().any(|a| {
             a.contains(['&', '|', '<', '>', '$', '`', '(', ')']) || a.starts_with("--output")
         }) {
             return None;
         }
+        // `git -C <dir> status` is the same read, aimed at a folder.
+        let dir = if args.len() > 1 && args[0] == "-C" {
+            args.drain(..2).nth(1)
+        } else {
+            None
+        };
         let plan = super::git_tool::plan("git", &args).ok()?;
         if plan.class != super::git_tool::GitClass::Read
             || plan.destructive.is_some()
@@ -108,7 +119,7 @@ pub fn split_for_host_git(command: &str, extra: &[String]) -> Option<Vec<Piece>>
             return None;
         }
         any_git = true;
-        pieces.push(Piece::Git(args));
+        pieces.push(Piece::Git { args, dir });
     }
     any_git.then_some(pieces)
 }
@@ -348,9 +359,33 @@ mod tests {
         .unwrap();
         assert_eq!(got.len(), 4);
         assert_eq!(got[0], Piece::Shell("ls -R src test 2>&1".into()));
-        assert_eq!(got[2], Piece::Git(vec!["status".into(), "--short".into()]));
-        assert_eq!(got[3], Piece::Git(vec!["log".into(), "--oneline".into(), "-3".into()]));
+        assert_eq!(got[2], Piece::Git { args: vec!["status".into(), "--short".into()], dir: None });
+        assert_eq!(got[3], Piece::Git { args: vec!["log".into(), "--oneline".into(), "-3".into()], dir: None });
         assert!(split_for_host_git("git diff 2>&1\ngit branch", &[]).is_some());
+    }
+
+    /// The form models write by habit. It is the same pure reading, only aimed
+    /// at a folder, yet every such command stopped the run for an approval.
+    #[test]
+    fn a_read_in_a_named_folder_is_split_off_too() {
+        let got = split_for_host_git(
+            r#"git -C "C:\work\my repo" status --short; git -C repo log -3 --oneline"#,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            got,
+            vec![
+                Piece::Git {
+                    args: vec!["status".into(), "--short".into()],
+                    dir: Some(r"C:\work\my repo".into()),
+                },
+                Piece::Git {
+                    args: vec!["log".into(), "-3".into(), "--oneline".into()],
+                    dir: Some("repo".into()),
+                },
+            ]
+        );
     }
 
     #[test]
@@ -371,6 +406,12 @@ mod tests {
     #[test]
     fn anything_that_writes_or_chains_keeps_the_ask() {
         for c in [
+            "git -C repo commit -m x",
+            "git -C repo fetch origin",
+            "git -C repo -C other status",
+            "git -C $ws status",
+            "git -C repo",
+            "git -C",
             "git add . && git commit -m x",
             "git status; git commit -m x",
             "git push origin main",

@@ -838,8 +838,15 @@ fn powershell_core_prelude() -> String {
 ///   missing item is an expected answer, e.g. `Get-Command x -EA
 ///   SilentlyContinue; ...`. Native stderr redirected with `2>&1` becomes an
 ///   error record from the native program and is not counted either; the
-///   program's exit code speaks for it. A failing native program's own exit
-///   code is kept when it is the reason.
+///   program's exit code speaks for it: `git push`, `cargo` and
+///   `python -m unittest` all print ordinary text there. So the command also
+///   fails when a program wrote such a record *and* the last program run
+///   exited with an error (`go vet ./... 2>&1; "done"`). A failing native
+///   program's own exit code is kept when it is the reason.
+///
+///   Such a record also turns `$?` false, whatever the program's exit code, so
+///   `$?` is not believed when the newest record is a program's and the last
+///   program run exited 0.
 /// - The command's output is printed by an `Out-Default` of its own, which is
 ///   done before the script ends. PowerShell holds a table back for a moment
 ///   to see how wide its columns get, and `exit` drops what is held: a command
@@ -882,6 +889,12 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
                  $_.InvocationInfo.MyCommand -isnot [System.Management.Automation.CmdletInfo] -and \
                  $_.InvocationInfo.MyCommand -isnot [System.Management.Automation.ApplicationInfo] -and \
                  @('Rename-Item','Remove-Item','Move-Item') -notcontains $_.InvocationInfo.MyCommand.Name }}).Count\n\
+                 if (-not $global:__JanOk -and $LASTEXITCODE -eq 0 -and $Error.Count -gt $global:__JanErrors -and \
+                 $Error[0] -is [System.Management.Automation.ErrorRecord] -and \
+                 $Error[0].InvocationInfo.MyCommand -is [System.Management.Automation.ApplicationInfo]) {{ $global:__JanOk = $true }}\n\
+                 $global:__JanStderr = @($Error | Select-Object -First ([Math]::Max(0, $Error.Count - $global:__JanErrors)) | \
+                 Where-Object {{ $_ -is [System.Management.Automation.ErrorRecord] -and \
+                 $_.InvocationInfo.MyCommand -is [System.Management.Automation.ApplicationInfo] }}).Count\n\
                  {POWERSHELL_EXIT}"
             )
         }
@@ -891,7 +904,8 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
 
 /// Ends a command with the status it earned; see [`located`].
 const POWERSHELL_EXIT: &str = "if ($global:__JanThrown -or -not $global:__JanOk) \
-     { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }; exit 0";
+     { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }; \
+     if ($LASTEXITCODE -and $global:__JanStderr) { exit $LASTEXITCODE }; exit 0";
 
 /// Sends `Set-Location`/`Push-Location` (and `cd`, `sl`, `chdir`, `pushd`) to
 /// the workspace's full path through the `JanWorkspace:` drive instead.
@@ -1343,6 +1357,43 @@ mod located_tests {
         assert!(out.contains("0") && out.trim_end().ends_with("done"), "{out} / {err}");
     }
 
+
+    /// A program that prints ordinary text on stderr (`git`, `cargo`,
+    /// `python -m unittest`) becomes an error record under `2>&1`. Its exit
+    /// code decides, so a passing test run is not reported as a failed one.
+    #[cfg(windows)]
+    #[test]
+    fn text_on_stderr_is_a_failure_only_when_the_program_failed() {
+        let program = |code: i32| format!("cmd /c \"echo Ran 1 test 1>&2& exit {code}\" 2>&1; \"exit=$LASTEXITCODE\"");
+        let (code, out, err) = run_wrapped(&program(0));
+        let shown = format!("{out}{err}\n[exit 0]");
+        assert!(shown.contains("NativeCommandError") && out.contains("exit=0"), "{shown}");
+        assert_eq!(code, 0, "{shown}");
+        assert!(crate::tools::host_tools::masked_failure(&shown).is_none(), "{shown}");
+
+        let (code, out, err) = run_wrapped(&program(3));
+        assert!(out.contains("exit=3"), "{out} / {err}");
+        assert_eq!(code, 3, "{out} / {err}");
+
+        // As the last statement too, where `$?` is false for the text alone.
+        for tail in ["2>&1", "2>&1 | Out-String", "2>$null"] {
+            let last = |code: i32| format!("cmd /c \"echo Ran 1 test 1>&2& exit {code}\" {tail}");
+            let (code, out, err) = run_wrapped(&last(0));
+            assert_eq!(code, 0, "{tail}: {out} / {err}");
+            let (code, out, err) = run_wrapped(&last(3));
+            assert_eq!(code, 3, "{tail}: {out} / {err}");
+        }
+        // A cmdlet that failed after the program is still a failure.
+        let (code, out, err) = run_wrapped(
+            "cmd /c \"echo note 1>&2& exit 0\" 2>&1; Get-Item Z:\\nope\\x -ErrorAction SilentlyContinue",
+        );
+        assert_eq!(code, 1, "{out} / {err}");
+
+        // Without any text on stderr an exit code can be an answer (`findstr`
+        // found nothing), and the last statement still decides.
+        let (code, out, err) = run_wrapped("cmd /c \"exit 1\"; 'none'");
+        assert_eq!(code, 0, "{out} / {err}");
+    }
 
     #[cfg(windows)]
     #[test]

@@ -752,6 +752,9 @@ pub async fn environment_readiness_retry(
 #[serde(rename_all = "camelCase")]
 pub struct AdvertisedTools {
     pub schemas: Vec<serde_json::Value>,
+    /// Tools for a subagent whose allowlist names them, never for the agent
+    /// `schemas` is for (`schema::subagent_only_schemas`).
+    pub child_schemas: Vec<serde_json::Value>,
     pub omitted: Vec<OmittedTool>,
 }
 
@@ -826,7 +829,14 @@ pub async fn advertised_tool_schemas(
             }),
         }
     }
-    Ok(AdvertisedTools { schemas, omitted })
+    let child_schemas = schema::subagent_only_schemas()
+        .into_iter()
+        .filter(|s| {
+            let name = s["function"]["name"].as_str().unwrap_or_default();
+            matches!(readiness::tool_availability(&report, name), readiness::ToolAvailability::Available)
+        })
+        .collect();
+    Ok(AdvertisedTools { schemas, child_schemas, omitted })
 }
 
 /// One fragment of a tool's live output.
@@ -2258,7 +2268,7 @@ fn record_permission_decision(
         }
     };
 
-    let git_plan = (tool.name == "git")
+    let git_plan = matches!(tool.name, "git" | "git_read")
         .then(|| crate::tools::git_tool::plan_from_args(args).ok())
         .flatten();
     let git_read = git_plan

@@ -221,13 +221,25 @@ export const ToolHeader = memo(
       Boolean(approvalForCall(s, toolCallId, paneThreadId))
     )
     const toolName = title ?? type.split('-').slice(1).join('-')
-    const summary = useMemo(
-      () => (arg !== undefined ? arg : summarizeToolInput(input)),
-      [arg, input]
-    )
-    // Position in the pending queue, or -1 once the executor has reached it.
+    const summary = useMemo(() => {
+      // An empty `arg` means the open card names it; a folded row has no card.
+      if (arg || (arg !== undefined && sentence === undefined)) return arg
+      // What the model said the call is for, as the sentence itself would.
+      const described =
+        sentence !== undefined &&
+        (input as { description?: unknown } | null | undefined)?.description
+      return typeof described === 'string' && described
+        ? described
+        : summarizeToolInput(input)
+    }, [arg, input, sentence])
+    // Position in this conversation's pending queue, or -1 once the executor
+    // has reached it. Others share the store but do not hold this one up.
     const queuePosition = useToolCallRuntime((s) =>
-      toolCallId ? s.queue.indexOf(toolCallId) : -1
+      toolCallId && s.queue.includes(toolCallId)
+        ? s.queue
+            .filter((id) => s.owners[id] === s.owners[toolCallId])
+            .indexOf(toolCallId)
+        : -1
     )
     const startedAt = useToolCallRuntime((s) =>
       timingFor(s.timings, toolCallId)?.startedAt
@@ -277,7 +289,8 @@ export const ToolHeader = memo(
             running={workState === 'running'}
           />
         </span>
-        {sentence !== undefined ? (
+        {/* The sentence is in the past tense, so a waiting call has none yet. */}
+        {sentence !== undefined && !isQueued ? (
           <span
             data-slot="tool-sentence"
             data-state={workState}

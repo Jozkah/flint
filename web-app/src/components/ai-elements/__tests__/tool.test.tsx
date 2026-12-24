@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { act, render, screen, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom'
 
 vi.mock('@/i18n/react-i18next-compat', () => ({
@@ -498,6 +498,32 @@ describe('ToolHeader runtime state', () => {
     useToolCallRuntime.getState().enqueue(['a', 'b', 'tc1'])
     renderHeader({ state: 'input-available' })
     expect(screen.getByText('tools:toolCall.queuedPosition')).toBeInTheDocument()
+  })
+
+  // "Used git" for a call that has not run yet read as finished work.
+  it('does not describe a waiting call as done', () => {
+    useToolCallRuntime.getState().enqueue(['a', 'tc1'])
+    renderHeader({
+      state: 'input-available',
+      sentence: 'Used git',
+      arg: '',
+      input: { args: ['status', '--short'] },
+    })
+    expect(screen.getByText('git status --short')).toBeInTheDocument()
+    expect(screen.getByText(/tools:toolCall.queued(?!Position)/)).toBeInTheDocument()
+    expect(screen.queryByText('Used git')).not.toBeInTheDocument()
+    act(() => useToolCallRuntime.getState().markRunning('tc1'))
+    expect(screen.getByText('Used git')).toBeInTheDocument()
+  })
+
+  it('does not count calls waiting in another conversation', () => {
+    useToolCallRuntime.getState().enqueue(['x', 'y'], 'other')
+    useToolCallRuntime.getState().enqueue(['tc1'], 'this')
+    renderHeader({ state: 'input-available' })
+    expect(screen.getByText(/tools:toolCall.queued/)).toBeInTheDocument()
+    expect(
+      screen.queryByText('tools:toolCall.queuedPosition')
+    ).not.toBeInTheDocument()
   })
 
   it('omits the position for the call that runs next', () => {

@@ -19,6 +19,7 @@ import {
   TODO_TOOL_NAME,
   WORKFLOW_TOOL_NAME,
 } from '@/lib/coworkTools'
+import { GIT_READ_TOOL_NAME } from '@/lib/gitRead'
 import { SPAWN_SESSION_TOOL_NAME } from '@/lib/spawnSession'
 import { ENTER_WORKTREE_TOOL_NAME, EXIT_WORKTREE_TOOL_NAME } from '@/lib/worktreeToolNames'
 import { MAX_SUBAGENT_STEPS } from '@/lib/coworkBudget'
@@ -354,8 +355,9 @@ export function resolveSubagent(
       // The denylist applies last, to whatever the allowlist and the parent
       // left, so it removes a tool however it got there. It needs an explicit
       // list to subtract from, so an inheriting definition starts from the
-      // parent's set.
-      allowedTools = (allowedTools ?? parentTools).filter((t) => !denied.includes(t))
+      // parent's set, which `git_read` is not part of.
+      const inherited = parentTools.filter((t) => t !== GIT_READ_TOOL_NAME)
+      allowedTools = (allowedTools ?? inherited).filter((t) => !denied.includes(t))
       if (allowedTools.every((t) => SUBAGENT_SKILL_TOOLS.includes(t))) {
         return {
           error:
@@ -474,7 +476,9 @@ export function subagentTools(
   const out: Record<string, Tool> = {}
   for (const [name, tool] of Object.entries(parentTools)) {
     if (WITHHELD_FROM_SUBAGENTS.has(name) && !(name === TASK_TOOL_NAME && canSpawn(limits))) continue
-    if (allowedTools && !allowedTools.includes(name)) continue
+    // `git_read` is lent, not held by the parent: a child that inherits the
+    // parent's set does not get it, only one whose allowlist names it.
+    if (allowedTools ? !allowedTools.includes(name) : name === GIT_READ_TOOL_NAME) continue
     out[name] = tool
   }
   return out
@@ -709,6 +713,7 @@ function childStep(opts: {
           if (part.type !== 'finish') return undefined
           return {
             usage: usage.total((part as any).totalUsage),
+            // `length` is how the runner knows the output limit ended the reply.
             finishReason: part.finishReason,
             streamCutOff: streamCutOff(part),
           }
@@ -789,6 +794,8 @@ export async function runSubagent(
       } as UIMessage,
     ]
 
+    // Why the last reply held neither an answer nor a tool call, if it did not.
+    let silent: 'limit' | 'empty' | null = null
     const sink: StreamSink = {
       onText: (delta) => events.onInner({ type: 'token', text: delta }),
       onToolStart: (id, name) =>
@@ -844,7 +851,13 @@ export async function runSubagent(
         activity: opts.activity,
         onBatchFinished: opts.onBatchFinished,
         sink,
-        onStep: ({ outcomes }) => {
+        onStep: ({ result, outcomes }) => {
+          silent =
+            result.text.trim() || result.toolCalls.length > 0
+              ? null
+              : result.finishReason === 'length'
+                ? 'limit'
+                : 'empty'
           for (const [id, o] of outcomes) {
             events.onInner({
               type: 'tool_result',
@@ -919,6 +932,17 @@ export async function runSubagent(
         // limits are the run's, not the child's.
         ...(outcome.stoppedBy === 'steps' ? { stoppedAtLimit: true } : {}),
       }
+    }
+    if (silent) {
+      // `finalText` is then a line it wrote on the way ("one last check, then
+      // the review"). Handed over as the report, it read as a finished task
+      // and the parent started the same task again.
+      return unfinished(
+        `The subagent '${resolved.name}' gave no answer: ` +
+          (silent === 'limit'
+            ? 'its last reply reached the output limit while it was still thinking. The same task may well end the same way: give it a smaller one, or tell the user that a higher Max Output Tokens may help.'
+            : 'its last replies were empty.')
+      )
     }
     // Over, but not with an answer the parent could take for one.
     if (outcome.unfinished && finalText) return unfinished(NOT_WHOLE[outcome.unfinished])

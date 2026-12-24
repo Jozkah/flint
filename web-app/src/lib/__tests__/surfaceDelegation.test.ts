@@ -34,6 +34,7 @@ vi.mock('@/hooks/useWebSearchConfig', () => ({
 import { createSurfaceDelegation, SURFACE_CHILD_MAX_STEPS, SURFACE_CHILD_TOOLS, SURFACE_DELEGATION_TOOL_NAMES } from '../surfaceDelegation'
 import { useCoworkActivity } from '@/hooks/useCoworkActivity'
 import { emptyActivityState, taskIdFor } from '../coworkActivity'
+import { recordChildSchemas } from '../gitRead'
 import { abortRun } from '../coworkRunner'
 import type { SubagentEvents } from '../coworkSubagent'
 
@@ -99,6 +100,25 @@ describe('surface delegation (plain chat and Rooms)', () => {
     const given = Object.keys(runSubagent.mock.calls[0][0].parentTools)
     expect(given.sort()).toEqual(['bash', 'grep', 'ls', 'read', 'write'])
     for (const name of given) expect(SURFACE_CHILD_TOOLS).toContain(name)
+  })
+
+  it('lends a child git_read where the parent holds git, and never git itself', async () => {
+    recordChildSchemas([schema('git_read')])
+    runSubagent.mockResolvedValue({ output: 'x', usage: null, sessionTokens: 0 })
+    const given = async (over = {}) => {
+      runSubagent.mockClear()
+      const d = await createSurfaceDelegation(spec(over))
+      expect(Object.keys(d.tools)).not.toContain('git_read')
+      await d.run(call('task', { subagent_name: 'explorer', description: 'look' }))
+      return Object.keys(runSubagent.mock.calls[0][0].parentTools)
+    }
+    expect(await given()).toContain('git_read')
+    expect(await given()).not.toContain('git')
+    // The one asking had `git` switched off, so there is nothing to lend.
+    expect(await given({ parentHoldsGit: false })).not.toContain('git_read')
+    getAgentToolSchemas.mockResolvedValue(['read', 'grep'].map(schema))
+    expect(await given()).not.toContain('git_read')
+    recordChildSchemas([])
   })
 
   it('runs a foreground task to its answer and records it on the conversation’s record', async () => {

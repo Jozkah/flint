@@ -150,6 +150,7 @@ import { DelegationNudge } from '@/lib/delegationNudge'
 import { errorText } from '@/lib/errorText'
 import { loadProjectTooling, type LoadedTooling } from '@/lib/projectTooling'
 import { useAgentToolsConfig } from '@/hooks/useAgentToolsConfig'
+import { useToolCallRuntime } from '@/hooks/useToolCallRuntime'
 import { autoTitleCoworkSession } from '@/lib/coworkAutoTitle'
 import { chooseWorkProfile } from '@/hooks/useWorkProfiles'
 import { useJevSettings } from '@/hooks/useJevSettings'
@@ -1331,6 +1332,12 @@ export async function runCoworkRequest(
         // answered; detached, so the run never waits for them.
         onBatchFinished: (names) =>
           notifyToolBatch(sid, names, 'session'),
+        // Rows behind a long call say they are waiting instead of looking
+        // done or stuck.
+        onCallsQueued: (ids) => {
+          useToolCallRuntime.getState().enqueue(ids, sid)
+          return () => useToolCallRuntime.getState().settleRemaining(sid)
+        },
         sendStep: (msgs, signal, stepOpts) => {
           // A retry starts a fresh stream; discard its predecessor's
           // unfinished optimistic rows before the new request.

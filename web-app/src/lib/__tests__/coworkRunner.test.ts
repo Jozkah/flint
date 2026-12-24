@@ -1228,6 +1228,57 @@ describe('a call that ends the turn (#296)', () => {
   })
 })
 
+describe('calls waiting for their turn', () => {
+  const both = [...toolStep('task', 'c1'), ...toolStep('git', 'c2')]
+  const go = (d: ReturnType<typeof deps>, signal = new AbortController().signal) =>
+    runTurn({ messages: [user('go')], signal, deps: d } as never)
+
+  it('are announced together before the first one runs, and released after the last', async () => {
+    const seen: string[] = []
+    const d = {
+      ...deps([both, textStep('done')], vi.fn(async (call: PendingToolCall) => {
+        seen.push(call.toolCallId)
+        return { output: 'ok' }
+      }) as never),
+      onCallsQueued: (ids: string[]) => {
+        seen.push(`queued ${ids.join(',')}`)
+        return () => seen.push('released')
+      },
+    }
+    await go(d as never)
+    expect(seen).toEqual(['queued c1,c2', 'c1', 'c2', 'released'])
+  })
+
+  // It is answered on the spot, so "queued" would be wrong until the step ends.
+  it('leave out a call that is refused instead of run', async () => {
+    const onCallsQueued = vi.fn(() => () => {})
+    const refused = [
+      {
+        type: 'tool-input-error',
+        toolCallId: 'bad',
+        toolName: 'nope',
+        input: {},
+        errorText: 'unknown tool',
+      } as UIMessageChunk,
+    ]
+    const d = { ...deps([[...refused, ...both], textStep('done')]), onCallsQueued }
+    await go(d as never)
+    expect(onCallsQueued.mock.calls).toEqual([[['c1', 'c2']]])
+  })
+
+  it('are released when a call throws', async () => {
+    const released = vi.fn()
+    const d = {
+      ...deps([both], vi.fn(async () => {
+        throw new Error('boom')
+      }) as never),
+      onCallsQueued: () => released,
+    }
+    await go(d as never).catch(() => {})
+    expect(released).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('automatic recovery', () => {
   const cutOff = (text: string): UIMessageChunk[] => [
     { type: 'text-delta', id: 't', delta: text } as UIMessageChunk,

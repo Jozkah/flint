@@ -330,4 +330,6 @@ export type SettingsSnapshot = {
  * empty for the default. */
 export type AppearanceResult = {
   vars: { light: Record<string, string>; dark: Record<string, string> }
+  /** The desktop's dark colours; older desktops leave it out (classic). */
+  darkPalette?: 'warm' | 'classic'
 }

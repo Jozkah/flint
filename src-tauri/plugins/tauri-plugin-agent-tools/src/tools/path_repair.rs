@@ -17,7 +17,7 @@ use std::path::Path;
 /// The argument keys that carry a path, per tool, beyond `path_args`.
 fn extra_path_keys(tool: &str) -> &'static [&'static str] {
     match tool {
-        "git" | "git_inspect" => &["cwd", "path"],
+        "git" | "git_read" | "git_inspect" => &["cwd", "path"],
         "git_clone" => &["dest"],
         "request_access" => &["path"],
         _ => &[],
@@ -230,6 +230,10 @@ mod tests {
     fn git_cwd_and_request_access_path_are_checked() {
         let mut args = json!({"args": ["status"], "cwd": "C:\tmp\\repo"});
         repair_args("git", &[], &mut args, &|p| p == "C:\\tmp\\repo").unwrap();
+        assert_eq!(args["cwd"], "C:\\tmp\\repo");
+
+        let mut args = json!({"args": ["status"], "cwd": "C:\tmp\\repo"});
+        repair_args("git_read", &[], &mut args, &|p| p == "C:\\tmp\\repo").unwrap();
         assert_eq!(args["cwd"], "C:\\tmp\\repo");
 
         let mut args = json!({"path": "C:\tmp\\ws-demo"});

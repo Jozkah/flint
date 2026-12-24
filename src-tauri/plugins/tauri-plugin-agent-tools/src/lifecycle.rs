@@ -406,13 +406,18 @@ impl Timeouts {
             "bash" => self.bash_secs,
             // A clone is a long network operation, but the limit is the
             // documented 120s, not bash's longer outer bound.
-            "git_clone" | "git" => self.git_secs,
+            "git_clone" | "git" | "git_read" => self.git_secs,
             "web_search" | "web_fetch" => self.net_secs,
             "read" | "ls" | "find" | "grep" | "write" | "edit" => self.filesystem_secs,
             name if name.starts_with("mcp") || name.contains('.') => self.mcp_secs,
             // Starting a browser, loading a page and letting it settle.
             "browser" => self.default_secs.max(90),
             "computer" => self.default_secs.max(120), // portal consent can require user interaction
+            // They wait for another session and end that wait themselves, so
+            // like `bash` they need the outer bound to come after it.
+            "send_message" | "wait_for_reply" => {
+                self.default_secs.max(crate::session_mailbox::MAX_WAIT_SECS + 10)
+            }
             _ => self.default_secs,
         };
         Duration::from_secs(secs)
@@ -422,7 +427,7 @@ impl Timeouts {
     pub fn with_tool_override(mut self, tool: &str, secs: u64) -> Self {
         match tool {
             "bash" => self.bash_secs = secs,
-            "git_clone" | "git" => self.git_secs = secs,
+            "git_clone" | "git" | "git_read" => self.git_secs = secs,
             "web_search" | "web_fetch" => self.net_secs = secs,
             "read" | "ls" | "find" | "grep" | "write" | "edit" => self.filesystem_secs = secs,
             _ => self.default_secs = secs,
@@ -755,9 +760,12 @@ mod tests {
         assert_eq!(t.for_tool("bash"), Duration::from_secs(150));
         assert_eq!(t.for_tool("git"), Duration::from_secs(120));
         assert_eq!(t.for_tool("git_clone"), Duration::from_secs(120));
+        assert_eq!(t.for_tool("git_read"), Duration::from_secs(120));
         assert_eq!(t.for_tool("read"), Duration::from_secs(30));
         assert_eq!(t.for_tool("web_fetch"), Duration::from_secs(60));
         assert_eq!(t.for_tool("some.mcp.tool"), Duration::from_secs(120));
+        assert_eq!(t.for_tool("send_message"), Duration::from_secs(130));
+        assert_eq!(t.for_tool("wait_for_reply"), Duration::from_secs(130));
         // The one that matters: an unknown tool is bounded, not unbounded.
         assert_eq!(
             t.for_tool("a_tool_added_next_year"),

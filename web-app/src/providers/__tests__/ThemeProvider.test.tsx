@@ -71,4 +71,24 @@ describe('ThemeProvider', () => {
     render(<ThemeProvider />)
     expect(useTheme).toHaveBeenCalled()
   })
+
+  it('puts .warm on the root for the warm dark colours only', () => {
+    const withPalette = (darkPalette: string) =>
+      vi.mocked(useTheme).mockImplementation(((select: (s: unknown) => unknown) =>
+        select({
+          activeTheme: 'dark',
+          isDark: true,
+          darkPalette,
+          setIsDark: vi.fn(),
+          setTheme: vi.fn(),
+        })) as never)
+    withPalette('warm')
+    const { unmount } = render(<ThemeProvider />)
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    expect(document.documentElement.classList.contains('warm')).toBe(true)
+    unmount()
+    withPalette('classic')
+    render(<ThemeProvider />)
+    expect(document.documentElement.classList.contains('warm')).toBe(false)
+  })
 })

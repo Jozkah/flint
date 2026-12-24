@@ -20,6 +20,8 @@ vi.mock('@/hooks/useCoworkSessions', () => ({
   },
 }))
 
+import { renderHook } from '@testing-library/react'
+import { useNeedsApproval } from '@/hooks/useNeedsApproval'
 import { createToolHandlers } from '../toolHandlers'
 import { createRunState } from '../runState'
 import { CONTINUE_QUESTION_ID, PROPOSAL_ACCEPTED_RESULT } from '@/lib/coworkContinuity'
@@ -113,6 +115,20 @@ describe('createToolHandlers, characterized', () => {
     expect(out.isError).toBeFalsy()
     expect(ctx.mutateLive).toHaveBeenCalledTimes(2)
     expect(m.setContinuity).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['answered', [{ id: 'q', selected: ['Yes'] }]],
+    ['cancelled', null],
+  ])('says the session waits on the user until the ask is %s', async (_, answers) => {
+    const waiting = () => renderHook(() => useNeedsApproval('s1')).result.current
+    const { handlers, pendingAsks } = make()
+    expect(waiting()).toBe(false)
+    const p = handlers.onAsk('c1', { questions: [{ id: 'q', question: 'Go?', options: twoOptions }] })
+    expect(waiting()).toBe(true)
+    pendingAsks.get('c1')(answers)
+    await p
+    expect(waiting()).toBe(false)
   })
 
   it('an accepted opening proposal ends the inspecting run and queues the continuation', async () => {

@@ -75,6 +75,10 @@
   --sk2: #D6DAE1;
   --mark: #FEF3C7;
   --code-bg: #FBFBFB;
+  /* Slate identity tones, the same in light and dark; warm softens them. */
+  --slate: #64748B;
+  --slate-deep: #4B5563;
+  --slate-ink: #1E293B;
   --term-bg: #0D1117;
   --term-fg: #C9D1D9;
   --term-border: #1F2937;
@@ -195,4 +199,105 @@
   --diff-del: #FCA5A5;
   --diff-del-bg: rgba(248, 113, 113, 0.07);
   --diff-del-ln: rgba(248, 113, 113, 0.12);
+}
+
+/* Warm dark: the same tones as .dark, shifted to soft charcoal with a hint of
+   warmth. Chosen in Settings > Appearance (useTheme darkPalette); the class
+   sits on <html> beside .dark. Accent contrast is checked against these
+   surfaces too (lib/__tests__/accent.test.ts). */
+.dark.warm {
+  --background: #1B1A19;
+  --foreground: #ECEAE5;
+  --fg-2: #D4D1CA;
+  --card: #201F1E;
+  --card-foreground: #ECEAE5;
+  --popover: #282725;
+  --popover-foreground: #ECEAE5;
+  --primary: #ECEAE5;
+  --primary-foreground: #1B1A19;
+  --primary-hover: #FFFFFF;
+  --primary-pressed: #DAD7D0;
+  --grad: linear-gradient(180deg, #FFFFFF 0%, #DAD7D0 64.697%);
+  --on-grad: #1B1A19;
+  --acc: #ECEAE5;
+  --acc-text: #ECEAE5;
+  --acc-soft: #34322F;
+  --acc-tint: #262523;
+  --secondary: #232220;
+  --secondary-foreground: #B8B5AE;
+  --muted: #181716;
+  --muted-foreground: #96938C;
+  --subtle-foreground: #75726C;
+  --cell-fg: #C9C6BF;
+  --accent: #2A2927;
+  --accent-foreground: #ECEAE5;
+  --destructive-foreground: #1B1A19;
+  --border: #2F2E2B;
+  --border-strong: #403E3A;
+  --ring: #75726C;
+  --hover-row: #252422;
+  --hover-btn: #282725;
+  --nav-hover: rgba(255, 255, 255, 0.05);
+  --track: #2D2C29;
+  --knob: #ECEAE5;
+  --sk: #2D2C29;
+  --sk2: #3A3835;
+  --code-bg: #181716;
+  --term-bg: #141312;
+  --term-border: #2F2E2B;
+  --av-bg: #2A2927;
+  --av-border: #3A3835;
+  --cb: #34322F;
+  --cb-h: #403E3A;
+  --bar: #2C2B28;
+  --bar-2: rgba(44, 43, 40, 0.55);
+  --bar-border: #3A3835;
+  --edge-0: rgba(32, 31, 30, 0);
+  --edge: rgba(32, 31, 30, 0.6);
+  --lite-a: #45433F;
+  --lite-b: #383633;
+  --chart-1: #ECEAE5;
+  --chart-2: #75726C;
+  --term-fg: #D0CDC6;
+  /* Greys that are fixed in every other theme and read blue on charcoal: the
+     context card's segments, the grey identity tones (a moderator, a server, a
+     model with no logo), and plain text and comments in highlighted code. */
+  --color-slate-400: #A6A39D;
+  --color-zinc-500: #75726C;
+  --color-zinc-700: #45433F;
+  --slate: #938F86;
+  --slate-deep: #57544E;
+  --slate-ink: #2C2B28;
+  --code-comment: #8C8880;
+  --code-plain: #C9C6BF;
+}
+.dark.warm select option,
+.dark.warm select optgroup {
+  background-color: var(--popover);
+  color: var(--popover-foreground);
+}
+/* Shiki writes its colours inline (a string of HTML keeps the hex, a React
+   style becomes rgb()). */
+.dark.warm [style*='#7F848E' i],
+.dark.warm [style*='rgb(127, 132, 142)'] {
+  color: var(--code-comment) !important;
+}
+.dark.warm [style*='#ABB2BF' i],
+.dark.warm [style*='rgb(171, 178, 191)'] {
+  color: var(--code-plain) !important;
+}
+
+/* The duotone icons (components/ui/icon, and `.ic` on the phone) carry their
+   slate strokes in the markup and are inverted for dark. These are the greys
+   that come out warm after that invert: #B8B5AE for the main stroke, like the
+   labels beside them, and #5F5C56 for the faint one. */
+.dark.warm .ic [stroke='#4B5563'],
+.dark.warm .ic [stroke='#565D76'] {
+  stroke: #4D4A43;
+}
+.dark.warm .ic [fill='#4B5563'] {
+  fill: #4D4A43;
+}
+.dark.warm .ic [stroke='#9CA3AF'] {
+  stroke: #A6A39D;
 }

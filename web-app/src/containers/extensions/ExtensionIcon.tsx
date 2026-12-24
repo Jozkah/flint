@@ -35,7 +35,7 @@ const FLINT_LOGO = (
 )
 
 const ICONS: Record<string, IconDef> = {
-  'flint-core': { from: '#3b3f46', to: '#16181c', glyph: FLINT_LOGO },
+  'flint-core': { from: '#3c3d3f', to: '#181818', glyph: FLINT_LOGO },
   'release-kit': {
     from: '#f97316',
     to: '#db2777',
@@ -130,8 +130,8 @@ const ICONS: Record<string, IconDef> = {
     ),
   },
   'llama.cpp Inference Engine': {
-    from: '#64748b',
-    to: '#1e293b',
+    from: 'var(--slate)',
+    to: 'var(--slate-ink)',
     glyph: (
       <Glyph>
         <rect x="4" y="4" width="16" height="16" rx="2" />
@@ -141,8 +141,8 @@ const ICONS: Record<string, IconDef> = {
     ),
   },
   'MLX Inference Engine': {
-    from: '#9ca3af',
-    to: '#374151',
+    from: 'var(--color-slate-400)',
+    to: 'var(--slate-deep)',
     glyph: (
       <Glyph>
         <path d="M12 20.9c-1.4 0-2.1-.9-3.5-.9s-2.2.9-3.5.9C2.6 20.9 1 16 1 12.5 1 9.3 3 7.6 5 7.6c1.4 0 2.4.9 3.5.9s2.4-.9 3.9-.9c1.1 0 2.8.5 3.8 2-2.4 1.4-2 4.9.4 6-.7 2-2.2 5.3-4.6 5.3zM12 7c-.2-2.3 1.7-4.4 4-4.5.2 2.4-2.1 4.6-4 4.5z" />

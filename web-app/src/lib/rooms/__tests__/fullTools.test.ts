@@ -220,6 +220,14 @@ describe('delegation in a room', () => {
     expect(createSurfaceDelegation.mock.calls[1][0].tokenLimit).toBeUndefined()
   })
 
+  it('has no git reads to lend when the participant’s git is switched off', async () => {
+    await buildFullFolderTools({ ...ctx, tokenBudget: 1000 }, undefined, delegation)
+    expect(createSurfaceDelegation.mock.calls[0][0].parentHoldsGit).toBe(true)
+    createSurfaceDelegation.mockClear()
+    await buildFullFolderTools({ ...ctx, tokenBudget: 1000, disabledTools: ['git'] }, undefined, delegation)
+    expect(createSurfaceDelegation.mock.calls[0][0].parentHoldsGit).toBe(false)
+  })
+
   it('runs the call through the shared delegation and reports it as room activity', async () => {
     const activity = vi.fn()
     const tools = await buildFullFolderTools({ ...ctx, tokenBudget: 1000 }, activity, delegation)

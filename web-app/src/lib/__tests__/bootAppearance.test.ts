@@ -47,6 +47,18 @@ describe('bootAppearance', () => {
     expect(snap.theme).toBe('auto')
   })
 
+  it('mirrors the dark palette, warm unless classic was chosen', () => {
+    const base = {
+      theme: 'dark',
+      isDark: true,
+      accent: { preset: 'neutral' } as const,
+      fontSize: '',
+      reduceMotion: false,
+    }
+    expect(buildBootAppearance(base).darkPalette).toBe('warm')
+    expect(buildBootAppearance({ ...base, darkPalette: 'classic' }).darkPalette).toBe('classic')
+  })
+
   it('stores the snapshot under the key the boot script reads', () => {
     const snap = buildBootAppearance({
       theme: 'light',
@@ -100,6 +112,16 @@ describe('boot-appearance.js theme', () => {
   it('follows the mirrored light value for auto in the Linux app too', () => {
     const saved = { theme: 'auto', dark: false, vars: { light: {}, dark: {} } }
     expect(boot({ ua: LINUX_WEBKIT, systemDark: true, saved })).toBe(false)
+  })
+
+  it('paints the warm dark colours unless the snapshot says classic', () => {
+    boot({ ua: WINDOWS_EDGE, systemDark: true })
+    expect(root.classList.contains('warm')).toBe(true)
+    root.className = ''
+    const saved = { theme: 'dark', dark: true, darkPalette: 'classic', vars: { light: {}, dark: {} } }
+    boot({ ua: WINDOWS_EDGE, systemDark: true, saved })
+    expect(root.classList.contains('dark')).toBe(true)
+    expect(root.classList.contains('warm')).toBe(false)
   })
 
   it('falls back to the media query in the Linux app before any snapshot', () => {

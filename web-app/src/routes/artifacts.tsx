@@ -912,14 +912,14 @@ function ThumbBody({
   }
   if (row.kind === 'code') {
     return (
-      <div className={cn(base, 'bg-[#1f2937]')}>
+      <div className={cn(base, 'bg-(--slate-ink)')}>
         {[
           ['w-[30%]', 'bg-[#6366f1] opacity-70'],
-          ['w-[70%]', 'bg-[#374151]'],
+          ['w-[70%]', 'bg-(--slate-deep)'],
           ['w-1/2', 'bg-[#10b981] opacity-60'],
-          ['w-[82%]', 'bg-[#374151]'],
+          ['w-[82%]', 'bg-(--slate-deep)'],
           ['w-[22%]', 'bg-[#6366f1] opacity-70'],
-          ['w-[60%]', 'bg-[#374151]'],
+          ['w-[60%]', 'bg-(--slate-deep)'],
         ].map(([w, c], i) => (
           <i key={i} className={cn(line, w, c)} />
         ))}

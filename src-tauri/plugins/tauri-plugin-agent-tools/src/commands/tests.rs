@@ -2195,3 +2195,17 @@ fn only_a_sandboxed_bash_call_keeps_a_retry_copy() {
     let read = ToolCallRequest { name: "read".into(), ..request };
     assert!(read.retry_copy(false).is_none());
 }
+
+/// The desktop hands `git_read` to read-only children, so it is told of it --
+/// apart from the list its own agents are given.
+#[tokio::test]
+async fn git_read_is_reported_for_children_and_never_in_the_main_list() {
+    let got = advertised_tool_schemas(None, None, Some(WorkspaceScope::Session)).await.unwrap();
+    let names = |schemas: &[serde_json::Value]| -> Vec<String> {
+        schemas.iter().map(|s| s["function"]["name"].as_str().unwrap().to_string()).collect()
+    };
+    assert!(names(&got.schemas).contains(&"git".to_string()));
+    assert!(!names(&got.schemas).contains(&"git_read".to_string()));
+    assert_eq!(names(&got.child_schemas), ["git_read"]);
+    assert_eq!(serde_json::to_value(&got).unwrap()["childSchemas"][0]["function"]["name"], "git_read");
+}

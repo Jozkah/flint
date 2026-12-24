@@ -622,6 +622,68 @@ describe('runSubagent', () => {
     })
   })
 
+  describe('a reply the output limit ended', () => {
+    // Built through the step's own `messageMetadata`, so what the child reports
+    // about the finish is what is tested.
+    const endingWith = (steps: { text?: string; finishReason: string }[]) => {
+      let i = 0
+      streamText.mockImplementation(() => ({
+        toUIMessageStream: (o: { messageMetadata: (e: { part: unknown }) => unknown }) => {
+          const { text, finishReason } = steps[i++]
+          const part = { type: 'finish', finishReason, rawFinishReason: finishReason, totalUsage: {} }
+          return chunkStream([
+            ...(text ? [{ type: 'text-delta', delta: text }] : []),
+            { type: 'finish', messageMetadata: o.messageMetadata({ part }) },
+          ])
+        },
+      }))
+    }
+    const lastSent = (call: number) =>
+      JSON.stringify((streamText.mock.calls[call][0].messages as unknown[]).at(-1))
+
+    it('is continued, and the parent gets both halves', async () => {
+      endingWith([
+        { text: 'The bug is in', finishReason: 'length' },
+        { text: 'hv.cpp, line 40.', finishReason: 'stop' },
+      ])
+      const out = await runSubagent(baseOpts())
+      expect(streamText).toHaveBeenCalledTimes(2)
+      expect(lastSent(1)).toContain('Your last message was cut off')
+      expect(out.output).toBe('The bug is in hv.cpp, line 40.')
+    })
+
+    it('is not passed off as a finished report when the child never answers', async () => {
+      endingWith([
+        { text: 'One last check, then I will return the review', finishReason: 'length' },
+        { finishReason: 'length' },
+        { finishReason: 'length' },
+        { finishReason: 'length' },
+      ])
+      const out = await runSubagent(baseOpts())
+      expect(out.isError).toBe(true)
+      expect(out.output).toContain('no answer')
+      expect(out.output).toContain('output limit')
+      expect(out.output).toContain('One last check')
+      // Kept, so the parent can still ask it to finish.
+      expect(out.messages?.length).toBeGreaterThan(0)
+    })
+
+    it('does not blame the limit when the replies were just empty', async () => {
+      endingWith([{ finishReason: 'stop' }, { finishReason: 'stop' }, { finishReason: 'stop' }])
+      const out = await runSubagent(baseOpts())
+      expect(out.isError).toBe(true)
+      expect(out.output).toContain('no answer')
+      expect(out.output).not.toContain('output limit')
+    })
+
+    it('does not matter once the child answers', async () => {
+      endingWith([{ finishReason: 'length' }, { text: 'Done.', finishReason: 'stop' }])
+      const out = await runSubagent(baseOpts())
+      expect(out.output).toBe('Done.')
+      expect(out.isError).toBeFalsy()
+    })
+  })
+
   it('says so when the child produced no answer', async () => {
     mockSteps([[{ type: 'finish', messageMetadata: {} }]])
     const out = await runSubagent(baseOpts())
@@ -657,7 +719,7 @@ describe('runSubagent', () => {
     mockSteps([[{ type: 'text-delta', delta: 'I will look.' }, ...toolStep('c1', 'read', { path: 'a' })]])
     const out = await runSubagent(baseOpts())
     expect(out.isError).toBe(true)
-    expect(out.output).toMatch(/ended without an answer.*I will look\./s)
+    expect(out.output).toMatch(/gave no answer.*I will look\./s)
   })
 
   it('defaults to eight concurrent children', () => {

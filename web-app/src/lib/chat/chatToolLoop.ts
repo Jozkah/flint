@@ -6,6 +6,7 @@ import { ensureMcpVariables, variablesDeclinedError } from '@/lib/mcpVariablePro
 import { missingVariables } from '@/lib/mcpSessionVars'
 import { useMcpPlaceholders } from '@/hooks/useMcpPlaceholders'
 import type { MutableRefObject } from 'react'
+import { getToolName, isToolUIPart } from 'ai'
 import type { UIMessage, UseChatHelpers } from '@ai-sdk/react'
 import type { ServiceHub } from '@/services'
 import type { SessionData } from '@/stores/chat-session-store'
@@ -67,7 +68,12 @@ import {
 import { chatForcedPrompt } from '@/lib/chatToolGuard'
 import { GIT_TOOL_NAME, gitApproval, gitRemoteFacts } from '@/lib/gitTool'
 import { attributeGitInput } from '@/lib/gitAttribution'
-import { chatLoopStop, chatTurnId, noteChatToolCall } from '@/lib/chatLoopGuard'
+import {
+  beginChatStep,
+  chatLoopStop,
+  chatTurnId,
+  noteChatToolCall,
+} from '@/lib/chatLoopGuard'
 import {
   recordToolActivity,
   resourceOf,
@@ -133,6 +139,76 @@ export type ChatToolLoopDeps = {
   toolApprovalPromises: MutableRefObject<Map<string, Promise<boolean>>>
   /** Read when the loop starts: the conversation's own `addToolOutput`. */
   getAddToolOutput: () => ChatToolOutput
+  setChatMessagesRef: MutableRefObject<
+    ((updater: (prev: UIMessage[]) => UIMessage[]) => void) | null
+  >
+}
+
+/**
+ * The calls of the latest step that failed inside the model stream: a tool the
+ * chat does not have, or input that does not fit its schema.
+ */
+function rejectedCalls(messages: UIMessage[], pending: ReadonlySet<string>) {
+  const reply = messages.at(-1)
+  const parts = reply?.role === 'assistant' ? reply.parts : []
+  const latest = parts.map((p) => p.type).lastIndexOf('step-start')
+  return parts
+    .slice(latest + 1)
+    .filter(isToolUIPart)
+    .filter(
+      (p) =>
+        p.state === 'output-error' &&
+        !p.providerExecuted &&
+        !pending.has(p.toolCallId)
+    )
+}
+
+/**
+ * Shows those calls to the loop guard. They never reach the loop below, and a
+ * reply made only of them counts as complete, so the next request went out by
+ * itself however often the model sent the same thing again.
+ */
+function guardRejectedCalls(
+  { threadId, sessionData, setChatMessagesRef, toolCallAbortController }: ChatToolLoopDeps,
+  messages: UIMessage[],
+  turnId: string,
+  step: number
+): void {
+  const rejected = rejectedCalls(
+    messages,
+    new Set(sessionData.tools.map((tc) => tc.toolCallId))
+  )
+  for (const call of rejected) {
+    noteChatToolCall(threadId, turnId, {
+      tool: getToolName(call),
+      step,
+      input: call.input,
+      failed: true,
+      error: call.errorText,
+    })
+  }
+  // With other calls to run, the first of them carries the guard's word.
+  const last = rejected.at(-1)
+  if (!last || sessionData.tools.length > 0) return
+  const stop = chatLoopStop(threadId, turnId, step)
+  if (!stop) return
+  if (stop.end) {
+    toolCallAbortController.current?.abort()
+    return
+  }
+  // Written before the SDK sends the next request, which happens right after
+  // the finish handler returns.
+  setChatMessagesRef.current?.((prev) => [
+    ...prev.slice(0, -1),
+    ...prev.slice(-1).map((reply) => ({
+      ...reply,
+      parts: reply.parts.map((p) =>
+        isToolUIPart(p) && p.toolCallId === last.toolCallId && p.state === 'output-error'
+          ? { ...p, errorText: `${p.errorText}\n\n${stop.note}` }
+          : p
+      ),
+    })),
+  ])
 }
 
 /**
@@ -211,6 +287,13 @@ export function runChatToolLoop(
   // The loop guard's history spans the whole reply to the user's
   // message, however many assistant message ids its steps are given.
   const loopTurn = chatTurnId(finishedMessages ?? [], messageId)
+  // This loop runs once per model response, so its calls are one attempt.
+  const loopStep = beginChatStep(
+    threadId,
+    loopTurn,
+    finishedMessages ?? []
+  )
+  guardRejectedCalls(deps, finishedMessages ?? [], loopTurn, loopStep)
 
   const ragToolNames = useAppState.getState().ragToolNames
   const mcpToolNames = useAppState.getState().mcpToolNames
@@ -288,22 +371,30 @@ export function runChatToolLoop(
         // call after call -- is stopped here, whatever the arguments, the
         // same check Cowork makes (runLoopGuard.ts). The refusal tells the
         // model to stop and explain; it is shown in the tool card too.
-        const loopStop = chatLoopStop(threadId, loopTurn)
+        const loopStop = chatLoopStop(threadId, loopTurn, loopStep)
         if (loopStop) {
           await recordToolActivity({
             ...permissionEvent,
             phase: 'refused',
             detail: `stopped: ${loopStop.verdict.detail}`,
           })
-          await persistToolOutput({
-            state: 'output-error',
-            tool: toolCall.toolName,
-            toolCallId: toolCall.toolCallId,
-            errorText: loopStop.errorText,
-          })
           // Told once already this turn and still calling tools: end the
-          // turn rather than resubmitting into the same loop.
+          // turn rather than resubmitting into the same loop. Aborted before
+          // the result is written, because writing the last one makes the SDK
+          // ask at once whether to go on; the calls after this one are
+          // answered here too, since the loop stops at the abort.
           if (loopStop.end) toolCallAbortController.current?.abort()
+          const refused = loopStop.end
+            ? sessionData.tools.slice(sessionData.tools.indexOf(toolCall))
+            : [toolCall]
+          for (const call of refused) {
+            await persistToolOutput({
+              state: 'output-error',
+              tool: call.toolName,
+              toolCallId: call.toolCallId,
+              errorText: loopStop.errorText,
+            })
+          }
           continue
         }
 
@@ -697,6 +788,7 @@ export function runChatToolLoop(
         )
         noteChatToolCall(threadId, loopTurn, {
           tool: toolName,
+          step: loopStep,
           input: toolCall.input,
           failed: result.isError,
           error: result.error

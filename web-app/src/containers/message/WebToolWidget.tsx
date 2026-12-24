@@ -14,7 +14,7 @@ import { ToolBar } from './ToolBar'
 import { SiteIcon } from '@/components/SiteIcon'
 
 /** Dark tiles for the site letters, one per host so results tell apart. */
-const FAVICON_TONES = ['#1f2937', '#24292f', '#334155', '#3f3f46', '#1e3a5f', '#3b2f4a']
+const FAVICON_TONES = ['var(--slate-ink)', '#262626', 'var(--slate-deep)', '#404040', '#1e3a5f', '#3b2f4a']
 
 const toneOf = (url: string) => {
   const host = hostOf(url)

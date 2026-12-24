@@ -674,11 +674,43 @@ fn plan_of(program: Program, args: Vec<String>, class: GitClass) -> GitPlan {
     }
 }
 
+/// `["log", "-- src/logs"]` means `["log", "--", "src/logs"]`: models glue the
+/// two together as in a shell line, and git refuses the whole argument. Only
+/// for commands that read, and only where it can mean one thing: a path with a
+/// space could as well be two, and a wrong guess would report "no commits".
+/// `splitGluedPath` in `web-app/src/lib/gitTool.ts` does the same.
+fn split_glued_path(sub: &str, args: &mut Vec<String>) {
+    if !matches!(
+        sub,
+        "log" | "diff" | "show" | "status" | "ls-files" | "ls-tree" | "blame" | "rev-list" | "shortlog"
+    ) || args.iter().any(|a| a == "--")
+    {
+        return;
+    }
+    let [.., before, last] = args.as_slice() else {
+        return;
+    };
+    let Some(path) = last.strip_prefix("-- ").map(str::trim) else {
+        return;
+    };
+    let is_value = matches!(
+        before.as_str(),
+        "-S" | "-G" | "-O" | "-L" | "--grep" | "--author" | "--committer" | "--format"
+    );
+    if path.is_empty() || path.contains(char::is_whitespace) || is_value {
+        return;
+    }
+    let path = path.to_string();
+    args.pop();
+    args.extend(["--".to_string(), path]);
+}
+
 fn git_plan(mut args: Vec<String>) -> Result<GitPlan, String> {
     while args.first().map(String::as_str) == Some("--no-pager") {
         args.remove(0);
     }
     let sub = git_subcommand(&args)?;
+    split_glued_path(&sub, &mut args);
     let rest: Vec<String> = args[1..].to_vec();
     deny_common_git(&sub, &rest)?;
     let mut plan = plan_of(Program::Git, args.clone(), GitClass::Local);
@@ -2161,7 +2193,7 @@ impl GitIdentity {
 
 /// Run a short helper command and return its stdout and stderr, or `None`
 /// when it did not start, timed out or failed.
-async fn quiet_output(bin: &Path, args: &[&str], cwd: &Path) -> Option<String> {
+pub(super) async fn quiet_output(bin: &Path, args: &[&str], cwd: &Path) -> Option<String> {
     let mut cmd = tokio::process::Command::new(bin);
     jan_process::HostProcessEnv::host_env(&mut cmd);
     cmd.args(args)
@@ -2362,6 +2394,17 @@ async fn pr_preflight(plan: &GitPlan, cwd: &Path) -> Result<(), String> {
 /// Run a planned call in `cwd`. Returns the tool result text; a failure starts
 /// with `ERROR:`.
 pub async fn execute(plan: &GitPlan, cwd: &Path) -> String {
+    execute_with(plan, argv_for(plan), cwd, false).await
+}
+
+/// [`execute`] with the caller's own `argv`, for a read that must not become a
+/// network call: in a partial clone Git fetches an object it is missing by
+/// itself.
+pub(super) async fn execute_offline(plan: &GitPlan, argv: Vec<String>, cwd: &Path) -> String {
+    execute_with(plan, argv, cwd, true).await
+}
+
+async fn execute_with(plan: &GitPlan, argv: Vec<String>, cwd: &Path, offline: bool) -> String {
     if plan.program == Program::Gh && plan.args.first().map(String::as_str) == Some("pr")
         && plan.args.get(1).map(String::as_str) == Some("create") {
         if let Err(reason) = pr_preflight(plan, cwd).await {
@@ -2382,8 +2425,13 @@ pub async fn execute(plan: &GitPlan, cwd: &Path) -> String {
     jan_process::HostProcessEnv::host_env(&mut cmd);
     harden_git(&mut cmd, plan);
     let (identity, url) = network_identity(&mut cmd, &bin, plan, cwd).await;
-    cmd.args(argv_for(plan));
+    cmd.args(argv);
     isolate_env(&mut cmd, cwd);
+    if offline {
+        // The first is newer Git's own switch; the second allows no transport
+        // at all, which stops the fetch in an older one.
+        cmd.env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "none");
+    }
     let secs = if plan.reaches_remote {
         REMOTE_TIMEOUT_SECS
     } else {
@@ -2736,6 +2784,26 @@ mod tests {
             program,
             &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
         )
+    }
+
+    #[test]
+    fn a_path_glued_to_its_dashes_is_split_off() {
+        let args = |a: &[&str]| p("git", a).unwrap().args;
+        assert_eq!(
+            args(&["log", "--all", "--oneline", "-- src/logs"]),
+            ["log", "--all", "--oneline", "--", "src/logs"]
+        );
+        assert_eq!(args(&["diff", "HEAD~1", "--  a.rs "]), ["diff", "HEAD~1", "--", "a.rs"]);
+        // A message, a search text, two possible paths, a separator already there.
+        for kept in [
+            &["commit", "-m", "-- wip"][..],
+            &["log", "-S", "-- x"],
+            &["log", "--grep", "-- x"],
+            &["log", "-- a b"],
+            &["log", "--", "-- a"],
+        ] {
+            assert_eq!(args(kept), kept);
+        }
     }
 
     /// The shared table (also read by the web app's tests), so the renderer's
@@ -3663,7 +3731,7 @@ mod tests {
     async fn split_git_piece_checks_repo_config() {
         // The null-device split path in handlers/bash.rs must call the same check.
         let src = include_str!("handlers/bash.rs");
-        let at = src.find("Piece::Git(argv) =>").expect("split git arm");
+        let at = src.find("Piece::Git { args: argv, dir } =>").expect("split git arm");
         assert!(src[at..at + 1500].contains("check_repo_config"));
         // And that check refuses a planted filter driver in a real repository.
         let Some(bin) = crate::tools::git_native::discover_git() else { return };

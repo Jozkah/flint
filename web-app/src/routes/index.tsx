@@ -1,6 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createFileRoute, useSearch } from '@tanstack/react-router'
-import { PenLine } from 'lucide-react'
 import { ChatPaneDropZone } from '@/components/ChatPaneDropZone'
 import ChatInput from '@/containers/ChatInput'
 import HeaderPage from '@/containers/HeaderPage'
@@ -13,7 +12,7 @@ import SetupScreen from '@/containers/SetupScreen'
 import { route } from '@/constants/routes'
 import { hasUsableProvider, isSetupCompleted } from '@/lib/providerReadiness'
 import { useBedrockCredentials } from '@/hooks/useBedrockCredentials'
-import { Frame, FrameBody, FrameHeader } from '@/components/ui/frame'
+import { FlintMark } from '@/components/shell/FlintMark'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 
 /** Below Tailwind's `sm`: the page header has room for one button. */
@@ -92,84 +91,75 @@ function Index() {
           <NewTemporaryChatButton />
         </PageHeaderRow>
       </HeaderPage>
-      {/* One Frame: the page's header row, a scrolling hero, and the
-          composer pinned under it. */}
-      <Frame className="min-h-0 flex-1 motion-safe:animate-rise-in">
-        <FrameHeader
-          icon={<PenLine />}
-          title={t('chat:home.title')}
-          actions={
-            <>
-              <span className="text-xs text-muted-foreground max-sm:hidden">
-                {t('chat:home.notSaved')}
-              </span>
-              {isPhone && (
-                <div className="min-w-0 shrink">
-                  <DropdownModelProvider
-                    model={threadModel}
-                    useLastUsedModel={!threadModel}
-                  />
-                </div>
-              )}
-            </>
-          }
-        />
-        <FrameBody className="min-h-0 overflow-hidden">
-          <div className="flex min-h-0 flex-1 flex-col items-center overflow-x-hidden overflow-y-auto px-[18px] py-8 [scrollbar-width:thin] max-[431px]:py-4">
-            {/* Centred when it fits, top-aligned (and scrolling) when not. */}
-            <div className="my-auto flex w-full max-w-[780px] flex-col gap-[18px] max-[431px]:gap-3">
-              <div className="flex flex-col gap-2.5 text-center">
-                <h1 className="text-[length:calc(var(--ui-font-base)*1.875)] leading-tight font-semibold max-[431px]:text-[length:calc(var(--ui-font-base)*1.3125)] tracking-[-0.02em] text-foreground motion-safe:animate-rise-in">
-                  {t('chat:description')}
-                </h1>
-                <p className="text-[length:calc(var(--ui-font-base)*0.8125)] text-muted-foreground motion-safe:animate-rise-in motion-safe:[animation-delay:60ms]">
-                  {t('chat:home.sub')}
-                </p>
-              </div>
-              <GettingStartedCard resume={false} />
-              <div
-                role="group"
-                aria-label={t('chat:home.suggestionsLabel')}
-                className="grid grid-cols-1 gap-2 motion-safe:animate-rise-in motion-safe:[animation-delay:200ms] sm:grid-cols-2"
-              >
-                {SUGGESTIONS.map((key) => {
-                  const text = t(`chat:home.suggestions.${key}`)
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      data-testid={`suggestion-${key}`}
-                      onClick={() => fillComposer(text)}
-                      className="w-full rounded-[10px] border-[0.8px] border-border bg-card px-3 py-2.5 text-left text-[length:calc(var(--ui-font-base)*0.8125)] max-[431px]:py-2 text-secondary-foreground transition-[box-shadow,color,transform] duration-150 outline-hidden hover:-translate-y-px hover:text-foreground hover:shadow-lift focus-visible:ring-[3px] focus-visible:ring-ring/40"
-                    >
-                      {text}
-                    </button>
-                  )
-                })}
-              </div>
-              <ResumeRecentLink className="motion-safe:animate-rise-in motion-safe:[animation-delay:260ms]" />
+      {/* No frame: the greeting sits on the page itself, with the composer
+          pinned under it, so the empty state reads calm and open. */}
+      <div className="relative flex min-h-0 flex-1 flex-col motion-safe:animate-rise-in">
+        {isPhone && (
+          <div className="flex shrink-0 justify-end px-3 pb-1">
+            <div className="min-w-0 shrink">
+              <DropdownModelProvider
+                model={threadModel}
+                useLastUsedModel={!threadModel}
+              />
             </div>
           </div>
-          {/* The composer stays put while the hero scrolls. */}
-          <div className="mx-auto w-full max-w-[calc(780px+2rem)] shrink-0 px-4 pt-2.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
-            <ChatInput
-              showSpeedToken={false}
-              model={threadModel}
-              initialMessage={true}
-              groupOptions
-              modelControl={
-                isPhone ? undefined : (
-                  <DropdownModelProvider
-                    variant="quiet"
-                    model={threadModel}
-                    useLastUsedModel={!threadModel}
-                  />
+        )}
+        <div className="flex min-h-0 flex-1 flex-col items-center overflow-x-hidden overflow-y-auto px-[18px] py-8 [scrollbar-width:thin] max-[431px]:py-4">
+          {/* Centred when it fits, top-aligned (and scrolling) when not. */}
+          <div className="my-auto flex w-full max-w-[720px] flex-col gap-6 max-[431px]:gap-4">
+            <div className="flex flex-col items-center gap-4 text-center">
+              <FlintMark className="size-10 motion-safe:animate-rise-in max-[431px]:size-8" />
+              <h1 className="text-[length:calc(var(--ui-font-base)*1.875)] leading-tight font-semibold max-[431px]:text-[length:calc(var(--ui-font-base)*1.3125)] tracking-[-0.02em] text-foreground motion-safe:animate-rise-in">
+                {t('chat:description')}
+              </h1>
+              <p className="text-[length:calc(var(--ui-font-base)*0.8125)] text-muted-foreground motion-safe:animate-rise-in motion-safe:[animation-delay:60ms]">
+                {t('chat:home.sub')}
+                <span className="max-sm:hidden"> · {t('chat:home.notSaved')}</span>
+              </p>
+            </div>
+            <GettingStartedCard resume={false} />
+            <div
+              role="group"
+              aria-label={t('chat:home.suggestionsLabel')}
+              className="flex flex-wrap justify-center gap-2 motion-safe:animate-rise-in motion-safe:[animation-delay:200ms]"
+            >
+              {SUGGESTIONS.map((key) => {
+                const text = t(`chat:home.suggestions.${key}`)
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    data-testid={`suggestion-${key}`}
+                    onClick={() => fillComposer(text)}
+                    className="rounded-[10px] bg-secondary px-3.5 py-1.5 text-[length:calc(var(--ui-font-base)*0.8125)] text-secondary-foreground shadow-[inset_0_0_0_0.8px_var(--border)] transition-[background-color,color,transform] duration-150 outline-hidden hover:-translate-y-px hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40"
+                  >
+                    {text}
+                  </button>
                 )
-              }
-            />
+              })}
+            </div>
+            <ResumeRecentLink className="motion-safe:animate-rise-in motion-safe:[animation-delay:260ms]" />
           </div>
-        </FrameBody>
-      </Frame>
+        </div>
+        {/* The composer stays put while the greeting scrolls. */}
+        <div className="mx-auto w-full max-w-[calc(760px+2rem)] shrink-0 px-4 pt-2.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+          <ChatInput
+            showSpeedToken={false}
+            model={threadModel}
+            initialMessage={true}
+            groupOptions
+            modelControl={
+              isPhone ? undefined : (
+                <DropdownModelProvider
+                  variant="quiet"
+                  model={threadModel}
+                  useLastUsedModel={!threadModel}
+                />
+              )
+            }
+          />
+        </div>
+      </div>
     </ChatPaneDropZone>
   )
 }

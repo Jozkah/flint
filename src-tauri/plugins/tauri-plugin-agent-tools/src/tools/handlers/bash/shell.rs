@@ -24,10 +24,12 @@ pub(super) async fn select_sandboxed_shell(
         {
             // Pure reading (`git status`, `git log`) needs no outside run:
             // the git steps go to the host's git, the rest stays here.
+            let start = policy.start_dir();
             if let Some(pieces) =
                 crate::tools::nul_programs::split_for_host_git(command, ctx.nul_programs)
+                    .filter(|pieces| split_folders_allowed(ctx, start, pieces))
             {
-                return Err(run_split_read_only(args, ctx, pieces).await);
+                return Err(run_split_read_only(args, ctx, start, pieces).await);
             }
             ctx.null_refusal.set();
             return Err(crate::tools::nul_programs::not_run_refusal(&program));

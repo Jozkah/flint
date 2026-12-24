@@ -35,6 +35,8 @@ import {
   type RunSubagentOptions,
 } from '@/lib/coworkSubagent'
 import { listSubagents } from '@/lib/coworkSubagentRegistry'
+import { withGitRead } from '@/lib/gitRead'
+import { GIT_TOOL_NAME } from '@/lib/gitTool'
 import { taskIdFor } from '@/lib/coworkActivity'
 import { WEB_FETCH_DESCRIPTION, WEB_FETCH_INPUT_SCHEMA, WEB_SEARCH_DESCRIPTION, WEB_SEARCH_INPUT_SCHEMA } from '@/lib/webSearchTool'
 import { delegationTools, TASK_TOOL_NAME, type DelegationOptions } from '@/lib/coworkTools'
@@ -83,6 +85,8 @@ export type SurfaceDelegationSpec = {
   background: boolean
   scope: 'thread' | 'session'
   maxSteps?: number
+  /** False when the asker's own `git` is off, so a child reads no Git either. */
+  parentHoldsGit?: boolean
   /** The most tokens a child may spend; see the child runner. */
   tokenLimit?: () => number | undefined
   onUsage?: (usage: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number } | null) => void
@@ -106,11 +110,13 @@ const options = (background: boolean): DelegationOptions => ({
 async function childTools(
   folder: string | undefined,
   scope: 'thread' | 'session',
-  webSearch: boolean
+  webSearch: boolean,
+  parentHoldsGit: boolean
 ): Promise<Record<string, Tool>> {
   const out: Record<string, Tool> = {}
   const allowed = new Set<string>(SURFACE_CHILD_TOOLS)
-  for (const schema of await getAgentToolSchemas(folder, undefined, scope)) {
+  const schemas = await getAgentToolSchemas(folder, undefined, scope)
+  for (const schema of schemas) {
     const name = schema.function.name
     if (!allowed.has(name)) continue
     out[name] = {
@@ -128,7 +134,7 @@ async function childTools(
       inputSchema: jsonSchema(WEB_FETCH_INPUT_SCHEMA as Record<string, unknown>),
     } as Tool
   }
-  return out
+  return withGitRead(out, parentHoldsGit && schemas.some((s) => s.function.name === GIT_TOOL_NAME))
 }
 
 /**
@@ -142,7 +148,7 @@ export async function createSurfaceDelegation(
   const definitions = await listSubagents()
   const webSearch = useWebSearchConfig.getState().webSearchEnabled
   const folder = spec.folders[0]
-  const parentTools = await childTools(folder, spec.scope, webSearch)
+  const parentTools = await childTools(folder, spec.scope, webSearch, spec.parentHoldsGit ?? true)
   const tasks = new BackgroundTasks(SUBAGENT_RESULT_HEAD_CHARS)
   const names = definitions.map((d) => d.name)
   const tools = delegationTools(names, options(spec.background))

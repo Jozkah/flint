@@ -2506,6 +2506,22 @@ fn retain_advertisable_mcp_tools(
     tool_to_server.retain(|name, _| advertised(name));
 }
 
+/// The rules this run's subagents are held to: its own, and no `git_read` when
+/// the run itself may use neither that nor `git`.
+///
+/// A child's toolset is narrowed by its parent's rules, not by the parent's
+/// allowlist, and the allowlist is where a run is usually left without Git.
+fn child_permissions(
+    own: &tauri_plugin_agent_tools::permissions::ToolPermissions,
+    allowed: Option<&std::collections::HashSet<String>>,
+) -> tauri_plugin_agent_tools::permissions::ToolPermissions {
+    let own = own.clone();
+    match allowed {
+        Some(allow) if !allow.contains("git") && !allow.contains("git_read") => own.with_denied("git_read"),
+        _ => own,
+    }
+}
+
 /// Append the non-MCP tool schemas a run advertises -- built-ins, subagent
 /// dispatch, `ask`, `todo` -- applying the same gates the model sees: agent.toml
 /// denies, the per-request `allowed_tools` allowlist, the project_root gate, and
@@ -2594,6 +2610,15 @@ fn advertise_local_tools(
         }
         if sandbox {
             tauri_plugin_agent_tools::tools::schema::name_confined_shell(openai_tools);
+        }
+        // For a subagent role that names one. A run with no allowlist holds
+        // `git`, so it is not offered the read half beside it.
+        if allowed_names.is_some() {
+            openai_tools.extend(
+                tauri_plugin_agent_tools::tools::schema::subagent_only_schemas()
+                    .into_iter()
+                    .filter(|s| s["function"]["name"].as_str().is_some_and(&permitted)),
+            );
         }
         // The project tools past the built-ins, in their advertised order.
         // `bash_offered` is read per entry: `monitor` follows `bash`.
@@ -3904,6 +3929,7 @@ async fn orchestrate_inner(
         let subagents = args.subagents_enabled.then(|| SubagentContext {
             parent_args: {
                 let mut child = args.clone();
+                child.permissions = child_permissions(&child.permissions, allowed_names.as_ref());
                 child.parent_run = Some(run_id.clone());
                 child.spend_ledger = Some(budget.share());
                 child

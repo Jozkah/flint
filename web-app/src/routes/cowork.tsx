@@ -47,6 +47,7 @@ import { useAutoScroll } from '@/hooks/useAutoScroll'
 import { useCoworkActiveWork, type WorkKind } from '@/hooks/useCoworkActiveWork'
 import { DirectEditConfirmDialog } from '@/containers/dialogs/DirectEditConfirmDialog'
 import { modeOf } from '@/lib/coworkMode'
+import { useNeedsApproval } from '@/hooks/useNeedsApproval'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { CoworkPinnedProgress } from '@/containers/CoworkPinnedProgress'
 import { CoworkSessionDetails } from '@/containers/CoworkSessionDetails'
@@ -815,11 +816,9 @@ export function CoworkPage() {
     () => runStatus(running, displayedTurns, t),
     [running, displayedTurns, t]
   )
-  // A run held on an approval is waiting for the user, not working: the
-  // status line and the activity card stop their clocks and say so.
-  const waitingForUser = useToolApprovalRequests((s) =>
-    Object.values(s.pending).some((p) => p.threadId === session?.id)
-  )
+  // A run held on an approval or a question is waiting for the user, not
+  // working: the status line and the activity card stop their clocks and say so.
+  const waitingForUser = useNeedsApproval(session?.id)
   // The approvals waiting in this session, as one key so the selector is
   // stable: the strip counts them and goes to the first.
   const waitingRequestIds = useToolApprovalRequests((s) =>

@@ -363,7 +363,20 @@ const MAX_MESSAGE_CHARS: usize = 600;
 /// -- a log, an export, a serialized cause -- where the raw text still exists.
 /// Conservative by construction: it drops the value after a marker rather than
 /// trying to recognise every key format in the world.
+///
+/// Also cut to [`MAX_MESSAGE_CHARS`], so this is for failures only. Content that
+/// has its own limit (a message, a diff, a description) goes through [`redact`].
 pub fn scrub(text: &str) -> String {
+    let out = redact(text);
+    if out.chars().count() > MAX_MESSAGE_CHARS {
+        let kept: String = out.chars().take(MAX_MESSAGE_CHARS).collect();
+        return format!("{kept} [...]");
+    }
+    out
+}
+
+/// [`scrub`] without the cut: the same credentials removed, the rest whole.
+pub fn redact(text: &str) -> String {
     // A marker names a credential; whatever follows it, up to the next
     // separator, is the credential.
     const MARKERS: &[&str] = &[
@@ -434,10 +447,6 @@ pub fn scrub(text: &str) -> String {
         }
         out.push(chars[i]);
         i += 1;
-    }
-    if out.chars().count() > MAX_MESSAGE_CHARS {
-        let kept: String = out.chars().take(MAX_MESSAGE_CHARS).collect();
-        return format!("{kept} [...]");
     }
     out
 }
@@ -1102,6 +1111,16 @@ mod tests {
     fn sk_prose_is_kept_and_a_key_shaped_tail_is_redacted() {
         assert_eq!(scrub("task-manager sk-learn failed"), "task-manager sk-learn failed");
         assert!(!scrub("bad key sk-abcdefghijklmnopqrstuvwx here").contains("abcdefgh"));
+    }
+
+    #[test]
+    fn redact_keeps_long_content_whole_and_scrub_cuts_a_failure() {
+        let long = format!("{} api_key=abc123 {}", "a".repeat(2_000), "z".repeat(2_000));
+        let kept = redact(&long);
+        assert!(kept.ends_with(&"z".repeat(100)) || kept.contains("[redacted]"), "{kept}");
+        assert!(!kept.contains("abc123") && !kept.contains("[...]"), "{kept}");
+        assert_eq!(redact(&"é".repeat(5_000)).chars().count(), 5_000);
+        assert_eq!(scrub(&"é".repeat(5_000)).chars().count(), MAX_MESSAGE_CHARS + 6);
     }
 
     #[test]

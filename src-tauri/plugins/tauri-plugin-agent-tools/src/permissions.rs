@@ -249,6 +249,13 @@ fn with_implied_denies(deny: &[String]) -> Vec<String> {
     out
 }
 
+/// The names a restriction is looked up under: the tool's own, and `git` for
+/// `git_read`, which is its read half. Without this a `git` rule written before
+/// `git_read` existed would leave the reads open.
+fn restricted_as(name: &str) -> impl Iterator<Item = &str> {
+    std::iter::once(name).chain((name == "git_read").then_some("git"))
+}
+
 impl ToolPermissions {
     pub fn new(
         default: PermissionDefault,
@@ -310,6 +317,12 @@ impl ToolPermissions {
         self
     }
 
+    /// Deny one more tool, whoever calls it.
+    pub fn with_denied(mut self, tool: &str) -> Self {
+        self.deny.extend(compile(&[tool.to_string()]));
+        self
+    }
+
     /// Permissive: allow-by-default with no lists. Used when no `[tools]` section
     /// is configured, preserving the loop's historical "run all tools" behavior.
     pub fn allow_all() -> Self {
@@ -340,7 +353,7 @@ impl ToolPermissions {
     pub fn is_denied(&self, name: &str, subject: &crate::subject::Subject) -> bool {
         self.deny
             .iter()
-            .any(|r| r.matches_name(name) && r.restricts_subject(subject))
+            .any(|r| restricted_as(name).any(|n| r.matches_name(n)) && r.restricts_subject(subject))
     }
 
     /// Explicit allow-list membership (allow OR allow_write); does NOT consider deny or default.
@@ -368,7 +381,7 @@ impl ToolPermissions {
     ) -> Option<&ResourceRule> {
         self.deny
             .iter()
-            .find(|r| r.matches_deny(name, resources, subject))
+            .find(|r| restricted_as(name).any(|n| r.matches_deny(n, resources, subject)))
     }
 
     /// Whether this specific call is explicitly allowed.
@@ -424,7 +437,7 @@ impl ToolPermissions {
     ) -> Option<&ResourceRule> {
         self.ask
             .iter()
-            .find(|r| r.matches_ask(name, resources, subject))
+            .find(|r| restricted_as(name).any(|n| r.matches_ask(n, resources, subject)))
     }
 
     /// Filesystem directories the allow rules make readable, derived from their
@@ -658,6 +671,46 @@ mod subject_rules {
         assert!(!scoped.is_denied("host_powershell", &Subject::MainAgent));
         let other = ToolPermissions::new(PermissionDefault::Allow, &[], &["bash".to_string()], &[]);
         assert!(!other.is_denied("host_powershell", &Subject::MainAgent));
+    }
+
+    /// `git_read` is the read half of `git`: a restriction on `git` binds it
+    /// however it is written, and one on `git_read` leaves `git` alone.
+    #[test]
+    fn a_restriction_on_git_binds_git_read_but_not_the_reverse() {
+        let deny = |rule: &str| {
+            ToolPermissions::new(PermissionDefault::Allow, &[], &[rule.to_string()], &[])
+        };
+        let me = Subject::MainAgent;
+        for rule in ["git", "gi?", "agent/git", "git(net:github.com)"] {
+            let perms = deny(rule);
+            assert!(perms.is_denied("git", &me), "{rule}");
+            assert!(perms.is_denied("git_read", &me), "{rule} left git_read");
+        }
+        assert!(deny("git").denies_call("git_read", &no_resources(), &me).is_some());
+        assert!(deny("git_read").denies_call("git_read", &no_resources(), &me).is_some());
+        assert!(!deny("git_read").is_denied("git", &me));
+        assert!(deny("git_read").denies_call("git", &no_resources(), &me).is_none());
+        assert!(!deny("git_clone").is_denied("git_read", &me));
+        assert!(!deny("read").is_denied("git_read", &me));
+
+        let scoped = deny("agent:reviewer/git");
+        assert!(scoped.is_denied("git_read", &reviewer()));
+        assert!(!scoped.is_denied("git_read", &me));
+
+        let ask = |rule: &str| ToolPermissions::allow_all().with_ask(&[rule.to_string()]);
+        assert!(ask("git").asks_call("git_read", &no_resources(), &me).is_some());
+        assert!(ask("git_read").asks_call("git", &no_resources(), &me).is_none());
+        // Allowing `git` says nothing about another tool.
+        let allow = ToolPermissions::new(PermissionDefault::Deny, &["git".to_string()], &[], &[]);
+        assert!(!allow.is_allowed("git_read", &me));
+    }
+
+    #[test]
+    fn an_added_denial_joins_the_rules_already_there() {
+        let perms = ToolPermissions::new(PermissionDefault::Allow, &[], &["bash".to_string()], &[])
+            .with_denied("git_read");
+        assert!(perms.is_denied("bash", &reviewer()) && perms.is_denied("git_read", &reviewer()));
+        assert!(!perms.is_denied("git", &reviewer()));
     }
 
     #[test]

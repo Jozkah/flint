@@ -1,6 +1,7 @@
 import { useWorkProfiles } from '@/hooks/useWorkProfiles'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { modeOf } from '@/lib/coworkMode'
+import { withGitRead } from '@/lib/gitRead'
 import { createCampaignHandler } from '@/lib/cowork/run/approvalHooks'
 import { campaignToolSchemas } from '@/lib/campaignToolSchemas'
 import type { AcpHostToolCall } from '@/lib/acp/acpStream'
@@ -398,10 +399,11 @@ export class CoworkChatTransport extends CustomChatTransport {
   /**
    * Everything a subagent may be narrowed from: the advertised built-ins plus
    * the held-back ones. A child gets its own request, so nothing is lost to it
-   * by the lean parent, and it never sees `enable_tools`.
+   * by the lean parent, and it never sees `enable_tools`. A run that holds
+   * `git` can also lend its read half, which it is not offered itself.
    */
   get childToolSet(): Record<string, Tool> {
-    return { ...withoutEnable(this.frozenTools ?? this.tools), ...this.heldTools }
+    return withGitRead({ ...withoutEnable(this.frozenTools ?? this.tools), ...this.heldTools })
   }
 
   /** The held-back tools, measured by the base class's breakdown. */

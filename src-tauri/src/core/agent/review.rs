@@ -253,7 +253,7 @@ pub fn load(
         if body.trim().is_empty() {
             continue;
         }
-        let body: String = tauri_plugin_agent_tools::harness_error::scrub(&body)
+        let body: String = tauri_plugin_agent_tools::harness_error::redact(&body)
             .chars()
             .take(MAX_BODY)
             .collect();
@@ -391,7 +391,7 @@ pub fn reply(
     }
     comment.outcome = Some(outcome);
     comment.reply = Some(
-        tauri_plugin_agent_tools::harness_error::scrub(reply)
+        tauri_plugin_agent_tools::harness_error::redact(reply)
             .chars()
             .take(MAX_ANSWER)
             .collect(),
@@ -1111,6 +1111,12 @@ mod tests {
             "{}",
             review.comments[0].body
         );
+
+        // Its own limit applies, not the shorter one for error texts.
+        let long = "this branch is never taken. ".repeat(60);
+        let source = review_file(&project, &serde_json::json!([{ "body": long }]).to_string());
+        let review = load(data.path(), project.path(), &source).unwrap();
+        assert_eq!(review.comments[0].body.trim(), long.trim());
 
         // And a comment that is not in the review is not found.
         let missing = reply(data.path(), project.path(), "nope", Outcome::Answered, "x")

@@ -8,6 +8,7 @@ import { getServiceHub } from '@/hooks/useServiceHub'
 import { chatDelegationEnabled } from '@/lib/chatDelegation'
 import { createSurfaceDelegation } from '@/lib/surfaceDelegation'
 import { isReadOnly } from '@/lib/coworkMode'
+import { GIT_TOOL_NAME } from '@/lib/gitTool'
 import { applyTodoOp, renderTodoResult } from '@/lib/coworkTodo'
 import type { TodoList } from '@/types/coworkSession'
 import { grantSessionId, type RoomToolActivity, type RoomToolContext } from './callError'
@@ -218,6 +219,7 @@ export async function buildFullFolderTools(
       asker: who,
       background: false,
       scope: 'session',
+      parentHoldsGit: !ctx.disabledTools?.includes(GIT_TOOL_NAME),
       maxSteps: ROOM_CHILD_MAX_STEPS,
       tokenLimit: remaining === undefined ? undefined : () => remaining,
       onUsage: delegation.onUsage,

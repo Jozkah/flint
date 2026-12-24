@@ -46,6 +46,7 @@ import { useAgentToolsConfig } from '@/hooks/useAgentToolsConfig'
 import { useChatShell } from '@/hooks/useChatShell'
 import { useToolApproval } from '@/hooks/useToolApproval'
 import { errorText } from '@/lib/errorText'
+import { GIT_READ_TOOL_NAME, recordChildSchemas } from '@/lib/gitRead'
 import { SESSION_MESSAGING_TOOL_NAMES } from '@/lib/sessionMessagingTools'
 import { runAccessRequest } from '@/lib/accessRequests'
 import { listPluginsForModel } from '@/lib/pluginInventory'
@@ -138,6 +139,9 @@ export const AGENT_TOOL_NAMES = new Set([
   // without asking; everything else is put to the user by the dispatcher
   // (see `gitApproval`), and a push or pull request every time.
   'git',
+  // Its local reads and nothing else, for a read-only child (see `gitRead.ts`).
+  // Never in the list an agent is offered: the backend reports it apart.
+  GIT_READ_TOOL_NAME,
   // Read-only facts about an attached clone.
   'git_inspect',
   // The Windows Event Log, read by the host because the sandbox is refused.
@@ -348,6 +352,7 @@ export async function getAgentToolSchemas(
     ? [...builtin, ...(browserAgentSchemas() as unknown as ToolSchema[])]
     : builtin
   schemaCacheKey = key
+  recordChildSchemas(advertised.childSchemas)
   omittedCache = advertised.omitted.filter((o) => AGENT_TOOL_NAMES.has(o.name))
   return schemaCache
 }

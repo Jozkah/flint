@@ -14,7 +14,7 @@ const siteUrl = (process.env.SITE_URL ?? 'https://jozkah.github.io/flint/').repl
 
 assert.ok(fs.existsSync(path.join(dist, 'index.html')), 'dist/index.html is missing: run `npm run build` before `npm test`')
 
-const PAGES = ['', 'docs', 'install', 'faq', 'changelog', 'privacy', 'terms', 'license', 'security-policy', 'accessibility', 'brand']
+const PAGES = ['', 'docs', 'getting-started', 'install', 'faq', 'changelog', 'privacy', 'terms', 'license', 'security-policy', 'accessibility', 'brand']
 const pageFile = (p) => path.join(dist, p, 'index.html')
 const read = (p) => fs.readFileSync(pageFile(p), 'utf8')
 const html = read('')
