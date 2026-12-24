@@ -344,6 +344,7 @@
   },
   "rawToolCallNotice": "L’appel d’outil a été émis sous forme de texte. Aucun outil n’a été exécuté. Vérifiez la prise en charge des outils par ce modèle et réessayez.",
   "transport": {
+    "littleCredit": "Le crédit restant chez ce fournisseur couvre des réponses de {{model}} jusqu'à environ {{tokens}} tokens. Les plus longues seront coupées.",
     "noUserMessage": "Cette conversation ne contient aucun message utilisateur auquel répondre. Ajoutez un message ou régénérez à partir d’un tour qui contient votre question.",
     "promptHooksStopped": "Le tour a été arrêté pendant l’exécution de ses hooks de prompt, le prompt n’a donc pas été envoyé.",
     "reasoningLoop": "Le raisonnement s’est arrêté après avoir répété le même texte. Essayez un autre modèle ou un budget de réflexion plus bas.",

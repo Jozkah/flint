@@ -344,6 +344,7 @@
   },
   "rawToolCallNotice": "Lệnh gọi công cụ được xuất ra dưới dạng văn bản. Không có công cụ nào chạy. Hãy kiểm tra hỗ trợ công cụ của mô hình này rồi thử lại.",
   "transport": {
+    "littleCredit": "Số dư còn lại ở nhà cung cấp này đủ cho các câu trả lời của {{model}} dài đến khoảng {{tokens}} token. Câu trả lời dài hơn sẽ bị ngắt.",
     "noUserMessage": "Cuộc trò chuyện này không có tin nhắn người dùng nào để trả lời. Hãy thêm tin nhắn, hoặc tạo lại từ một lượt có câu hỏi của bạn.",
     "promptHooksStopped": "Lượt này bị dừng khi các hook prompt đang chạy, nên prompt chưa được gửi.",
     "reasoningLoop": "Quá trình suy luận đã dừng vì lặp lại cùng một đoạn văn bản. Hãy thử mô hình khác hoặc ngân sách suy nghĩ thấp hơn.",

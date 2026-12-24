@@ -329,6 +329,7 @@
   },
   "rawToolCallNotice": "Der Tool-Aufruf wurde als Text ausgegeben. Es wurde kein Tool ausgeführt. Prüfe die Tool-Unterstützung dieses Modells und versuche es erneut.",
   "transport": {
+    "littleCredit": "Das restliche Guthaben bei diesem Anbieter reicht für Antworten von {{model}} bis etwa {{tokens}} Token. Längere brechen ab.",
     "noUserMessage": "Diese Unterhaltung enthält keine Nutzernachricht, auf die geantwortet werden kann. Füge eine Nachricht hinzu oder generiere ab einer Runde neu, die deine Frage enthält.",
     "promptHooksStopped": "Der Durchlauf wurde angehalten, während seine Prompt-Hooks liefen, daher wurde der Prompt nicht gesendet.",
     "reasoningLoop": "Das Denken wurde gestoppt, weil derselbe Text wiederholt wurde. Probiere ein anderes Modell oder ein niedrigeres Denkbudget.",

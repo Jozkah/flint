@@ -82,6 +82,9 @@ export function classifyFailure(facts: FailureFacts): FailureClass {
   // wording is: "upstream refused the connection" in a 502 is not a refusal.
   if (status != null && status >= 400) {
     if (status === 401 || status === 403) return 'auth'
+    // OpenRouter holds what running requests may cost at most, and says when to
+    // come back. The credit itself is there.
+    if (status === 402 && facts.retryAfter) return 'rate-limited'
     if (status === 429) return outOfCredit ? 'auth' : 'rate-limited'
     if (status === 408 || status === 425) return 'transient'
     if (status === 409 || status === 423) return 'transient'

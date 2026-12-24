@@ -329,6 +329,7 @@
   },
   "rawToolCallNotice": "Tool call was emitted as text. No tool ran. Check this model’s tool support and try again.",
   "transport": {
+    "littleCredit": "The credit left with this provider covers replies of up to about {{tokens}} tokens from {{model}}. Longer ones will break off.",
     "noUserMessage": "This conversation has no user message to respond to. Add a message, or regenerate from a turn that includes your question.",
     "promptHooksStopped": "The turn was stopped while its prompt hooks ran, so the prompt was not submitted.",
     "reasoningLoop": "Reasoning stopped after repeating the same text. Try a different model or a lower thinking budget.",

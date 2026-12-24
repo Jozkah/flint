@@ -31,6 +31,7 @@ import {
   type FailureFacts,
 } from '@/lib/runRetry'
 import { isWholeObject, recoverToolArgs } from '@/lib/toolCallRepair'
+import { affordableReply, tellOfLittleCredit } from './littleCredit'
 import { tellsOfAReply } from '@/lib/unreadableReply'
 
 /**
@@ -238,6 +239,8 @@ type Request = {
   begun: boolean
   /** Replies to it that the server could not read. */
   slips: number
+  /** The most a reply may run to with the credit that is left. */
+  most?: number
   /** What was wrong with the last reply: it was empty, or what the server said of it. */
   fault?: 'empty' | { unreadable: string }
 }
@@ -321,6 +324,28 @@ async function persevere<T>(
     }
   } finally {
     if (failedAt !== undefined) request.hooks.onWait?.(null)
+  }
+}
+
+/** Asks for a reply of up to `limit`, or of what the credit that is left pays for. */
+async function withinCredit<T>(
+  request: Request,
+  limit: number | undefined,
+  send: (limit: number | undefined) => Promise<T>
+): Promise<T> {
+  for (;;) {
+    const most = request.most === undefined ? limit : Math.min(request.most, limit ?? Infinity)
+    try {
+      const result = await send(most)
+      if (request.most !== undefined) {
+        tellOfLittleCredit(request.line.model.modelId, request.most)
+      }
+      return result
+    } catch (refusal) {
+      const less = request.signal?.aborted ? undefined : affordableReply(refusal, most)
+      if (less === undefined) throw refusal
+      request.most = less
+    }
   }
 }
 
@@ -451,7 +476,7 @@ async function patientStream(
         })
       )
     if (ask.maxOutputTokens != null || !brief.has(finisher)) {
-      return upTo(ask.maxOutputTokens)
+      return withinCredit(request, ask.maxOutputTokens, upTo)
     }
     try {
       return await upTo(ROOM)
@@ -464,7 +489,7 @@ async function patientStream(
       ) {
         throw refusal
       }
-      return upTo(undefined)
+      return withinCredit(request, undefined, upTo)
     }
   }
 
@@ -616,6 +641,7 @@ async function patientStream(
   const goOnPast = async (end: Finish): Promise<boolean> => {
     if (
       options.maxOutputTokens != null ||
+      request.most !== undefined ||
       patience.engine ||
       ranItself ||
       !endedByDefault(end.usage)
@@ -937,8 +963,10 @@ export function withPatience(
         if (prop === 'doGenerate') {
           return (options: CallOptions) => {
             const request = fresh({ line, patience, hooks, signal: options.abortSignal })
-            return persevere(request, (current) =>
-              current.doGenerate(toldOf(options, request.fault))
+            return withinCredit(request, options.maxOutputTokens, (maxOutputTokens) =>
+              persevere(request, (current) =>
+                current.doGenerate({ ...toldOf(options, request.fault), maxOutputTokens })
+              )
             )
           }
         }
