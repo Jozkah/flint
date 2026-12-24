@@ -91,6 +91,11 @@ export const droppedCall = (toolCallId: string): UIMessageChunk => ({
 
 export type StreamSink = {
   onText: (delta: string) => void
+  /**
+   * The text of this step goes on with an answer that was cut off, which says
+   * `before` so far. For who keeps each step's text on its own.
+   */
+  onRest?: (before: string) => void
   onToolStart: (toolCallId: string, toolName: string) => void
   /** A call that had started will never be finished: the connection dropped. */
   onToolDropped?: (toolCallId: string) => void

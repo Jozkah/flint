@@ -300,6 +300,19 @@ export function planCompaction(
 
 const PER_MESSAGE_CHARS = 4000
 
+/** Head and tail of a long message, which itself is whole: a summary that takes
+ * it for a text that breaks off has the model look for what is missing. */
+function clippedMessage(body: string): string {
+  if (body.length <= PER_MESSAGE_CHARS) return body
+  const half = PER_MESSAGE_CHARS / 2
+  const left = (body.length - PER_MESSAGE_CHARS).toLocaleString('en-US')
+  return (
+    `${body.slice(0, half)}\n` +
+    `[... ${left} characters left out of this transcript, not of the message ...]\n` +
+    body.slice(-half)
+  )
+}
+
 /** A readable transcript of the messages being folded, for the summarizer. */
 export function transcriptForSummary(messages: UIMessage[]): string {
   const blocks: string[] = []
@@ -325,12 +338,8 @@ export function transcriptForSummary(messages: UIMessage[]): string {
     }
     const body = lines.join('\n').trim()
     if (!body) continue
-    const clipped =
-      body.length > PER_MESSAGE_CHARS
-        ? `${body.slice(0, PER_MESSAGE_CHARS / 2)}\n…\n${body.slice(-PER_MESSAGE_CHARS / 2)}`
-        : body
     const who = isSummaryMessage(message) ? 'earlier summary' : message.role
-    blocks.push(`${who}: ${clipped}`)
+    blocks.push(`${who}: ${clippedMessage(body)}`)
   }
   return blocks.join('\n\n')
 }

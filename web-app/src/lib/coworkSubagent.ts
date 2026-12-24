@@ -32,6 +32,7 @@ import { BACKGROUND_TASK_TOOLS } from '@/lib/coworkBackgroundTasks'
 import { SESSION_MESSAGING_TOOL_NAMES } from '@/lib/sessionMessagingTools'
 import { createUsageCollector } from '@/lib/tokenUsage'
 import {
+  NOT_WHOLE,
   runTurn,
   type PendingToolCall,
   type StreamSink,
@@ -788,9 +789,6 @@ export async function runSubagent(
       } as UIMessage,
     ]
 
-    let finalText = ''
-    /** The last reply reached its limit, so the next one is the rest of it. */
-    let cutShort = false
     const sink: StreamSink = {
       onText: (delta) => events.onInner({ type: 'token', text: delta }),
       onToolStart: (id, name) =>
@@ -846,9 +844,7 @@ export async function runSubagent(
         activity: opts.activity,
         onBatchFinished: opts.onBatchFinished,
         sink,
-        onStep: ({ result, outcomes }) => {
-          if (result.text.trim()) finalText = (cutShort ? finalText : '') + result.text
-          cutShort = result.finishReason === 'length' && result.toolCalls.length === 0
+        onStep: ({ outcomes }) => {
           for (const [id, o] of outcomes) {
             events.onInner({
               type: 'tool_result',
@@ -864,6 +860,7 @@ export async function runSubagent(
     })
     sessionTokens = outcome.sessionTokens
     events.onEnd(outcome.usage)
+    const finalText = outcome.answer ?? ''
 
     // What it had got to goes back with whatever ended it: the parent can
     // usually finish the errand from there, or send the child on.
@@ -923,6 +920,8 @@ export async function runSubagent(
         ...(outcome.stoppedBy === 'steps' ? { stoppedAtLimit: true } : {}),
       }
     }
+    // Over, but not with an answer the parent could take for one.
+    if (outcome.unfinished && finalText) return unfinished(NOT_WHOLE[outcome.unfinished])
     const capped = finalText ? capSubagentOutput(finalText) : ''
     return {
       output: finalText ? capped : '(the subagent returned no answer)',

@@ -154,9 +154,7 @@ export function createStepHandlers(ctx: StepHandlersContext) {
         answeredBy && turn0.role === 'assistant' && !turn0.assistant
           ? { ...turn0, assistant: answeredBy }
           : turn0
-      return turn.role === 'assistant' &&
-      turn.content === result.text &&
-      generation
+      return turn.role === 'assistant' && generation
         ? {
             ...turn,
             tokenSpeed: {

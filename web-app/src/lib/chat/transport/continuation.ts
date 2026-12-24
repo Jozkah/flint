@@ -252,7 +252,7 @@ export function withoutRepeats(before: string, newTurn: boolean, midWord = false
     if (!newTurn) return held
     if (said.length >= LEAST_RESTART) {
       if (all.startsWith(said)) return null
-      if (all.startsWith(said.slice(0, LEAST_RESTART))) return `\n\n${said}`
+      if (startsOver(all, said)) return `\n\n${said}`
     }
     if (ready) return newLine ? held.replace(/^[^\S\n]*\n/, '') : said
     const join = continuationJoin(before, held)
@@ -278,6 +278,18 @@ export function withoutRepeats(before: string, newTurn: boolean, midWord = false
       return fresh() ?? ''
     },
   }
+}
+
+/** `before` with what the `rest` of it adds, once a model was asked for that. */
+export function joinReply(before: string, rest: string): string {
+  const more = withoutRepeats(before, true)
+  return before + more.take(rest) + more.end()
+}
+
+/** Whether `next` is not the rest of the reply `before` it but the same one from the top. */
+export function startsOver(before: string, next: string): boolean {
+  const said = next.trimStart()
+  return said.length >= LEAST_RESTART && before.trimStart().startsWith(said.slice(0, LEAST_RESTART))
 }
 
 /**

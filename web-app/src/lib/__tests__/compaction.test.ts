@@ -266,6 +266,11 @@ describe('compactHistory', () => {
     expect(twice.latestRequest).toBe('an essay on lighthouses, six headings')
   })
 
+  it('says how much of a long message it left out', () => {
+    const t = transcriptForSummary([text('a0', 'assistant', `begin ${'x'.repeat(9000)} end`)])
+    expect(t).toMatch(/begin x+\n\[\.\.\. 5,0\d\d characters left out of this transcript, not of the message \.\.\.\]\nx+ end/)
+  })
+
   it('describes tool calls and results for the summarizer', () => {
     const t = transcriptForSummary([toolCall('s0', 'c0', true)])
     expect(t).toContain('[tool read]')

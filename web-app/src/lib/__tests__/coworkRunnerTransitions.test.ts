@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { APP_NOTE } from '../appNotes'
 import { __testing, type StepResult, type ToolOutcome } from '../coworkRunner'
 
 const { checkLimits, stepFailed, afterStep } = __testing
@@ -110,11 +111,34 @@ describe('afterStep', () => {
     })
   })
 
-  it('continues a reply cut off by the output limit once', async () => {
+  it('counts the pieces of one answer, not those of the whole run', async () => {
+    const calls = [{ toolCallId: 'c', toolName: 't', input: {} }] as StepResult['toolCalls']
     const st = state()
     const cut = step({ finishReason: 'length' })
+    for (let n = 1; n < 8; n++) {
+      expect(await afterStep(st, deps(), live, cut, new Map())).toEqual({ kind: 'continue' })
+    }
+    await afterStep(st, deps(), live, step({ toolCalls: calls }), new Map([['c', { output: 'ok' }]]))
     expect(await afterStep(st, deps(), live, cut, new Map())).toEqual({ kind: 'continue' })
-    expect(await afterStep(st, deps(), live, cut, new Map())).toMatchObject({ kind: 'finish' })
+  })
+
+  it('leaves a cut-off answer for what the user says meanwhile', async () => {
+    const said = { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'shorter, please' }] }
+    const st = state({ pieces: 7, restDue: true })
+    const d = deps({ takeSteering: () => [said] as never })
+    expect(await afterStep(st, d, live, step({ finishReason: 'length' }), new Map())).toEqual({ kind: 'continue' })
+    expect(st.messages.at(-1)).toBe(said)
+    expect(st).toMatchObject({ pieces: 0, restDue: false })
+  })
+
+  it('asks for the rest as well when it is the app that says something', async () => {
+    const news = { id: 'n', role: 'user', parts: [{ type: 'text', text: 'a task is done' }], metadata: APP_NOTE }
+    const st = state()
+    const d = deps({ takeSteering: () => [news] as never })
+    expect(await afterStep(st, d, live, step({ finishReason: 'length' }), new Map())).toEqual({ kind: 'continue' })
+    expect(st.messages.at(-2)).toBe(news)
+    expect(JSON.stringify(st.messages.at(-1))).toContain('was cut off')
+    expect(st.restDue).toBe(true)
   })
 
   it('nudges an empty reply once', async () => {

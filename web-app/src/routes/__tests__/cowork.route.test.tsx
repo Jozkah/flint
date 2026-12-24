@@ -281,12 +281,12 @@ vi.mock('@/lib/coworkRunner', async (orig) => {
       // Captured, not called: each test drives the dispatcher itself, which is
       // exactly the seam a model would exercise.
       h.deps = opts.deps
-      await h.runTurn(opts)
       return {
         messages: opts.messages,
         steps: 1,
         usage: null,
         sessionTokens: 0,
+        ...(await h.runTurn(opts)),
       }
     },
   }
@@ -396,6 +396,7 @@ import { useCoworkActivity } from '@/hooks/useCoworkActivity'
 import { useClaudeCompat } from '@/hooks/useClaudeCompat'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { useModelProvider } from '@/hooks/useModelProvider'
+import { isAppNote } from '@/lib/appNotes'
 import { CoworkPaneContext, PaneChromeContext } from '@/hooks/useCoworkPane'
 import { useCoworkView } from '@/hooks/useCoworkView'
 import { useSplitConversation } from '@/hooks/useSplitConversation'
@@ -1963,6 +1964,23 @@ describe('runRequest, characterized', () => {
       'commitTurns:user',
       'finishRun:null',
     ])
+  })
+
+  it('cut off: goes on with a request that is not taken for one of the user', async () => {
+    seedSession({ turns: PRIOR_TURNS })
+    h.runTurn.mockImplementation(async ({ deps }: any) => {
+      const text = 'It is printed with pri'
+      const turns = [{ role: 'assistant', content: text }]
+      deps.onStep({ step: 1, result: { text, toolCalls: [] }, turns, outcomes: new Map() })
+      return { stoppedBy: 'done', answer: text, unfinished: 'cut' }
+    })
+    await renderRoute()
+    await send()
+    await userEvent.click(await screen.findByRole('button', { name: 'common:continue' }))
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(2))
+    const request = h.runTurn.mock.calls[1][0].messages.at(-1)
+    expect(JSON.stringify(request.parts)).toContain('It is printed with')
+    expect(isAppNote(request)).toBe(true)
   })
 
   it('approval: a mutation in Ask mode waits for the user before it runs', async () => {

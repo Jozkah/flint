@@ -34,6 +34,7 @@ import { needsHelpFrom } from '@/lib/campaignHelp'
 import { buildTaskSeed, defang, retryHintLead } from '@/lib/campaignSeed'
 import type { CoworkMode } from '@/lib/coworkMode'
 import type { CampaignLink } from '@/types/coworkSession'
+import { NOT_WHOLE } from '@/lib/coworkRunner'
 import { errorText } from '@/lib/errorText'
 import { createNotifier, noticeFor } from '@/lib/campaign/notifications'
 import { createVerifyMerge } from '@/lib/campaign/verifyMerge'
@@ -103,6 +104,7 @@ export type RunnerHost = {
   endOf: (sessionId: string) => {
     stoppedBy: string
     errorText?: string
+    unfinished?: keyof typeof NOT_WHOLE
     lastReply: string
     tokens: number
   }
@@ -520,6 +522,7 @@ export function createCampaignRunner(
         `Outcome: ${outcome}${end.errorText ? ` (${clip(end.errorText, 300)})` : ''}`,
         '',
         '## Final message',
+        ...(end.unfinished && end.lastReply.trim() ? [NOT_WHOLE[end.unfinished], ''] : []),
         clip(
           end.lastReply.trim() || '(the task ended without a final message)',
           8000

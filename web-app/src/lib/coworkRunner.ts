@@ -25,9 +25,17 @@ import { decideRetry, failureFacts, waitFor } from '@/lib/runRetry'
 import { isRefusal } from '@/lib/chatFinish'
 import { i18n } from '@/i18n/react-i18next-compat'
 import { WEB_TOOL_NAMES } from '@/lib/webSearchTool'
-import { APP_NOTE } from '@/lib/appNotes'
+import { APP_NOTE, isAppNote } from '@/lib/appNotes'
+import {
+  continuePrompt,
+  joinReply,
+  startsOver,
+  wholeWords,
+  withoutRepeats,
+} from '@/lib/chat/transport/continuation'
 import { estimateHistoryTokens, isContextLengthError } from '@/lib/compaction'
 import { withToolInputs } from '@/lib/coworkTurns'
+import { repeatsItself } from '@/lib/rooms/repetition'
 import type { ToolImage } from '@/lib/toolOutputImages'
 import { refusalKindOf } from '@/lib/cowork/run/runnerToolArgs'
 import { handles, isAbortLike } from '@/lib/cowork/run/runHandles'
@@ -290,6 +298,7 @@ export type RunDeps = {
   onStep: (info: {
     step: number
     result: StepResult
+    /** Its text as all of the answer it goes on with (`RunOutcome.answer`). */
     turns: CoworkTurn[]
     outcomes: Map<string, ToolOutcome>
   }) => void
@@ -344,6 +353,12 @@ export type RunDeps = {
   ) => Promise<UIMessage[] | null>
 }
 
+/** What whoever is handed an answer that is not a whole one is told with it. */
+export const NOT_WHOLE = {
+  cut: 'The answer below is not complete: it was cut off at the reply limit.',
+  silent: 'The run ended without an answer. Below is what was said last.',
+} as const
+
 export type RunOutcome = {
   messages: UIMessage[]
   steps: number
@@ -352,6 +367,16 @@ export type RunOutcome = {
   /** One reason, chosen by `terminalReason` when more than one was true. */
   stoppedBy: BudgetStop | 'error' | 'aborted' | 'done' | 'deadline' | 'timeout' | 'loop'
   errorText?: string
+  /**
+   * What the model said last. An answer its reply limit cut in pieces is one
+   * text here, as it is on the page.
+   */
+  answer?: string
+  /**
+   * Set where a run is `done` without a whole answer: `cut` when the model's
+   * reply limit kept ending it, `silent` when nothing was said in the end.
+   */
+  unfinished?: keyof typeof NOT_WHOLE
 }
 
 /**
@@ -405,6 +430,8 @@ type RunTurnOptions = {
 
 /** Nudges a run gives a model that replied with nothing. */
 const MAX_EMPTY_NUDGES = 2
+/** Replies one answer may take when the reply limit keeps cutting it off. */
+const MAX_PIECES = 8
 /** Times one step's history is shortened for a server that refuses its length. */
 const MAX_SHORTENINGS = 3
 
@@ -422,10 +449,15 @@ type RunState = {
   // one will probably add. `lastPromptSeen` is shrunk by each compaction.
   recentGrowth: number[]
   lastPromptSeen: number | undefined
-  // One automatic recovery per run: a reply cut off by the output limit or a
-  // dropped stream, or an empty reply, is continued once without the user
-  // having to type "continue". Once, so it can never loop.
+  // One automatic recovery: a reply cut off by a dropped stream, or an empty
+  // reply, is continued once without the user having to type "continue". Once,
+  // so it can never loop.
   autoContinued: boolean
+  // What the model said last, whether the rest of that is still to come, and
+  // how many replies of it the output limit has cut off so far.
+  answer?: string
+  restDue?: boolean
+  pieces?: number
   // Empty replies (no text, no tool call) nudged so far. Separate from
   // `autoContinued` and allowed twice: a model whose tool call was just denied
   // is often silent on the first nudge too, and the run then ended with nothing.
@@ -453,6 +485,7 @@ function outcomeOf(
     usage: st.usage,
     sessionTokens: st.spend.spent,
     stoppedBy,
+    ...(st.answer ? { answer: st.answer } : {}),
     ...(errorText !== undefined ? { errorText } : {}),
   }
 }
@@ -460,8 +493,12 @@ function outcomeOf(
 const finish = (
   st: RunState,
   stoppedBy: RunOutcome['stoppedBy'],
-  errorText?: string
-): StepTransition => ({ kind: 'finish', outcome: outcomeOf(st, stoppedBy, errorText) })
+  errorText?: string,
+  unfinished?: RunOutcome['unfinished']
+): StepTransition => ({
+  kind: 'finish',
+  outcome: { ...outcomeOf(st, stoppedBy, errorText), ...(unfinished ? { unfinished } : {}) },
+})
 
 function nudgeFor(deps: RunDeps, text: string): UIMessage {
   return {
@@ -470,6 +507,64 @@ function nudgeFor(deps: RunDeps, text: string): UIMessage {
     parts: [{ type: 'text', text }],
     metadata: APP_NOTE,
   }
+}
+
+/** What the user says, or what the model does next, comes before the rest of an answer. */
+function leaveRest(st: RunState): void {
+  st.restDue = false
+  st.pieces = 0
+}
+
+/**
+ * Asks for the rest of the answer. Its last words are said again each time: in a
+ * small window the answer itself is summed up before the model gets to go on.
+ */
+function askForRest(st: RunState, deps: RunDeps, why = ''): StepTransition {
+  st.restDue = true
+  const ask = continuePrompt(wholeWords(st.answer ?? ''))
+  st.messages.push(nudgeFor(deps, why ? `${why}\n\n${ask}` : ask))
+  return CONTINUE
+}
+
+/** What the model may go on from after `result`: the word it was cut off in goes. */
+const upToTheCut = (result: StepResult): StepResult => ({
+  ...result,
+  text: wholeWords(result.text),
+})
+
+/** `sink` for a reply that goes on with `before`: without what it says of that again. */
+function restSink(sink: StreamSink, before: string): { sink: StreamSink; end: () => void } {
+  const more = withoutRepeats(before, true)
+  let begun = false
+  const show = (text: string) => {
+    if (text) sink.onText(text)
+  }
+  return {
+    sink: {
+      ...sink,
+      onText: (delta) => {
+        if (delta && !begun) {
+          begun = true
+          sink.onRest?.(before)
+        }
+        show(more.take(delta))
+      },
+    },
+    end: () => show(more.end()),
+  }
+}
+
+/** Hands a finished step on, its text with the answer it goes on with. */
+function reportStep(
+  st: RunState,
+  deps: RunDeps,
+  result: StepResult,
+  outcomes: Map<string, ToolOutcome>
+): void {
+  const text =
+    st.restDue && st.answer && result.text ? joinReply(st.answer, result.text) : result.text
+  if (text.trim()) st.answer = text
+  deps.onStep({ step: st.step, result, turns: turnsFor({ ...result, text }, outcomes), outcomes })
 }
 
 /** Stop, step/token caps and the deadline, checked before a step starts. */
@@ -512,6 +607,7 @@ function applyCompaction(st: RunState, compacted: UIMessage[]): void {
  */
 async function deliverSteering(st: RunState, deps: RunDeps): Promise<void> {
   const steered = (await deps.takeSteering?.()) ?? []
+  if (!steered.every(isAppNote)) leaveRest(st)
   if (steered.length > 0) st.messages.push(...steered)
   else if (st.skippedForSteering.length > 0) {
     // The steering that cut the last batch short delivered nothing (mail a
@@ -610,12 +706,14 @@ async function sendStepWithRetries(
         )
         // The request was accepted: that is progress too.
         operation.touch()
+        const rest = st.restDue && st.answer ? restSink(deps.sink, st.answer) : null
         const result = await consumeStep(
           stream,
-          deps.sink,
+          rest?.sink ?? deps.sink,
           operation.signal,
           operation.touch
         )
+        rest?.end()
         const refusal = shortenings > 0 ? lengthRefusalOf(result, deps) : null
         if (refusal) throw refusal
         return { ok: true, result }
@@ -726,41 +824,26 @@ function streamErrored(
   signal: AbortSignal,
   result: StepResult & { errorText: string }
 ): StepTransition {
+  // A text reply cut off mid-stream: keep what arrived and ask for the
+  // rest, once, rather than ending the run on half an answer.
+  const goesOn =
+    !st.autoContinued &&
+    !signal.aborted &&
+    !result.aborted &&
+    !!result.text.trim() &&
+    result.toolCalls.length === 0
   // Only when the step produced something: an assistant message with no
   // parts is a turn the model never took, and it would be replayed as one.
   if (result.text || result.toolCalls.length > 0) {
     st.messages.push(
-      assistantMessageFor(deps.nextMessageId(), result, new Map())
+      assistantMessageFor(deps.nextMessageId(), goesOn ? upToTheCut(result) : result, new Map())
     )
   }
   // An external agent's own calls are settled whatever ended the step.
-  const outcomes = withAgentOutcomes(result, new Map())
-  // A text reply cut off mid-stream: keep what arrived and ask for the
-  // rest, once, rather than ending the run on half an answer.
-  if (
-    !st.autoContinued &&
-    !signal.aborted &&
-    !result.aborted &&
-    result.text.trim() &&
-    result.toolCalls.length === 0
-  ) {
-    st.autoContinued = true
-    deps.onStep({ step: st.step, result, turns: turnsFor(result, outcomes), outcomes })
-    st.messages.push(
-      nudgeFor(
-        deps,
-        'Your previous reply was interrupted before it finished. Continue exactly where it stopped, without repeating what you already wrote.'
-      )
-    )
-    return CONTINUE
-  }
-  deps.onStep({
-    step: st.step,
-    result,
-    turns: turnsFor(result, outcomes),
-    outcomes,
-  })
-  return finish(st, 'error', result.errorText)
+  reportStep(st, deps, result, withAgentOutcomes(result, new Map()))
+  if (!goesOn) return finish(st, 'error', result.errorText)
+  st.autoContinued = true
+  return askForRest(st, deps)
 }
 
 /** First id that repeats within `calls` or was already in `seen`, if any. */
@@ -796,12 +879,7 @@ function refuseDuplicateCallIds(
   if (refused.text) {
     st.messages.push(assistantMessageFor(deps.nextMessageId(), refused, new Map()))
   }
-  deps.onStep({
-    step: st.step,
-    result: refused,
-    turns: turnsFor(refused, new Map()),
-    outcomes: new Map(),
-  })
+  reportStep(st, deps, refused, new Map())
   return outcomeOf(st, 'error', errorText)
 }
 
@@ -980,11 +1058,9 @@ async function guardLoop(
       assistantMessageFor(deps.nextMessageId(), result, outcomes)
     )
   }
-  deps.onStep({ step: st.step, result, turns: turnsFor(result, outcomes), outcomes })
-  st.step = await closingTurn(st.messages, deps, signal, st.step, (u) => {
-    st.usage = u
-    st.spend = recordSpend(st.spend, u)
-  })
+  reportStep(st, deps, result, outcomes)
+  leaveRest(st)
+  await closingTurn(st, deps, signal)
   return outcomeOf(st, 'loop', loopStopNotice(loop))
 }
 
@@ -1009,10 +1085,15 @@ async function afterStep(
   result: StepResult,
   outcomes: Map<string, ToolOutcome>
 ): Promise<StepTransition> {
+  const cutOff =
+    result.finishReason === 'length' && result.toolCalls.length === 0 && !!result.text.trim()
   if (result.text || result.toolCalls.length > 0) {
-    st.messages.push(assistantMessageFor(deps.nextMessageId(), result, outcomes))
+    st.messages.push(
+      assistantMessageFor(deps.nextMessageId(), cutOff ? upToTheCut(result) : result, outcomes)
+    )
   }
-  deps.onStep({ step: st.step, result, turns: turnsFor(result, outcomes), outcomes })
+  const again = !!st.restDue && startsOver(st.answer ?? '', result.text)
+  reportStep(st, deps, result, outcomes)
 
   if (result.aborted || signal.aborted) return finish(st, 'aborted')
   // A call whose answer hands the work to a new run: finished, not stopped.
@@ -1025,6 +1106,7 @@ async function afterStep(
     st.autoContinued = false
     st.timeoutResumed = false
     st.emptyNudges = 0
+    leaveRest(st)
     return CONTINUE
   }
   // No tool calls means the model answered rather than asked for more work.
@@ -1032,38 +1114,36 @@ async function afterStep(
   // the answer is already in the history, the input follows it, and the
   // model replies to both. The caps are checked again at the top.
   const late = (await deps.takeSteering?.()) ?? []
-  if (late.length > 0) {
-    st.messages.push(...late)
-    return CONTINUE
-  }
+  st.messages.push(...late)
+  const spokenTo = !late.every(isAppNote)
+  if (spokenTo) leaveRest(st)
+  // News from the app does not keep the model from the rest of its answer.
+  if (spokenTo || (late.length > 0 && !cutOff)) return CONTINUE
   // Asking again changes nothing about what the provider objected to.
   if (isRefusal(result.finishReason)) {
     return finish(st, 'error', i18n.t('model-errors:refusal'))
   }
-  if (!st.autoContinued && result.finishReason === 'length' && result.text.trim()) {
-    st.autoContinued = true
-    st.messages.push(
-      nudgeFor(
-        deps,
-        'Your previous reply was cut off by the output limit. Continue exactly where it stopped, without repeating what you already wrote.'
-      )
-    )
-    return CONTINUE
+  if (cutOff) {
+    st.pieces = (st.pieces ?? 0) + 1
+    st.emptyNudges = 0
+    if (st.pieces >= MAX_PIECES || again || repeatsItself(result.text)) {
+      return finish(st, 'done', undefined, 'cut')
+    }
+    return askForRest(st, deps)
   }
-  if (!result.text.trim() && (st.emptyNudges ?? 0) < MAX_EMPTY_NUDGES) {
-    st.autoContinued = true
-    st.emptyNudges = (st.emptyNudges ?? 0) + 1
-    st.messages.push(
-      nudgeFor(
-        deps,
-        result.finishReason === 'length'
-          ? 'Your last reply reached the output limit before it said anything: all of it was thinking, or a tool call too long to finish. Think only briefly, then answer or call a tool, and do long work in several smaller calls.'
-          : 'Your last reply had no text and no tool call. If a tool call was denied or failed, that is not the end of the task: say what you could not do and answer with what you have, or call a different tool. Otherwise answer the request, or call a tool to continue the work.'
-      )
-    )
-    return CONTINUE
+  if (result.text.trim()) return finish(st, 'done')
+  if ((st.emptyNudges ?? 0) >= MAX_EMPTY_NUDGES) {
+    return finish(st, 'done', undefined, st.pieces ? 'cut' : 'silent')
   }
-  return finish(st, 'done')
+  st.autoContinued = true
+  st.emptyNudges = (st.emptyNudges ?? 0) + 1
+  const why =
+    result.finishReason === 'length'
+      ? 'Your last reply reached the output limit before it said anything: all of it was thinking, or a tool call too long to finish. Think only briefly, then answer or call a tool, and do long work in several smaller calls.'
+      : 'Your last reply had no text and no tool call. If a tool call was denied or failed, that is not the end of the task: say what you could not do and answer with what you have, or call a different tool. Otherwise answer the request, or call a tool to continue the work.'
+  if (st.restDue) return askForRest(st, deps, why)
+  st.messages.push(nudgeFor(deps, why))
+  return CONTINUE
 }
 
 export async function runTurn(opts: RunTurnOptions): Promise<RunOutcome> {
@@ -1135,37 +1215,28 @@ export async function runTurn(opts: RunTurnOptions): Promise<RunOutcome> {
  * failure here is swallowed: the run is already stopping, and the guard's
  * own message still reaches the user.
  */
-async function closingTurn(
-  messages: UIMessage[],
-  deps: RunDeps,
-  signal: AbortSignal,
-  step: number,
-  onUsage: (usage: Usage) => void
-): Promise<number> {
-  if (signal.aborted) return step
+async function closingTurn(st: RunState, deps: RunDeps, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return
   try {
     const stream = await untilStopped(
-      deps.sendStep(withToolInputs([...messages]), signal, { textOnly: true }),
+      deps.sendStep(withToolInputs([...st.messages]), signal, { textOnly: true }),
       signal,
       (late) => void late.cancel().catch(() => {})
     )
     const raw = await consumeStep(stream, deps.sink, signal)
     const result: StepResult = { ...raw, toolCalls: [] }
-    const next = step + 1
+    st.step += 1
     deps.onResponse?.()
-    if (result.usage) onUsage(result.usage)
-    if (result.text.trim()) {
-      messages.push(assistantMessageFor(deps.nextMessageId(), result, new Map()))
+    if (result.usage) {
+      st.usage = result.usage
+      st.spend = recordSpend(st.spend, result.usage)
     }
-    deps.onStep({
-      step: next,
-      result,
-      turns: turnsFor(result, new Map()),
-      outcomes: new Map(),
-    })
-    return next
+    if (result.text.trim()) {
+      st.messages.push(assistantMessageFor(deps.nextMessageId(), result, new Map()))
+    }
+    reportStep(st, deps, result, new Map())
   } catch {
-    return step
+    // The run is already stopping.
   }
 }
 

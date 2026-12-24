@@ -1236,19 +1236,95 @@ describe('automatic recovery', () => {
   const run = (d: ReturnType<typeof deps>) =>
     runTurn({ messages: [user('go')], signal: new AbortController().signal, deps: d } as never)
 
-  it('continues a reply cut off by the output limit, once', async () => {
+  it('continues a reply cut off by the output limit', async () => {
     const d = deps([cutOff('The class is `BasicParent'), textStep(' and that is all.')])
     const out = await run(d)
     expect(out.stoppedBy).toBe('done')
     expect(d.sendStep).toHaveBeenCalledTimes(2)
     const second = (d.sendStep.mock.calls[1] as unknown as [UIMessage[]])[0]
-    expect(JSON.stringify(second.at(-1))).toContain('cut off by the output limit')
+    expect(JSON.stringify(second.at(-1))).toContain('was cut off')
   })
 
-  it('does not continue a second time', async () => {
-    const d = deps([cutOff('a'), cutOff('b'), textStep('c')])
+  // A model that may write 4,096 tokens a reply needs several for a long answer.
+  // The run used to end after the second, as if that had been all of it.
+  it('goes on for as long as the answer does', async () => {
+    const d = deps([cutOff('One, '), cutOff('two, '), cutOff('three, '), textStep('four.')])
+    const out = await run(d)
+    expect(d.sendStep).toHaveBeenCalledTimes(4)
+    expect(out.stoppedBy).toBe('done')
+    expect(out.unfinished).toBeUndefined()
+    expect(out.answer).toBe('One, two, three, four.')
+  })
+
+  it('stops at some point, and says that the answer is not whole', async () => {
+    const d = deps(Array.from({ length: 30 }, (_, n) => cutOff(`This is part ${n} of it. `)))
+    const out = await run(d)
+    expect(d.sendStep).toHaveBeenCalledTimes(8)
+    expect(out).toMatchObject({ stoppedBy: 'done', unfinished: 'cut' })
+  })
+
+  it('does not ask for more of a reply that only repeats itself', async () => {
+    const d = deps([cutOff('the lamp is lit and then '.repeat(300)), textStep('c')])
+    const out = await run(d)
+    expect(d.sendStep).toHaveBeenCalledTimes(1)
+    expect(out).toMatchObject({ stoppedBy: 'done', unfinished: 'cut' })
+  })
+
+  // In a small window the reply is summed up before the model is asked to go on.
+  it('says where the reply stopped', async () => {
+    const start = Array.from({ length: 40 }, (_, n) => `Tower ${n} was built in ${1700 + n}. `).join('')
+    const d = deps([cutOff(`${start}Fewer keepers were needed to te`), textStep('tend it.')])
     await run(d)
+    const second = (d.sendStep.mock.calls[1] as unknown as [UIMessage[]])[0]
+    const [reply, asked] = second.slice(-2).map((m) => (m.parts[0] as { text: string }).text)
+    expect(asked).toContain('Fewer keepers were needed to')
+    expect(asked.length).toBeLessThan(900)
+    // The word that may be half of one is left to the model to say whole.
+    expect(asked).not.toContain('needed to te')
+    expect(reply.trimEnd()).toMatch(/needed to$/)
+  })
+
+  // The model says the word again that it was cut off in.
+  it('hands the pieces of an answer on as one text', async () => {
+    const d = deps([
+      cutOff('It is printed with pri'),
+      textStep(''),
+      cutOff('print(x), then re'),
+      textStep('read again.'),
+    ])
+    const onRest = vi.fn()
+    const out = await run({ ...d, sink: { ...d.sink, onRest } } as never)
+    const [first, second, whole] = [
+      'It is printed with pri',
+      'It is printed with print(x), then re',
+      'It is printed with print(x), then read again.',
+    ]
+    expect(out.answer).toBe(whole)
+    const rows = d.onStep.mock.calls.flatMap(([step]) => (step as { turns: { content: string }[] }).turns)
+    expect(rows.map((row) => row.content)).toEqual([first, second, whole])
+    expect(d.sink.onText.mock.calls.flat().join('')).toBe(whole)
+    expect(onRest.mock.calls.flat()).toEqual([first, second])
+  })
+
+  it('gives each request for more of an answer its own two tries', async () => {
+    const silence = [textStep(''), textStep('')]
+    const d = deps([cutOff('One, two'), ...silence, cutOff(' three, four'), ...silence, textStep(' and five.')])
+    expect(await run(d)).toMatchObject({ stoppedBy: 'done', answer: 'One, two three, four and five.' })
+  })
+
+  it('does not go on with a model that starts over each time', async () => {
+    const top = 'Here is the essay on lighthouses and the people who kept them.'
+    const d = deps([cutOff(`${top} First, the fires.`), cutOff(`${top} Fires came first.`), textStep('c')])
+    const out = await run(d)
     expect(d.sendStep).toHaveBeenCalledTimes(2)
+    expect(out).toMatchObject({ stoppedBy: 'done', unfinished: 'cut' })
+  })
+
+  it('says so when the model never said anything', async () => {
+    const d = deps([textStep('')])
+    const out = await run(d)
+    expect(d.sendStep).toHaveBeenCalledTimes(3)
+    expect(out).toMatchObject({ stoppedBy: 'done', unfinished: 'silent' })
   })
 
   // A run of hours is cut off more than once. The second time used to end it.
@@ -1268,6 +1344,7 @@ describe('automatic recovery', () => {
     const d = deps([textStep(''), textStep('answer')])
     const out = await run(d)
     expect(out.stoppedBy).toBe('done')
+    expect(out.unfinished).toBeUndefined()
     expect(d.sendStep).toHaveBeenCalledTimes(2)
   })
 
@@ -1276,10 +1353,11 @@ describe('automatic recovery', () => {
       { type: 'text-delta', id: 't', delta: 'half an ans' } as UIMessageChunk,
       { type: 'finish', messageMetadata: { streamCutOff: true } } as unknown as UIMessageChunk,
     ]
-    const d = deps([dropped, textStep('wer.')])
+    const d = deps([dropped, textStep('answer.')])
     const out = await run(d)
     expect(out.stoppedBy).toBe('done')
     expect(d.sendStep).toHaveBeenCalledTimes(2)
+    expect(out.answer).toBe('half an answer.')
   })
 })
 

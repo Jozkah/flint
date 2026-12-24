@@ -331,6 +331,19 @@ describe('campaign runner: run end', () => {
     expect(f.api.notified).toHaveBeenCalledWith('c1', 'a')
   })
 
+  // Who takes the task over reads this as the task's own account of it.
+  it.each([
+    ['cut', 'Half of the acc', /cut off at the reply limit.*Half of the acc/s],
+    ['silent', 'I will look.', /ended without an answer.*I will look\./s],
+  ] as const)('does not hand over what was said last as whole when it was %s', async (unfinished, lastReply, says) => {
+    const f = fixture([task('a')])
+    await f.runner.kick('c1')
+    f.endings.set('sess-1', { stoppedBy: 'done', unfinished, lastReply, tokens: 1 })
+    await f.runner.onRunEnded('sess-1')
+    expect(f.current().tasks[0].status).toBe('completed')
+    expect(f.handoffs.get('a')).toMatch(says)
+  })
+
   it('records a stopped run as cancelled and an errored one as failed', async () => {
     const f = fixture([task('a'), task('b')])
     await f.runner.kick('c1')

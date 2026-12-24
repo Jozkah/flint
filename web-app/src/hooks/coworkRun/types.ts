@@ -16,7 +16,7 @@ import type { RunOutcome } from '@/lib/coworkRunner'
 import type { RunEndedEvent } from '@/lib/runEnded'
 
 /** How a session's run ended, as the route shows it. */
-export type RunEnding = Pick<RunOutcome, 'stoppedBy' | 'errorText'>
+export type RunEnding = Pick<RunOutcome, 'stoppedBy' | 'errorText' | 'unfinished'>
 
 // StreamEvent shapes emitted by the Rust agent loop (events.rs, tag = "type").
 // Owned here because this store is what consumes/dispatches them.

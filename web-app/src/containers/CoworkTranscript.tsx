@@ -1,4 +1,5 @@
 import { PromptProgress } from '@/components/PromptProgress'
+import { ReplyCutOff } from '@/components/ReplyCutOff'
 import { TurnUsageDetails } from '@/components/TurnUsageDetails'
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation'
 import { Button } from '@/components/ui/button'
@@ -34,6 +35,7 @@ import { useRestoredMadePictures } from '@/lib/restoreMadePictures'
 import { askedFromParts } from '@/lib/askedSessions'
 import { switchedFromOf } from '@/lib/assistantSwitch'
 import { type VerifyReport } from '@/lib/browserVerify'
+import { continuePrompt, wholeWords } from '@/lib/chat/transport/continuation'
 import { type CodeOpenOptions, type CodePathCheck } from '@/lib/codeOpen'
 import { isContextLengthError, type CompactionRecord } from '@/lib/compaction'
 import { type ActivityTask, workflowAnchoredAt } from '@/lib/coworkActivity'
@@ -42,6 +44,7 @@ import { type CoworkAttachmentInput, type SubmittedFile } from '@/lib/coworkAtta
 import { MAX_AGENT_STEPS } from '@/lib/coworkBudget'
 import { continueRequest, shouldShowRunOutcome } from '@/lib/coworkRunOutcome'
 import { segmentAssistantMessage, workflowSegmentIndex } from '@/lib/coworkTurns'
+import { finalAnswerText } from '@/lib/mailAutoReply'
 import { samePlan } from '@/lib/todoLabels'
 import { fromCoworkUsage } from '@/lib/tokenUsage'
 import { stopToolCall } from '@/lib/toolCallStop'
@@ -200,6 +203,7 @@ export function CoworkTranscript({
   const { t } = useTranslation()
   // A reopened session keeps no pixels; the made pictures come back from the gallery.
   const uiMessages = useRestoredMadePictures(savedMessages, session?.id)
+  const lastRow = (role: CoworkTurn['role']) => displayedTurns.map((turn) => turn.role).lastIndexOf(role)
   return (
     <div
         ref={transcriptRef}
@@ -585,6 +589,22 @@ export function CoworkTranscript({
                       : undefined
                   }
                 />
+              )}
+              {!running && runEnding?.unfinished === 'cut' && (
+                <ReplyCutOff
+                  className="mt-2"
+                  onContinue={() =>
+                    void runRequest(
+                      continuePrompt(wholeWords(finalAnswerText(savedMessages))),
+                      undefined,
+                      true
+                    )
+                  }
+                />
+              )}
+              {/* A run that used tools has a message, and that says it itself. */}
+              {!running && runEnding?.unfinished === 'silent' && lastRow('tool') < lastRow('user') && (
+                <CoworkRunNotice kind="silent" onRetry={() => void runRequest(null)} />
               )}
               {stoppedBy === 'tokens' && (
                 <CoworkBudgetNotice

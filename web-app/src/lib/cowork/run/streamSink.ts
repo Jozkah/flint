@@ -31,9 +31,15 @@ export type StreamSinkContext = {
 export function createStreamSink(ctx: StreamSinkContext) {
   const { rs, run } = ctx
   const streamed = new Set<CoworkTurn>()
+  /** The row the current step took the words of a cut-off answer from. */
+  let emptied: { row: CoworkTurn; words: string } | undefined
   const clearStreamedTurns = () => {
+    const before = emptied
+    emptied = undefined
     if (streamed.size === 0) return
-    rs.runTurns = rs.runTurns.filter((turn) => !streamed.has(turn))
+    rs.runTurns = rs.runTurns
+      .filter((turn) => !streamed.has(turn))
+      .map((turn) => (turn === before?.row ? { ...turn, content: before.words } : turn))
     streamed.clear()
     ctx.publish()
   }
@@ -49,6 +55,21 @@ export function createStreamSink(ctx: StreamSinkContext) {
         const added = rs.runTurns[rs.runTurns.length - 1]
         if (added?.role === 'assistant') streamed.add(added)
       }
+    },
+    // One answer is one text: its words move on to the row of the reply that
+    // goes on with them, and the last row with words has all of it. The row
+    // they leave stays, for what its request used.
+    onRest: (before) => {
+      const at = rs.runTurns.reduce(
+        (last, turn, i) => (turn.role === 'assistant' && turn.content ? i : last),
+        -1
+      )
+      if (at >= 0) {
+        emptied = { row: { ...rs.runTurns[at], content: '' }, words: rs.runTurns[at].content }
+        rs.runTurns = rs.runTurns.map((turn, i) => (i === at ? emptied!.row : turn))
+      }
+      ctx.pushLive([{ role: 'assistant', content: before }])
+      streamed.add(rs.runTurns[rs.runTurns.length - 1])
     },
     onToolStart: (callId, name) =>
       ctx.pushLive([

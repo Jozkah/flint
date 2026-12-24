@@ -34,6 +34,8 @@ vi.mock('@/lib/coworkActivity', () => ({ workflowAnchoredAt: () => null }))
 vi.mock('@/components/PromptProgress', () => ({ PromptProgress: () => null }))
 vi.mock('@/lib/assistantSwitch', () => ({ switchedFromOf: () => undefined }))
 
+import { coworkTurnsToUIMessages } from '@/lib/coworkTurns'
+import type { CoworkTurn } from '@/types/coworkSession'
 import { CoworkTranscript } from '../CoworkTranscript'
 
 const base = {
@@ -99,6 +101,58 @@ describe('CoworkTranscript', () => {
     expect(screen.getByTestId('msg-b')).toBeTruthy()
     await userEvent.click(screen.getByTestId('show-earlier-messages'))
     expect(setEarlierShown).toHaveBeenCalledWith({ sid: 's1', pages: 1 })
+  })
+
+  describe('a run that ended without a whole answer', () => {
+    const asked: CoworkTurn = { role: 'user', content: 'write it' }
+    const said: CoworkTurn = { role: 'assistant', content: 'It is printed with pri' }
+    const ended = (displayedTurns: CoworkTurn[], unfinished?: string, over = {}) => {
+      const runRequest = vi.fn()
+      show({
+        displayedTurns,
+        uiMessages: coworkTurnsToUIMessages(displayedTurns, 's1', { omitHiddenTurns: true }),
+        runEnding: { stoppedBy: 'done', unfinished },
+        runOutcome: { status: 'completed', resultLocation: { paths: [] }, checks: [], claims: [], unresolved: [] },
+        stoppedBy: 'done',
+        runRequest,
+        ...over,
+      })
+      return runRequest
+    }
+
+    it('says that the answer was cut off, and goes on from where it stopped', async () => {
+      const runRequest = ended([asked, said], 'cut')
+      expect(screen.getByTestId('reply-cut-off')).toHaveTextContent('Cut off at the reply limit')
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+      const [request, , hidden] = runRequest.mock.calls[0]
+      expect(request).toContain('It is printed with')
+      expect(request).not.toContain('pri\n')
+      expect(hidden).toBe(true)
+    })
+
+    it('says that nothing was answered, and tries again', async () => {
+      const runRequest = ended([asked], 'silent')
+      expect(screen.getByTestId('cowork-run-notice')).toHaveTextContent('The run ended without a reply.')
+      await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      expect(runRequest).toHaveBeenCalledWith(null)
+    })
+
+    it('says so too when it was only asked to go on', () => {
+      ended([asked, said, { role: 'user', content: 'Go on.', hidden: true }], 'silent')
+      expect(screen.getByTestId('cowork-run-notice')).toBeTruthy()
+    })
+
+    // The message itself says it there.
+    it('says so once where the run left something to see', () => {
+      ended([asked, { role: 'tool', content: '', callId: 'c1', name: 'read', status: 'done' }], 'silent')
+      expect(screen.queryByTestId('cowork-run-notice')).toBeNull()
+    })
+
+    it('says nothing of an answer that is whole, nor while the next run is on', () => {
+      ended([asked, said])
+      ended([asked, said], 'cut', { running: true })
+      expect(screen.queryByTestId('reply-cut-off')).toBeNull()
+    })
   })
 
   describe('a run that compacted its history on the way', () => {

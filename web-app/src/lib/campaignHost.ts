@@ -173,6 +173,7 @@ export function createRunnerHost(): RunnerHost {
       return {
         stoppedBy: ending?.stoppedBy ?? 'done',
         errorText: ending?.errorText,
+        unfinished: ending?.unfinished,
         lastReply: reply,
         tokens: session?.lastUsage?.total_tokens ?? 0,
       }

@@ -157,6 +157,13 @@ describe('assistantAnchorId', () => {
     expect(messageIds(turns)).toContain(id)
   })
 
+  // An answer cut off by the reply limit moves on to the row that completes it.
+  it('names it by a first row that has only what its request used', () => {
+    const used: CoworkTurn = { ...assistant(''), usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }
+    const turns = [user('go'), used, assistant('the whole answer'), tool('c1')]
+    expect(messageIds(turns)).toContain(assistantAnchorId(turns, 's'))
+  })
+
   it('starts a new block after each user turn', () => {
     const turns = [
       user('first'),

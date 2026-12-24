@@ -31,6 +31,8 @@ type Props =
        */
       onAttachFolder?: () => void
     }
+  /** The model said nothing, and the run left nothing else to see. */
+  | { kind: 'silent'; onRetry: () => void }
 
 /**
  * How a run ended when it ended without an answer.
@@ -45,6 +47,7 @@ export function CoworkRunNotice(props: Props) {
   const { t } = useTranslation()
 
   if (props.kind !== 'stopped' && props.kind !== 'error') {
+    const { message = '', onAttachFolder } = props.kind === 'silent' ? {} : props
     return (
       <div
         role="status"
@@ -53,17 +56,17 @@ export function CoworkRunNotice(props: Props) {
       >
         <CircleSlash size={14} aria-hidden className="shrink-0" />
         <span className="min-w-0 break-words">
-          {t(`common:run.${props.kind}`)}
+          {t(props.kind === 'silent' ? 'chat:emptyRun.noReply' : `common:run.${props.kind}`)}
         </span>
-        {props.message?.trim() ? (
-          <span className="min-w-0 break-words text-fg-2">{props.message}</span>
+        {message.trim() ? (
+          <span className="min-w-0 break-words text-fg-2">{message}</span>
         ) : null}
-        {props.onAttachFolder ? (
+        {onAttachFolder ? (
           <Button
             variant="default"
             size="sm"
             className="h-7 pointer-coarse:h-11"
-            onClick={props.onAttachFolder}
+            onClick={onAttachFolder}
           >
             {t('common:run.attachFolder')}
           </Button>

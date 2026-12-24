@@ -196,3 +196,47 @@ describe('a Cowork run in a window its tools almost fill', () => {
     expect(refused).toBe(0)
   })
 })
+
+describe('an answer longer than the room there is for it', () => {
+  const TASK = 'write the two hundred lines about the towers'
+  const line = (n: number) => `Line ${n} of it says one more thing about the towers by the sea.\n`
+  /** The last line a text speaks of. */
+  const lastLine = (text: string) => Number(text.match(/Line (\d+)(?!.*Line \d)/s)?.[1] ?? 0)
+
+  it('is written to its end, each piece from where the last one stopped', async () => {
+    const window = (await fixedTokens()) + 2500
+    rememberServerLimit(
+      { provider: SERVICE.provider, baseUrl: SERVICE.base_url, model: SERVICE.model },
+      { contextTokens: window } as never
+    )
+    // Goes on after the line the last message speaks of, until the window is full.
+    const writes: Reply = (sent) => {
+      const prompt = size(sent)
+      const from = lastLine(JSON.stringify(sent.messages.at(-1))) + 1
+      const lines = Array.from({ length: 201 - from }, (_, n) => line(from + n))
+      const piece = lines.slice(0, Math.max(1, Math.floor(((window - prompt) * 3.5) / line(10).length)))
+      const whole = piece.length === lines.length
+      return sends(
+        delta({ content: piece.join('') }),
+        delta({}, whole ? 'stop' : 'length'),
+        used(Math.ceil(piece.join('').length / 3.5), prompt)
+      )(sent)
+    }
+    const server = scripted(
+      Array.from({ length: 20 }, () => writes),
+      (sent) => (forSummary(sent) ? completes('it went on') : undefined)
+    )
+    net.fetch = server.fetch
+    const { outcome } = await cowork([says(TASK)], { tools, window })
+    const requests = server.sent.filter((sent) => !forSummary(sent))
+    expect(server.sent.length - requests.length).toBeGreaterThan(0)
+    expect(outcome).toMatchObject({ stoppedBy: 'done' })
+    expect(outcome.unfinished).toBeUndefined()
+    const written = server.sent
+      .filter((sent) => !forSummary(sent))
+      .map((sent) => lastLine(JSON.stringify(sent.messages.at(-1))))
+    // Each request goes on further down, and knows word for word what it is for.
+    expect(written).toEqual([...new Set(written)].sort((a, b) => a - b))
+    expect(requests.filter((sent) => !JSON.stringify(sent.messages).includes(TASK))).toEqual([])
+  })
+})
