@@ -168,8 +168,8 @@ describe('behind a gateway that speaks Chat Completions', () => {
       }),
       chatApi.delta({}, 'tool_calls')
     )
-  const start = () => {
-    selects(gateway)
+  const start = (model = gateway.model) => {
+    selects({ ...gateway, model })
     const server = chatApi.scripted([signed('1'), signed('2'), chatApi.answers('done')], unsigned)
     net.fetch = server.fetch
     return server
@@ -181,6 +181,13 @@ describe('behind a gateway that speaks Chat Completions', () => {
     expect(outcome.errorText).toBeUndefined()
     expect(server.refused).toHaveLength(0)
     expect(callsOf(server.sent[2]).map(signatureOf)).toEqual(['sig-1', 'sig-2'])
+  })
+
+  it('goes back to a model that goes by another name', async () => {
+    const server = start('house-helper')
+    const { outcome } = await cowork([asks('go')])
+    expect(outcome.errorText).toBeUndefined()
+    expect(server.refused).toHaveLength(0)
   })
 
   it('goes back from a chat', async () => {
@@ -198,5 +205,59 @@ describe('behind a gateway that speaks Chat Completions', () => {
     // Not before it asks: a gateway that gives no signatures out may not take any.
     expect(server.refused).toHaveLength(1)
     expect(callsOf(server.sent[1]).map(signatureOf)).toEqual([STAND_IN])
+  })
+})
+
+/** Strict servers take nothing in a request that they do not know. */
+describe('a chat that Gemini began', () => {
+  type Signed = { extra_content?: unknown }
+  const strict = (words: (at: number) => unknown) => (sent: chatApi.Sent) => {
+    const at = sent.messages.findIndex((m) => ((m.tool_calls ?? []) as Signed[]).some((c) => c.extra_content))
+    return at < 0
+      ? undefined
+      : async () =>
+          new Response(JSON.stringify(words(at)), {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+          })
+  }
+
+  it.each<[string, Service, (at: number) => unknown]>([
+    [
+      'Groq',
+      { provider: 'groq', base_url: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b' },
+      (at) => ({
+        error: {
+          message: `'messages.${at}' : for 'role:assistant' the following must be satisfied[('messages.${at}.tool_calls.0.extra_content' : property 'extra_content' is unsupported)]`,
+          type: 'invalid_request_error',
+        },
+      }),
+    ],
+    [
+      'a server at work',
+      { provider: 'work', base_url: 'https://llm.example.com/v1', model: 'house-model' },
+      (at) => ({
+        detail: [
+          {
+            type: 'extra_forbidden',
+            loc: ['body', 'messages', at, 'assistant', 'tool_calls', 0, 'extra_content'],
+            msg: 'Extra inputs are not permitted',
+            input: { google: { thought_signature: 'sig-1' } },
+          },
+        ],
+      }),
+    ],
+  ])('goes on with %s', async (_, service, words) => {
+    selects(gemini)
+    serve([calls('look')], [says('done')])
+    const chat = new Chat()
+    await chat.say('hi')
+
+    selects(service)
+    const server = chatApi.scripted([chatApi.answers('here too')], strict(words))
+    net.fetch = server.fetch
+    expect(await chat.say('and you?')).toBe('here too')
+    expect(chat.error).toBeUndefined()
+    expect(server.refused).toHaveLength(0)
   })
 })

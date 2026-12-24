@@ -1447,7 +1447,7 @@ export class ModelFactory {
         // Outermost, so it sees text after reasoning has been split out.
         textToolCallMiddleware(),
         marksThinkingThatGoesBack(thinking),
-        keepsCallSignatures(),
+        keepsCallSignatures(server),
         extractReasoningMiddleware({
           tagName: getReasoningTagName(modelId),
           separator: '\n',

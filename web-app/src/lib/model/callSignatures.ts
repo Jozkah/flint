@@ -5,6 +5,9 @@
  * signature, for as long as the user's last message is being worked on. A call
  * that never had one, because another model made it or the chat was reopened
  * meanwhile, goes with the stand-in Google documents for that case.
+ *
+ * To other makers' servers a call goes without: strict ones refuse a request
+ * with a field they do not know, and with it the rest of the chat.
  */
 import type { LanguageModelV3Middleware, LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { geminiTakesThinkingLevel } from '@/lib/modelEffort'
@@ -54,7 +57,32 @@ const speaks = (message: Json): boolean =>
   (!Array.isArray(message.parts) ||
     (message.parts as Json[]).some((part) => !('functionResponse' in part)))
 
-export function callSignatures(server: { baseUrl: string | undefined; modelId: string }): Quirk {
+type Server = { baseUrl: string | undefined; modelId: string }
+
+/** Whether this model has signed a call. */
+const signs = ({ baseUrl, modelId }: Server) => memoryOf<boolean>('signs calls', baseUrl, modelId)
+
+/** A body in the format of Chat Completions, without anybody's signatures. */
+function unsigned(body: Json): Json {
+  if (!Array.isArray(body.messages)) return body
+  let changed = false
+  const messages = (body.messages as Json[]).map((message) => {
+    const calls = message.tool_calls as Json[] | undefined
+    if (!calls?.some((call) => 'extra_content' in call)) return message
+    changed = true
+    return {
+      ...message,
+      tool_calls: calls.map((call) => {
+        const rest = { ...call }
+        delete rest.extra_content
+        return rest
+      }),
+    }
+  })
+  return changed ? { ...body, messages } : body
+}
+
+export function callSignatures(server: Server): Quirk {
   const required = memoryOf<boolean>('call signatures', server.baseUrl, server.modelId)
   const disowned = memoryOf<Set<unknown>>('disowned signatures', server.baseUrl, server.modelId)
   const isRequired = () =>
@@ -62,6 +90,10 @@ export function callSignatures(server: { baseUrl: string | undefined; modelId: s
     // Of a gateway only what it says counts: one that gives no signatures out
     // may not take any.
     (/googleapis\.com/i.test(server.baseUrl ?? '') && geminiTakesThinkingLevel(server.modelId))
+  const takesThem = () =>
+    required.get() ||
+    signs(server).get() ||
+    /googleapis\.com|gemini/i.test(`${server.baseUrl} ${server.modelId}`)
 
   /** The body with each step's signature as `sign` wants it. */
   const mapped = (body: Json, sign: (signature: unknown, current: boolean) => unknown): Json => {
@@ -84,11 +116,13 @@ export function callSignatures(server: { baseUrl: string | undefined; modelId: s
   }
 
   return {
-    fit: (body) =>
-      mapped(body, (signature, current) => {
+    fit: (body) => {
+      if (!takesThem()) return unsigned(body)
+      return mapped(body, (signature, current) => {
         const own = disowned.get()?.has(signature) ? undefined : signature
         return own || !current || !isRequired() ? own : STAND_IN
-      }),
+      })
+    },
     learn: (refusal, sent) => {
       if (!/thought[_ ]?signature/i.test(refusal)) return false
       const known = isRequired()
@@ -122,7 +156,7 @@ export const signedCall = (thoughtSignature: string) => ({ google: { thoughtSign
  * Behind a gateway the SDK hands a signature over under the gateway's name and
  * looks for it under Google's.
  */
-export function keepsCallSignatures(): LanguageModelV3Middleware {
+export function keepsCallSignatures(server: Server): LanguageModelV3Middleware {
   return {
     specificationVersion: 'v3',
     wrapStream: async ({ doStream }) => {
@@ -134,6 +168,7 @@ export function keepsCallSignatures(): LanguageModelV3Middleware {
             transform(part, controller) {
               const signature =
                 part.type === 'tool-call' ? signatureIn(part.providerMetadata) : undefined
+              if (signature) signs(server).set(true)
               controller.enqueue(
                 part.type === 'tool-call' && signature
                   ? {
