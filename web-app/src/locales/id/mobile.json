@@ -496,9 +496,9 @@
     "managed": "{{what}} dikelola di komputer.",
     "unpaired": "Perangkat ini tidak lagi dipasangkan",
     "remote": {
-      "foot": "Mendengarkan, antarmuka jaringan, dan kebijakan persetujuan ponsel adalah pengaturan keamanan dan tetap di komputer.",
-      "allowApprovals": "Izinkan persetujuan dari ponsel",
-      "allowAlways": "Izinkan “Selalu izinkan” dari ponsel",
+      "foot": "Mendengarkan, antarmuka jaringan, dan kebijakan persetujuan perangkat yang dipasangkan adalah pengaturan keamanan dan tetap di komputer.",
+      "allowApprovals": "Izinkan persetujuan dari perangkat yang dipasangkan",
+      "allowAlways": "Izinkan “Selalu izinkan” dari perangkat yang dipasangkan",
       "nameFoot": "Nama perangkat terpasang dimiliki oleh catatan pemasangan komputer; penggantian namanya tidak diekspos dari jarak jauh.",
       "paired": "Dipasangkan",
       "reachable": "Dapat dijangkau melalui",
@@ -506,7 +506,7 @@
       "unpair": "Lepas pasangan perangkat ini"
     },
     "name": "Nama",
-    "readOnlyPhone": "Hanya-baca di ponsel ini",
+    "readOnlyPhone": "Hanya-baca di perangkat ini",
     "loading": "Memuat…",
     "hw": {
       "os": "Sistem Operasi",

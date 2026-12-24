@@ -339,6 +339,25 @@ fn nothing_is_issued_until_the_desktop_confirms() {
 }
 
 #[test]
+fn a_refused_device_hears_it_even_when_a_new_code_is_out() {
+    let mut book = PairingBook::default();
+    let t0 = Instant::now();
+    let start = book.start(t0);
+    let claim = book.claim(&start.code, "Laptop", t0).unwrap();
+    let nobody = |_: &str| -> (Device, String) { panic!("no device for a refusal") };
+    assert!(book
+        .confirm(&claim.request_id, false, t0, nobody)
+        .unwrap()
+        .is_none());
+    // The desktop shows the next code at once, before the page has asked.
+    let next = book.start(t0);
+    assert_eq!(book.poll(&claim.poll_id, t0), PollResult::Rejected);
+    assert_eq!(book.poll(&claim.poll_id, t0), PollResult::Expired);
+    // Hearing about the old request leaves the new code alone.
+    assert!(book.claim(&next.typed_code, "Laptop", t0).is_ok());
+}
+
+#[test]
 fn rejected_pairing_issues_nothing() {
     let mut book = PairingBook::default();
     let t0 = Instant::now();

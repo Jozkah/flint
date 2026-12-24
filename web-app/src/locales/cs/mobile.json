@@ -514,9 +514,9 @@
     "managed": "{{what}}: správa probíhá na počítači.",
     "unpaired": "Toto zařízení už není spárované",
     "remote": {
-      "foot": "Naslouchání, síťové rozhraní a zásady schvalování z telefonu jsou bezpečnostní nastavení a zůstávají na počítači.",
-      "allowApprovals": "Povolit schvalování z telefonů",
-      "allowAlways": "Povolit „Vždy povolit“ z telefonů",
+      "foot": "Naslouchání, síťové rozhraní a zásady schvalování ze spárovaných zařízení jsou bezpečnostní nastavení a zůstávají na počítači.",
+      "allowApprovals": "Povolit schvalování ze spárovaných zařízení",
+      "allowAlways": "Povolit „Vždy povolit“ ze spárovaných zařízení",
       "nameFoot": "Název spárovaného zařízení patří do párovacího záznamu počítače; přejmenování na dálku není možné.",
       "paired": "Spárováno",
       "reachable": "Dostupné přes",
@@ -524,7 +524,7 @@
       "unpair": "Zrušit spárování tohoto zařízení"
     },
     "name": "Název",
-    "readOnlyPhone": "Na tomto telefonu jen pro čtení",
+    "readOnlyPhone": "Na tomto zařízení jen pro čtení",
     "loading": "Načítání…",
     "hw": {
       "os": "Operační systém",

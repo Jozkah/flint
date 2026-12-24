@@ -508,9 +508,9 @@
     "managed": "{{what}} se gestionan en el ordenador.",
     "unpaired": "Este dispositivo ya no está emparejado",
     "remote": {
-      "foot": "La escucha, la interfaz de red y la política de aprobación desde teléfonos son ajustes de seguridad y se quedan en el ordenador.",
-      "allowApprovals": "Permitir aprobaciones desde teléfonos",
-      "allowAlways": "Permitir «Permitir siempre» desde teléfonos",
+      "foot": "La escucha, la interfaz de red y la política de aprobación desde dispositivos emparejados son ajustes de seguridad y se quedan en el ordenador.",
+      "allowApprovals": "Permitir aprobaciones desde dispositivos emparejados",
+      "allowAlways": "Permitir «Permitir siempre» desde dispositivos emparejados",
       "nameFoot": "El nombre del dispositivo emparejado pertenece al registro de emparejamiento del ordenador; cambiarlo no está disponible de forma remota.",
       "paired": "Emparejado",
       "reachable": "Accesible mediante",
@@ -518,7 +518,7 @@
       "unpair": "Desemparejar este dispositivo"
     },
     "name": "Nombre",
-    "readOnlyPhone": "Solo lectura en este teléfono",
+    "readOnlyPhone": "Solo lectura en este dispositivo",
     "loading": "Cargando…",
     "hw": {
       "os": "Sistema operativo",

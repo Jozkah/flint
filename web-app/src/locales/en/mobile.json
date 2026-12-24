@@ -586,9 +586,9 @@
     "managed": "{{what}} are managed on the computer.",
     "unpaired": "This device is no longer paired",
     "remote": {
-      "foot": "Listening, network interface and phone approval policy are security settings and stay on the computer.",
-      "allowApprovals": "Allow approvals from phones",
-      "allowAlways": "Allow “Always allow” from phones",
+      "foot": "Listening, network interface and the approval policy for paired devices are security settings and stay on the computer.",
+      "allowApprovals": "Allow approvals from paired devices",
+      "allowAlways": "Allow “Always allow” from paired devices",
       "nameFoot": "The paired-device name is owned by the computer’s pairing record; renaming it is not exposed remotely.",
       "paired": "Paired",
       "reachable": "Reachable through",
@@ -596,7 +596,7 @@
       "unpair": "Unpair this device"
     },
     "name": "Name",
-    "readOnlyPhone": "Read-only on this phone",
+    "readOnlyPhone": "Read-only on this device",
     "loading": "Loading…",
     "hw": {
       "os": "Operating System",

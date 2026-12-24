@@ -99,7 +99,7 @@ export function RemoteAccessSettings({
   const serving = status.serving
   const detected = detectedFor(status, cfg.interface)
 
-  // Why "Pair a phone" is off, said next to the button instead of leaving it dead.
+  // Why "Pair a device" is off, said next to the button instead of leaving it dead.
   const pairBlockedReason = status.running
     ? null
     : !cfg.enabled

@@ -502,9 +502,9 @@
     "managed": "{{what}} werden am Computer verwaltet.",
     "unpaired": "Dieses Gerät ist nicht mehr gekoppelt",
     "remote": {
-      "foot": "Lauschadresse, Netzwerkschnittstelle und Freigaberichtlinie für Handys sind Sicherheitseinstellungen und bleiben am Computer.",
-      "allowApprovals": "Freigaben von Handys erlauben",
-      "allowAlways": "„Immer erlauben“ von Handys erlauben",
+      "foot": "Lauschadresse, Netzwerkschnittstelle und Freigaberichtlinie für gekoppelte Geräte sind Sicherheitseinstellungen und bleiben am Computer.",
+      "allowApprovals": "Freigaben von gekoppelten Geräten erlauben",
+      "allowAlways": "„Immer erlauben“ von gekoppelten Geräten erlauben",
       "nameFoot": "Der Name des gekoppelten Geräts gehört zum Kopplungseintrag des Computers; Umbenennen ist aus der Ferne nicht möglich.",
       "paired": "Gekoppelt",
       "reachable": "Erreichbar über",
@@ -512,7 +512,7 @@
       "unpair": "Dieses Gerät entkoppeln"
     },
     "name": "Name",
-    "readOnlyPhone": "Auf diesem Handy schreibgeschützt",
+    "readOnlyPhone": "Auf diesem Gerät schreibgeschützt",
     "loading": "Wird geladen…",
     "hw": {
       "os": "Betriebssystem",

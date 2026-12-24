@@ -508,9 +508,9 @@
     "managed": "{{what}} são gerenciados no computador.",
     "unpaired": "Este dispositivo não está mais pareado",
     "remote": {
-      "foot": "A escuta, a interface de rede e a política de aprovação por celular são configurações de segurança e ficam no computador.",
-      "allowApprovals": "Permitir aprovações por celulares",
-      "allowAlways": "Permitir “Sempre permitir” por celulares",
+      "foot": "A escuta, a interface de rede e a política de aprovação por dispositivos pareados são configurações de segurança e ficam no computador.",
+      "allowApprovals": "Permitir aprovações por dispositivos pareados",
+      "allowAlways": "Permitir “Sempre permitir” por dispositivos pareados",
       "nameFoot": "O nome do dispositivo pareado pertence ao registro de pareamento do computador; renomeá-lo não está disponível remotamente.",
       "paired": "Pareado",
       "reachable": "Acessível por",
@@ -518,7 +518,7 @@
       "unpair": "Desparear este dispositivo"
     },
     "name": "Nome",
-    "readOnlyPhone": "Somente leitura neste celular",
+    "readOnlyPhone": "Somente leitura neste dispositivo",
     "loading": "Carregando…",
     "hw": {
       "os": "Sistema operacional",

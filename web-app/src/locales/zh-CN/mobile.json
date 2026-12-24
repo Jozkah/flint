@@ -502,9 +502,9 @@
     "managed": "{{what}}在电脑上管理。",
     "unpaired": "此设备已不再配对",
     "remote": {
-      "foot": "监听、网络接口和手机批准策略属于安全设置，保留在电脑上。",
-      "allowApprovals": "允许从手机批准",
-      "allowAlways": "允许从手机选择“始终允许”",
+      "foot": "监听、网络接口和已配对设备的批准策略属于安全设置，保留在电脑上。",
+      "allowApprovals": "允许从已配对的设备批准",
+      "allowAlways": "允许从已配对的设备选择“始终允许”",
       "nameFoot": "已配对设备的名称归电脑的配对记录所有；不提供远程重命名。",
       "paired": "已配对",
       "reachable": "可通过以下方式访问",
@@ -512,7 +512,7 @@
       "unpair": "取消配对此设备"
     },
     "name": "名称",
-    "readOnlyPhone": "在这部手机上只读",
+    "readOnlyPhone": "在此设备上只读",
     "loading": "加载中…",
     "hw": {
       "os": "操作系统",

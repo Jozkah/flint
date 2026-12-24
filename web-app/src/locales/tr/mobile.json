@@ -502,9 +502,9 @@
     "managed": "{{what}} bilgisayarda yönetilir.",
     "unpaired": "Bu cihaz artık eşleştirilmemiş",
     "remote": {
-      "foot": "Dinleme, ağ arayüzü ve telefon onay ilkesi güvenlik ayarlarıdır ve bilgisayarda kalır.",
-      "allowApprovals": "Telefonlardan onaylara izin ver",
-      "allowAlways": "Telefonlardan \"Her zaman izin ver\"e izin ver",
+      "foot": "Dinleme, ağ arayüzü ve eşleştirilmiş cihazların onay ilkesi güvenlik ayarlarıdır ve bilgisayarda kalır.",
+      "allowApprovals": "Eşleştirilmiş cihazlardan onaylara izin ver",
+      "allowAlways": "Eşleştirilmiş cihazlardan \"Her zaman izin ver\"e izin ver",
       "nameFoot": "Eşleştirilmiş cihaz adı bilgisayarın eşleştirme kaydına aittir; yeniden adlandırma uzaktan sunulmaz.",
       "paired": "Eşleştirildi",
       "reachable": "Erişim yolu",
@@ -512,7 +512,7 @@
       "unpair": "Bu cihazın eşleştirmesini kaldır"
     },
     "name": "Ad",
-    "readOnlyPhone": "Bu telefonda salt okunur",
+    "readOnlyPhone": "Bu cihazda salt okunur",
     "loading": "Yükleniyor…",
     "hw": {
       "os": "İşletim sistemi",

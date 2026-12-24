@@ -406,9 +406,6 @@ enum Stage {
         device_id: String,
         token: String,
     },
-    Rejected {
-        poll_id: String,
-    },
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -458,6 +455,9 @@ pub enum PairError {
 #[derive(Debug, Default)]
 pub struct PairingBook {
     current: Option<Pairing>,
+    /// The request last refused, and until when its device may hear so. Kept
+    /// apart because the desktop shows the next code right after a refusal.
+    refused: Option<(String, Instant)>,
 }
 
 impl PairingBook {
@@ -491,8 +491,9 @@ impl PairingBook {
         self.current.as_mut()
     }
 
-    /// A phone presents the code, from the link or typed. Single use: the first valid claim moves the
-    /// pairing on, and any later claim with the same code fails.
+    /// A device presents the code, from the link or typed. Single use: the
+    /// first valid claim moves the pairing on, and any later claim with the
+    /// same code fails.
     pub fn claim(
         &mut self,
         code: &str,
@@ -558,9 +559,9 @@ impl PairingBook {
             return Err(PairError::NoSuchRequest);
         }
         let poll_id = poll_id.clone();
-        p.expires_at = now + CONFIRM_TTL;
         if approve {
             let (device, token) = add_device(device_name);
+            p.expires_at = now + CONFIRM_TTL;
             p.stage = Stage::Approved {
                 poll_id,
                 device_id: device.id.clone(),
@@ -568,7 +569,8 @@ impl PairingBook {
             };
             Ok(Some(device))
         } else {
-            p.stage = Stage::Rejected { poll_id };
+            self.refused = Some((poll_id, now + CONFIRM_TTL));
+            self.current = None;
             Ok(None)
         }
     }
@@ -579,12 +581,20 @@ impl PairingBook {
     /// link must not leave a paired device whose token nobody holds. After the
     /// grace the pairing is gone.
     pub fn poll(&mut self, poll_id: &str, now: Instant) -> PollResult {
+        let matches = |id: &str| constant_time_eq(id.as_bytes(), poll_id.as_bytes());
+        if self
+            .refused
+            .as_ref()
+            .is_some_and(|(id, until)| now < *until && matches(id))
+        {
+            self.refused = None;
+            return PollResult::Rejected;
+        }
         let Some(p) = self.live(now) else {
             return PollResult::Expired;
         };
-        let matches = |id: &str| constant_time_eq(id.as_bytes(), poll_id.as_bytes());
-        let result = match &p.stage {
-            Stage::Claimed { poll_id: id, .. } if matches(id) => return PollResult::Pending,
+        match &p.stage {
+            Stage::Claimed { poll_id: id, .. } if matches(id) => PollResult::Pending,
             Stage::Approved {
                 poll_id: id,
                 device_id,
@@ -595,13 +605,10 @@ impl PairingBook {
                     device_id: device_id.clone(),
                 };
                 p.expires_at = now + APPROVED_POLL_GRACE;
-                return result;
+                result
             }
-            Stage::Rejected { poll_id: id } if matches(id) => PollResult::Rejected,
-            _ => return PollResult::Expired,
-        };
-        self.current = None;
-        result
+            _ => PollResult::Expired,
+        }
     }
 
     /// Whether any pairing (in any stage) is still live. A poll that comes in

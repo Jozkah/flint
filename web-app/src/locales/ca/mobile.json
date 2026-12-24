@@ -508,9 +508,9 @@
     "managed": "{{what}} es gestionen a l'ordinador.",
     "unpaired": "Aquest dispositiu ja no està emparellat",
     "remote": {
-      "foot": "L'escolta, la interfície de xarxa i la política d'aprovació des del mòbil són opcions de seguretat i es queden a l'ordinador.",
-      "allowApprovals": "Permet aprovacions des de mòbils",
-      "allowAlways": "Permet «Permet sempre» des de mòbils",
+      "foot": "L'escolta, la interfície de xarxa i la política d'aprovació des de dispositius emparellats són opcions de seguretat i es queden a l'ordinador.",
+      "allowApprovals": "Permet aprovacions des de dispositius emparellats",
+      "allowAlways": "Permet «Permet sempre» des de dispositius emparellats",
       "nameFoot": "El nom del dispositiu emparellat pertany al registre d'emparellament de l'ordinador; canviar-lo no està disponible en remot.",
       "paired": "Emparellat",
       "reachable": "Accessible mitjançant",
@@ -518,7 +518,7 @@
       "unpair": "Desaparella aquest dispositiu"
     },
     "name": "Nom",
-    "readOnlyPhone": "Només lectura en aquest mòbil",
+    "readOnlyPhone": "Només lectura en aquest dispositiu",
     "loading": "S'està carregant…",
     "hw": {
       "os": "Sistema operatiu",

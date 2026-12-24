@@ -508,9 +508,9 @@
     "managed": "{{what}} sono gestiti sul computer.",
     "unpaired": "Questo dispositivo non è più associato",
     "remote": {
-      "foot": "Ascolto, interfaccia di rete e politica di approvazione dei telefoni sono impostazioni di sicurezza e restano sul computer.",
-      "allowApprovals": "Consenti approvazioni dai telefoni",
-      "allowAlways": "Consenti “Consenti sempre” dai telefoni",
+      "foot": "Ascolto, interfaccia di rete e politica di approvazione dei dispositivi associati sono impostazioni di sicurezza e restano sul computer.",
+      "allowApprovals": "Consenti approvazioni dai dispositivi associati",
+      "allowAlways": "Consenti “Consenti sempre” dai dispositivi associati",
       "nameFoot": "Il nome del dispositivo associato appartiene al record di associazione del computer; rinominarlo non è esposto da remoto.",
       "paired": "Associato",
       "reachable": "Raggiungibile tramite",
@@ -518,7 +518,7 @@
       "unpair": "Disassocia questo dispositivo"
     },
     "name": "Nome",
-    "readOnlyPhone": "Sola lettura su questo telefono",
+    "readOnlyPhone": "Sola lettura su questo dispositivo",
     "loading": "Caricamento…",
     "hw": {
       "os": "Sistema operativo",

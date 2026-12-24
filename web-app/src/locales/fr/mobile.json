@@ -507,9 +507,9 @@
     "managed": "{{what}} sont gérés sur l'ordinateur.",
     "unpaired": "Cet appareil n'est plus associé",
     "remote": {
-      "foot": "L'écoute, l'interface réseau et la politique d'approbation des téléphones sont des paramètres de sécurité et restent sur l'ordinateur.",
-      "allowApprovals": "Autoriser les approbations depuis les téléphones",
-      "allowAlways": "Autoriser « Toujours autoriser » depuis les téléphones",
+      "foot": "L'écoute, l'interface réseau et la politique d'approbation des appareils associés sont des paramètres de sécurité et restent sur l'ordinateur.",
+      "allowApprovals": "Autoriser les approbations depuis les appareils associés",
+      "allowAlways": "Autoriser « Toujours autoriser » depuis les appareils associés",
       "nameFoot": "Le nom de l'appareil associé appartient à l'enregistrement d'association de l'ordinateur ; le renommer n'est pas possible à distance.",
       "paired": "Associé",
       "reachable": "Joignable via",
@@ -517,7 +517,7 @@
       "unpair": "Dissocier cet appareil"
     },
     "name": "Nom",
-    "readOnlyPhone": "Lecture seule sur ce téléphone",
+    "readOnlyPhone": "Lecture seule sur cet appareil",
     "loading": "Chargement…",
     "hw": {
       "os": "Système d'exploitation",

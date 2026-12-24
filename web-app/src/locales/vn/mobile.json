@@ -508,9 +508,9 @@
     "managed": "{{what}} được quản lý trên máy tính.",
     "unpaired": "Thiết bị này không còn được ghép nối",
     "remote": {
-      "foot": "Việc lắng nghe, giao diện mạng và chính sách phê duyệt từ điện thoại là các cài đặt bảo mật và ở lại trên máy tính.",
-      "allowApprovals": "Cho phép phê duyệt từ điện thoại",
-      "allowAlways": "Cho phép \"Luôn cho phép\" từ điện thoại",
+      "foot": "Việc lắng nghe, giao diện mạng và chính sách phê duyệt từ thiết bị đã ghép nối là các cài đặt bảo mật và ở lại trên máy tính.",
+      "allowApprovals": "Cho phép phê duyệt từ thiết bị đã ghép nối",
+      "allowAlways": "Cho phép \"Luôn cho phép\" từ thiết bị đã ghép nối",
       "nameFoot": "Tên thiết bị đã ghép nối thuộc về bản ghi ghép nối của máy tính; việc đổi tên không được cung cấp từ xa.",
       "paired": "Đã ghép nối",
       "reachable": "Có thể truy cập qua",
@@ -518,7 +518,7 @@
       "unpair": "Hủy ghép nối thiết bị này"
     },
     "name": "Tên",
-    "readOnlyPhone": "Chỉ đọc trên điện thoại này",
+    "readOnlyPhone": "Chỉ đọc trên thiết bị này",
     "loading": "Đang tải…",
     "hw": {
       "os": "Hệ điều hành",

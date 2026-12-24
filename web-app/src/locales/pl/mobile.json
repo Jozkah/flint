@@ -514,9 +514,9 @@
     "managed": "{{what}}: zarządzane na komputerze.",
     "unpaired": "To urządzenie nie jest już sparowane",
     "remote": {
-      "foot": "Nasłuchiwanie, interfejs sieciowy i zasady zatwierdzania z telefonu to ustawienia bezpieczeństwa i pozostają na komputerze.",
-      "allowApprovals": "Zezwalaj na zatwierdzenia z telefonów",
-      "allowAlways": "Zezwalaj na „Zawsze zezwalaj” z telefonów",
+      "foot": "Nasłuchiwanie, interfejs sieciowy i zasady zatwierdzania ze sparowanych urządzeń to ustawienia bezpieczeństwa i pozostają na komputerze.",
+      "allowApprovals": "Zezwalaj na zatwierdzenia ze sparowanych urządzeń",
+      "allowAlways": "Zezwalaj na „Zawsze zezwalaj” ze sparowanych urządzeń",
       "nameFoot": "Nazwa sparowanego urządzenia należy do rekordu parowania na komputerze; zmiana nazwy nie jest dostępna zdalnie.",
       "paired": "Sparowano",
       "reachable": "Dostępny przez",
@@ -524,7 +524,7 @@
       "unpair": "Rozparuj to urządzenie"
     },
     "name": "Nazwa",
-    "readOnlyPhone": "Tylko do odczytu na tym telefonie",
+    "readOnlyPhone": "Tylko do odczytu na tym urządzeniu",
     "loading": "Wczytywanie…",
     "hw": {
       "os": "System operacyjny",

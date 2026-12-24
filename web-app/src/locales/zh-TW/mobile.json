@@ -502,9 +502,9 @@
     "managed": "{{what}}在電腦上管理。",
     "unpaired": "此裝置已不再配對",
     "remote": {
-      "foot": "監聽、網路介面和手機核准政策屬於安全設定，保留在電腦上。",
-      "allowApprovals": "允許從手機核准",
-      "allowAlways": "允許從手機選擇「一律允許」",
+      "foot": "監聽、網路介面和已配對裝置的核准政策屬於安全設定，保留在電腦上。",
+      "allowApprovals": "允許從已配對的裝置核准",
+      "allowAlways": "允許從已配對的裝置選擇「一律允許」",
       "nameFoot": "已配對裝置的名稱歸電腦的配對記錄所有；不提供遠端重新命名。",
       "paired": "已配對",
       "reachable": "可透過以下方式存取",
@@ -512,7 +512,7 @@
       "unpair": "取消配對此裝置"
     },
     "name": "名稱",
-    "readOnlyPhone": "在這支手機上唯讀",
+    "readOnlyPhone": "在此裝置上唯讀",
     "loading": "載入中…",
     "hw": {
       "os": "作業系統",
