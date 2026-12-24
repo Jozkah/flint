@@ -13,6 +13,7 @@ const setup = (panel: BoardPanel, over: Record<string, unknown> = {}) => {
   const actions = {
     sendNote: vi.fn(),
     finalize: vi.fn(),
+    proposeAnyway: vi.fn(),
     skipCascade: vi.fn(),
     releaseDependants: vi.fn(),
     cancel: vi.fn(),
@@ -78,6 +79,25 @@ describe('BoardDialogs', () => {
     expect(screen.getByText(/npm test/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /review/i }))
     expect(actions.finalize).toHaveBeenCalledWith('c1')
+  })
+
+  it('takes the work as it is after a failed final check, without running it again', async () => {
+    const { actions, onPrimary, onClose } = setup(
+      { kind: 'changes', gateFailed: true },
+      { primary: 'review' }
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Create the proposal anyway' }))
+    expect(onClose).toHaveBeenCalled()
+    expect(actions.proposeAnyway).toHaveBeenCalledWith('c1')
+    // That way leads to the check that just failed.
+    expect(onPrimary).not.toHaveBeenCalled()
+  })
+
+  it('goes on to the final check where it has not failed', async () => {
+    const { actions, onPrimary } = setup({ kind: 'changes' }, { primary: 'review' })
+    await userEvent.click(screen.getByRole('button', { name: 'Build and test, then review' }))
+    expect(onPrimary).toHaveBeenCalled()
+    expect(actions.proposeAnyway).not.toHaveBeenCalled()
   })
 
   it('shows handoff text', () => {

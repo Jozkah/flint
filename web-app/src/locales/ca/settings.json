@@ -1205,6 +1205,7 @@
         "fix": "Arregla-ho automàticament",
         "retry": "Torna a executar les comprovacions",
         "reviewAnyway": "Revisa igualment",
+        "proposeAnyway": "Crea la proposta igualment",
         "reviewWarning": "Les comprovacions finals han fallat. Revisa els canvis tenint-ho en compte."
       },
       "recheck": {

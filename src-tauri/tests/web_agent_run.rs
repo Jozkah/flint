@@ -1240,6 +1240,48 @@ fn a_client_moves_tasks_of_a_server_campaign_through_the_driver_and_is_audited()
     assert!(log.iter().all(|l| !l.contains(&server.token)), "{log:?}");
 }
 
+/// The final check failed and running it again would fail again: a signed-in
+/// client can have the merged work proposed as it is.
+#[test]
+fn a_client_takes_a_server_campaigns_work_although_its_final_check_failed() {
+    let (dir, app) = git_scratch("propose-anyway");
+    let server = start(&dir, &["--agent-allow-bypass", "--agent-allow-checks"]);
+    let folder = app.to_string_lossy().into_owned();
+    let id = start_campaign(
+        &server,
+        &folder,
+        "one file",
+        json!([{ "id": "a", "title": "write a", "brief": "WRITE_FILE a.txt", "paths": ["a.txt"] }]),
+    );
+    let (status, _) = server.rpc("agent_campaign_approve", json!({ "id": id, "access": "worktree" }));
+    assert_eq!(status, 200);
+    wait_for("the campaign to reach reviewing", Duration::from_secs(240), || {
+        campaign_of(&server, &id)["status"] == "reviewing"
+    });
+    let (status, body) = server.rpc("agent_campaign_propose_unchecked", json!({ "id": id }));
+    assert_eq!(status, 422, "nothing has failed yet: {body}");
+
+    std::fs::create_dir_all(app.join(".jan/agent")).unwrap();
+    std::fs::write(app.join(".jan/agent/agent.toml"), "[campaign]\ngate = \"exit 3\"\n").unwrap();
+    let (status, report) = server.rpc("agent_campaign_finalize", json!({ "id": id }));
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["gate"]["passed"], false, "{report}");
+    assert!(report["proposalId"].is_null(), "{report}");
+
+    let (status, report) = server.rpc("agent_campaign_propose_unchecked", json!({ "id": id }));
+    assert_eq!(status, 200, "{report}");
+    let proposal = report["proposalId"].as_str().unwrap_or_else(|| panic!("{report}"));
+    let (_, listed) = server.rpc("agent_proposal_list", json!({ "project": folder }));
+    assert!(listed.as_array().unwrap().iter().any(|p| p["id"] == proposal), "{listed}");
+    assert_eq!(campaign_of(&server, &id)["status"], "merging");
+    assert!(!app.join("a.txt").exists(), "nothing reaches the checkout before an approval");
+    let (_, events) = server.rpc("agent_campaign_events", json!({ "id": id }));
+    let by_a_client = |e: &Value| {
+        e["kind"] == "client-command" && e["detail"].as_str().unwrap().starts_with("propose without a passing check by client ")
+    };
+    assert!(events.as_array().unwrap().iter().any(by_a_client), "{events}");
+}
+
 #[test]
 fn model_and_mode_pickers_rename_and_delete_use_only_what_the_server_has() {
     let dir = scratch("pickers");

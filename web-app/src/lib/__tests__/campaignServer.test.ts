@@ -87,6 +87,7 @@ describe('campaigns over the server transport', () => {
       await campaignApi.skipTask('c-1', 'a', 'cascade')
       await campaignApi.repairGate('c-1')
       await campaignApi.retryGate('c-1')
+      await campaignApi.proposeUnchecked('c-1')
     } finally {
       setServerTransport(false)
     }
@@ -100,6 +101,7 @@ describe('campaigns over the server transport', () => {
       ['/api/v1/rpc/agent_campaign_skip_task', { id: 'c-1', taskId: 'a', dependants: 'cascade' }],
       ['/api/v1/rpc/agent_campaign_gate_repair', { id: 'c-1' }],
       ['/api/v1/rpc/agent_campaign_retry_gate', { id: 'c-1', seconds: null }],
+      ['/api/v1/rpc/agent_campaign_propose_unchecked', { id: 'c-1' }],
     ])
   })
 

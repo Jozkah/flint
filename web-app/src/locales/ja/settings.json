@@ -1190,6 +1190,7 @@
         "fix": "自動で修正",
         "retry": "チェックを再実行",
         "reviewAnyway": "そのままレビュー",
+        "proposeAnyway": "それでも提案を作成",
         "reviewWarning": "最終チェックに失敗しています。そのことを踏まえて変更をレビューしてください。"
       },
       "recheck": {

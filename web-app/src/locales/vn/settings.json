@@ -1203,6 +1203,7 @@
         "fix": "Tự động sửa",
         "retry": "Chạy lại kiểm tra",
         "reviewAnyway": "Vẫn xem xét",
+        "proposeAnyway": "Vẫn tạo đề xuất",
         "reviewWarning": "Kiểm tra cuối cùng thất bại. Hãy xem xét các thay đổi với điều đó trong đầu."
       },
       "recheck": {

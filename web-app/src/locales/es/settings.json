@@ -1376,6 +1376,7 @@
         "fix": "Arreglarlo automáticamente",
         "retry": "Ejecutar las comprobaciones de nuevo",
         "reviewAnyway": "Revisar de todos modos",
+        "proposeAnyway": "Crear la propuesta de todos modos",
         "reviewWarning": "Las comprobaciones finales fallaron. Revisa los cambios teniéndolo en cuenta."
       },
       "recheck": {

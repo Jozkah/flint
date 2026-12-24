@@ -1190,6 +1190,7 @@
         "fix": "Otomatik düzelt",
         "retry": "Kontrolleri yeniden çalıştır",
         "reviewAnyway": "Yine de incele",
+        "proposeAnyway": "Yine de öneriyi oluştur",
         "reviewWarning": "Son kontroller başarısız oldu. Değişiklikleri bunu akılda tutarak inceleyin."
       },
       "recheck": {

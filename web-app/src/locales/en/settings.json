@@ -1190,6 +1190,7 @@
         "fix": "Fix it automatically",
         "retry": "Run checks again",
         "reviewAnyway": "Review anyway",
+        "proposeAnyway": "Create the proposal anyway",
         "reviewWarning": "The final checks failed. Review the changes with that in mind."
       },
       "recheck": {

@@ -1216,6 +1216,7 @@
         "fix": "Napraw automatycznie",
         "retry": "Uruchom kontrole ponownie",
         "reviewAnyway": "Przejrzyj mimo to",
+        "proposeAnyway": "Mimo to utwórz propozycję",
         "reviewWarning": "Końcowe kontrole nie przeszły. Przeglądaj zmiany z tą świadomością."
       },
       "recheck": {

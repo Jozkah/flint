@@ -1203,6 +1203,7 @@
         "fix": "Correggi automaticamente",
         "retry": "Riesegui i controlli",
         "reviewAnyway": "Rivedi comunque",
+        "proposeAnyway": "Crea comunque la proposta",
         "reviewWarning": "I controlli finali non sono riusciti. Rivedi le modifiche tenendone conto."
       },
       "recheck": {

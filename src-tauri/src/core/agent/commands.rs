@@ -2061,6 +2061,21 @@ pub async fn agent_campaign_retry_gate(
     .await
 }
 
+/// Propose the merged work although the final gate failed. Runs nothing.
+#[tauri::command]
+pub async fn agent_campaign_propose_unchecked(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<crate::core::agent::campaign_integration::FinalizeReport, ProposalFailure> {
+    let data_folder = get_jan_data_folder_path(app);
+    off_the_main_thread(move || {
+        let roots = team_roots(&data_folder)?;
+        crate::core::agent::campaign_integration::propose_unchecked(&data_folder, &roots, &id)
+            .map_err(campaign_failure)
+    })
+    .await
+}
+
 /// Skip a task and settle what waits on it: `leave` (only the task), `cascade`
 /// (cancel its dependants) or `release` (they run without it).
 #[tauri::command]

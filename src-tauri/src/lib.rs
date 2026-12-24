@@ -328,6 +328,7 @@ macro_rules! invoke_commands_with_extras {
         core::agent::commands::agent_campaign_plan_update,
         core::agent::commands::agent_campaign_gate_repair,
         core::agent::commands::agent_campaign_retry_gate,
+        core::agent::commands::agent_campaign_propose_unchecked,
         core::agent::commands::agent_campaign_skip_task,
         core::agent::commands::agent_campaign_next_actions,
         core::agent::commands::agent_campaign_resolve,

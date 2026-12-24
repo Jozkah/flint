@@ -290,6 +290,9 @@ export const campaignApi = {
       id,
       seconds: seconds ?? null,
     }),
+  /** Propose the merged work although the final gate failed. Runs nothing. */
+  proposeUnchecked: (id: string) =>
+    invoke<FinalizeReport>('agent_campaign_propose_unchecked', { id }),
   /** Skip a task, and with `cascade` cancel what waits on it. */
   skipTask: (
     id: string,

@@ -86,6 +86,7 @@ pub const TASK_COMMANDS: &[&str] = &[
     "agent_campaign_resolve",
     "agent_campaign_gate_repair",
     "agent_campaign_retry_gate",
+    "agent_campaign_propose_unchecked",
 ];
 
 pub fn is_task_command(command: &str) -> bool {
@@ -2858,7 +2859,7 @@ mod tests {
         for c in TASK_COMMANDS {
             assert!(handles(c), "{c}");
         }
-        assert_eq!(TASK_COMMANDS.len(), 7);
+        assert_eq!(TASK_COMMANDS.len(), 8);
         // The raw transition stays refused: moves go through the driver.
         assert!(!handles("agent_campaign_transition"));
     }

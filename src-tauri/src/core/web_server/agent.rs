@@ -417,6 +417,13 @@ impl Agent {
         Ok(c)
     }
 
+    /// Tell the connected clients that a campaign's proposal is there.
+    fn proposed(&self, id: &str, report: &campaign_integration::FinalizeReport) {
+        if let (Some(proposal), Some(runner)) = (&report.proposal_id, &self.runner) {
+            runner.ping("agent-proposal-created", &json!({ "campaignId": id, "proposalId": proposal }));
+        }
+    }
+
     /// The campaign commands that need the runner or wait on a model or a
     /// project command (`campaign_driver::handles`). Signed-in clients only,
     /// like every other command.
@@ -531,9 +538,24 @@ impl Agent {
                 })
                 .await
                 .map_err(|_| fail(500, "the gate did not finish"))??;
-                if let (Some(proposal), Some(runner)) = (&report.proposal_id, &self.runner) {
-                    runner.ping("agent-proposal-created", &json!({ "campaignId": id, "proposalId": proposal }));
-                }
+                self.proposed(&id, &report);
+                driver.poke();
+                to_json(report)
+            }
+            "agent_campaign_propose_unchecked" => {
+                let driver = self.ready_driver()?.clone();
+                let id = text(args, "id")?.to_owned();
+                self.server_campaign(&id)?;
+                let (data, owned) =
+                    (self.data_folder.clone(), super::session_worktree::owned_root(&self.data_folder)?);
+                driver.record_client_command(&id, "propose without a passing check", caller);
+                let id2 = id.clone();
+                let report = tokio::task::spawn_blocking(move || {
+                    campaign_integration::propose_unchecked(&data, &owned, &id2).map_err(|e| failure(e.message))
+                })
+                .await
+                .map_err(|_| fail(500, "the proposal did not finish"))??;
+                self.proposed(&id, &report);
                 driver.poke();
                 to_json(report)
             }

@@ -212,6 +212,18 @@ describe('board actions', () => {
   })
 })
 
+it('takes the work although the final check failed', async () => {
+  const { actions, api, deps } = setup([task('a', 'merged')], { status: 'reviewing' })
+  const proposeUnchecked = vi.fn(async () => ({
+    gate: { passed: false, skipped: false },
+    proposalId: 'p1',
+  }))
+  Object.assign(deps.api, { proposeUnchecked })
+  expect(await actions.proposeAnyway('c1')).toEqual({ ok: true })
+  expect(proposeUnchecked).toHaveBeenCalledWith('c1')
+  expect(api.finalize).not.toHaveBeenCalled()
+})
+
 describe('board actions on a campaign the server drives', () => {
   function serverSetup(tasks: CampaignTask[]) {
     const made = setup(tasks, { driver: 'server' })

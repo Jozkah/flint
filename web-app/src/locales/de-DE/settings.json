@@ -1190,6 +1190,7 @@
         "fix": "Automatisch beheben",
         "retry": "Prüfungen erneut ausführen",
         "reviewAnyway": "Trotzdem prüfen",
+        "proposeAnyway": "Vorschlag trotzdem erstellen",
         "reviewWarning": "Die abschließenden Prüfungen sind fehlgeschlagen. Prüfe die Änderungen mit diesem Wissen."
       },
       "recheck": {

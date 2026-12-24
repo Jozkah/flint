@@ -1232,6 +1232,7 @@
         "fix": "Corrigir automaticamente",
         "retry": "Executar verificações de novo",
         "reviewAnyway": "Revisar mesmo assim",
+        "proposeAnyway": "Criar a proposta mesmo assim",
         "reviewWarning": "As verificações finais falharam. Revise as alterações levando isso em conta."
       },
       "recheck": {

@@ -1190,6 +1190,7 @@
         "fix": "自动修复",
         "retry": "重新运行检查",
         "reviewAnyway": "仍然审阅",
+        "proposeAnyway": "仍然创建提案",
         "reviewWarning": "最终检查失败。审阅更改时请记住这一点。"
       },
       "recheck": {

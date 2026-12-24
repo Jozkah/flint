@@ -1363,6 +1363,7 @@
         "fix": "자동으로 고치기",
         "retry": "검사 다시 실행",
         "reviewAnyway": "그래도 검토",
+        "proposeAnyway": "그래도 제안 만들기",
         "reviewWarning": "최종 검사에 실패했습니다. 이를 감안해서 변경 사항을 검토하세요."
       },
       "recheck": {

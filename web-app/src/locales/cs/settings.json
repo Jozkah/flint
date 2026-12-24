@@ -1216,6 +1216,7 @@
         "fix": "Opravit automaticky",
         "retry": "Spustit kontroly znovu",
         "reviewAnyway": "Přesto zkontrolovat",
+        "proposeAnyway": "Přesto vytvořit návrh",
         "reviewWarning": "Závěrečné kontroly selhaly. Změny kontrolujte s ohledem na to."
       },
       "recheck": {

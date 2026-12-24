@@ -2012,11 +2012,26 @@ pub fn finalize(data_folder: &Path, roots: &Path, id: &str, seconds: u64) -> Res
         return Ok(FinalizeReport { gate: report, proposal_id: None, files: 0, warning: None, campaign: c });
     }
 
-    let proposal = match propose_integration(data_folder, roots, &c) {
+    let warning = report.skipped.then(|| {
+        "no build or test command is configured or detectable, so the merged result was NOT built or tested".to_string()
+    });
+    hand_over(data_folder, roots, &c, report, warning)
+}
+
+/// Store a `merging` campaign's work as one proposal to the user's checkout,
+/// with how the final gate went on record.
+fn hand_over(
+    data_folder: &Path,
+    roots: &Path,
+    c: &Campaign,
+    gate: GateReport,
+    warning: Option<String>,
+) -> Result<FinalizeReport, CampaignError> {
+    let proposal = match propose_integration(data_folder, roots, c, gate.passed) {
         Ok(p) => p,
         Err(e) => {
-            let _ = campaign::update(data_folder, id, |c| {
-                c.gate = Some(report.clone());
+            let _ = campaign::update(data_folder, &c.id, |c| {
+                c.gate = Some(gate.clone());
                 if c.status == CampaignStatus::Merging {
                     transition_campaign(c, CampaignStatus::Reviewing)?;
                 }
@@ -2027,15 +2042,32 @@ pub fn finalize(data_folder: &Path, roots: &Path, id: &str, seconds: u64) -> Res
     };
     let files = proposal.files.len();
     let proposal_id = proposal.id.clone();
-    let (c, _) = campaign::update(data_folder, id, |c| {
-        c.gate = Some(report.clone());
+    let (c, _) = campaign::update(data_folder, &c.id, |c| {
+        c.gate = Some(gate.clone());
         c.proposal_id = Some(proposal_id.clone());
         Ok(((), vec![("proposal-created".into(), None, format!("{proposal_id}: {files} file(s)"))]))
     })?;
-    let warning = report.skipped.then(|| {
-        "no build or test command is configured or detectable, so the merged result was NOT built or tested".to_string()
-    });
-    Ok(FinalizeReport { gate: report, proposal_id: Some(proposal_id), files, warning, campaign: c })
+    Ok(FinalizeReport { gate, proposal_id: Some(proposal_id), files, warning, campaign: c })
+}
+
+/// Propose the merged work although its final gate failed. For the person who
+/// has seen the failure and takes the work as it is: a check that cannot pass
+/// in a fresh copy would otherwise keep it from them for good. Runs nothing,
+/// and the failed gate stays on record.
+pub fn propose_unchecked(data_folder: &Path, roots: &Path, id: &str) -> Result<FinalizeReport, CampaignError> {
+    let lock = campaign_lock(data_folder, id);
+    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (c, gate) = campaign::update(data_folder, id, |c| {
+        let gate = c
+            .gate
+            .clone()
+            .filter(|g| !g.passed && !g.skipped && c.status == CampaignStatus::Reviewing)
+            .ok_or_else(|| invalid("the final gate did not fail; finalize the campaign"))?;
+        transition_campaign(c, CampaignStatus::Merging)?;
+        Ok((gate, vec![("gate-overridden".into(), None, String::new())]))
+    })?;
+    let warning = Some("the final check did not pass; the work is proposed as it is".to_string());
+    hand_over(data_folder, roots, &c, gate, warning)
 }
 
 /// The one task a failed gate asks for. Its brief carries the gate command,
@@ -2088,6 +2120,7 @@ fn propose_integration(
     data_folder: &Path,
     roots: &Path,
     c: &Campaign,
+    checked: bool,
 ) -> Result<tauri_plugin_agent_tools::proposal::ProposalRecord, CampaignError> {
     use tauri_plugin_agent_tools::proposal;
     // Compared with the commit the campaign started from, which is what the
@@ -2114,13 +2147,14 @@ fn propose_integration(
         return Err(invalid("the integration branch has no changes against the base to propose"));
     }
     let merged = c.tasks.iter().filter(|t| t.status == TaskStatus::Merged).count();
+    let unchecked = if checked { "" } else { ", the final check did not pass" };
     let scope = proposal::ProposalScope {
         session: c.coordinator_session.clone(),
         run: String::new(),
         call: String::new(),
         invocation: format!("campaign-{}", c.id),
         agent: format!("campaign:{}", c.id),
-        subject: format!("campaign \"{}\" ({merged} task(s) merged)", clip_text(&c.title, 80)),
+        subject: format!("campaign \"{}\" ({merged} task(s) merged{unchecked})", clip_text(&c.title, 80)),
         project: rec.source_root.clone(),
         worktree: rec.path.clone(),
     };
@@ -2982,6 +3016,59 @@ gate = \"exit 0\"
         let ok = retry_gate(&f.data, &f.roots, &f.id, 60).unwrap();
         assert!(ok.gate.passed);
         assert!(ok.proposal_id.is_some());
+    }
+
+    /// A check that cannot pass in a fresh copy (a missing tool, a service it
+    /// needs) must not keep finished work from its owner for good.
+    #[test]
+    fn a_person_can_take_the_work_although_the_final_check_failed() {
+        use tauri_plugin_agent_tools::proposal;
+        let f = fixture("anyway", vec![plan("a", &[])]);
+        start(&f);
+        let refused = |what: &str| {
+            let e = propose_unchecked(&f.data, &f.roots, &f.id).unwrap_err();
+            assert!(e.message.contains("did not fail"), "{what}: {}", e.message);
+        };
+        refused("still running");
+        work(&f, "a", "a.txt", "from a\n");
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+        refused("not checked yet");
+        set_check(&f, "exit 3");
+        assert!(!finalize(&f.data, &f.roots, &f.id, 60).unwrap().gate.passed);
+
+        // Would pass by now: nothing is run again, what the person saw counts.
+        set_check(&f, "exit 0");
+        let done = propose_unchecked(&f.data, &f.roots, &f.id).unwrap();
+        assert_eq!(done.campaign.status, CampaignStatus::Merging);
+        assert!(!done.gate.passed && done.gate.exit_code == Some(3));
+        assert!(done.warning.unwrap().contains("did not pass"));
+        let stored = campaign::get(&f.data, &f.id).unwrap();
+        assert!(!stored.gate.unwrap().passed, "the failed check left the record");
+        let p = proposal::load(&f.data, &done.proposal_id.unwrap()).unwrap();
+        assert!(p.scope.subject.contains("final check did not pass"), "{}", p.scope.subject);
+        assert!(p.files.iter().any(|x| x.path == "a.txt"));
+        assert!(!f.src.join("a.txt").exists(), "the user's checkout was written");
+        refused("already proposed");
+
+        // Turned down: back in review, where it can be proposed again.
+        proposal::reject(&f.data, &p.id, &p.scope).unwrap();
+        assert_eq!(refresh(&f.data, &f.id).unwrap().status, CampaignStatus::Reviewing);
+        assert!(propose_unchecked(&f.data, &f.roots, &f.id).unwrap().proposal_id.is_some());
+    }
+
+    #[test]
+    fn work_that_passed_its_final_check_says_so_and_needs_no_override() {
+        let f = fixture("passed", vec![plan("a", &[])]);
+        start(&f);
+        work(&f, "a", "a.txt", "from a\n");
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+        set_check(&f, "exit 0");
+        let done = finalize(&f.data, &f.roots, &f.id, 60).unwrap();
+        let p = tauri_plugin_agent_tools::proposal::load(&f.data, &done.proposal_id.unwrap()).unwrap();
+        assert!(!p.scope.subject.contains("did not pass"), "{}", p.scope.subject);
+        tauri_plugin_agent_tools::proposal::reject(&f.data, &p.id, &p.scope).unwrap();
+        assert_eq!(refresh(&f.data, &f.id).unwrap().status, CampaignStatus::Reviewing);
+        assert!(propose_unchecked(&f.data, &f.roots, &f.id).is_err());
     }
 
     #[test]
