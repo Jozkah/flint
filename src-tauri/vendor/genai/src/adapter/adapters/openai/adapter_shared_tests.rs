@@ -180,7 +180,7 @@ fn test_no_reasoning_content_when_absent() -> Result<()> {
 }
 
 #[test]
-fn test_gpt_5_6_chat_completion_defaults_to_explicit_cache_mode() -> Result<()> {
+fn test_gpt_5_6_chat_completion_sends_no_cache_mode_without_a_breakpoint() -> Result<()> {
 	// -- Setup & Fixtures
 	let target = ServiceTarget {
 		model: ModelIden::new(AdapterKind::OpenAI, "gpt-5.6"),
@@ -198,8 +198,7 @@ fn test_gpt_5_6_chat_completion_defaults_to_explicit_cache_mode() -> Result<()> 
 	)?;
 
 	// -- Check
-	assert_eq!(web_req.payload["prompt_cache_options"]["mode"], "explicit");
-	assert!(web_req.payload["prompt_cache_options"].get("ttl").is_none());
+	assert!(web_req.payload.get("prompt_cache_options").is_none());
 	assert!(web_req.payload["messages"][0]["content"]["prompt_cache_breakpoint"].is_null());
 
 	Ok(())
@@ -322,7 +321,7 @@ fn test_gpt_5_6_chat_completion_ignores_tool_cache_control() -> Result<()> {
 	)?;
 
 	// -- Check
-	assert_eq!(web_req.payload["prompt_cache_options"]["mode"], "explicit");
+	assert!(web_req.payload.get("prompt_cache_options").is_none());
 	assert!(web_req.payload["tools"][0].get("prompt_cache_breakpoint").is_none());
 
 	Ok(())
@@ -421,29 +420,6 @@ fn test_managed_body_disabled_thinking_preserves_reasoning_effort_payload() -> R
 	// -- Check
 	assert!(payload.get("thinking").is_none());
 	assert_eq!(payload["reasoning_effort"], "max");
-
-	Ok(())
-}
-
-#[test]
-fn test_managed_body_thinking_uses_model_name_derived_effort() -> Result<()> {
-	// -- Setup & Fixtures
-	let candidates = ["test-model-high", "test-model:high", "test-model@high"];
-
-	// -- Exec
-	let (model_name, derived_effort) = candidates
-		.into_iter()
-		.find_map(|model_name| {
-			let (effort, _) = crate::chat::ReasoningEffort::from_model_name(model_name);
-			effort.map(|effort| (model_name, effort))
-		})
-		.ok_or_else(|| std::io::Error::other("a supported model-name reasoning suffix should be available"))?;
-	let payload = payload(model_name, ChatOptionsSet::default(), Some(managed_options()))?;
-
-	// -- Check
-	assert!(matches!(derived_effort, crate::chat::ReasoningEffort::High));
-	assert_eq!(payload["thinking"]["type"], "enabled");
-	assert_eq!(payload["reasoning_effort"], "high");
 
 	Ok(())
 }

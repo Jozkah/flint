@@ -9,7 +9,9 @@ changed. It replaces the crates.io copy through `[patch.crates-io]` in
 
 ## What is patched
 
-Only `src/adapter/adapters/openai/streamer.rs` (search for `FLINT PATCH`).
+Three files in `src/adapter/adapters/openai/` (search for `FLINT PATCH`).
+
+In `streamer.rs`:
 
 1. Several tool calls in one SSE chunk. Upstream took `delta.tool_calls.first()`
    on a non-final chunk, so a provider that batches
@@ -28,11 +30,23 @@ Only `src/adapter/adapters/openai/streamer.rs` (search for `FLINT PATCH`).
    parallel call unindexed in its own chunk, which a plain position fallback
    merged into one call (`unindexed_parallel_tool_calls_stay_apart`).
 
+In `adapter_shared.rs`:
+
+4. A model keeps its whole name. Upstream takes a trailing `-high`, `-max`, ...
+   for an effort when none is set, and asks for `qwen3` instead of `qwen3-max`.
+
+In `cache_policy.rs`:
+
+5. `prompt_cache_options: {"mode": "explicit"}` goes out only with a breakpoint.
+   Without one it switches caching off for GPT-5.6 and later, and servers that
+   speak OpenAI's protocol refuse the field.
+
 Regression tests live in `src/core/agent/genai_bridge.rs`
 (`two_tool_calls_in_one_chunk_are_both_delivered`,
 `two_tool_calls_alongside_the_finish_reason_are_both_delivered`) and the
 table-driven provider quirk suite in `src/core/agent/provider_quirks.rs`
-(batched calls, object arguments, missing index, over a real socket).
+(batched calls, object arguments, missing index, over a real socket). Those of 4
+and 5 are in `src/core/agent/refusals_tests.rs`.
 
 ## Upstream issue text (to file against jeremychone/rust-genai)
 

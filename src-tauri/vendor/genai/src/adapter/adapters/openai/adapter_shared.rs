@@ -107,17 +107,9 @@ impl OpenAIAdapter {
 		let stream = matches!(service_type, ServiceType::ChatStream);
 		let managed_body_thinking = custom.as_ref().is_some_and(|custom| custom.managed_body_thinking);
 
-		// -- compute reasoning_effort and eventual trimmed model_name
-		// For now, just for openai AdapterKind
-		let (reasoning_effort, model_name): (Option<ReasoningEffort>, &str) = {
-			let (reasoning_effort, model_name) = options_set
-				.reasoning_effort()
-				.cloned()
-				.map(|v| (Some(v), model_name))
-				.unwrap_or_else(|| ReasoningEffort::from_model_name(model_name));
-
-			(reasoning_effort, model_name)
-		};
+		// FLINT PATCH: upstream reads an effort into the end of a model's name and
+		// cuts it off, which asks for `qwen3` where `qwen3-max` was meant.
+		let reasoning_effort: Option<ReasoningEffort> = options_set.reasoning_effort().cloned();
 
 		// -- Build the basic payload
 

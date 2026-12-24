@@ -295,14 +295,7 @@ fn options_from_body(body: &serde_json::Value) -> ChatOptions {
         reasoning_effort: body
             .get("reasoning_effort")
             .and_then(|v| v.as_str())
-            .and_then(|s| match s.to_ascii_lowercase().as_str() {
-                "none" | "zero" => Some(ReasoningEffort::Zero),
-                "low" => Some(ReasoningEffort::Low),
-                "medium" => Some(ReasoningEffort::Medium),
-                "high" => Some(ReasoningEffort::High),
-                "xhigh" => Some(ReasoningEffort::XHigh),
-                _ => None,
-            }),
+            .and_then(|s| ReasoningEffort::from_keyword(&s.to_ascii_lowercase())),
         extra_body: (!extra.is_empty()).then(|| serde_json::Value::Object(extra)),
         tool_choice: tool_choice_from_body(body),
         // The reconstructed completion needs usage, the final content, and the

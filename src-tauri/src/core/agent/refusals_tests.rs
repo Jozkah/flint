@@ -136,6 +136,34 @@ async fn every_format_is_asked_for_a_stream() {
     }
 }
 
+/// Names end in what reads like an effort, and a cache is not to be switched
+/// off by the version in one.
+#[tokio::test]
+async fn a_model_is_asked_for_by_its_whole_name_and_nothing_is_read_into_it() {
+    for model in ["qwen3-max", "gemini-3-pro-high", "gpt-5.1-codex-max", "gpt-6.2-sol", "gpt-5.6-mini"] {
+        let server = Fussy::new(|_| None).await;
+        let mut body = without(&step(), "reasoning_effort");
+        body["model"] = json!(model);
+        server.answers(None, &body).await;
+        let sent = &server.sent()[0];
+        assert_eq!(sent["model"], model);
+        for key in ["reasoning_effort", "prompt_cache_options"] {
+            assert!(sent.get(key).is_none(), "{model}: {key}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_effort_reaches_the_server() {
+    for effort in ["none", "minimal", "low", "medium", "high", "xhigh", "max"] {
+        let server = Fussy::new(|_| None).await;
+        let mut body = step();
+        body["reasoning_effort"] = json!(effort);
+        server.answers(None, &body).await;
+        assert_eq!(server.sent()[0]["reasoning_effort"], effort);
+    }
+}
+
 // -- Settings.
 
 /// The terminal asks every model for an effort.
