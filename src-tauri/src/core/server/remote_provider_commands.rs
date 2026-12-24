@@ -94,6 +94,7 @@ pub async fn register_provider_config(
             .collect(),
         models: request.models, // Models will be added when they are configured
         api_type: request.api_type,
+        responses_models: Vec::new(),
         // Registered by the user in Desktop; no project config reaches here.
         stored_credentials: crate::core::state::StoredCredentials::Allowed,
     };

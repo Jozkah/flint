@@ -1149,7 +1149,12 @@ pub(crate) async fn resolve_api_type_for_model(
     let cfg = provider_name.and_then(|p| pc.get(&p).cloned());
     drop(pc);
 
-    cfg.as_ref().and_then(|c| c.api_type.clone())
+    let cfg = cfg?;
+    let openai_style = matches!(cfg.api_type.as_deref(), None | Some("openai"));
+    if openai_style && cfg.responses_models.iter().any(|m| m == model_id) {
+        return Some("openai-responses".to_string());
+    }
+    cfg.api_type
 }
 
 pub(crate) fn copy_optional_chat_params(
@@ -4008,6 +4013,27 @@ mod tests {
         let api = resolve_api_type_for_model("shared-model", Arc::new(Mutex::new(configs.clone())))
             .await;
         assert_eq!(api, picked.1.api_type);
+    }
+
+    #[tokio::test]
+    async fn a_model_can_need_the_responses_api_where_its_neighbours_do_not() {
+        let api_of = |model: &'static str, api_type: Option<&str>| {
+            let config = ProviderConfig {
+                provider: "mine".into(),
+                base_url: Some("https://mine.example/v1".into()),
+                models: vec!["both".into(), "there".into()],
+                responses_models: vec!["there".into()],
+                api_type: api_type.map(Into::into),
+                ..Default::default()
+            };
+            let configs = HashMap::from([("mine".to_string(), config)]);
+            async move { resolve_api_type_for_model(model, Arc::new(Mutex::new(configs))).await }
+        };
+        assert_eq!(api_of("there", None).await.as_deref(), Some("openai-responses"));
+        assert_eq!(api_of("there", Some("openai")).await.as_deref(), Some("openai-responses"));
+        assert_eq!(api_of("both", None).await, None);
+        // A provider with a protocol of its own keeps it.
+        assert_eq!(api_of("there", Some("anthropic")).await.as_deref(), Some("anthropic"));
     }
 
     /// A model served both by a Flint desktop API server (reachable over HTTP) and

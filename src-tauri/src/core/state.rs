@@ -40,6 +40,10 @@ pub struct ProviderConfig {
     /// the provider's native API.
     #[serde(default)]
     pub api_type: Option<String>,
+    /// The `models` an OpenAI-style provider serves over the Responses API: set
+    /// so by the user in the app, or found out there.
+    #[serde(default)]
+    pub responses_models: Vec<String>,
     /// Whether credentials kept outside this config -- the auth credential
     /// store and the OS keyring -- may be attached to
     /// requests for it. Never persisted: it is decided afresh each time the
