@@ -474,8 +474,11 @@ pub fn spill_large_result(
     )
 }
 
-/// Under this many tokens a tool result is not worth shortening.
-const CLIP_FLOOR_TOKENS: u64 = 300;
+/// What a shortened tool result keeps at least, with the note that it is one:
+/// many that came back together may have little room to share.
+const CLIP_FLOOR_TOKENS: u64 = 60;
+/// What that note comes to.
+const CLIP_NOTE_TOKENS: u64 = 25;
 
 /// `messages` with about `over` tokens less in its largest tool results, each
 /// cut in the middle, or `None` when none is worth cutting.
@@ -510,7 +513,8 @@ pub fn clip_tool_results(messages: &[Value], over: u64) -> Option<Vec<Value>> {
     for at in cut {
         let text = messages[at]["content"].as_str().unwrap_or_default();
         let total = text.chars().count();
-        let share = keep[&at] as f64 / estimate_message_tokens(&messages[at]).max(1) as f64;
+        let text_tokens = keep[&at].saturating_sub(CLIP_NOTE_TOKENS);
+        let share = text_tokens as f64 / estimate_message_tokens(&messages[at]).max(1) as f64;
         let half = (total as f64 * share / 2.0) as usize;
         let head: String = text.chars().take(half).collect();
         let tail: String = text.chars().skip(total - half).collect();

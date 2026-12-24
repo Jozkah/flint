@@ -25,7 +25,7 @@ import {
   extractSummary,
   SUMMARY_FORMAT_INSTRUCTION,
 } from '@/lib/context-manager'
-import { outputTextWithoutImages } from '@/lib/toolOutputImages'
+import { outputEstimateChars, outputTextWithoutImages } from '@/lib/toolOutputImages'
 import { parseServerContextLimit } from '@/lib/contextLimitRecovery'
 import { isContextOverflow } from '@/lib/coworkBudget'
 
@@ -596,79 +596,65 @@ type ClippablePart = {
   output?: unknown
 }
 
-function toolOutputText(output: unknown): string {
-  return typeof output === 'string' ? output : JSON.stringify(output ?? '')
-}
+/** What the note in a shortened result comes to, at the most. */
+const CLIP_NOTE_CHARS = 90
 
-/** Head and tail of a text, with a note saying how much was left out. */
-function clipMiddle(text: string, keepChars: number): string {
-  if (text.length <= keepChars) return text
-  const head = Math.ceil(keepChars * 0.6)
-  const tail = Math.max(0, keepChars - head)
-  const omitted = text.length - head - tail
+/** Head and tail of a text in `chars` characters, with a note saying how much was left out. */
+function clipMiddle(text: string, chars: number): string {
+  if (text.length <= chars) return text
+  const keep = chars - CLIP_NOTE_CHARS
+  const head = Math.ceil(keep * 0.6)
+  const omitted = text.length - keep
   return (
     `${text.slice(0, head)}
 [... ${omitted.toLocaleString()} chars of this tool result ` +
     `left out to fit the context window ...]
-${tail > 0 ? text.slice(-tail) : ''}`
+${text.slice(head - keep)}`
   )
 }
 
-/** The room a clipped result keeps at least, so it still says something. */
-const MIN_CLIPPED_CHARS = 2000
+/** What a shortened result keeps at least, so it still says something. */
+const MIN_CLIPPED_CHARS = 200
 
 /**
- * Shrink the largest tool results of `messages` until they estimate at no more
- * than `maxTokens`. For the one case summarizing cannot help: a single tool
- * result so large that it alone fills the window, which no compaction can fold
- * because it is the newest thing in the conversation. Its head and tail stay.
+ * Shorten the tool results of `messages` until they estimate at no more than
+ * `maxTokens`. For the one case summarizing cannot help: the results of a
+ * single step that fill the window by themselves, which no compaction can fold
+ * because they are the newest thing in the conversation. They share the room:
+ * one shorter than its share stays whole, the others keep their head and tail.
+ * A picture there is no room for is named instead.
  * Pure; unchanged messages are returned as the same objects.
  */
 export function clipToolResultsToFit(
   messages: UIMessage[],
   maxTokens: number
 ): { messages: UIMessage[]; clippedCount: number } {
-  let out = messages
-  let clipped = 0
-  for (let guard = 0; guard < 64; guard++) {
-    if (estimateHistoryTokens(out) <= maxTokens) break
-    let best: { mi: number; pi: number; chars: number } | null = null
-    out.forEach((message, mi) => {
-      message.parts.forEach((part, pi) => {
-        const p = part as ClippablePart
-        if (!isToolPart(p) || p.state !== 'output-available') return
-        const chars = toolOutputText(p.output).length
-        if (chars > MIN_CLIPPED_CHARS && (!best || chars > best.chars)) {
-          best = { mi, pi, chars }
-        }
+  const whole = { messages, clippedCount: 0 }
+  if (estimateHistoryTokens(messages) <= maxTokens) return whole
+
+  const sizeOf = (part: ClippablePart) =>
+    isToolPart(part) && part.state === 'output-available' ? outputEstimateChars(part.output) : 0
+  /** Every result longer than `chars` cut down to that. */
+  const clipTo = (chars: number) => {
+    let clippedCount = 0
+    const out = messages.map((message) => {
+      const parts = message.parts.map((part) => {
+        if (sizeOf(part) <= chars) return part
+        clippedCount++
+        const text = outputTextWithoutImages((part as ClippablePart).output)
+        return { ...part, output: clipMiddle(text, chars) } as typeof part
       })
+      return parts.some((part, at) => part !== message.parts[at]) ? { ...message, parts } : message
     })
-    if (!best) break
-    const target = best as { mi: number; pi: number; chars: number }
-    // Over by this many tokens: give back at least that, and at least half of
-    // the result, so the loop ends in a handful of passes.
-    const overChars = Math.ceil((estimateHistoryTokens(out) - maxTokens) * 3.5)
-    const keep = Math.max(
-      MIN_CLIPPED_CHARS,
-      Math.min(Math.floor(target.chars / 2), target.chars - overChars)
-    )
-    const next = out.map((message, mi) => {
-      if (mi !== target.mi) return message
-      const parts = message.parts.map((part, pi) =>
-        pi === target.pi
-          ? ({
-              ...part,
-              output: clipMiddle(
-                toolOutputText((part as ClippablePart).output),
-                keep
-              ),
-            } as typeof part)
-          : part
-      )
-      return { ...message, parts }
-    })
-    out = next
-    clipped++
+    return clippedCount > 0 ? { messages: out, clippedCount } : whole
   }
-  return { messages: out, clippedCount: clipped }
+
+  let least = MIN_CLIPPED_CHARS
+  let most = Math.max(...messages.flatMap((message) => message.parts.map(sizeOf)), least)
+  while (most - least > 10) {
+    const middle = Math.floor((least + most) / 2)
+    if (estimateHistoryTokens(clipTo(middle).messages) <= maxTokens) least = middle
+    else most = middle
+  }
+  return clipTo(least)
 }

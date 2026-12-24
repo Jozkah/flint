@@ -586,6 +586,51 @@ describe('clipToolResultsToFit', () => {
     expect(out.clippedCount).toBeGreaterThan(0)
   })
 
+  const output = (message: UIMessage) => (message.parts[0] as { output: unknown }).output
+
+  it('shares a little room between results that came back together', () => {
+    const messages = Array.from({ length: 6 }, (_, n) => bigResult(`r${n}`, 9_000))
+    const out = clipToolResultsToFit(messages, 1_200)
+    expect(estimateHistoryTokens(out.messages)).toBeLessThanOrEqual(1_200)
+    const kept = out.messages.map((message) => (output(message) as string).length)
+    expect(Math.min(...kept)).toBeGreaterThan(400)
+    expect(Math.max(...kept)).toBe(Math.min(...kept))
+  })
+
+  it('takes no more from a result than it has to, and says how much', () => {
+    const [short, long] = [bigResult('short', 1_500), bigResult('long', 12_000)]
+    const out = clipToolResultsToFit([short, long], 2_000)
+    expect(out.messages[0]).toBe(short)
+    expect(estimateHistoryTokens(out.messages)).toBeGreaterThan(1_900)
+    const [head, , tail] = (output(out.messages[1]) as string).split('\n')
+    const left = 12_000 - head.length - tail.length
+    expect(output(out.messages[1])).toContain(`[... ${left.toLocaleString()} chars`)
+  })
+
+  describe('with a picture', () => {
+    const picture = { type: 'image', data: `data:image/png;base64,${'A'.repeat(400_000)}`, name: 'chart.png' }
+    const seen = (chars: number) => {
+      const message = bigResult('seen', 0)
+      ;(message.parts[0] as { output: unknown }).output = [
+        { type: 'text', text: 'z'.repeat(chars) },
+        picture,
+      ]
+      return message
+    }
+
+    it('shortens the text beside it', () => {
+      const messages = [seen(10), bigResult('page', 60_000)]
+      const out = clipToolResultsToFit(messages, 4_000)
+      expect(out.messages[0]).toBe(messages[0])
+      expect(estimateHistoryTokens(out.messages)).toBeLessThanOrEqual(4_000)
+    })
+
+    it('names it where there is no room for it', () => {
+      const out = clipToolResultsToFit([seen(10)], 600)
+      expect(output(out.messages[0])).toBe('zzzzzzzzzz\n[image chart.png]')
+    })
+  })
+
   it('gives up cleanly when nothing is left to clip', () => {
     const messages = [text('u', 'user', 'y'.repeat(50_000))]
     const out = clipToolResultsToFit(messages, 100)

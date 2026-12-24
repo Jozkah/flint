@@ -38,12 +38,19 @@ const told = (sent: Sent) =>
 const summarized = (sent: Sent) => JSON.stringify(sent.messages).includes(SUMMARY_HEADER)
 
 const NAMES = ['write', 'read', 'look', 'list', 'find', 'run']
-/** Step `n` of a run: one call, unlike every other. */
+/** Step `n` of a run: `many` calls at once, unlike all others. */
 const step =
-  (n: number) =>
+  (n: number, many = 1) =>
   (prompt: number): Reply =>
     sends(
-      calls(`c${n}`, NAMES[n % NAMES.length], JSON.stringify({ q: `part ${n}` })),
+      ...Array.from({ length: many }, (_, at) =>
+        calls(
+          at ? `c${n}-${at}` : `c${n}`,
+          NAMES[(n + at) % NAMES.length],
+          JSON.stringify({ q: `part ${n} ${at}` }),
+          at
+        )
+      ),
       delta({}, 'tool_calls'),
       used(20, prompt)
     )
@@ -77,6 +84,7 @@ async function fixedTokens(): Promise<number> {
 async function run({
   room,
   steps,
+  many = 1,
   result = 'done',
   counts = 1,
   cap,
@@ -84,6 +92,8 @@ async function run({
 }: {
   room: number
   steps: number
+  /** How many calls the model makes in one step. */
+  many?: number
   result?: string
   /** How many tokens the server counts for one of ours. */
   counts?: number
@@ -99,7 +109,7 @@ async function run({
   )
   const server = scripted(
     [
-      ...Array.from({ length: steps }, (_, n) => step(n)),
+      ...Array.from({ length: steps }, (_, n) => step(n, many)),
       (prompt: number) => sends(delta({ content: 'all done' }), delta({}, 'stop'), used(20, prompt)),
     ].map((reply) => inRoomFor(window, counts, reply)),
     (sent) => (forSummary(sent) ? completes('it went on') : undefined)
@@ -209,6 +219,19 @@ describe('a Cowork run in a window its tools almost fill', () => {
     expect(ran).toHaveLength(12)
     expect(refused).toBe(0)
   })
+})
+
+// Each result kept 2,000 characters, however little room there was for them all.
+it.each([4, 8, 16])('goes on when %i tools bring back a lot at once', async (many) => {
+  const { outcome, ran, refused } = await run({
+    room: 3000,
+    steps: 5,
+    many,
+    result: 'a line of what it found. '.repeat(360),
+  })
+  expect(outcome.stoppedBy).toBe('done')
+  expect(ran).toHaveLength(5 * many)
+  expect(refused).toBe(0)
 })
 
 describe('an answer longer than the room there is for it', () => {

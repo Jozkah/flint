@@ -123,6 +123,30 @@ describe.each([
     expect(said).toBe('done')
   })
 
+  // Each kept 2,000 characters however little room there was, and the chat gave up.
+  it.each([
+    [4_096, 4],
+    [6_144, 8],
+    [8_192, 12],
+  ])('goes on in %i tokens when %i tools bring back a lot at once', async (window, count) => {
+    knows(window, service)
+    const looks = (step: number): Reply =>
+      sends(
+        ...Array.from({ length: count }, (_, n) =>
+          calls(`c${step}-${n}`, 'look', JSON.stringify({ q: `part ${step} ${n}` }), n)
+        ),
+        delta({}, 'tool_calls')
+      )
+    const s = serve(window, [looks(0), looks(1), looks(2), answers('done')])
+    const chat = new Chat(words(2_000))
+    chat.tools = { look: offers() }
+    chat.result = () => words(9_000)
+    const said = await chat.say('The code word is amber heron. Look everything up.')
+    expect(chat.error).toBeUndefined()
+    expect(said).toBe('done')
+    expect(s.refusals).toBe(0)
+  })
+
   // Half a dozen tools of one MCP server took 2,000 of 4,096 tokens whatever else
   // was in the request, and no message could be sent any more.
   it('leaves room for the conversation beside the tools of a server', async () => {

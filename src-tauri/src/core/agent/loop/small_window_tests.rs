@@ -33,6 +33,8 @@ struct Writer {
     steps: usize,
     /// How long each file is.
     chars: usize,
+    /// How many it writes in one step.
+    at_once: usize,
     /// Whether a refusal says how many tokens there are.
     tells: bool,
     /// How many tokens the server counts for each of this app's.
@@ -52,6 +54,7 @@ impl Writer {
             room,
             steps,
             chars: 2_000,
+            at_once: 1,
             tells: true,
             counts: 1.0,
             thinks: 0,
@@ -117,7 +120,7 @@ impl ModelInvoker for Writer {
         let gone_on = asked["content"].as_str().is_some_and(|ask| ask.starts_with("Your last message was cut off"));
         let said = said["content"].as_str().filter(|_| gone_on).unwrap_or_default();
         let whole = writes.as_deref().unwrap_or_else(|| self.last_words.strip_prefix(said).expect("its own words"));
-        let takes = estimate_tokens_str(whole);
+        let takes = estimate_tokens_str(whole) * if writes.is_some() { self.at_once as u64 } else { 1 };
         let told = request["messages"].as_array().and_then(|m| m.last()).is_some_and(|m| m.to_string().contains("Think only briefly"));
         // To go on takes less thought than to begin.
         let thinks = if (told && self.heeds) || gone_on { self.thinks.min(100) } else { self.thinks };
@@ -125,7 +128,11 @@ impl ModelInvoker for Writer {
         let cut = thinks + takes > left;
         let kept = if cut { left.saturating_sub(thinks) as usize * 4 } else { whole.len() };
         let kept = &whole[..kept.min(whole.len())];
-        let call = json!([{ "id": format!("c{step}"), "type": "function", "function": { "name": "write", "arguments": kept } }]);
+        let call = (0..self.at_once).map(|n| {
+            let name = if n == 0 { step.to_string() } else { format!("{step}-{n}") };
+            let arguments = kept.replace(&format!("{step}.txt"), &format!("{name}.txt"));
+            json!({ "id": format!("c{name}"), "type": "function", "function": { "name": "write", "arguments": arguments } })
+        });
         let mut message = json!({ "content": "" });
         if writes.is_none() {
             message["content"] = json!(kept);
@@ -133,7 +140,7 @@ impl ModelInvoker for Writer {
                 let _ = events.send(StreamEvent::Token { text: piece.into() });
             }
         } else if !kept.is_empty() {
-            message["tool_calls"] = call;
+            message["tool_calls"] = call.collect();
         }
         if self.thinks > 0 {
             message["reasoning_content"] = json!("Hm. ");
@@ -175,6 +182,17 @@ fn body(model: &str, window: Option<u64>) -> Value {
 }
 
 async fn run(model: &Writer, body: Value, tools: &[Value], conversation: Vec<Value>) -> (Result<Value, HarnessError>, Vec<StreamEvent>) {
+    run_on(&MockTool::default(), model, body, tools, conversation).await
+}
+
+/// [`run`], its calls answered by `invoker`.
+async fn run_on(
+    invoker: &impl ToolInvoker,
+    model: &Writer,
+    body: Value,
+    tools: &[Value],
+    conversation: Vec<Value>,
+) -> (Result<Value, HarnessError>, Vec<StreamEvent>) {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let result = run_turn_cycle(
         &tx,
@@ -185,7 +203,7 @@ async fn run(model: &Writer, body: Value, tools: &[Value], conversation: Vec<Val
         0,
         &mut SessionBudget::new(None),
         model,
-        &MockTool::default(),
+        invoker,
         crate::core::agent::plan::RunMode::Normal,
         None,
         None,
@@ -507,6 +525,35 @@ async fn a_window_too_small_for_a_reply_says_so() {
         assert!(words.contains("6600") && words.contains("larger context"), "{words}");
         let seen = model.seen();
         assert!(seen.cut <= 3, "{window:?}: cut {} times", seen.cut);
+    }
+}
+
+/// Answers every call with a long text.
+struct Lengthy;
+
+#[async_trait]
+impl ToolInvoker for Lengthy {
+    async fn invoke(&self, tool_calls: &[Value]) -> Result<Vec<ToolOutcome>, HarnessError> {
+        let outcome = |call: &Value| {
+            let id = call["id"].as_str().unwrap_or_default().to_string();
+            ToolOutcome::plain(id, "a line of what it found. ".repeat(400))
+        };
+        Ok(tool_calls.iter().map(outcome).collect())
+    }
+}
+
+/// Each result kept some 300 tokens, however little room there was for them all.
+#[tokio::test]
+async fn results_that_come_back_together_share_the_room_there_is() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    for at_once in [4, 10, 16] {
+        for window in [None, Some(8_192)] {
+            let model = Writer { chars: 60, at_once, ..Writer::new(8_192, 4) };
+            let (result, _) = run_on(&Lengthy, &model, body("m-at-once", window), &tools, opening(2_700)).await;
+            let result = result.unwrap_or_else(|e| panic!("{at_once} at once, {window:?}: {e}"));
+            assert_eq!(result["choices"][0]["message"]["content"], "done", "{at_once} at once, {window:?}");
+            assert_told(&model.seen().sent);
+        }
     }
 }
 
