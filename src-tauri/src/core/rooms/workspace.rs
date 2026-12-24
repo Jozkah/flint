@@ -18,6 +18,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use super::store::{validate_id, RoomError, RoomErrorCode};
+use crate::core::agent::worktree::remove_checkout;
 
 const WORKSPACES_DIR: &str = "workspaces";
 /// A non-git folder larger than this is not copied: isolation is reported
@@ -414,8 +415,7 @@ pub fn ensure(
                 )));
             }
             if let (WorkspaceKind::Worktree, Some(repo)) = (record.kind, record.repo.as_ref()) {
-                let _ = git(Path::new(repo), &["worktree", "remove", "--force", &record.root]);
-                let _ = git(Path::new(repo), &["worktree", "prune"]);
+                let _ = remove_checkout(Path::new(repo), &dir.join(participant_id));
             }
         }
     }
@@ -450,11 +450,7 @@ pub fn ensure(
             )
             .map_err(|e| err(format!("git worktree: {e}")))?;
             if let Err(e) = seed_from_working_tree(&top, &root) {
-                let _ = git(
-                    &top,
-                    &["worktree", "remove", "--force", &root.to_string_lossy()],
-                );
-                let _ = fs::remove_dir_all(&root);
+                let _ = remove_checkout(&top, &root);
                 return Err(err(format!("copy your uncommitted changes: {e}")));
             }
             let canon_top = top.canonicalize().unwrap_or(top.clone());
@@ -940,11 +936,7 @@ pub fn remove_all(rooms_root: &Path, room_id: &str) -> Result<(), RoomError> {
         };
         if let Ok(record) = read_record(&dir, pid) {
             if let (WorkspaceKind::Worktree, Some(repo)) = (record.kind, record.repo.as_ref()) {
-                let _ = git(
-                    Path::new(repo),
-                    &["worktree", "remove", "--force", &record.root],
-                );
-                let _ = git(Path::new(repo), &["worktree", "prune"]);
+                let _ = remove_checkout(Path::new(repo), &dir.join(pid));
             }
         }
     }
@@ -1090,6 +1082,33 @@ mod tests {
         fs::write(&rec, serde_json::to_string(&r).unwrap()).unwrap();
         assert!(reset(&rooms, "room1", "p1").is_err());
         assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "one\n");
+    }
+
+    /// Git goes through a junction on Windows and empties the folder behind it.
+    #[test]
+    fn removing_a_workspace_leaves_what_a_link_in_it_points_to() {
+        let (t, rooms, folder) = setup();
+        git_project(&folder);
+        let own = t.path().join("own");
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("keep.txt"), "x").unwrap();
+        let other = t.path().join("other");
+        fs::create_dir_all(&other).unwrap();
+        let worktrees = || git(&folder, &["worktree", "list", "--porcelain"]).unwrap().matches("worktree ").count();
+        let link = |ws: &str| crate::core::agent::worktree::link_folder(&own, &Path::new(ws).join("ignored.txt"));
+
+        // The room moves to another folder, so the workspace is made anew.
+        link(&ensure(&rooms, "room1", "p1", &folder, true).unwrap().path);
+        ensure(&rooms, "room1", "p1", &other, true).unwrap();
+        assert!(own.join("keep.txt").exists(), "made anew");
+        assert_eq!(worktrees(), 1);
+
+        // The room is deleted.
+        link(&ensure(&rooms, "room1", "p2", &folder, true).unwrap().path);
+        remove_all(&rooms, "room1").unwrap();
+        assert!(own.join("keep.txt").exists(), "deleted");
+        assert_eq!(worktrees(), 1);
+        assert!(!rooms.join("room1").join(WORKSPACES_DIR).exists());
     }
 
     fn git_project(folder: &Path) {

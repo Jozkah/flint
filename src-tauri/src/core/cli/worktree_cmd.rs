@@ -196,13 +196,7 @@ pub fn discard(project: &str, id: &str, force: bool) -> Result<(), String> {
             return Err(why);
         }
     }
-    let path = c.path.to_string_lossy().to_string();
-    let mut remove = vec!["worktree", "remove"];
-    if force {
-        remove.push("--force");
-    }
-    remove.push(&path);
-    run_git(&repo, &remove)?;
+    crate::core::agent::worktree::remove_checkout(&repo, &c.path)?;
     // Only the branch Flint made for it; a branch with another name is left.
     if c.branch == branch_for(&c.id) || c.branch.starts_with(crate::core::agent::worktree::BRANCH_PREFIX) {
         let _ = run_git(&repo, &["branch", if force { "-D" } else { "-d" }, &c.branch]);
@@ -329,6 +323,7 @@ mod tests {
         let repo = repo_dir.path();
         git_ok(repo, &["init", "-q", "-b", "main"]);
         std::fs::write(repo.join("a.txt"), "one").unwrap();
+        std::fs::write(repo.join(".gitignore"), "node_modules").unwrap();
         git_ok(repo, &["add", "."]);
         git_ok(repo, &["commit", "-q", "-m", "first"]);
         let elsewhere = tempfile::tempdir().unwrap();
@@ -339,9 +334,16 @@ mod tests {
         let found = checkouts(&root).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].branch, "jan/cowork/child-1");
+        // The agent linked a folder of the user's; only the link goes.
+        let own = elsewhere.path().join("own");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("keep.txt"), "x").unwrap();
+        crate::core::agent::worktree::link_folder(&own, &path.join("node_modules"));
+
         let project = repo.to_string_lossy().to_string();
         discard(&project, "child-1", false).unwrap();
         assert!(!path.exists());
+        assert!(own.join("keep.txt").exists());
         let branches = Command::new("git").arg("-C").arg(repo).args(["branch", "--list", "jan/cowork/*"]).output().unwrap();
         assert!(String::from_utf8_lossy(&branches.stdout).trim().is_empty());
         match prev {

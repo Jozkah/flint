@@ -1447,16 +1447,32 @@ pub fn discard(record: &WorktreeRecord, force: bool) -> Result<(), String> {
         ));
     }
     let source = PathBuf::from(&record.source_root);
-    // `--force` covers a dirty worktree, which is the normal state of one that
-    // is being discarded on purpose.
-    let _ = run(&source, &["worktree", "remove", "--force", &record.path]);
-    // Prune first: the branch cannot be deleted while a worktree claims it.
-    let _ = run(&source, &["worktree", "prune"]);
+    remove_checkout(&source, Path::new(&record.path))?;
     let _ = run(&source, &["branch", "-D", &record.branch]);
-    if PathBuf::from(&record.path).exists() {
-        return Err(format!("{} could not be removed", record.path));
-    }
     Ok(())
+}
+
+/// Remove the folder of a linked worktree of `repo`, and Git's note of it.
+///
+/// Not with `git worktree remove`: on Windows that goes through a junction and
+/// deletes what is inside the folder it points to. An agent whose checkout
+/// lacks the installed packages makes one to those of the user. Here a link
+/// goes and what it points to stays.
+pub(crate) fn remove_checkout(repo: &Path, path: &Path) -> Result<(), String> {
+    if path.join(".git").is_dir() {
+        return Err(format!("{} is a repository of its own, so it is not removed", path.display()));
+    }
+    if run(path, &["rev-parse", "--absolute-git-dir"]).is_ok_and(|dir| Path::new(&dir).join("locked").exists()) {
+        return Err(format!("{} is locked (`git worktree lock`), so it is not removed", path.display()));
+    }
+    let removed = std::fs::remove_dir_all(path);
+    // Git drops the note of a worktree whose folder is gone, and only then
+    // lets its branch be deleted.
+    let _ = run(repo, &["worktree", "prune"]);
+    match removed {
+        Err(e) if path.exists() => Err(format!("{} could not be removed: {e}", path.display())),
+        _ => Ok(()),
+    }
 }
 
 /// [`discard`], but only for a worktree that `record.source_root`'s own Git
@@ -1827,6 +1843,19 @@ pub fn apply_optimizations(
         link_dir(&target, &link)?;
     }
     Ok(())
+}
+
+/// A link to a folder elsewhere, as `ln -s` makes one, or `mklink /J` for a
+/// user without the right to make symlinks.
+#[cfg(test)]
+pub(crate) fn link_folder(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let made = Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(target).output().unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    }
 }
 
 #[cfg(test)]
@@ -2934,6 +2963,40 @@ a.txt
         )
         .is_err());
         // And the repository it came from is still intact.
+        assert!(f.repo.join("a.txt").exists());
+    }
+
+    /// An agent whose checkout lacks the installed packages links the ones of
+    /// the user. Git goes through a junction and empties the folder behind it.
+    #[test]
+    fn discarding_takes_a_link_away_and_not_what_it_points_to() {
+        let f = fixture();
+        let packages = f.repo.join("node_modules");
+        std::fs::create_dir_all(packages.join("left-pad")).unwrap();
+        std::fs::write(packages.join("left-pad").join("index.js"), "x").unwrap();
+        let record = ensure(&f.repo, &f.worktrees, "session-1").expect("create");
+        let worktree = PathBuf::from(&record.path);
+        std::fs::create_dir_all(worktree.join("web")).unwrap();
+        link_folder(&packages, &worktree.join("node_modules"));
+        link_folder(&packages, &worktree.join("web").join("node_modules"));
+
+        discard(&record, true).expect("discard");
+
+        assert!(!worktree.exists());
+        assert!(packages.join("left-pad").join("index.js").exists(), "the user's own packages are gone");
+        assert!(run(&f.repo, &["rev-parse", "--verify", &format!("refs/heads/{}", record.branch)]).is_err());
+    }
+
+    #[test]
+    fn a_locked_worktree_and_the_checkout_itself_are_never_removed() {
+        let f = fixture();
+        let record = ensure(&f.repo, &f.worktrees, "session-1").expect("create");
+        git_in(&f.repo, &["worktree", "lock", &record.path]);
+        assert!(discard(&record, true).is_err());
+        assert!(Path::new(&record.path).join("a.txt").exists());
+
+        let checkout = WorktreeRecord { path: f.repo.to_string_lossy().into_owned(), ..record };
+        assert!(discard(&checkout, true).is_err());
         assert!(f.repo.join("a.txt").exists());
     }
 
