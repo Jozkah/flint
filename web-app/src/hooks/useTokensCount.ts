@@ -24,6 +24,7 @@ import { useThreads } from './useThreads'
 import { useAssistant } from './useAssistant'
 import { modelContextWindow } from '@/lib/modelLimits'
 import { cappedContextWindow } from '@/lib/contextEstimate'
+import { serverReportedLimit } from '@/lib/contextLimitRecovery'
 import { estimateTokens, inlineFilesText } from '@/lib/context-manager'
 import { fixedPromptTokens } from '@/lib/contextBreakdown'
 import {
@@ -388,6 +389,14 @@ export const useTokensCount = (
         // window rather than a guessed one.
         maxTokens: plausibleWindow(
           usableContextValue(sourceOverflow?.contextTokens) ??
+            // The conversation is shortened to this one from then on.
+            usableContextValue(
+              serverReportedLimit({
+                provider: selectedProvider,
+                baseUrl: remoteBaseUrl ?? '',
+                model: selectedModel.id,
+              })?.contextTokens
+            ) ??
             usableContextValue(rememberedWindow) ??
             // What the provider's own model list said when it was fetched: a
             // hosted endpoint is never probed here, so this is the only place
