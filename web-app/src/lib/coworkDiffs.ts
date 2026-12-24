@@ -33,6 +33,93 @@ export function changedLines(diff: CoworkFileDiff | undefined): Record<number, {
   return lines
 }
 
+/** One spelling per file or folder, so two paths to it compare equal. */
+const fileKey = (path: string) =>
+  path
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/^[a-zA-Z]:/, (d) => d.toLowerCase())
+
+/**
+ * The files and folders a finished `git restore` or `git checkout -- <path>`
+ * put back to their committed or staged state. Only the plain forms: a call
+ * this cannot read for certain undoes nothing here, because a change that is
+ * still counted is a smaller mistake than one that is hidden.
+ */
+function undonePaths(turn: CoworkTurn): string[] {
+  if (turn.name !== 'git' || turn.isError || turn.status === 'running') return []
+  const call = turn.args as { program?: unknown; args?: unknown; cwd?: unknown } | undefined
+  if (!Array.isArray(call?.args) || (call.program ?? 'git') !== 'git') return []
+  const [command, ...rest] = call.args.map(String)
+  const dashes = rest.indexOf('--')
+  let paths: string[]
+  if (command === 'checkout') {
+    // Without the `--` the word could be a branch.
+    if (dashes < 0 || rest.slice(0, dashes).some((a) => a !== 'HEAD')) return []
+    paths = rest.slice(dashes + 1)
+  } else if (command === 'restore') {
+    const before = (dashes < 0 ? rest : rest.slice(0, dashes))
+      .join('\n')
+      .replace(/^(--source|-s)\n/m, '--source=')
+      .split('\n')
+      .filter(Boolean)
+    const flags = before.filter((a) => a.startsWith('-'))
+    const known = ['--source=HEAD', '--worktree', '-W', '--staged', '-S']
+    if (flags.some((f) => !known.includes(f))) return []
+    const staged = flags.some((f) => f === '--staged' || f === '-S')
+    if (staged && !flags.some((f) => f === '--worktree' || f === '-W')) return []
+    paths = before.filter((a) => !a.startsWith('-'))
+    if (dashes >= 0) paths.push(...rest.slice(dashes + 1))
+  } else return []
+
+  const cwd = typeof call.cwd === 'string' ? call.cwd.trim() : ''
+  return paths.map((path) => {
+    const absolute = /^([a-zA-Z]:)?[\\/]/.test(path)
+    const full = cwd && !absolute ? `${cwd}/${path.replace(/^\.[\\/]/, '')}` : path
+    return fileKey(full).replace(/\/+\.?$/, '')
+  })
+}
+
+/** Commits or stages: what was edited before it survives a later undo. */
+function keepsEdits(turn: CoworkTurn): boolean {
+  const args = turn.args as { args?: unknown; command?: unknown } | undefined
+  if (turn.name === 'git') {
+    return Array.isArray(args?.args) && ['add', 'stage', 'commit', 'stash'].includes(String(args.args[0]))
+  }
+  return (
+    turn.name === 'bash' &&
+    typeof args?.command === 'string' &&
+    /\bgit(\s+-C\s+("[^"]*"|'[^']*'|\S+)|\s+-\S+)*\s+(add|stage|commit|stash)\b/.test(args.command)
+  )
+}
+
+/**
+ * One agent's turns without the edits it undid again through Git. Adding every
+ * edit up made the count of changed files only ever go up, and list files with
+ * no change left in them.
+ */
+function withoutUndone(turns: CoworkTurn[]): CoworkTurn[] {
+  let kept: CoworkTurn[] = []
+  let safe = 0
+  for (const turn of turns) {
+    if (turn.role === 'tool') {
+      const undone = undonePaths(turn)
+      if (undone.length > 0) {
+        kept = kept.filter((t, i) => {
+          const path = (t.args as { path?: unknown } | undefined)?.path
+          if (i < safe || (t.name !== 'edit' && t.name !== 'write') || typeof path !== 'string') return true
+          const key = fileKey(path)
+          return !undone.some((u) => key === u || key.startsWith(`${u}/`))
+        })
+      }
+      if (keepsEdits(turn)) safe = kept.length
+    }
+    kept.push(turn)
+  }
+  return kept
+}
+
 function addOperation(
   files: Map<string, CoworkFileDiff>,
   turn: CoworkTurn,
@@ -60,11 +147,7 @@ function addOperation(
     ? { diff: turn.diff, source, sourceName }
     : { diff: turn.diff, source }
   // One row per file however it was spelled; the first spelling is shown.
-  const key = path
-    .trim()
-    .replace(/\\/g, '/')
-    .replace(/^\.\//, '')
-    .replace(/^[a-zA-Z]:/, (d) => d.toLowerCase())
+  const key = fileKey(path)
   const current = files.get(key)
 
   if (current) {
@@ -85,12 +168,12 @@ export function collectCodeFileDiffs(
 ): CoworkFileDiff[] {
   const files = new Map<string, CoworkFileDiff>()
 
-  for (const turn of turns) {
+  for (const turn of withoutUndone(turns)) {
     addOperation(files, turn, 'main')
   }
 
   for (const run of subagents) {
-    for (const turn of run.turns) {
+    for (const turn of withoutUndone(run.turns)) {
       addOperation(files, turn, 'subagent', run.name)
     }
   }
