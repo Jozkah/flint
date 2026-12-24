@@ -1417,19 +1417,22 @@ async fn attempt_with_key(
             note_answer(url);
         }
         state.last_err = upstream_failure_message(failure.status(), &failure.described);
+        let status = failure.status();
+        let words = failure.words();
+        let refused = Refused { url, sent, status, reply_limit: plan.wire.reply_limit() };
         // A context overflow is not a transport problem: the caller
         // compacts and retries the turn itself, so mark it and stop.
-        if failure.status() == Some(413) || super::upstream::is_context_overflow_body(failure.words()) {
+        let overflow = status == Some(413) || super::upstream::is_context_overflow_body(words);
+        if overflow && (progressed || !refusals::make_room(&refused, words)) {
             return KeyOutcome::gave_up(format!(
                 "[{}] {}",
                 super::upstream::CONTEXT_OVERFLOW_MARKER,
                 state.last_err
             ));
         }
-
-        let status = failure.status();
-        let refused = Refused { url, sent, status, reply_limit: plan.wire.reply_limit() };
-        if !progressed && failure.objection().is_some_and(|said| refusals::learn(&refused, said)) {
+        let learned = overflow
+            || (!progressed && failure.objection().is_some_and(|said| refusals::learn(&refused, said)));
+        if learned {
             let error = state.last_err.clone();
             return KeyOutcome::Done(Err(Ended { learned: true, ..Ended::for_good(error) }));
         }

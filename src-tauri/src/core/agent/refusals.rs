@@ -105,6 +105,18 @@ pub(super) fn learn(refused: &Refused<'_>, said: &str) -> bool {
     learned
 }
 
+/// A request was refused because the conversation and the reply do not fit into
+/// the model's window together. True when nobody had asked for a reply that
+/// long, and a shorter one is asked for from now on.
+pub(super) fn make_room(refused: &Refused<'_>, said: &str) -> bool {
+    let Refused { url, sent, .. } = *refused;
+    known()
+        .entry((url.to_string(), model_of(sent).to_string()))
+        .or_default()
+        .settings
+        .make_room(refused, said)
+}
+
 /// Notes that the server answered a request as it was `sent`.
 pub(super) fn answered(url: &str, sent: &Value) {
     let key = (url.to_string(), model_of(sent).to_string());

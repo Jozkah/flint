@@ -328,6 +328,36 @@ async fn a_reply_may_be_as_long_as_the_server_allows() {
     assert_eq!(server.sent().last().expect("sent")["max_tokens"], 1024);
 }
 
+/// Nobody asked for that much: the format wants a number. What the user has to
+/// say is not cut for it.
+#[tokio::test]
+async fn a_length_nobody_asked_for_gives_way_to_the_conversation() {
+    let too_long = |body: &Value| {
+        let wants = body["max_tokens"].as_u64().filter(|n| *n > 8_000)?;
+        Some((400, claudes(&format!("This model's maximum context length is 32768 tokens. However, you requested {} tokens (24768 in the messages, {wants} in the completion). Please reduce the length of the messages or completion.", 24_768 + wants))))
+    };
+    let server = Fussy::new(too_long).await;
+    let body = without(&step(), "reasoning_effort");
+    server.answers(Some("anthropic"), &body).await;
+    server.answers(Some("anthropic"), &body).await;
+    let limits: Vec<_> = server.sent().iter().map(|body| body["max_tokens"].clone()).collect();
+    assert_eq!(limits, [32_000, 4_096, 4_096]);
+
+    // The user's own limit stays, and compaction makes the room.
+    let server = Fussy::new(too_long).await;
+    let mut own = body.clone();
+    own["max_tokens"] = json!(10_000);
+    let error = server.asked(Some("anthropic"), &own).await.expect_err("too long");
+    assert!(error.contains("context-overflow"), "{error}");
+    assert_eq!(server.sent().len(), 1);
+
+    // So it does where the conversation alone is too long.
+    let server = Fussy::new(|_| Some((400, claudes("prompt is too long: 205000 tokens > 200000 maximum")))).await;
+    let error = server.asked(Some("anthropic"), &body).await.expect_err("too long");
+    assert!(error.contains("context-overflow"), "{error}");
+    assert_eq!(server.sent().len(), 1);
+}
+
 #[tokio::test]
 async fn the_limit_of_a_reply_goes_by_the_name_the_server_wants() {
     let refusal = openai("Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.");

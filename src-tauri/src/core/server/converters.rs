@@ -173,6 +173,8 @@ fn parse_event(raw: &str) -> Option<SseEvent> {
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+use super::claude_models;
+
 /// Chat/completions parameters a converter may have to drop. Each converter
 /// lists the ones it maps; the rest are reported once per request at debug level.
 const CHAT_PARAMS: &[&str] = &[
@@ -1466,8 +1468,8 @@ impl UpstreamConverter for GoogleGenerateContentConverter {
     }
 }
 
-/// Anthropic requires a `max_tokens`; chat/completions may omit it.
-const ANTHROPIC_DEFAULT_MAX_TOKENS: i64 = 4096;
+/// Room for the answer beside a thinking budget that would leave none.
+const ANTHROPIC_ANSWER_TOKENS: i64 = 4096;
 
 /// Fronts Anthropic's `/v1/messages` API. Auth is `x-api-key` plus a fixed
 /// `anthropic-version` header. The registered provider `base_url` should include
@@ -1652,11 +1654,12 @@ impl UpstreamConverter for AnthropicMessagesConverter {
         if let Some(model) = body.get("model") {
             out["model"] = model.clone();
         }
+        let model_id = body.get("model").and_then(|m| m.as_str()).unwrap_or("");
         let mut max_tokens = body
             .get("max_tokens")
             .or_else(|| body.get("max_completion_tokens"))
             .and_then(|v| v.as_i64())
-            .unwrap_or(ANTHROPIC_DEFAULT_MAX_TOKENS);
+            .unwrap_or_else(|| claude_models::reply_limit(model_id));
         // Extended thinking only on an explicit effort. Anthropic requires
         // `max_tokens` above the budget and rejects sampling parameters with it.
         let thinking_budget: Option<i64> =
@@ -1668,14 +1671,13 @@ impl UpstreamConverter for AnthropicMessagesConverter {
             };
         if let Some(budget) = thinking_budget {
             if max_tokens <= budget {
-                max_tokens = budget + ANTHROPIC_DEFAULT_MAX_TOKENS;
+                max_tokens = budget + ANTHROPIC_ANSWER_TOKENS;
             }
             out["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
         }
         out["max_tokens"] = json!(max_tokens);
         // Newer Claude models reject sampling parameters with a 400, so they are
         // forwarded only to models that still accept them.
-        let model_id = body.get("model").and_then(|m| m.as_str()).unwrap_or("");
         let sampling_ok = !anthropic_rejects_sampling(model_id) && thinking_budget.is_none();
         for key in ["temperature", "top_p", "top_k", "stream"] {
             if key != "stream" && !sampling_ok {
@@ -3360,7 +3362,7 @@ mod anthropic_messages_tests {
             out["system"],
             json!([{"type": "text", "text": "be brief", "cache_control": {"type": "ephemeral"}}])
         );
-        assert_eq!(out["max_tokens"], json!(ANTHROPIC_DEFAULT_MAX_TOKENS));
+        assert_eq!(out["max_tokens"], json!(32_000));
         assert_eq!(
             out["messages"],
             json!([{"role": "user", "content": [
@@ -3899,7 +3901,7 @@ mod anthropic_messages_tests {
         let out = conv().convert_request(&plain);
         assert!(out.get("thinking").is_none());
         assert_eq!(out["top_k"], json!(40));
-        assert_eq!(out["max_tokens"], json!(ANTHROPIC_DEFAULT_MAX_TOKENS));
+        assert_eq!(out["max_tokens"], json!(128_000));
     }
 
     #[test]

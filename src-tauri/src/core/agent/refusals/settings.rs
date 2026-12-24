@@ -30,6 +30,12 @@ static ABOUT_THINKING: Pattern = Pattern::new(|| {
     )
 });
 
+/// In a refusal of too much text: the reply is counted in.
+static NAMES_THE_REPLY: Pattern = Pattern::new(|| pattern("max_tokens|completion"));
+
+/// What a reply is held to where its length has to give way.
+const SHORT_REPLY: u64 = 4_096;
+
 /// Below this a number in a refusal is not a limit on a reply.
 const LEAST_LIMIT: u64 = 256;
 
@@ -116,6 +122,18 @@ impl Settings {
         }
         self.suspect =
             effort_of(refused.sent).filter(|_| says(said, &ABOUT_THINKING)).map(str::to_string);
+    }
+
+    /// See [`super::make_room`].
+    pub(super) fn make_room(&mut self, refused: &Refused<'_>, said: &str) -> bool {
+        let named = [LIMIT, COMPLETION_LIMIT].iter().any(|key| refused.sent.get(key).is_some());
+        let longer = refused.reply_limit.is_some_and(|limit| limit > SHORT_REPLY);
+        let gives_way = !named && longer && says(said, &NAMES_THE_REPLY);
+        if gives_way {
+            self.most = Some(SHORT_REPLY);
+            self.name_most = true;
+        }
+        gives_way
     }
 
     fn learn_limit(&mut self, said: &str, refused: &Refused<'_>) -> bool {
