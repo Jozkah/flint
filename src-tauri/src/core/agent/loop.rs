@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 // Agent upstream traffic runs on `genai`, which is built against reqwest 0.13;
 // the rest of the app is still on 0.12, so the two `Client` types differ.
 use reqwest13::Client;
@@ -27,7 +27,7 @@ use tauri_plugin_agent_tools::hooks::Event as HookEvent;
 use crate::core::agent::session::SessionBudget;
 use crate::core::agent::upstream::{
     arguments_are_executable, collect_mcp_openai_tools_noted,
-    copy_optional_chat_params,
+    converter_http_client, copy_optional_chat_params,
     drop_malformed_tool_calls, execute_mcp_tool_calls_spilling, extract_choice_message, extract_tool_calls,
     load_assistant_config, neutralize_malformed_tool_calls, normalize_tool_call_args,
     parse_openai_messages, parse_tool_args, resolve_api_type_for_model, resolve_upstream_for_model,

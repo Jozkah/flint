@@ -32,8 +32,9 @@ use tokio_stream::StreamExt;
 use crate::core::agent::events::StreamEvent;
 use crate::core::agent::patience::{see_through, MAX_DROPS};
 use crate::core::agent::refusals::{self, Refused};
-use crate::core::agent::upstream::NativeCall;
+use crate::core::agent::upstream::{converter_http_client, plan_native, NativeCall};
 use crate::core::openai_schema::normalize_openai_tool_parameters_schema;
+use crate::core::server::converters::OpenAIResponsesConverter;
 
 /// How long a pooled connection may sit idle. Deliberately shorter than any
 /// plausible upstream idle timeout: a turn spends minutes running tools with no
@@ -1176,7 +1177,12 @@ pub(crate) async fn stream_chat_completions(
     events: &mpsc::UnboundedSender<StreamEvent>,
     sending: Sending<'_>,
 ) -> Result<serde_json::Value, String> {
+    let responses = OpenAIResponsesConverter::new();
     see_through(upstream_url, body, events, |body| {
+        if refusals::goes_over_responses(body) {
+            let client = converter_http_client();
+            return Ok(plan_native(&client, upstream_url, api_keys, &responses, body, sending));
+        }
         plan_chat(http, upstream_url, api_keys, api_type, body, sending)
     })
     .await
@@ -1421,7 +1427,8 @@ async fn attempt_with_key(
             ));
         }
 
-        let refused = Refused { url, sent, reply_limit: plan.wire.reply_limit() };
+        let status = failure.status();
+        let refused = Refused { url, sent, status, reply_limit: plan.wire.reply_limit() };
         if !progressed && failure.objection().is_some_and(|said| refusals::learn(&refused, said)) {
             let error = state.last_err.clone();
             return KeyOutcome::Done(Err(Ended { learned: true, ..Ended::for_good(error) }));

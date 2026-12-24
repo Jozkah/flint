@@ -106,15 +106,16 @@ impl Settings {
         self.learn_limit(said, refused) || self.learn_names(said, refused.sent)
     }
 
-    /// Puts it down to the effort, when nothing else was `understood` in what
-    /// was `said` and it reads that way. Refused without one as well, a request
-    /// has something else wrong with it, and the effort is cleared.
-    pub(super) fn suspect(&mut self, understood: bool, said: &str, sent: &Value) {
-        if understood {
+    /// Puts a refusal nothing else was understood in down to the effort, when it
+    /// reads that way. Refused without one as well, a request has something else
+    /// wrong with it, and the effort is cleared.
+    pub(super) fn suspect(&mut self, said: &str, refused: &Refused<'_>) {
+        // Anything else is trouble with the reply, or with the server.
+        if !matches!(refused.status, Some(400 | 422)) {
             return;
         }
         self.suspect =
-            effort_of(sent).filter(|_| says(said, &ABOUT_THINKING)).map(str::to_string);
+            effort_of(refused.sent).filter(|_| says(said, &ABOUT_THINKING)).map(str::to_string);
     }
 
     fn learn_limit(&mut self, said: &str, refused: &Refused<'_>) -> bool {

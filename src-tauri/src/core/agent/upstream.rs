@@ -2411,20 +2411,37 @@ pub(crate) async fn stream_converted_chat_completions(
     sending: Sending<'_>,
 ) -> Result<serde_json::Value, String> {
     super::patience::see_through(upstream_url, body, events, |body| {
-        Ok(ChatPlan {
-            upstream_url,
-            keys: keys_to_try(api_keys),
-            replaceable: sending.replaceable,
-            wire: Wire::Native(NativeCall::new(
-                client,
-                upstream_url,
-                converter,
-                body,
-                sending.client_request_id,
-            )),
-        })
+        Ok(plan_native(client, upstream_url, api_keys, converter, body, sending))
     })
     .await
+}
+
+pub(super) fn plan_native<'a>(
+    client: &Client,
+    upstream_url: &'a str,
+    api_keys: &'a [String],
+    converter: &'a dyn UpstreamConverter,
+    body: &serde_json::Value,
+    sending: Sending<'a>,
+) -> ChatPlan<'a> {
+    ChatPlan {
+        upstream_url,
+        keys: keys_to_try(api_keys),
+        replaceable: sending.replaceable,
+        wire: Wire::Native(NativeCall::new(
+            client,
+            upstream_url,
+            converter,
+            body,
+            sending.client_request_id,
+        )),
+    }
+}
+
+/// The client for requests in a provider's own format.
+pub(super) fn converter_http_client() -> Client {
+    static CLIENT: std::sync::LazyLock<Client> = std::sync::LazyLock::new(Client::new);
+    CLIENT.clone()
 }
 
 /// One request in a provider's own format, ready to go out with any of its keys.

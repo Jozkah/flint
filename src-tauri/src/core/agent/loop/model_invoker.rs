@@ -122,11 +122,6 @@ pub(super) async fn wire_for(
     }
 }
 
-pub(super) fn converter_http_client() -> reqwest::Client {
-    static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
-    CLIENT.clone()
-}
-
 /// The identity a provenance record is reported under (upstream #9056).
 #[derive(Debug, Default, Clone)]
 pub(super) struct ProvenanceIdentity {

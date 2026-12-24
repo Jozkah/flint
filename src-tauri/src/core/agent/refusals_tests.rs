@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::core::agent::refusals;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A server that turns down each request `objects` has something to say about,
@@ -38,6 +39,12 @@ impl Fussy {
     /// What it was sent, refused or not.
     fn sent(&self) -> Vec<Value> {
         self.heard.lock().expect("heard").iter().map(|(_, body)| body.clone()).collect()
+    }
+
+    /// Where it was asked.
+    fn paths(&self) -> Vec<String> {
+        let heard = self.heard.lock().expect("heard");
+        heard.iter().map(|(path, _)| path.trim_start_matches("/v1/").to_string()).collect()
     }
 
     async fn asked(&self, format: Option<&str>, body: &Value) -> Result<Value, String> {
@@ -228,6 +235,19 @@ async fn an_effort_that_was_not_to_blame_is_asked_for_again() {
     assert_eq!(server.sent()[refused]["reasoning_effort"], "medium");
 }
 
+/// Trouble with a reply is no word against what was asked for.
+#[tokio::test]
+async fn an_effort_is_not_blamed_for_a_server_that_stumbles() {
+    let stumbled = AtomicBool::new(false);
+    let server = Fussy::new(move |_| {
+        let first = !stumbled.swap(true, Ordering::Relaxed);
+        first.then(|| (500, openai("The reasoning parser failed.")))
+    })
+    .await;
+    server.answers(None, &step()).await;
+    assert_eq!(server.sent()[1]["reasoning_effort"], "medium");
+}
+
 #[tokio::test]
 async fn a_setting_the_server_does_not_take_is_left_out() {
     for (who, key, refusal) in [
@@ -359,6 +379,105 @@ async fn requests_refused_at_the_same_time_are_all_answered() {
     let server = Fussy { addr, heard: Default::default() };
     let body = step();
     tokio::join!(server.answers(None, &body), server.answers(None, &body));
+}
+
+// -- Thinking and tools in one request.
+
+const NOT_BOTH: &str = "Function tools with reasoning_effort are not supported for house-model in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.";
+
+/// OpenAI's newest models: over chat/completions they take tools only from who
+/// does not have them think. `next` is what the Responses API says.
+async fn newest(next: impl Fn(&Value) -> Refusal + Send + 'static) -> Fussy {
+    Fussy::new(move |body| {
+        if body.get("messages").is_none() {
+            return next(body);
+        }
+        let both = body.get("tools").is_some() && body["reasoning_effort"] != "none";
+        both.then(|| (400, openai(NOT_BOTH)))
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_model_that_cannot_do_both_here_is_asked_where_it_can() {
+    for body in [step(), without(&step(), "reasoning_effort")] {
+        let server = newest(|_| None).await;
+        server.answers(None, &body).await;
+        server.answers(None, &body).await;
+        assert_eq!(server.paths(), ["chat/completions", "responses", "responses"]);
+        for sent in &server.sent()[1..] {
+            assert_eq!(sent["tools"][0]["name"], "read");
+            assert_eq!(sent.pointer("/reasoning/effort"), body.get("reasoning_effort"));
+        }
+    }
+}
+
+/// What it says there is about the request, not about the place.
+#[tokio::test]
+async fn it_stays_there_once_it_has_answered() {
+    let server = newest(|body| {
+        let input = body["input"].to_string();
+        if body.get("temperature").is_some() {
+            return Some((400, openai("Unsupported parameter: 'temperature' is not supported with this model.")));
+        }
+        input.contains("LOUD").then(|| (400, openai("Invalid value: a message of this kind.")))
+    })
+    .await;
+    server.answers(None, &step()).await;
+    let mut loud = step();
+    loud["messages"][1]["content"] = json!("LOUD");
+    let error = server.asked(None, &loud).await.expect_err("refused");
+    assert!(error.contains("a message of this kind"), "{error}");
+    server.answers(None, &step()).await;
+    let paths = server.paths();
+    assert_eq!(paths[0], "chat/completions");
+    assert!(paths[1..].iter().all(|path| path == "responses"), "{paths:?}");
+}
+
+/// A gateway that knows chat/completions alone says so in many ways.
+#[tokio::test]
+async fn a_model_with_one_endpoint_calls_tools_without_thinking() {
+    for (status, words) in [
+        (404, json!({ "detail": "Not Found" })),
+        (405, json!({ "detail": "Method Not Allowed" })),
+        (400, openai("Unsupported endpoint.")),
+        (500, openai("not implemented")),
+    ] {
+        let server = newest(move |_| Some((status, words.clone()))).await;
+        server.answers(None, &step()).await;
+        server.answers(None, &step()).await;
+        let chat = "chat/completions";
+        assert_eq!(server.paths(), [chat, "responses", chat, chat], "{status}");
+        let sent = server.sent();
+        for body in &sent[2..] {
+            assert_eq!(body["reasoning_effort"], "none", "{status}");
+            assert_eq!(body["tools"], sent[0]["tools"], "{status}");
+        }
+        // Where there are none, it thinks as before.
+        server.answers(None, &without(&step(), "tools")).await;
+        assert_eq!(server.sent()[4]["reasoning_effort"], "medium", "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_model_that_cannot_stop_thinking_is_reported_in_the_words_that_say_why() {
+    let server = Fussy::new(|body| {
+        if body.get("messages").is_none() {
+            return Some((404, json!({ "detail": "Not Found" })));
+        }
+        if body["reasoning_effort"] == "none" {
+            return Some((400, openai("Unsupported value: 'reasoning_effort' does not support 'none' with this model. Supported values are: 'low', 'medium', 'high', and 'xhigh'.")));
+        }
+        body.get("tools").map(|_| (400, openai(NOT_BOTH)))
+    })
+    .await;
+    for asked in [4, 5] {
+        let error = server.asked(None, &step()).await.expect_err("refused");
+        assert!(error.contains("Function tools with reasoning_effort are not supported"), "{error}");
+        assert_eq!(server.sent().len(), asked);
+    }
+    server.answers(None, &without(&step(), "tools")).await;
+    assert_eq!(server.sent()[5]["reasoning_effort"], "medium");
 }
 
 // -- What the model thought before.

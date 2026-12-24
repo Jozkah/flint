@@ -12,9 +12,11 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use regex::Regex;
 use serde_json::Value;
 
+mod beside_tools;
 mod settings;
 mod thinking;
 
+pub(super) use beside_tools::goes_over_responses;
 pub(super) use thinking::is_not_taken as takes_no_thinking;
 
 /// How often one reply is asked for in another way. Each time follows a refusal
@@ -26,19 +28,27 @@ pub(super) const MAX_ROUNDS: u32 = 20;
 struct Known {
     settings: settings::Settings,
     thinking: thinking::Thinking,
+    beside_tools: beside_tools::BesideTools,
 }
 
 impl Known {
     fn fit(&self, url: &str, body: &mut Value) {
         self.settings.fit(body);
         self.thinking.fit(url, body);
+        self.beside_tools.fit(body);
     }
 
     fn learn(&mut self, refused: &Refused<'_>, complaint: &str) {
+        // It names the effort as well, and there is nothing wrong with that.
+        if self.beside_tools.learn(complaint) {
+            return;
+        }
         // Each reads it: one refusal can name more than one thing.
         let mut understood = self.thinking.learn(complaint, refused.sent);
         understood |= self.settings.learn(complaint, refused);
-        self.settings.suspect(understood, complaint, refused.sent);
+        if !understood && !self.beside_tools.turned_away(refused.sent) {
+            self.settings.suspect(complaint, refused);
+        }
     }
 }
 
@@ -72,6 +82,8 @@ pub(super) struct Refused<'a> {
     pub(super) url: &'a str,
     /// What was sent, as [`fit`] gave it.
     pub(super) sent: &'a Value,
+    /// The HTTP status, or none for an error inside the stream.
+    pub(super) status: Option<u16>,
     /// The most the reply could run to. A provider's own format can name a
     /// limit where `sent` has none.
     pub(super) reply_limit: Option<u64>,
@@ -91,6 +103,14 @@ pub(super) fn learn(refused: &Refused<'_>, said: &str) -> bool {
         log::warn!("agent: {url} refused a request to {} and is asked in another way: {said}", model_of(sent));
     }
     learned
+}
+
+/// Notes that the server answered a request as it was `sent`.
+pub(super) fn answered(url: &str, sent: &Value) {
+    let key = (url.to_string(), model_of(sent).to_string());
+    if let Some(known) = known().get_mut(&key) {
+        known.beside_tools.answered(sent);
+    }
 }
 
 /// A refusal without what it quotes of the request: a conversation about the
