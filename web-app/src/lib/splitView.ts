@@ -2,6 +2,7 @@ import { toast } from 'sonner'
 import { route } from '@/constants/routes'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import {
+  PRIMARY_PANE,
   useSplitConversation,
   type AddPaneResult,
   type SplitTarget,
@@ -48,6 +49,26 @@ export function currentPrimary(
     }
   }
   return null
+}
+
+/**
+ * Going to a chat's or a room's address shows it, also when it was the main
+ * pane's already and another pane stood in front: neither the address nor the
+ * conversation changes then. A Cowork session has no address of its own, so
+ * `selectSession` does this for it. Returns what ends it.
+ */
+export function followOpenedConversations(router: {
+  subscribe: (
+    event: 'onBeforeNavigate',
+    fn: (e: { toLocation: { pathname: string } }) => void
+  ) => () => void
+}): () => void {
+  return router.subscribe('onBeforeNavigate', ({ toLocation }) => {
+    const { pathname } = toLocation
+    if (threadPath.test(pathname) || roomPath.test(pathname)) {
+      useSplitConversation.getState().setActivePane(PRIMARY_PANE)
+    }
+  })
 }
 
 /** Show `target` as the route's own conversation. */
