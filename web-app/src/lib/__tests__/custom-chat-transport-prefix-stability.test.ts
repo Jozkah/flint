@@ -834,9 +834,9 @@ describe("a server of the user's own", () => {
 describe('a window found to be small while the request is prepared', () => {
   /** Drops a tool when it is told, as Cowork does. */
   class Fits extends CustomChatTransport {
-    fitted: number[] = []
-    protected override fitSmallWindow(messages: UIMessage[]) {
-      this.fitted.push(messages.length)
+    fitted: number[][] = []
+    protected override fitSmallWindow(messages: UIMessage[], window: number) {
+      this.fitted.push([messages.length, window])
       this.tools = Object.fromEntries(
         Object.entries(this.tools).filter(([name]) => name !== 'tool_a')
       )
@@ -866,7 +866,7 @@ describe('a window found to be small while the request is prepared', () => {
     h.getModelProps.mockResolvedValue({ nCtx: 16_384 })
     const transport = new Fits('you are jan', 'thread-fit')
     await drain(await send(transport, [user('u1', 'hi')]))
-    expect(transport.fitted).toEqual([1])
+    expect(transport.fitted).toEqual([[1, 16_384]])
     expect(sentTools()).not.toContain('tool_a')
     expect(transport.runningWindow).toBe(16_384)
   })

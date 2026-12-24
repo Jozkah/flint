@@ -18,6 +18,8 @@ export type CoworkRunPromptInput = {
   config: CoworkRunConfig
   /** The names of the tools advertised on this request. */
   availableTools: string[]
+  /** The model's window is small: the skills are only named. */
+  smallWindow: boolean
   mcp: {
     /** Whether the MCP tools have been read for this run yet. */
     read: boolean
@@ -73,7 +75,7 @@ export function coworkRunPrompt(input: CoworkRunPromptInput): string {
     bashAvailable: sandboxEnforces(),
     subagentNames: config.allowSubagents ? config.subagentNames : [],
     webSearch: config.webSearch,
-    skillsBlock: skillCatalogBlock(undefined, config.readOnlyFolder, config.smallWindow),
+    skillsBlock: skillCatalogBlock(undefined, config.readOnlyFolder, input.smallWindow),
     skillActivationBlock: skillActivationBlock(input.activeSkills),
     workProfileBlock: useWorkProfiles.getState().blockFor(threadId),
     assistantProfileBlock: assistantProfile,

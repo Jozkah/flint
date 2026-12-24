@@ -410,15 +410,17 @@ function instructionsBlock(
 }
 
 /** Marker text matches chat's, so the same renderer turns it into source chips. */
-const WEB_BLOCK = [
-  '# Web',
-  '',
-  'You can search with `web_search` and read pages with `web_fetch`. Use them',
-  'whenever the task needs current or external information. When a statement',
-  'rests on a source, cite it inline right after that statement as',
-  '[[cite:URL]], using the full URL from a `web_search` result. Do not add a',
-  'separate sources section. `image_search` finds a cover or photo to show.',
-].join('\n')
+const webBlock = (opts: CoworkPromptOptions) =>
+  [
+    '# Web',
+    '',
+    'You can search with `web_search` and read pages with `web_fetch`. Use them',
+    'whenever the task needs current or external information. When a statement',
+    'rests on a source, cite it inline right after that statement as',
+    '[[cite:URL]], using the full URL from a `web_search` result. Do not add a',
+    'separate sources section.' +
+      (hasTool(opts, 'image_search') ? ' `image_search` finds a cover or photo to show.' : ''),
+  ].join('\n')
 
 function workspaceBlock(opts: CoworkPromptOptions): string {
   const lines = ['# Workspace', '']
@@ -643,7 +645,7 @@ export function buildCoworkSystemPrompt(opts: CoworkPromptOptions): string {
   if (opts.readOnlyFolder && opts.projectTooling?.trim()) {
     blocks.push(opts.projectTooling.trim())
   }
-  if (opts.webSearch && hasTool(opts, 'web_search') && hasTool(opts, 'web_fetch')) blocks.push(WEB_BLOCK)
+  if (opts.webSearch && hasTool(opts, 'web_search') && hasTool(opts, 'web_fetch')) blocks.push(webBlock(opts))
   if (subagentsOffered(opts)) {
     blocks.push(subagentGuide(opts.subagentNames, { team: hasTool(opts, 'team') }))
     const hint = sweepHint(opts.userRequest)
@@ -710,7 +712,7 @@ export function buildSubagentSystemPrompt(
     // A child probes for runtimes as readily as its parent, so it is told
     // the same environment facts.
     ...(environment ? [environment] : []),
-    ...(opts.webSearch ? [WEB_BLOCK] : []),
+    ...(opts.webSearch ? [webBlock({ ...opts, planMode: false, subagentNames: [] })] : []),
     [
       '# Scope',
       '',

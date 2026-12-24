@@ -581,11 +581,6 @@ export type CoworkToolOptions = {
    * them with `enable_tools`. Undefined advertises everything, as before.
    */
   offerGroups?: readonly ToolGroupId[]
-  /**
-   * The model's window is small: more of the set waits behind `enable_tools`
-   * (the `smallWindowOnly` groups), and the prompt only names the skills.
-   */
-  smallWindow?: boolean
 }
 
 /** Windows at or under this many tokens get the slim tool set in a campaign. */
@@ -663,7 +658,6 @@ export function coworkToolSignature(
     opts.campaignCoordinator ? 'campaign' : 'nocampaign',
     opts.slim ?? 'full',
     offerSignature(opts.offerGroups ? new Set(opts.offerGroups) : undefined),
-    opts.smallWindow ? 'small' : 'roomy',
     useVisualizeConfig.getState().enabled ? 'viz' : 'noviz',
     // Readiness is part of the signature because it changes the advertised
     // tools: a shell that starts after a retry must produce a different tool

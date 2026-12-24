@@ -20,9 +20,12 @@ import { coworkToolsFromSchemas } from '@/lib/coworkTools'
 import {
   ENABLE_TOOLS_NAME,
   enableToolsTool,
+  smallWindowRules,
   splitToolGroups,
   type ToolGroupId,
 } from '@/lib/coworkToolGroups'
+import { estimateTokens } from '@/lib/context-manager'
+import type { SmallContextMode } from '@/lib/smallContext'
 import { estimatePreRunContext } from '@/lib/coworkContext'
 import type { ContextAccounting } from '@/lib/coworkReadiness'
 
@@ -35,8 +38,8 @@ export type CoworkPreRunInput = {
     subagentNames: string[]
     /** Groups a run would start with; omitted measures the full set. */
     offerGroups?: readonly ToolGroupId[]
-    /** A run on a small window holds back more of them. */
-    smallWindow?: boolean
+    /** Whether a run on a small window holds back more of them. */
+    smallContextMode?: SmallContextMode
   }
   /** The backend's schemas when already read, else null (never fetched here). */
   backendSchemas: readonly ToolSchema[] | null
@@ -48,13 +51,19 @@ export function coworkPreRunContext(
   input: CoworkPreRunInput
 ): ContextAccounting {
   const built = coworkToolsFromSchemas(input.backendSchemas ?? [], input.tools)
-  const split = splitToolGroups(
-    built,
-    input.tools.offerGroups ? new Set(input.tools.offerGroups) : undefined,
-    input.tools.smallWindow
+  const offer = input.tools.offerGroups ? new Set(input.tools.offerGroups) : undefined
+  const rules = smallWindowRules(
+    input.tools.smallContextMode ?? 'never',
+    input.configuredContextTokens,
+    estimateTokens(buildCoworkSystemPrompt(input.prompt))
   )
+  const split = splitToolGroups(built, offer, rules)
   return estimatePreRunContext({
-    systemPrompt: buildCoworkSystemPrompt(input.prompt),
+    systemPrompt: buildCoworkSystemPrompt({
+      ...input.prompt,
+      // What waits is not spoken of either. Known only once the tools are.
+      ...(rules && input.backendSchemas ? { availableTools: Object.keys(split.lean) } : {}),
+    }),
     toolSchemas:
       split.heldGroups.length > 0
         ? { ...split.lean, [ENABLE_TOOLS_NAME]: enableToolsTool(split.heldGroups) }

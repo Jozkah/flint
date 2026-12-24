@@ -10,7 +10,6 @@ import { type ContextAccounting, type ReadinessManifest, parseSkillRequests, res
 import { configuredContextTokens } from '@/lib/coworkContextWindow'
 import type { SubagentDefinition } from '@/lib/coworkSubagentRegistry'
 import { groupsToOffer } from '@/lib/coworkToolGroups'
-import { smallContextActive } from '@/lib/smallContext'
 import { useMemo } from 'react'
 import type { WorktreeRecord } from '@/hooks/useCoworkWorktrees'
 import type { LoadedTooling } from '@/lib/projectTooling'
@@ -76,10 +75,7 @@ export function useCoworkReadiness({
   composerPrompt,
   selectedModel,
 }: CoworkReadinessInputs) {
-  const smallWindow = smallContextActive(
-    useLeanToolsConfig((s) => s.smallContextMode),
-    configuredContextTokens(modelCapabilities)
-  )
+  const smallContextMode = useLeanToolsConfig((s) => s.smallContextMode)
   const preRunContext = useMemo<ContextAccounting | null>(() => {
     if (runContext) return null
     const planMode = isReadOnly(mode)
@@ -115,7 +111,7 @@ export function useCoworkReadiness({
         subagentNames,
         // What a run started with no message yet would carry: the core set.
         offerGroups: groupsToOffer({ text: '', history: messages ?? [] }),
-        smallWindow,
+        smallContextMode,
       },
       backendSchemas: peekAgentToolSchemas(folder ?? undefined, 'session'),
       messages: hasTurns ? null : [],
@@ -138,7 +134,7 @@ export function useCoworkReadiness({
     webSearchEnabled,
     hasTurns,
     modelCapabilities,
-    smallWindow,
+    smallContextMode,
   ])
   const readiness = useMemo<ReadinessManifest>(() => {
     const registry = mergeSkillRegistry(compat, {

@@ -241,7 +241,7 @@ vi.mock('@/lib/coworkTransport', () => ({
       this.memoryBinding = binding
     }
     neededGroups: string[] = []
-    narrowToSmallWindow() {}
+    fitTools = vi.fn()
     async refreshTools() {}
     measureContext() {
       return {
@@ -1765,7 +1765,7 @@ describe('the window a run is planned for', () => {
     h.serverWindow.mockResolvedValue(16384)
     seedSession(mine)
     await renderRoute()
-    expect((await run()).config.smallWindow).toBe(true)
+    expect((await run()).fitTools).toHaveBeenCalledWith(expect.any(Array), 16384)
     expect(h.serverWindow).toHaveBeenCalledWith(binding.baseUrl, 'qwen3-4b', undefined)
   })
 
@@ -1773,7 +1773,7 @@ describe('the window a run is planned for', () => {
     h.serverWindow.mockResolvedValue(131072)
     seedSession(mine)
     await renderRoute()
-    expect((await run()).config.smallWindow).toBe(false)
+    expect((await run()).fitTools).toHaveBeenCalledWith(expect.any(Array), 131072)
   })
 
   it('is the one an earlier run was refused at, when the server states none', async () => {
@@ -1785,7 +1785,18 @@ describe('the window a run is planned for', () => {
     seedSession(mine)
     await renderRoute()
     // Not the 32,768 every Qwen3 is taken for.
-    expect((await run()).config.smallWindow).toBe(false)
+    expect((await run()).fitTools).toHaveBeenCalledWith(expect.any(Array), 100_000)
+  })
+
+  // 13,000 tokens of tools whatever the task was: none could start in 16K.
+  it('leaves tools out for a session of a campaign too, but not those it runs on', async () => {
+    h.serverWindow.mockResolvedValue(16384)
+    seedSession({ ...mine, campaign: { id: 'c1', role: 'coordinator' } })
+    await renderRoute()
+    const { config, fitTools } = await run()
+    expect(config.slim).toBe('coordinator')
+    expect(config.offerGroups).toEqual(['campaign'])
+    expect(fitTools).toHaveBeenCalledWith(expect.any(Array), 16384)
   })
 })
 

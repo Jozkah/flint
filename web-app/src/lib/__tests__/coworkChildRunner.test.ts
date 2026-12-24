@@ -388,6 +388,15 @@ describe('a subagent on a small window', () => {
     expect(given()).toEqual(['read', 'write', 'bash'])
     expect(compaction).toHaveBeenCalledWith(expect.objectContaining({ window: 8_192 }))
   })
+
+  it('goes without what there is no room for, and first without what only the run needs', async () => {
+    const sized = (tokens: number) => ({ description: 'x'.repeat(tokens * 3.5) })
+    const tools = { read: sized(500), bash: sized(1_000), git: sized(6_000), docker: sized(5_000) }
+    await createChildRunner(
+      small({ parentTools: () => tools as never, neededGroups: () => ['devops'] })
+    )('h', { subagent_name: 'explorer', description: 'Commit the change and push the branch' })
+    expect(given()).toEqual(['read', 'bash', 'git'])
+  })
 })
 
 describe('per-agent options in the child runner', () => {

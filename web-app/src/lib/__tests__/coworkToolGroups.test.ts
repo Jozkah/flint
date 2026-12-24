@@ -10,6 +10,7 @@ import {
   ENABLE_TOOLS_NAME,
   enableToolsTool,
   groupOf,
+  groupsInUse,
   groupsToOffer,
   offerSignature,
   parseEnableRequest,
@@ -115,7 +116,7 @@ describe('a small window', () => {
   }
 
   it('starts with what any task needs and holds the rest of the core set back', () => {
-    const { lean, held, heldGroups } = splitToolGroups(tools, new Set(), true)
+    const { lean, held, heldGroups } = splitToolGroups(tools, new Set(), { level: 'small' })
     expect(Object.keys(lean)).toEqual(['read', 'bash', 'ask', 'todo', 'skill_read', 'web_search'])
     expect(Object.keys(held)).toHaveLength(12)
     expect(heldGroups).toEqual(
@@ -138,9 +139,60 @@ describe('a small window', () => {
     expect(offered('draw a chart of the results')).toContain('widgets')
     expect(offered('<conversation-mention id="t1">')).toContain('sessions')
     expect(groupsToOffer({ text: 'go on', history: [called('task')] })).toContain('subagents')
-    const { lean } = splitToolGroups(tools, new Set(offered('commit and push')), true)
+    const { lean } = splitToolGroups(tools, new Set(offered('commit and push')), { level: 'small' })
     expect(lean).toHaveProperty('git')
     expect(lean).not.toHaveProperty('task')
+  })
+
+  // In 8K the instructions and those six took 7,400 tokens: nothing could be asked.
+  it('keeps only files, shell and questions where the window is tiny', () => {
+    const { lean, heldGroups } = splitToolGroups(tools, new Set(), { level: 'tiny' })
+    expect(Object.keys(lean)).toEqual(['read', 'bash', 'ask'])
+    expect(heldGroups).toEqual(expect.arrayContaining(['web', 'todo', 'skills', 'git']))
+    const wanted = groupsToOffer({ text: 'search the web for the price, and use the deploy skill' })
+    expect(Object.keys(splitToolGroups(tools, new Set(wanted), { level: 'tiny' }).lean)).toEqual(
+      ['read', 'bash', 'ask', 'skill_read', 'web_search']
+    )
+    expect(groupsToOffer({ text: 'read C:/work/notes.txt' })).toContain('access')
+    expect(groupsToOffer({ text: 'and what does ~/.bashrc say' })).toContain('access')
+  })
+})
+
+/**
+ * A feature request of fifty words mentions ten subjects. The tools of all of
+ * them came to 17,000 tokens, and a 16K model refused the first message.
+ */
+describe('a small window with no room for every tool a request mentions', () => {
+  const tool = (tokens: number) => ({ description: 'x'.repeat(Math.round(tokens * 3.5)) })
+  const tools = {
+    read: tool(1000),
+    bash: tool(1000),
+    browser: tool(2000),
+    host_query: tool(1900),
+    git: tool(900),
+    memory_write: tool(400),
+  }
+  const all = new Set(['browser', 'host', 'git', 'memory'] as const)
+  const kept = (room: number, inUse: ('browser' | 'host' | 'git')[] = []) =>
+    Object.keys(splitToolGroups(tools, all, { level: 'small', room, inUse }).lean)
+
+  it('starts with as many as leave room for the conversation', () => {
+    expect(kept(10_000)).toEqual(Object.keys(tools))
+    expect(kept(5500)).toEqual(['read', 'bash', 'host_query', 'git', 'memory_write'])
+    expect(kept(3500)).toEqual(['read', 'bash', 'git', 'memory_write'])
+    expect(kept(2500)).toEqual(['read', 'bash', 'memory_write'])
+    // What any task needs always goes along.
+    expect(kept(100)).toEqual(['read', 'bash'])
+  })
+
+  it('says how to load the others', () => {
+    const { heldGroups } = splitToolGroups(tools, all, { level: 'small', room: 3500 })
+    expect(heldGroups).toEqual(['browser', 'host'])
+  })
+
+  it('lets go last of what the session has worked with', () => {
+    expect(kept(4500, ['browser'])).toEqual(['read', 'bash', 'browser', 'memory_write'])
+    expect(groupsInUse([user('look at the browser'), called('host_query')])).toEqual(['host'])
   })
 })
 

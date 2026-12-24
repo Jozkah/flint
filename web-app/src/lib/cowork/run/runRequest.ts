@@ -68,8 +68,6 @@ import { type FileOrigin } from '@/lib/fileActivity'
 import { loadGitStatus } from '@/lib/coworkGit'
 import { configuredContextTokens } from '@/lib/coworkContextWindow'
 import { planningCapabilities, runningWindow } from '@/lib/runningWindow'
-import { smallContextActive } from '@/lib/smallContext'
-import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
 import { useCoworkUserEdits } from '@/hooks/useCoworkUserEdits'
 import { withUserEditNotice } from '@/lib/coworkCodeEdit'
 import {
@@ -866,8 +864,6 @@ export async function runCoworkRequest(
     ),
     largestAcceptedPrompt(current?.turns)
   )
-  const isSmallWindow = (tokens: number | null) =>
-    smallContextActive(useLeanToolsConfig.getState().smallContextMode, tokens)
   // A campaign coordinator or task on a window of 32K or less gets the
   // slim tool set: the full one alone would fill most of it.
   const campaignSlim: 'coordinator' | 'task' | undefined =
@@ -889,17 +885,16 @@ export async function runCoworkRequest(
     allowSubagents: !campaignSlim,
     spawned: !!current && isSpawnedSession(current),
     slim: campaignSlim,
-    // Lean tool set: specialist groups this run's message, history or
-    // sender call for; the rest wait behind `enable_tools`. A campaign's
-    // slim set is already cut, so it keeps its own rules.
-    offerGroups: campaignSlim
-      ? undefined
-      : groupsToOffer({
-          text: text ?? '',
-          history: current?.messages ?? [],
-          fromSession: !!from,
-        }),
-    smallWindow: !campaignSlim && isSmallWindow(runWindow),
+    // Lean tool set: specialist groups this run's message, history, sender or
+    // part in a campaign call for; the rest wait behind `enable_tools`.
+    offerGroups: [
+      ...groupsToOffer({
+        text: text ?? '',
+        history: current?.messages ?? [],
+        fromSession: !!from,
+      }),
+      ...(current?.campaign?.role === 'coordinator' ? (['campaign'] as const) : []),
+    ],
     webSearch,
     // The campaign tools go to a top-level session that is not itself a
     // campaign task, and only when there is a repository to branch from.
@@ -957,17 +952,6 @@ export async function runCoworkRequest(
     temporary: false,
   })
   if ((await prepared(transport.refreshTools())) === STOPPED) return
-  // Now the count is a fact rather than a guess, so the readiness card can
-  // stop saying the tool set has not been built.
-  const advertised = Object.keys(transport.advertisedTools)
-  // Describes the session in view only: a background run must not rewrite
-  // the readiness card of the session the user is looking at.
-  if (sid === sessionIdRef.current) {
-    setAdvertisedToolCount(
-      builtinToolCount(advertised, (name) => transport.mcpServerFor(name))
-    )
-    setAdvertisedToolNames(advertised)
-  }
 
   // Missing-path reads this run has seen, shared by the run and its
   // children and dropped with it (janhq/jan#8906).
@@ -1105,7 +1089,19 @@ export async function runCoworkRequest(
   // payload exists: `messages` is what the request carries, and the transport
   // adds the system prompt and the advertised tools to it. Measuring earlier
   // would report a conversation one turn short of the one being sent.
+  transport.fitTools(messages, runWindow)
   const measured = transport.measureContext(messages, runWindow)
+  // Now the count is a fact rather than a guess, so the readiness card can
+  // stop saying the tool set has not been built.
+  const advertised = Object.keys(transport.advertisedTools)
+  // Describes the session in view only: a background run must not rewrite
+  // the readiness card of the session the user is looking at.
+  if (sid === sessionIdRef.current) {
+    setAdvertisedToolCount(
+      builtinToolCount(advertised, (name) => transport.mcpServerFor(name))
+    )
+    setAdvertisedToolNames(advertised)
+  }
 
   /**
    * Automatic compaction (`lib/compaction.ts`). On unless the model's Auto
@@ -1149,10 +1145,7 @@ export async function runCoworkRequest(
     getLearnedWindow: learnedWindow,
     setLearnedWindow: (tokens, msgs) => {
       rs.learnedWindow = tokens
-      if (!isSmallWindow(tokens)) return
-      transport.narrowToSmallWindow(
-        groupsToOffer({ text: text ?? '', history: msgs, fromSession: !!from })
-      )
+      transport.fitTools(msgs, tokens)
     },
     setCompacting: (on) => setCompacting(sid, on),
     pushLive: (turns) => pushLive(turns),

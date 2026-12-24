@@ -70,9 +70,14 @@ import {
 import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
 import { currentSubagentSettings } from '@/hooks/useSubagentSettings'
 import { clampMaxConcurrent, clampMaxDepth } from '@/lib/subagentSettings'
-import { groupsToOffer, splitToolGroups, type ToolGroupId } from '@/lib/coworkToolGroups'
+import {
+  groupsToOffer,
+  smallWindowRules,
+  splitToolGroups,
+  type ToolGroupId,
+} from '@/lib/coworkToolGroups'
+import { estimateTokens } from '@/lib/context-manager'
 import { runningWindow } from '@/lib/runningWindow'
-import { smallContextActive } from '@/lib/smallContext'
 import { checkLaunch, type LaunchInfo } from '@/lib/coworkSubagentLaunchGate'
 import type { CoworkMode } from '@/lib/coworkMode'
 import { labelSubagentOutput } from '@/lib/coworkSubagentSafety'
@@ -256,19 +261,18 @@ function offeredTools(
 ): Record<string, Tool> {
   const all = env.parentTools()
   const saved = env.definitions.find((d) => d.name === req.subagent_name)
-  if (
-    !env.neededGroups ||
-    req.allowed_tools?.length ||
-    saved?.allowed_tools?.length ||
-    !smallContextActive(useLeanToolsConfig.getState().smallContextMode, task.window)
-  ) {
-    return all
-  }
+  if (!env.neededGroups || req.allowed_tools?.length || saved?.allowed_tools?.length) return all
   const called = groupsToOffer({
     text: `${task.systemPrompt}\n${req.description}`,
     history: task.history,
   })
-  return splitToolGroups(all, new Set([...env.neededGroups(), ...called]), true).lean
+  const rules = smallWindowRules(
+    useLeanToolsConfig.getState().smallContextMode,
+    task.window,
+    estimateTokens(task.systemPrompt),
+    called
+  )
+  return rules ? splitToolGroups(all, new Set([...env.neededGroups(), ...called]), rules).lean : all
 }
 
 /**

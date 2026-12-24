@@ -525,8 +525,9 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   runningWindow: number | null = null
 
   /** The request about to be built goes to a small window: a transport that keeps its own tool set can cut it down here. */
-  protected fitSmallWindow(messages: UIMessage[]): void {
+  protected fitSmallWindow(messages: UIMessage[], windowTokens: number): void {
     void messages
+    void windowTokens
   }
 
   /** How long a model server that is down is waited for. */
@@ -2200,7 +2201,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       useLeanToolsConfig.getState().smallContextMode,
       maxContextTokens
     )
-    if (this.smallContext) this.fitSmallWindow(messagesToConvert)
+    if (this.smallContext) this.fitSmallWindow(messagesToConvert, maxContextTokens)
     // Memory is read once the window is known: a small window takes less of it.
     await this.refreshMemory(this.smallContext ? SMALL_CONTEXT_MEMORY_CHARS : undefined)
     const leanWindows = useLeanToolsConfig.getState().leanSmallWindows

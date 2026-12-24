@@ -96,16 +96,16 @@ describe('coworkPreRunContext', () => {
   })
 
   it('counts what a run on a small window would start with, not the whole set', () => {
-    const at = (smallWindow: boolean) => {
-      const base = input({ backendSchemas: [schema('read'), schema('git')] })
+    const at = (configuredContextTokens: number) => {
+      const base = input({ backendSchemas: [schema('read'), schema('git')], configuredContextTokens })
       return coworkPreRunContext({
         ...base,
-        tools: { ...base.tools, offerGroups: [], smallWindow },
+        tools: { ...base.tools, offerGroups: [], smallContextMode: 'auto' },
       })
     }
-    expect(tokens(at(true).categories.tools)).toBeLessThan(
-      tokens(at(false).categories.tools) / 2
-    )
+    const [tiny, small, large] = [8192, 32_768, 200_000].map(at)
+    expect(tokens(small.categories.tools)).toBeLessThan(tokens(large.categories.tools) / 2)
+    expect(tokens(tiny.categories.instructions)).toBeLessThan(tokens(small.categories.instructions))
   })
 
   it('leaves the conversation unknown when the session already has history', () => {

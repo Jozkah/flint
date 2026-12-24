@@ -245,6 +245,16 @@ describe('web block', () => {
     expect(p).toContain('web_fetch')
     expect(p).toContain('[[cite:URL]]')
   })
+
+  // On a small window it waits behind `enable_tools`; the instructions went on
+  // to speak of it as if it were there.
+  it('speaks of the search for pictures only where the model has it', () => {
+    const having = (availableTools: string[]) =>
+      buildCoworkSystemPrompt(opts({ webSearch: true, availableTools }))
+    expect(having(['web_search', 'web_fetch', 'image_search'])).toContain('`image_search`')
+    expect(having(['web_search', 'web_fetch'])).toContain('# Web')
+    expect(having(['web_search', 'web_fetch'])).not.toContain('image_search')
+  })
 })
 
 describe('project instructions (FLINT.md)', () => {

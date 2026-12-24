@@ -17,11 +17,17 @@ import { AGENT_TOOL_NAMES, sandboxEnforces } from '@/lib/agentTools'
 import { applyWebSearchToTools, buildCoworkTools, coworkToolSignature } from '@/lib/coworkTools'
 import {
   groupOf,
+  groupsInUse,
   groupsToOffer,
+  smallWindowRules,
   splitToolGroups,
   withoutEnable,
+  type SmallWindowRules,
   type ToolGroupId,
 } from '@/lib/coworkToolGroups'
+import { estimateTokens, estimateToolSchemaTokens } from '@/lib/context-manager'
+import { ROOM_TO_WORK } from '@/lib/toolRoom'
+import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
 import { refreshSkillCatalog, skillCatalogBlock } from '@/lib/skillCatalog'
 import {
   latestUserText,
@@ -143,6 +149,8 @@ export class CoworkChatTransport extends CustomChatTransport {
   private heldTools: Record<string, Tool> = {}
   private builtHeld: Record<string, Tool> = {}
   private openGroups = new Set<ToolGroupId>()
+  /** The window the tools were cut down to, once it proved small, and what else is in it. */
+  private fitted: { window: number; skills: string; prompt: number } | null = null
   /**
    * MCP tools of the servers that are on right now, re-read at every request.
    * Kept apart from `frozenTools`: the built-in set stays frozen for the run,
@@ -254,6 +262,7 @@ export class CoworkChatTransport extends CustomChatTransport {
     this.frozenTools = null
     this.heldTools = {}
     this.openGroups = new Set()
+    this.fitted = null
   }
 
   /** Held groups with a tool present that nothing has opened yet. */
@@ -299,28 +308,48 @@ export class CoworkChatTransport extends CustomChatTransport {
   }
 
   /**
-   * The model's window turned out to be small: the rest of the run is sent
-   * fewer tools, and a shorter skill list.
+   * On a small window, leaves out the tools it has no room for beside the
+   * instructions and the conversation, and shortens the skill list.
    *
-   * Only once in a run, as it re-reads the prompt from the top. What the run
-   * already works with stays: `offer`, what it started with and what it opened.
+   * The choice then holds until the window turns out smaller still or other
+   * skills apply, as a change has the prompt read again from the top.
    */
-  narrowToSmallWindow(offer: readonly ToolGroupId[]): void {
-    // A campaign session on a small window has a set of its own (`slim`).
-    if (this.config.smallWindow || this.config.slim || !this.config.offerGroups) return
+  fitTools(messages: UIMessage[], window?: number | null): void {
+    if (!this.frozenTools || !this.config.offerGroups) return
+    const size = Math.min(window || Infinity, this.fitted?.window ?? Infinity)
+    const skills = skillActivationBlock(this.activeSkills)
+    if (this.fitted?.window === size && this.fitted.skills === skills) return
+    const mode = useLeanToolsConfig.getState().smallContextMode
+    const inUse = [...this.openGroups, ...groupsInUse(messages)]
+    const rules = (prompt: number) =>
+      smallWindowRules(
+        mode,
+        Number.isFinite(size) ? Math.floor(size / this.estimateRatio()) : null,
+        prompt,
+        inUse
+      )
+    if (!rules(0)) return
     const started = configWithSkillGroups(this.config, this.activeSkills).offerGroups ?? []
-    this.config = {
-      ...this.config,
-      offerGroups: [...new Set([...started, ...offer])],
-      smallWindow: true,
-    }
-    if (!this.frozenTools) return
-    const { lean, held } = splitToolGroups(
-      this.childToolSet,
-      new Set(this.config.offerGroups),
-      true
-    )
+    const offer = [
+      ...new Set([...started, ...inUse, ...groupsToOffer({ text: '', history: messages })]),
+    ]
+    this.config = { ...this.config, offerGroups: offer }
+    this.fitted = { window: size, skills, prompt: 0 }
+    const all = this.childToolSet
+    // The instructions name the tools on offer: these are the longest they can get.
+    this.advertise(all, offer, { ...rules(0)!, room: undefined })
+    this.fitted.prompt = estimateTokens(this.buildSystemPrompt(messages))
+    this.advertise(all, offer, rules(this.fitted.prompt)!)
+  }
+
+  private advertise(
+    all: Record<string, Tool>,
+    offer: readonly ToolGroupId[],
+    rules: SmallWindowRules
+  ): void {
+    const { lean, held } = splitToolGroups(all, new Set(offer), rules)
     this.heldTools = held
+    this.openGroups = new Set()
     this.frozenTools = this.composeFrozen(lean)
     this.advertised =
       Object.keys(this.mcpOverlay).length > 0
@@ -329,8 +358,27 @@ export class CoworkChatTransport extends CustomChatTransport {
     this.tools = this.advertised ?? this.frozenTools
   }
 
-  protected override fitSmallWindow(messages: UIMessage[]): void {
-    this.narrowToSmallWindow(groupsToOffer({ text: '', history: messages }))
+  protected override fitSmallWindow(messages: UIMessage[], windowTokens: number): void {
+    this.fitTools(messages, windowTokens)
+  }
+
+  /** Why `groups` cannot be loaded, where that would leave the run no room to work in. */
+  lacksRoomFor(groups: readonly ToolGroupId[]): string | undefined {
+    if (!this.fitted) return undefined
+    const { window, prompt } = this.fitted
+    const wanted = Object.entries(this.heldTools).filter(([name]) =>
+      groups.includes(groupOf(name) as ToolGroupId)
+    )
+    const tools = estimateToolSchemaTokens({
+      ...this.frozenTools,
+      ...Object.fromEntries(wanted),
+    })
+    if (window - (prompt + tools) * this.seenRatio() >= ROOM_TO_WORK) return undefined
+    return (
+      `not loaded: ${groups.join(', ')}. This model's context window of ` +
+      `${window.toLocaleString('en-US')} tokens has no room for more tools beside the work itself. ` +
+      'Ask for fewer groups, or go on with the tools you have.'
+    )
   }
 
   /** The groups this run works with: those it started with and those it opened. */
@@ -492,7 +540,7 @@ export class CoworkChatTransport extends CustomChatTransport {
    */
   protected override skillTextsInPrompt(): string[] {
     return [
-      skillCatalogBlock(undefined, this.config.readOnlyFolder, this.config.smallWindow),
+      skillCatalogBlock(undefined, this.config.readOnlyFolder, !!this.fitted),
       skillActivationBlock(this.activeSkills),
     ]
   }
@@ -508,6 +556,7 @@ export class CoworkChatTransport extends CustomChatTransport {
       threadId: this.threadId,
       config: this.config,
       availableTools: Object.keys(this.advertisedTools),
+      smallWindow: !!this.fitted,
       mcp: {
         read: this.mcpRead,
         servers: this.mcpToolServers,

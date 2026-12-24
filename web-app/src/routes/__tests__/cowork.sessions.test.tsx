@@ -158,6 +158,7 @@ vi.mock('@/lib/coworkTransport', () => ({
       this.memoryBinding = binding
     }
     async refreshTools() {}
+    fitTools() {}
     measureContext() {
       return {
         categories: {
