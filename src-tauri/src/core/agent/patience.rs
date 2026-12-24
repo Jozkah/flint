@@ -14,26 +14,31 @@ use tokio::sync::mpsc;
 use super::continuation::{ask_for_the_rest, whole_len, whole_words, Rest};
 use super::events::StreamEvent;
 use super::genai_bridge::{next_delay, request, ChatPlan};
+use super::refusals;
 use super::verification::strip_reasoning;
 
 /// How many times one reply is picked up again. Each time costs the tokens it
 /// had already used, so a connection that never holds has to end somewhere.
 pub(super) const MAX_DROPS: u32 = 3;
 
-/// One reply to `body`, over as many requests as it takes. `plan` prepares the
-/// request for a body, in whichever format the provider speaks.
+/// One reply to `body` from the server at `url`, over as many requests as it
+/// takes. `plan` prepares the request for a body, in whichever format the
+/// provider speaks.
 pub(super) async fn see_through<'a>(
+    url: &str,
     body: &Value,
     events: &mpsc::UnboundedSender<StreamEvent>,
     plan: impl Fn(&Value) -> Result<ChatPlan<'a>, String>,
 ) -> Result<Value, String> {
     let mut reply = Reply::default();
     let mut drops = 0;
+    let mut refused = 0;
     loop {
-        let plan = plan(&reply.asked_in(body))?;
+        let sent = refusals::fit(url, &reply.asked_in(body));
+        let plan = plan(&sent)?;
         let (sink, heard) = mpsc::unbounded_channel();
         let asking = async {
-            let ended = request(&plan, &sink).await;
+            let ended = request(&plan, &sent, &sink).await;
             // Closes the channel, which is what ends the passing on.
             drop(sink);
             ended
@@ -47,6 +52,10 @@ pub(super) async fn see_through<'a>(
             }
             Err(ended) => ended,
         };
+        if ended.learned && refused < refusals::MAX_ROUNDS {
+            refused += 1;
+            continue;
+        }
         if drops >= ended.pick_ups {
             // Held back as a possible repeat, it never showed that it was none.
             reply.rest = None;

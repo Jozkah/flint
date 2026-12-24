@@ -84,8 +84,8 @@ fn native_end() -> Value {
 
 // -- The server.
 
-/// The JSON a request carried.
-async fn read_request(socket: &mut TcpStream) -> Value {
+/// Where a request went, and the JSON it carried.
+async fn read_request(socket: &mut TcpStream) -> (String, Value) {
     let mut bytes = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
@@ -99,7 +99,9 @@ async fn read_request(socket: &mut TcpStream) -> Value {
                 .and_then(|n| n.trim().parse().ok())
                 .unwrap_or(0);
             if body.len() >= length {
-                return serde_json::from_str(body).unwrap_or(Value::Null);
+                let path = head.split_whitespace().nth(1).unwrap_or_default();
+                let path = path.split('?').next().unwrap_or_default().to_string();
+                return (path, serde_json::from_str(body).unwrap_or(Value::Null));
             }
         }
         assert!(read > 0, "the request ended early");
@@ -113,7 +115,7 @@ async fn answer(listener: TcpListener, replies: Vec<String>) -> Vec<Value> {
     let mut open = Vec::new();
     for reply in replies {
         let (mut socket, _) = listener.accept().await.expect("accept");
-        sent.push(read_request(&mut socket).await);
+        sent.push(read_request(&mut socket).await.1);
         socket.write_all(reply.as_bytes()).await.expect("reply");
         socket.flush().await.expect("flush");
         // A FIN, not a reset: a reset can take back bytes nobody has read yet.
@@ -532,3 +534,6 @@ async fn a_native_provider_that_refuses_is_not_asked_again() {
         server.await.expect("asked once");
     }
 }
+
+#[path = "refusals_tests.rs"]
+mod refusals_tests;

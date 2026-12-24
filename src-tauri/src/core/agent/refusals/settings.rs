@@ -1,0 +1,206 @@
+//! The settings of a request: how it is answered, not what it asks. No message
+//! is worth failing over one of those.
+
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde_json::{json, Value};
+
+use super::{Complaint, Refused};
+
+/// What a request is about. Everything else in it is a setting.
+const ESSENTIAL: &[&str] = &["model", "stream", "messages", "tools", "response_format"];
+
+const EFFORT: &str = "reasoning_effort";
+const LIMIT: &str = "max_tokens";
+/// What OpenAI's newer models call it.
+const COMPLETION_LIMIT: &str = "max_completion_tokens";
+
+/// `max_tokens` in any of its spellings.
+static NAMES_LIMIT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"(?i)max[ _]?(output|completion|new)?[ _]?tokens|maximum tokens you requested").ok()
+});
+static WANTS_COMPLETION_LIMIT: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?i)\buse\b.{0,3}max_completion_tokens").ok());
+static NUMBER: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\d{1,3}(?:,\d{3})+\b|\d+").ok());
+/// What a refused effort is called where it is not called by its name.
+static ABOUT_THINKING: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)reasoning|effort|thinking|unknown (parameter|field)|unrecognized (request )?(argument|parameter|field)|unsupported (parameter|value)|extra inputs",
+    )
+    .ok()
+});
+
+/// Below this a number in a refusal is not a limit on a reply.
+const LEAST_LIMIT: u64 = 256;
+
+fn says(pattern: &LazyLock<Option<Regex>>, said: &str) -> bool {
+    pattern.as_ref().is_some_and(|re| re.is_match(said))
+}
+
+/// What one model at one address does not take.
+#[derive(Default)]
+pub(super) struct Settings {
+    without: BTreeSet<String>,
+    /// One by one: a model may take some efforts and not others.
+    efforts: BTreeSet<String>,
+    /// An effort that is left out on a guess. Refused without it as well, the
+    /// request had something else wrong with it.
+    suspect: Option<String>,
+    /// The longest reply it gives.
+    most: Option<u64>,
+    /// The provider's format named a limit nobody had asked for.
+    name_most: bool,
+    completion_limit: bool,
+}
+
+/// OpenAI, Azure, Claude and Bedrock refuse a word on how to choose among tools
+/// where there are none.
+pub(super) fn without_tools_no_choice(body: &mut Value) {
+    let tools = body.get("tools").and_then(Value::as_array);
+    if tools.is_some_and(|tools| !tools.is_empty()) {
+        return;
+    }
+    if let Some(body) = body.as_object_mut() {
+        for key in ["tools", "tool_choice", "parallel_tool_calls"] {
+            body.remove(key);
+        }
+    }
+}
+
+fn effort_of(body: &Value) -> Option<&str> {
+    body.get(EFFORT).and_then(Value::as_str)
+}
+
+impl Settings {
+    pub(super) fn fit(&self, body: &mut Value) {
+        let refused_effort = effort_of(body)
+            .is_some_and(|e| self.efforts.contains(e) || self.suspect.as_deref() == Some(e));
+        let Some(body) = body.as_object_mut() else {
+            return;
+        };
+        if refused_effort {
+            body.remove(EFFORT);
+        }
+        for key in &self.without {
+            // The usage a stream ends with is asked for further down.
+            if key == "stream_options" {
+                body.insert(key.clone(), Value::Null);
+            } else {
+                body.remove(key);
+            }
+        }
+        if let Some(most) = self.most {
+            let limit = [LIMIT, COMPLETION_LIMIT].into_iter().find(|key| body.contains_key(*key));
+            let too_much = match limit {
+                Some(key) => body[key].as_u64().is_some_and(|limit| limit > most),
+                None => self.name_most,
+            };
+            if too_much {
+                body.insert(limit.unwrap_or(LIMIT).to_string(), json!(most));
+            }
+        }
+        if self.completion_limit {
+            if let Some(limit) = body.remove(LIMIT) {
+                body.insert(COMPLETION_LIMIT.to_string(), limit);
+            }
+        }
+    }
+
+    pub(super) fn learn(&mut self, Complaint(said): &Complaint, refused: &Refused<'_>) {
+        let suspect = self.suspect.take();
+        if self.learn_limit(said, refused) || self.learn_names(said, refused.sent) {
+            self.efforts.extend(suspect);
+            return;
+        }
+        let effort = effort_of(refused.sent).map(str::to_string);
+        if effort.is_some() && says(&ABOUT_THINKING, said) {
+            self.suspect = effort;
+        }
+    }
+
+    fn learn_limit(&mut self, said: &str, refused: &Refused<'_>) -> bool {
+        let sent = refused.sent;
+        let asked = [LIMIT, COMPLETION_LIMIT].into_iter().find(|key| sent[*key].is_u64());
+        let Some(limit) = refused.reply_limit.filter(|_| says(&NAMES_LIMIT, said)) else {
+            return false;
+        };
+        if asked == Some(LIMIT) && says(&WANTS_COMPLETION_LIMIT, said) {
+            self.completion_limit = true;
+        } else if let Some(most) = most_allowed(said, limit) {
+            self.most = Some(most);
+            self.name_most = asked.is_none();
+        } else if let Some(key) = asked {
+            self.without.insert(key.to_string());
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn learn_names(&mut self, said: &str, sent: &Value) -> bool {
+        let mut learned = false;
+        if let Some(effort) = effort_of(sent) {
+            if speaks_of(said, EFFORT) || speaks_of(said, "reasoning.effort") {
+                self.efforts.insert(effort.to_string());
+                learned = true;
+            }
+        }
+        let usage_is_asked_for = sent.get("stream_options") != Some(&Value::Null);
+        let refused = sent
+            .as_object()
+            .into_iter()
+            .flat_map(|sent| sent.iter())
+            .filter(|(key, value)| match key.as_str() {
+                EFFORT | LIMIT | COMPLETION_LIMIT => false,
+                // Any other choice is what the request is about.
+                "tool_choice" => *value == "auto",
+                "stream_options" => false,
+                key => !ESSENTIAL.contains(&key),
+            })
+            .map(|(key, _)| key.as_str())
+            .chain(usage_is_asked_for.then_some("stream_options"))
+            .filter(|key| speaks_of(said, key));
+        for key in refused {
+            self.without.insert(key.to_string());
+            learned = true;
+        }
+        learned
+    }
+}
+
+/// Whether `said` is about the setting `key`, in whichever case it is written.
+fn speaks_of(said: &str, key: &str) -> bool {
+    let mut camel = String::new();
+    for part in key.split('_') {
+        let mut letters = part.chars();
+        match letters.next() {
+            Some(first) if !camel.is_empty() => camel.push(first.to_ascii_uppercase()),
+            Some(first) => camel.push(first),
+            None => {}
+        }
+        camel.push_str(letters.as_str());
+    }
+    // A word that is also an everyday one has to be named as a setting.
+    let before = if key.contains(['_', '.']) || key == "temperature" {
+        "(?:^|[^A-Za-z0-9_])"
+    } else {
+        r#"(?:["'`\[.]|(?:argument|param|parameter|field|property|name|key)s?(?: supplied)?:? )"#
+    };
+    let name = regex::escape(key);
+    Regex::new(&format!("(?i){before}(?:{name}|{camel})(?:[^A-Za-z0-9_]|$)"))
+        .is_ok_and(|re| re.is_match(said))
+}
+
+/// The largest number in `said` that is less than `ours`: what the server allows.
+fn most_allowed(said: &str, ours: u64) -> Option<u64> {
+    let numbers = NUMBER.as_ref()?;
+    let most = numbers
+        .find_iter(said)
+        .filter_map(|digits| digits.as_str().replace(',', "").parse::<u64>().ok())
+        .filter(|n| (LEAST_LIMIT..ours).contains(n))
+        .max()?;
+    Some(if said.to_lowercase().contains("exclusive") { most - 1 } else { most })
+}

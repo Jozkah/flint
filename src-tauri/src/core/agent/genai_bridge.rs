@@ -31,6 +31,7 @@ use tokio_stream::StreamExt;
 
 use crate::core::agent::events::StreamEvent;
 use crate::core::agent::patience::{see_through, MAX_DROPS};
+use crate::core::agent::refusals::{self, Refused};
 use crate::core::agent::upstream::NativeCall;
 use crate::core::openai_schema::normalize_openai_tool_parameters_schema;
 
@@ -235,6 +236,7 @@ const EXTRA_BODY_KEYS: &[&str] = &[
     "repeat_penalty",
     "parallel_tool_calls",
     "response_format",
+    "max_completion_tokens",
 ];
 
 /// The OpenAI `tool_choice` as genai's typed choice: `"auto"`, `"none"`,
@@ -253,6 +255,12 @@ fn tool_choice_from_body(body: &serde_json::Value) -> Option<ToolChoice> {
             .and_then(|n| n.as_str())
             .map(ToolChoice::tool),
     }
+}
+
+/// Whether the server is known to take no `stream_options`, which is how the
+/// usage is asked for.
+fn refuses_stream_options(body: &serde_json::Value) -> bool {
+    body.get("stream_options").is_some_and(serde_json::Value::is_null)
 }
 
 /// Split an OpenAI request body into the pieces `genai` takes. Unknown keys are
@@ -300,7 +308,7 @@ fn options_from_body(body: &serde_json::Value) -> ChatOptions {
         // The reconstructed completion needs usage, the final content, and the
         // merged tool calls; reasoning is carried back on the assistant message
         // so a follow-up turn can resend it.
-        capture_usage: Some(true),
+        capture_usage: Some(!refuses_stream_options(body)),
         capture_content: Some(true),
         capture_tool_calls: Some(true),
         capture_reasoning_content: Some(true),
@@ -1020,6 +1028,22 @@ impl Failure {
         }
     }
 
+    /// What the provider says against the request itself, as opposed to the key,
+    /// the account, or the load it is under.
+    fn objection(&self) -> Option<&str> {
+        match self.cause {
+            Cause::Status(
+                401 | 402 | 403 | 407 | 408 | 409 | 425 | 429 | 503 | 504 | 529,
+            ) => None,
+            Cause::Status(_) | Cause::Reported => Some(self.words()),
+            _ => None,
+        }
+    }
+
+    fn words(&self) -> &str {
+        if self.said.is_empty() { &self.described } else { &self.said }
+    }
+
     fn disposition(&self) -> Disposition {
         match self.cause {
             // A quota that is used up reads as a rate limit, but no wait
@@ -1159,15 +1183,17 @@ pub(crate) async fn stream_chat_completions(
     events: &mpsc::UnboundedSender<StreamEvent>,
     sending: Sending<'_>,
 ) -> Result<serde_json::Value, String> {
-    see_through(body, events, |body| {
+    see_through(upstream_url, body, events, |body| {
         plan_chat(http, upstream_url, api_keys, api_type, body, sending)
     })
     .await
 }
 
-/// One request: every key in turn, each for as long as it is worth it.
+/// One request, planned from `sent`: every key in turn, each for as long as it
+/// is worth it.
 pub(super) async fn request(
     plan: &ChatPlan<'_>,
+    sent: &serde_json::Value,
     events: &mpsc::UnboundedSender<StreamEvent>,
 ) -> Result<serde_json::Value, Ended> {
     let mut state = RetryState {
@@ -1180,7 +1206,7 @@ pub(super) async fn request(
         failing_since: plan.replaceable.then(Instant::now),
     };
     for (key_index, key) in plan.keys.iter().enumerate() {
-        match attempt_with_key(plan, events, key_index, *key, &mut state).await {
+        match attempt_with_key(plan, sent, events, key_index, *key, &mut state).await {
             KeyOutcome::Done(result) => return result,
             KeyOutcome::NextKey => {}
         }
@@ -1195,11 +1221,14 @@ pub(super) struct Ended {
     /// How many times a reply that broke off like this is worth picking up
     /// again. None when asking again would change nothing.
     pub(super) pick_ups: u32,
+    /// Refused in words that say what to change: asked again, it goes out
+    /// differently.
+    pub(super) learned: bool,
 }
 
 impl Ended {
     fn for_good(error: String) -> Self {
-        Self { error, pick_ups: 0 }
+        Self { error, pick_ups: 0, learned: false }
     }
 }
 
@@ -1253,6 +1282,14 @@ impl Wire<'_> {
             Wire::Native(call) => call.attempt(key, events, progressed).await,
         }
     }
+
+    /// The most the reply may run to, if the request says.
+    fn reply_limit(&self) -> Option<u64> {
+        match self {
+            Wire::Chat(call) => call.reply_limit,
+            Wire::Native(call) => call.reply_limit,
+        }
+    }
 }
 
 pub(super) struct ChatCall<'a> {
@@ -1264,6 +1301,7 @@ pub(super) struct ChatCall<'a> {
     http: reqwest13::Client,
     local: bool,
     client_request_id: Option<&'a str>,
+    reply_limit: Option<u64>,
 }
 
 /// The keys to try, in order; one attempt without any when there are none.
@@ -1297,8 +1335,21 @@ fn plan_chat<'a>(
             http: http_client_for_url(http, upstream_url),
             local: is_local_endpoint(upstream_url),
             client_request_id: sending.client_request_id,
+            reply_limit: reply_limit_in(body),
         })),
     })
+}
+
+/// The most a reply may run to, under each name a format has for it.
+pub(super) fn reply_limit_in(body: &serde_json::Value) -> Option<u64> {
+    [
+        "/max_tokens",
+        "/max_completion_tokens",
+        "/max_output_tokens",
+        "/generationConfig/maxOutputTokens",
+    ]
+    .iter()
+    .find_map(|at| body.pointer(at)?.as_u64())
 }
 
 /// What changes across the attempts of one call.
@@ -1345,6 +1396,7 @@ fn should_try_next(status: Option<u16>, key_index: usize, key_count: usize) -> b
 /// The attempts (with backoff) for one key.
 async fn attempt_with_key(
     plan: &ChatPlan<'_>,
+    sent: &serde_json::Value,
     events: &mpsc::UnboundedSender<StreamEvent>,
     key_index: usize,
     key: Option<&str>,
@@ -1368,13 +1420,18 @@ async fn attempt_with_key(
         state.last_err = upstream_failure_message(failure.status(), &failure.described);
         // A context overflow is not a transport problem: the caller
         // compacts and retries the turn itself, so mark it and stop.
-        let overflow_text = if failure.said.is_empty() { &failure.described } else { &failure.said };
-        if failure.status() == Some(413) || super::upstream::is_context_overflow_body(overflow_text) {
+        if failure.status() == Some(413) || super::upstream::is_context_overflow_body(failure.words()) {
             return KeyOutcome::gave_up(format!(
                 "[{}] {}",
                 super::upstream::CONTEXT_OVERFLOW_MARKER,
                 state.last_err
             ));
+        }
+
+        let refused = Refused { url, sent, reply_limit: plan.wire.reply_limit() };
+        if !progressed && failure.objection().is_some_and(|said| refusals::learn(&refused, said)) {
+            let error = state.last_err.clone();
+            return KeyOutcome::Done(Err(Ended { learned: true, ..Ended::for_good(error) }));
         }
 
         let disposition = failure.disposition();
@@ -1387,7 +1444,8 @@ async fn attempt_with_key(
                 (Disposition::Retry, _) => MAX_DROPS,
                 _ => 0,
             };
-            return KeyOutcome::Done(Err(Ended { error: state.last_err.clone(), pick_ups }));
+            let error = state.last_err.clone();
+            return KeyOutcome::Done(Err(Ended { pick_ups, ..Ended::for_good(error) }));
         }
 
         match disposition {

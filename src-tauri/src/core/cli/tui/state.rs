@@ -4353,7 +4353,8 @@ impl App {
         }
         // Reasoning effort: forwarded to the upstream via
         // `copy_optional_chat_params` so compatible providers (OpenAI, Gemini)
-        // adjust their reasoning depth. Incompatible providers ignore it.
+        // adjust their reasoning depth. A model that refuses it is asked again
+        // without (`agent::refusals`).
         body["reasoning_effort"] = serde_json::json!(self.reasoning_effort);
         body
     }

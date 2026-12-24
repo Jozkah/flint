@@ -2425,7 +2425,7 @@ pub(crate) async fn stream_converted_chat_completions(
     events: &mpsc::UnboundedSender<StreamEvent>,
     sending: Sending<'_>,
 ) -> Result<serde_json::Value, String> {
-    super::patience::see_through(body, events, |body| {
+    super::patience::see_through(upstream_url, body, events, |body| {
         Ok(ChatPlan {
             upstream_url,
             keys: keys_to_try(api_keys),
@@ -2449,6 +2449,8 @@ pub(super) struct NativeCall<'a> {
     converter: &'a dyn UpstreamConverter,
     body: String,
     client_request_id: Option<&'a str>,
+    /// See [`super::genai_bridge::reply_limit_in`].
+    pub(super) reply_limit: Option<u64>,
 }
 
 impl<'a> NativeCall<'a> {
@@ -2479,11 +2481,13 @@ impl<'a> NativeCall<'a> {
         } else {
             client.clone()
         };
+        let body = converter.convert_request(&body);
         Self {
             client,
             url,
             converter,
-            body: converter.convert_request(&body).to_string(),
+            reply_limit: super::genai_bridge::reply_limit_in(&body),
+            body: body.to_string(),
             client_request_id,
         }
     }
