@@ -674,11 +674,43 @@ fn plan_of(program: Program, args: Vec<String>, class: GitClass) -> GitPlan {
     }
 }
 
+/// `["log", "-- src/logs"]` means `["log", "--", "src/logs"]`: models glue the
+/// two together as in a shell line, and git refuses the whole argument. Only
+/// for commands that read, and only where it can mean one thing: a path with a
+/// space could as well be two, and a wrong guess would report "no commits".
+/// `splitGluedPath` in `web-app/src/lib/gitTool.ts` does the same.
+fn split_glued_path(sub: &str, args: &mut Vec<String>) {
+    if !matches!(
+        sub,
+        "log" | "diff" | "show" | "status" | "ls-files" | "ls-tree" | "blame" | "rev-list" | "shortlog"
+    ) || args.iter().any(|a| a == "--")
+    {
+        return;
+    }
+    let [.., before, last] = args.as_slice() else {
+        return;
+    };
+    let Some(path) = last.strip_prefix("-- ").map(str::trim) else {
+        return;
+    };
+    let is_value = matches!(
+        before.as_str(),
+        "-S" | "-G" | "-O" | "-L" | "--grep" | "--author" | "--committer" | "--format"
+    );
+    if path.is_empty() || path.contains(char::is_whitespace) || is_value {
+        return;
+    }
+    let path = path.to_string();
+    args.pop();
+    args.extend(["--".to_string(), path]);
+}
+
 fn git_plan(mut args: Vec<String>) -> Result<GitPlan, String> {
     while args.first().map(String::as_str) == Some("--no-pager") {
         args.remove(0);
     }
     let sub = git_subcommand(&args)?;
+    split_glued_path(&sub, &mut args);
     let rest: Vec<String> = args[1..].to_vec();
     deny_common_git(&sub, &rest)?;
     let mut plan = plan_of(Program::Git, args.clone(), GitClass::Local);
@@ -2736,6 +2768,26 @@ mod tests {
             program,
             &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
         )
+    }
+
+    #[test]
+    fn a_path_glued_to_its_dashes_is_split_off() {
+        let args = |a: &[&str]| p("git", a).unwrap().args;
+        assert_eq!(
+            args(&["log", "--all", "--oneline", "-- src/logs"]),
+            ["log", "--all", "--oneline", "--", "src/logs"]
+        );
+        assert_eq!(args(&["diff", "HEAD~1", "--  a.rs "]), ["diff", "HEAD~1", "--", "a.rs"]);
+        // A message, a search text, two possible paths, a separator already there.
+        for kept in [
+            &["commit", "-m", "-- wip"][..],
+            &["log", "-S", "-- x"],
+            &["log", "--grep", "-- x"],
+            &["log", "-- a b"],
+            &["log", "--", "-- a"],
+        ] {
+            assert_eq!(args(kept), kept);
+        }
     }
 
     /// The shared table (also read by the web app's tests), so the renderer's
