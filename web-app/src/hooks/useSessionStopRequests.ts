@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useServiceHub } from '@/hooks/useServiceHub'
+import { isMainWindow } from '@/lib/mainWindow'
 import { isPlatformTauri } from '@/lib/platform/utils'
 import { getStopListener } from '@/lib/sessionStopListener'
 import {
@@ -17,7 +18,7 @@ export function useSessionStopRequests() {
   const serviceHub = useServiceHub()
 
   useEffect(() => {
-    if (!isPlatformTauri()) return
+    if (!isPlatformTauri() || !isMainWindow()) return
     const listener = getStopListener()
     let unlisten: UnlistenFn | undefined
     let cancelled = false

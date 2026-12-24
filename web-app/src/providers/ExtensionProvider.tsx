@@ -3,10 +3,10 @@ import { markExtensionsLoaded } from '@/lib/extensionEvents'
 import { APIs } from '@/lib/service'
 import { EventEmitter } from '@/services/events/EventEmitter'
 import { EngineManager, ModelManager } from '@janhq/core'
-import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { emit } from '@tauri-apps/api/event'
 import { PropsWithChildren, useCallback, useEffect, useState } from 'react'
 import { useTranslation } from '@/i18n/react-i18next-compat'
+import { isMainWindow } from '@/lib/mainWindow'
 import { isChatWindow } from '@/lib/soloFlag'
 import { bootMark } from '@/lib/bootMarks'
 
@@ -19,18 +19,6 @@ const SOLO_EXTENSIONS = [
   '@janhq/rag-extension',
   '@janhq/vector-db-extension',
 ] as const
-
-// Secondary windows (logs, system monitor) reuse the same React bundle but
-// their Tauri capabilities do not grant hardware:*/llamacpp:*/etc. Loading
-// extensions there triggers ACL-denied invokes and would double-spawn the
-// llama-server router. Gate the whole pipeline on the main window.
-function isMainWindow(): boolean {
-  try {
-    return getCurrentWebviewWindow().label === 'main'
-  } catch {
-    return true
-  }
-}
 
 type SetupStatus = { key: string; vars?: Record<string, unknown> } | null
 
@@ -49,6 +37,10 @@ export function ExtensionProvider({ children }: PropsWithChildren) {
     window.core.engineManager = new EngineManager()
     window.core.modelManager = new ModelManager()
 
+    // Secondary windows (logs, system monitor) reuse the same React bundle but
+    // their Tauri capabilities do not grant hardware:*/llamacpp:*/etc. Loading
+    // extensions there triggers ACL-denied invokes and would double-spawn the
+    // llama-server router. Gate the whole pipeline on the main window.
     if (!isMainWindow() && !isChatWindow()) {
       setFinishedSetup(true)
       return
