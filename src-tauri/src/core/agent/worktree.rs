@@ -1725,7 +1725,7 @@ pub fn validate_repo_rel(p: &str) -> Result<(), String> {
 /// A link rather than a copy so a heavy directory — `node_modules`, a build
 /// cache — is shared with the source rather than duplicated for every worktree.
 #[cfg(unix)]
-fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
+pub(crate) fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
     std::os::unix::fs::symlink(target, link).map_err(|e| {
         format!(
             "could not link {} -> {}: {e}",
@@ -1742,30 +1742,70 @@ fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
 /// falls back to a junction, which needs no privilege and shares the directory
 /// just as well.
 #[cfg(windows)]
-fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
+pub(crate) fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
     if std::os::windows::fs::symlink_dir(target, link).is_ok() {
         return Ok(());
     }
-    // `mklink /J <link> <target>` is a `cmd` builtin, so it runs through `cmd`.
-    let mut cmd = Command::new("cmd");
-    cmd.args(["/C", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
-        .env("GIT_TERMINAL_PROMPT", "0");
-    jan_utils::system::hide_console_window(&mut cmd);
-    let out = cmd
-        .output()
-        .map_err(|e| format!("could not create a junction at {}: {e}", link.display()))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "could not link {} -> {}: {}",
+    junction(target, link).map_err(|e| {
+        format!(
+            "could not link {} -> {}: {e}",
             link.display(),
-            target.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
+            target.display()
+        )
+    })
+}
+
+/// Make the folder `link` a junction to `target`, as `mklink /J` does. Asked of
+/// Windows itself: a project can have a thousand packages to link, and `cmd`
+/// takes no path longer than 260 characters.
+#[cfg(windows)]
+fn junction(target: &Path, link: &Path) -> std::io::Result<()> {
+    use std::os::windows::{ffi::OsStrExt as _, fs::OpenOptionsExt as _, io::AsRawHandle as _};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT};
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+
+    let target = crate::core::app::commands::strip_verbatim_prefix(std::path::absolute(target)?);
+    let shown: Vec<u16> = target.as_os_str().encode_wide().collect();
+    let real: Vec<u16> = r"\??\".encode_utf16().chain(shown.iter().copied()).collect();
+    // The two names, each with a zero after it, behind where they start and how
+    // long they are, in bytes.
+    let (real_len, shown_len) = (real.len() * 2, shown.len() * 2);
+    let mut names: Vec<u16> = vec![0, real_len as u16, (real_len + 2) as u16, shown_len as u16];
+    names.extend(real.iter().chain(&[0]).chain(&shown).chain(&[0]));
+    let mut data: Vec<u8> = IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes().to_vec();
+    data.extend(((names.len() * 2) as u16).to_le_bytes());
+    data.extend([0, 0]);
+    data.extend(names.iter().flat_map(|unit| unit.to_le_bytes()));
+
+    std::fs::create_dir(link)?;
+    let made = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(link)
+        .and_then(|folder| {
+            let mut returned = 0;
+            // SAFETY: the handle is open for the whole call, `data` is a complete
+            // REPARSE_DATA_BUFFER of the length given, and nothing is written back.
+            let ok = unsafe {
+                DeviceIoControl(
+                    folder.as_raw_handle(),
+                    FSCTL_SET_REPARSE_POINT,
+                    data.as_ptr().cast(),
+                    data.len() as u32,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut returned,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+        });
+    if made.is_err() {
+        let _ = std::fs::remove_dir(link);
     }
+    made
 }
 
 /// Apply opt-in optimizations to an already-created worktree.
@@ -1845,22 +1885,39 @@ pub fn apply_optimizations(
     Ok(())
 }
 
-/// A link to a folder elsewhere, as `ln -s` makes one, or `mklink /J` for a
-/// user without the right to make symlinks.
+/// A link to a folder elsewhere, as a user without the right to make symlinks
+/// gets one: a junction on Windows.
 #[cfg(test)]
 pub(crate) fn link_folder(target: &Path, link: &Path) {
     #[cfg(unix)]
-    std::os::unix::fs::symlink(target, link).unwrap();
+    link_dir(target, link).unwrap();
     #[cfg(windows)]
-    {
-        let made = Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(target).output().unwrap();
-        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-    }
+    junction(target, link).unwrap();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_link_works_deep_down_and_with_any_name() {
+        let base = tempfile::tempdir().unwrap();
+        let target = base.path().join("Größe & 100% (x)");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("a.txt"), "x").unwrap();
+        // Past the 260 characters that programs on Windows once stopped at.
+        let deep = base.path().join("d".repeat(120)).join("e".repeat(120));
+        std::fs::create_dir_all(&deep).unwrap();
+        link_folder(&target, &deep.join("link"));
+        // The way Windows spells a path it was asked to resolve.
+        link_folder(&target.canonicalize().unwrap(), &deep.join("resolved"));
+        for link in ["link", "resolved"] {
+            assert_eq!(std::fs::read_to_string(deep.join(link).join("a.txt")).unwrap(), "x", "{link}");
+        }
+        assert!(std::fs::symlink_metadata(deep.join("link")).unwrap().file_type().is_symlink());
+        std::fs::remove_dir_all(base.path().join("d".repeat(120))).unwrap();
+        assert!(target.join("a.txt").exists());
+    }
 
     /// R20: creating an isolated checkout runs no hook the repository holds.
     #[test]

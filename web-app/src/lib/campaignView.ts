@@ -180,7 +180,8 @@ export function taskCheckOf(task: object): TaskCheck | null {
   const text = String(raw.tail ?? raw.output ?? '')
   const lines = text.trim().split(/\r?\n/)
   return {
-    passed: typeof raw.passed === 'boolean' ? raw.passed : null,
+    passed:
+      typeof raw.passed === 'boolean' && !raw.undecided ? raw.passed : null,
     tail: lines.slice(-12).join('\n').slice(-1200),
     tokens,
   }

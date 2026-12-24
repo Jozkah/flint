@@ -27,6 +27,7 @@ use crate::core::agent::campaign::{
 use crate::core::agent::verification::{self, RepairBudget, Verdict, VerificationInput, VerificationReport};
 use crate::core::agent::worktree::{self, EnsureOptions, RepoIdentity, WorktreeRecord, WorktreeState};
 
+mod packages;
 mod ran;
 
 /// One verification may repair once; the retry cap of `campaign` bounds the rest.
@@ -36,7 +37,9 @@ const MAX_CHECK_OUTPUT: usize = 12_000;
 const MAX_GATE_OUTPUT: usize = 16_000;
 /// A check or gate may not run longer than this, whatever is asked.
 pub const MAX_COMMAND_SECS: u64 = 900;
-const TASK_CHECK_SECS: u64 = 180;
+/// As long as the final gate has. A copy has no build output yet, so the first
+/// check in it builds everything.
+const TASK_CHECK_SECS: u64 = 600;
 const MAX_TASK_CHECK_OUTPUT: usize = 3_000;
 /// Characters kept of what a check found. It is all a repair is told.
 const MAX_FINDINGS: usize = 4_000;
@@ -583,6 +586,35 @@ pub fn run_command(dir: &Path, command: &str, seconds: u64) -> Result<CommandRun
     Ok(CommandRun { exit_code: status.and_then(|s| s.code()), timed_out, output: text })
 }
 
+/// Run the project's own `command` in a campaign's `copy` of it, with the
+/// packages the user has installed. For a run that did not pass comes why that
+/// decides nothing, if so.
+fn run_check(
+    checkout: &Path,
+    copy: &Path,
+    command: &str,
+    seconds: u64,
+) -> Result<(CommandRun, Option<String>), CampaignError> {
+    let _lent = packages::lend(checkout, copy);
+    let run = run_command(copy, command, seconds)?;
+    let runs_node = command
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| matches!(word, "npm" | "npx" | "yarn" | "pnpm" | "bun" | "bunx" | "node"));
+    let missing = match run.exit_code {
+        Some(0) => Vec::new(),
+        _ if runs_node => packages::missing(checkout, copy),
+        _ => Vec::new(),
+    };
+    let undecided = (!missing.is_empty()).then(|| {
+        format!(
+            "it lacked packages the project names in package.json: `{}`. A check in a campaign's copy uses \
+what is installed in your checkout, so install them there and check again",
+            missing.join("`, `")
+        )
+    });
+    Ok((run, undecided))
+}
+
 // ---------------------------------------------------------------------------
 // Verify
 // ---------------------------------------------------------------------------
@@ -799,26 +831,31 @@ fn task_check_evidence(c: &Campaign, record: &WorktreeRecord, run_checks: bool) 
                 exit_code: None,
                 timed_out: false,
                 passed: false,
+                undecided: Some(why.clone()),
                 output: why.clone(),
                 at: campaign::now(),
             };
             (format!("$ {command}  ({source})\n{why}"), Some(check))
         }
         GateChoice { command: Some(command), source, blocked: None } => {
-            match run_command(Path::new(&record.path), &command, TASK_CHECK_SECS) {
-                Ok(run) => {
-                    let text = format!(
+            match run_check(Path::new(&c.source_root), Path::new(&record.path), &command, TASK_CHECK_SECS) {
+                Ok((run, undecided)) => {
+                    let mut text = format!(
                         "$ {command}  ({source})\nexit: {}{}\n{}",
                         run.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "none".into()),
                         if run.timed_out { " (timed out)" } else { "" },
                         tail(&run.output, MAX_CHECK_OUTPUT)
                     );
+                    if let Some(why) = &undecided {
+                        text.push_str(&format!("\n[This result says nothing about the work: {why}]"));
+                    }
                     let check = TaskCheck {
                         command: command.clone(),
                         source: source.clone(),
                         exit_code: run.exit_code,
                         timed_out: run.timed_out,
                         passed: !run.timed_out && run.exit_code == Some(0),
+                        undecided,
                         output: tail(&run.output, MAX_TASK_CHECK_OUTPUT),
                         at: campaign::now(),
                     };
@@ -1325,6 +1362,8 @@ fn pass_downgrade(t: &CampaignTask) -> Option<(TaskVerdict, String)> {
     } else if let Some(check) = facts.check.as_ref().filter(|k| !k.passed) {
         Some(if check.timed_out {
             (TaskVerdict::Blocked, format!("the objective check `{}` timed out, so it decided nothing", check.command))
+        } else if let Some(why) = &check.undecided {
+            (TaskVerdict::Blocked, format!("the objective check `{}` decided nothing: {why}", check.command))
         } else {
             (
                 TaskVerdict::Fail,
@@ -1943,15 +1982,18 @@ pub fn finalize(data_folder: &Path, roots: &Path, id: &str, seconds: u64) -> Res
             output: choice.blocked.clone().unwrap_or_default(),
             at: stamp,
         },
-        Some(command) => match run_command(Path::new(&integration.path), command, seconds) {
-            Ok(run) => GateReport {
+        Some(command) => match run_check(Path::new(&c.source_root), Path::new(&integration.path), command, seconds) {
+            Ok((run, undecided)) => GateReport {
                 source: choice.source.clone(),
                 command: command.clone(),
                 skipped: false,
                 passed: !run.timed_out && run.exit_code == Some(0),
                 timed_out: run.timed_out,
                 exit_code: run.exit_code,
-                output: tail(&run.output, MAX_GATE_OUTPUT),
+                output: match undecided {
+                    Some(why) => format!("{}\nThis decides nothing: {why}.", tail(&run.output, MAX_GATE_OUTPUT).trim_end()),
+                    None => tail(&run.output, MAX_GATE_OUTPUT),
+                },
                 at: stamp,
             },
             Err(e) => {
@@ -3233,6 +3275,93 @@ two
         assert_eq!((out.verdict.as_str(), out.next.clone()), ("PASS", VerifyNext::Verified));
     }
 
+    const NEEDS_TINY: &str = r#"{"dependencies":{"tiny":"1"}}"#;
+
+    /// The package `tiny` as an install leaves it in the user's checkout. Git
+    /// ignores it, so no copy of the project has it.
+    fn installed(f: &Fx) -> PathBuf {
+        std::fs::write(f.src.join("package.json"), NEEDS_TINY).unwrap();
+        let tiny = f.src.join("node_modules").join("tiny");
+        std::fs::create_dir_all(&tiny).unwrap();
+        std::fs::write(tiny.join("index.js"), "the user's tiny").unwrap();
+        tiny.join("index.js")
+    }
+
+    /// Seen live: `npm test` did not find the one package installed, at the end
+    /// of a task and in the final check, so in a project with packages no
+    /// campaign could ever be done.
+    #[test]
+    fn a_check_finds_the_packages_the_user_has_installed() {
+        let f = fixture("packages", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        let tiny = installed(&f);
+        let copy = finished(&f, "a", Some(("package.json", NEEDS_TINY)));
+        set_check(&f, "cat node_modules/tiny/index.js");
+        let shown = tests_shown(&f, "a", true);
+        assert!(shown.contains("exit: 0") && shown.contains("the user's tiny"), "{shown}");
+        assert!(!Path::new(&copy.path).join("node_modules").exists(), "they are lent for the check only");
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0).unwrap();
+        assert_eq!(out.next, VerifyNext::Verified);
+
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+        let done = finalize(&f.data, &f.roots, &f.id, 60).unwrap();
+        assert!(done.gate.passed && done.proposal_id.is_some(), "{}", done.gate.output);
+        assert!(tiny.is_file(), "the user keeps them");
+    }
+
+    /// A check that fails for want of a package says nothing about the work,
+    /// and the worker cannot install one in the user's checkout.
+    #[test]
+    fn a_check_without_a_package_it_needs_is_for_a_person_to_decide() {
+        let f = fixture("wanting", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        installed(&f);
+        finished(&f, "a", Some(("package.json", r#"{"dependencies":{"tiny":"1","other":"1"}}"#)));
+        set_check(&f, "echo npm; exit 3");
+        let shown = tests_shown(&f, "a", true);
+        assert!(shown.contains("`other`"), "{shown}");
+        let pass = Some("VERDICT: PASS\nEVIDENCE: ok");
+        let out = verify_finish(&f.data, &f.id, "a", pass, None, 0).unwrap();
+        assert_eq!((out.verdict.as_str(), out.next), ("BLOCKED", VerifyNext::Blocked));
+        assert!(out.evidence.contains("`other`") && !out.evidence.contains("`tiny`"), "{}", out.evidence);
+
+        // A check that passes without it passes.
+        set_check(&f, "echo npm; exit 0");
+        let shown = tests_shown(&f, "a", true);
+        assert!(!shown.contains("`other`"), "{shown}");
+        verify_finish(&f.data, &f.id, "a", Some("VERDICT: BLOCKED\nEVIDENCE: ?"), None, 0).unwrap();
+        // With all of them there, a failure counts against the work.
+        set_check(&f, "echo npm; exit 3");
+        std::fs::create_dir_all(f.src.join("node_modules").join("other")).unwrap();
+        verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
+        assert_eq!(verify_finish(&f.data, &f.id, "a", pass, None, 0).unwrap().verdict, "FAIL");
+    }
+
+    #[test]
+    fn a_check_that_needs_no_packages_counts_without_them() {
+        let f = fixture("rust", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("package.json", NEEDS_TINY)));
+        set_check(&f, "exit 3");
+        verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0).unwrap();
+        assert_eq!(out.verdict, "FAIL");
+    }
+
+    /// Scripts an agent wrote do not run by themselves. That is no fault of the
+    /// work either, and only the person can take them over.
+    #[test]
+    fn a_check_that_must_not_run_is_for_a_person_to_decide() {
+        let f = fixture("scripts", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        std::fs::write(f.src.join("package.json"), r#"{"scripts":{"test":"node t.js"}}"#).unwrap();
+        finished(&f, "a", Some(("package.json", r#"{"scripts":{"test":"node t.js","lint":"node l.js"}}"#)));
+        verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0).unwrap();
+        assert_eq!((out.verdict.as_str(), out.next), ("BLOCKED", VerifyNext::Blocked));
+        assert!(out.evidence.contains("lint"), "{}", out.evidence);
+    }
+
     #[test]
     fn a_pass_on_an_empty_diff_is_blocked_only_for_a_change_task_that_declares_paths() {
         let named = PlanTask {
@@ -3488,6 +3617,7 @@ two
                     exit_code: Some(1),
                     timed_out: false,
                     passed: false,
+                    undecided: None,
                     output: format!("{}\nAssertionError: 2 is not 3", "ok\n".repeat(900)),
                     at: campaign::now(),
                 }),

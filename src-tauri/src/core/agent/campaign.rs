@@ -278,6 +278,10 @@ pub struct TaskCheck {
     pub exit_code: Option<i32>,
     pub timed_out: bool,
     pub passed: bool,
+    /// Why a check that did not pass says nothing about the work: it could not
+    /// be run, or lacked a package. A person decides then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undecided: Option<String>,
     /// The tail of the output, size-capped.
     pub output: String,
     pub at: String,

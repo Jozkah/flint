@@ -367,6 +367,8 @@ windows-sys = { version = "0.60.2", features = [
   "Win32_Graphics_Dwm",
   "Win32_Storage_FileSystem",
   "Win32_System_Threading",
+  # Folder links any user may make (core::agent::worktree::junction).
+  "Win32_System_IO",
   # The crash handler (core::crash_trace): exception records, the loaded
   # module an address belongs to.
   "Win32_System_Diagnostics_Debug",

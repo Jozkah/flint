@@ -111,6 +111,11 @@ export type TaskCheck = {
   exitCode?: number | null
   timedOut: boolean
   passed: boolean
+  /**
+   * Why a check that did not pass says nothing about the work: it could not
+   * be run, or lacked a package. A person decides then.
+   */
+  undecided?: string | null
   output: string
   at: string
 }
