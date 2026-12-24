@@ -2746,6 +2746,8 @@ struct ToolCallAccum {
     /// until the first forward, which replays whatever arrived before the call
     /// could be announced.
     args_forwarded: usize,
+    /// The signature Gemini put on the call.
+    signature: Option<String>,
 }
 
 /// Accumulates OpenAI SSE deltas into a single reconstructed completion. Kept
@@ -2880,6 +2882,9 @@ impl SseAccumulator {
                         slot.id = id.to_string();
                     }
                 }
+                if let Some(signature) = super::refusals::signature_of(tc) {
+                    slot.signature = Some(signature.to_string());
+                }
                 let func = tc.get("function");
                 if let Some(name) = func
                     .and_then(|f| f.get("name"))
@@ -2983,11 +2988,15 @@ impl SseAccumulator {
                 } else {
                     t.id
                 };
-                serde_json::json!({
+                let mut call = serde_json::json!({
                     "id": id,
                     "type": "function",
                     "function": { "name": t.name, "arguments": t.arguments }
-                })
+                });
+                if let Some(signature) = t.signature {
+                    super::refusals::sign(&mut call, &signature);
+                }
+                call
             })
             .collect();
         uniquify_tool_call_ids(&mut tool_calls);

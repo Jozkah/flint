@@ -1314,6 +1314,44 @@ async fn a_model_that_declines_is_not_asked_again() {
     assert_eq!(result["choices"][0]["finish_reason"], "content_filter");
 }
 
+/// Gemini signs its calls, and refuses the results of one that comes back
+/// without its signature.
+#[tokio::test]
+async fn a_call_goes_back_as_the_model_made_it() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let call = json!({
+        "id": "c1", "type": "function", "function": { "name": "read", "arguments": "{}" },
+        "extra_content": { "google": { "thought_signature": "sealed" } },
+    });
+    let model = MockModel::new(vec![
+        json!({ "choices": [{ "message": { "content": null, "tool_calls": [call.clone()] }, "finish_reason": "tool_calls" }] }),
+        json!({ "choices": [{ "message": { "content": "done" }, "finish_reason": "stop" }] }),
+    ]);
+    run_turn_cycle(
+        &tx,
+        &json!({}),
+        "m",
+        &[],
+        vec![json!({ "role": "user", "content": "hi" })],
+        8,
+        &mut SessionBudget::new(None),
+        &model,
+        &MockTool::default(),
+        crate::core::agent::plan::RunMode::Normal,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let requests = model.requests.lock().unwrap();
+    let messages = requests[1]["messages"].as_array().unwrap();
+    let calls = messages.iter().find_map(|m| m.get("tool_calls")).unwrap();
+    assert_eq!(calls, &json!([call]));
+}
+
 /// AH-026, found by the forced-kill exercise's first attempt: the loop
 /// published its conversation only at a natural stop, so a run killed
 /// between a completed tool step and its next request left no record of

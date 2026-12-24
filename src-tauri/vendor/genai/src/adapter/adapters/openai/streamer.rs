@@ -82,6 +82,13 @@ fn take_tool_call_arguments(function: &mut Value) -> String {
 	}
 }
 
+/// FLINT PATCH: the signature Gemini puts on a call, where Google's OpenAI-compatible endpoint
+/// has it. Gemini 3 refuses the results of a call that comes back without it.
+fn take_thought_signatures(tool_call: &mut Value) -> Option<Vec<String>> {
+	let signature = tool_call.x_take::<String>("/extra_content/google/thought_signature").ok()?;
+	(!signature.is_empty()).then(|| vec![signature])
+}
+
 pub struct OpenAIStreamer {
 	inner: EventSourceStream,
 	options: StreamerOptions,
@@ -120,12 +127,13 @@ impl OpenAIStreamer {
 		call_id: String,
 		fn_name: String,
 		arguments: String,
+		thought_signatures: Option<Vec<String>>,
 	) -> std::result::Result<Option<ToolCall>, String> {
 		let tool_call = ToolCall {
 			call_id,
 			fn_name,
 			fn_arguments: Value::String(arguments),
-			thought_signatures: None,
+			thought_signatures,
 		};
 
 		if !self.options.capture_tool_calls {
@@ -188,6 +196,9 @@ fn try_capture(
 		if named {
 			existing_call.call_id = tool_call.call_id;
 			existing_call.fn_name = tool_call.fn_name;
+		}
+		if tool_call.thought_signatures.is_some() {
+			existing_call.thought_signatures = tool_call.thought_signatures;
 		}
 		let len = existing_call.fn_arguments.as_str().map_or(0, str::len);
 		let last = emitted[index];
@@ -284,7 +295,7 @@ impl futures::Stream for OpenAIStreamer {
 										call_id,
 										fn_name,
 										fn_arguments,
-										..
+										thought_signatures,
 									} = tool_call;
 									// parse fn_arguments if needed
 									let fn_arguments = match fn_arguments {
@@ -302,7 +313,7 @@ impl futures::Stream for OpenAIStreamer {
 										call_id,
 										fn_name,
 										fn_arguments,
-										thought_signatures: None,
+										thought_signatures,
 									}
 								})
 								.collect();
@@ -379,8 +390,9 @@ impl futures::Stream for OpenAIStreamer {
 											.unwrap_or_else(|_| format!("call_{index}"));
 										let fn_name = function.x_take::<String>("name").unwrap_or_default();
 										let arguments = take_tool_call_arguments(&mut function);
+										let signatures = take_thought_signatures(&mut tool_call_obj);
 
-										match self.capture_tool_call(index as usize, call_id, fn_name, arguments) {
+										match self.capture_tool_call(index as usize, call_id, fn_name, arguments, signatures) {
 											Ok(tc) => tool_call_events.extend(tc),
 											Err(why) => {
 												self.done = true;
@@ -470,8 +482,9 @@ impl futures::Stream for OpenAIStreamer {
 											.unwrap_or_else(|_| format!("call_{index}"));
 										let fn_name = function.x_take::<String>("name").unwrap_or_default();
 										let arguments = take_tool_call_arguments(&mut function);
+										let signatures = take_thought_signatures(&mut tool_call_obj);
 
-										match self.capture_tool_call(index as usize, call_id, fn_name, arguments) {
+										match self.capture_tool_call(index as usize, call_id, fn_name, arguments, signatures) {
 											Ok(Some(tool_call)) => {
 												self.pending.push_back(InterStreamEvent::ToolCallChunk(tool_call));
 											}

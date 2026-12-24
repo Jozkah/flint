@@ -7,6 +7,9 @@ use crate::core::agent::refusals;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[path = "refusals_tests/signatures.rs"]
+mod signatures;
+
 /// A server that turns down each request `objects` has something to say about,
 /// and answers any other.
 struct Fussy {
@@ -18,6 +21,15 @@ type Refusal = Option<(u16, Value)>;
 
 impl Fussy {
     async fn new(objects: impl Fn(&Value) -> Refusal + Send + 'static) -> Self {
+        Self::giving(Vec::new(), objects).await
+    }
+
+    /// Answers with `replies` first.
+    async fn giving(
+        replies: Vec<String>,
+        objects: impl Fn(&Value) -> Refusal + Send + 'static,
+    ) -> Self {
+        let mut replies = replies.into_iter();
         let (listener, addr) = listen("127.0.0.1:0").await;
         let heard: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
         let hears = heard.clone();
@@ -26,7 +38,7 @@ impl Fussy {
                 let (path, body) = read_request(&mut socket).await;
                 let reply = match objects(&body) {
                     Some((status, words)) => refuses(&format!("{status} No"), &words),
-                    None => fine(&path),
+                    None => replies.next().unwrap_or_else(|| fine(&path)),
                 };
                 hears.lock().expect("heard").push((path, body));
                 socket.write_all(reply.as_bytes()).await.expect("reply");

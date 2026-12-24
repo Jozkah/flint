@@ -14,9 +14,11 @@ use serde_json::Value;
 
 mod beside_tools;
 mod settings;
+mod signatures;
 mod thinking;
 
 pub(super) use beside_tools::goes_over_responses;
+pub(super) use signatures::{sign, signature_of};
 pub(super) use thinking::is_not_taken as takes_no_thinking;
 
 /// How often one reply is asked for in another way. Each time follows a refusal
@@ -29,6 +31,7 @@ struct Known {
     settings: settings::Settings,
     thinking: thinking::Thinking,
     beside_tools: beside_tools::BesideTools,
+    signatures: signatures::Signatures,
 }
 
 impl Known {
@@ -36,6 +39,7 @@ impl Known {
         self.settings.fit(body);
         self.thinking.fit(url, body);
         self.beside_tools.fit(body);
+        self.signatures.fit(url, body);
     }
 
     fn learn(&mut self, refused: &Refused<'_>, complaint: &str) {
@@ -46,6 +50,7 @@ impl Known {
         // Each reads it: one refusal can name more than one thing.
         let mut understood = self.thinking.learn(complaint, refused.sent);
         understood |= self.settings.learn(complaint, refused);
+        understood |= self.signatures.learn(complaint, refused.sent);
         if !understood && !self.beside_tools.turned_away(refused.sent) {
             self.settings.suspect(complaint, refused);
         }
@@ -118,11 +123,11 @@ pub(super) fn make_room(refused: &Refused<'_>, said: &str) -> bool {
 }
 
 /// Notes that the server answered a request as it was `sent`.
-pub(super) fn answered(url: &str, sent: &Value) {
-    let key = (url.to_string(), model_of(sent).to_string());
-    if let Some(known) = known().get_mut(&key) {
-        known.beside_tools.answered(sent);
-    }
+pub(super) fn answered(url: &str, sent: &Value, completion: &Value) {
+    let mut known = known();
+    let known = known.entry((url.to_string(), model_of(sent).to_string())).or_default();
+    known.beside_tools.answered(sent);
+    known.signatures.answered(completion);
 }
 
 /// A refusal without what it quotes of the request: a conversation about the

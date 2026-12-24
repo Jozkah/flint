@@ -41,12 +41,19 @@ In `cache_policy.rs`:
    Without one it switches caching off for GPT-5.6 and later, and servers that
    speak OpenAI's protocol refuse the field.
 
+In `streamer.rs` and `adapter_shared.rs`:
+
+6. The signature Gemini puts on a call (`extra_content.google.thought_signature`)
+   is read into `ToolCall::thought_signatures`, and a `ThoughtSignature` part goes
+   back on the call it stands in front of. Upstream drops it both ways, and Gemini
+   3 refuses the results of a call that comes back without it.
+
 Regression tests live in `src/core/agent/genai_bridge.rs`
 (`two_tool_calls_in_one_chunk_are_both_delivered`,
 `two_tool_calls_alongside_the_finish_reason_are_both_delivered`) and the
 table-driven provider quirk suite in `src/core/agent/provider_quirks.rs`
 (batched calls, object arguments, missing index, over a real socket). Those of 4
-and 5 are in `src/core/agent/refusals_tests.rs`.
+to 6 are in `src/core/agent/refusals_tests.rs` and `refusals_tests/`.
 
 ## Upstream issue text (to file against jeremychone/rust-genai)
 

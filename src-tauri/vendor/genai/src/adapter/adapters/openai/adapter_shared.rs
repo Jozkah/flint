@@ -409,19 +409,25 @@ impl OpenAIAdapter {
 					let mut texts: Vec<String> = Vec::new();
 					let mut tool_calls: Vec<Value> = Vec::new();
 					let mut reasoning_parts: Vec<String> = Vec::new();
+					// FLINT PATCH: goes back on the call it stands in front of.
+					let mut signature: Option<String> = None;
 					for part in msg.content {
 						match part {
 							ContentPart::Text(text) => texts.push(text),
 							ContentPart::ToolCall(tool_call) => {
 								//
-								tool_calls.push(json!({
+								let mut call = json!({
 									"type": "function",
 									"id": tool_call.call_id,
 									"function": {
 										"name": tool_call.fn_name,
 										"arguments": tool_call.fn_arguments.to_string(),
 									}
-								}))
+								});
+								if let Some(signature) = signature.take() {
+									call["extra_content"] = json!({"google": {"thought_signature": signature}});
+								}
+								tool_calls.push(call)
 							}
 							// Extract reasoning content parts to hoist into sibling field
 							ContentPart::ReasoningContent(reasoning) => reasoning_parts.push(reasoning),
@@ -429,7 +435,7 @@ impl OpenAIAdapter {
 							// TODO: Probably need towarn on this one (probably need to add binary here)
 							ContentPart::Binary(_) => (),
 							ContentPart::ToolResponse(_) => (),
-							ContentPart::ThoughtSignature(_) => {}
+							ContentPart::ThoughtSignature(sealed) => signature = Some(sealed),
 							// Custom are ignored for this logic
 							ContentPart::Custom(_) => {}
 						}

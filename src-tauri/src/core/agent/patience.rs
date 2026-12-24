@@ -47,7 +47,7 @@ pub(super) async fn see_through<'a>(
         let (ended, ()) = tokio::join!(asking, reply.pass_on(heard, events));
         let ended = match ended {
             Ok(completion) => {
-                refusals::answered(url, &sent);
+                refusals::answered(url, &sent, &completion);
                 reply.let_go(events);
                 return Ok(reply.complete(completion));
             }
