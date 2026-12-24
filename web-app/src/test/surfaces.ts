@@ -1,5 +1,5 @@
 import { vi } from 'vitest'
-import { jsonSchema, readUIMessageStream, tool, type LanguageModel, type UIMessage } from 'ai'
+import { jsonSchema, readUIMessageStream, tool, type UIMessage } from 'ai'
 import { settled } from '@/test/scriptedServer'
 
 /**
@@ -53,7 +53,6 @@ import { CustomChatTransport } from '@/lib/custom-chat-transport'
 import { CoworkChatTransport } from '@/lib/coworkTransport'
 import { runTurn, type PendingToolCall } from '@/lib/coworkRunner'
 import { runSubagent } from '@/lib/coworkSubagent'
-import { ModelFactory } from '@/lib/model-factory'
 import { runRoom } from '@/lib/rooms/engine'
 import { streamParticipantReply } from '@/lib/rooms/participantModel'
 import { DEFAULT_ROOM_LIMITS } from '@/lib/rooms/types'
@@ -68,6 +67,7 @@ import {
   seedRoom,
 } from '@/lib/rooms/__tests__/helpers'
 import { useModelProvider } from '@/hooks/useModelProvider'
+import { createPatientModel } from '@/lib/model/patientFor'
 import { forgetServers } from '@/lib/model/patientModel'
 import { forgetQuirks } from '@/lib/model/serverQuirks'
 
@@ -270,10 +270,7 @@ export async function cowork(
 
 /** A subagent sent off with one task, over `service`. */
 export async function subagent(service: Service) {
-  const model = (await ModelFactory.createModel(
-    service.model,
-    recordOf(service) as never
-  )) as LanguageModel
+  const model = await createPatientModel(service.model, recordOf(service))
   return settled(
     runSubagent({
       resolved: { name: 'scout', systemPrompt: 'You look.', allowedTools: null, model: null },

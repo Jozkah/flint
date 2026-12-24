@@ -3,6 +3,7 @@ import { generateText, jsonSchema, streamText, tool, type LanguageModel } from '
 import type { LanguageModelV3 } from '@ai-sdk/provider'
 import {
   answers,
+  brief,
   calls,
   completes,
   delta,
@@ -16,6 +17,8 @@ import {
   slowly,
   thinks,
   unreachable,
+  used,
+  type Reply,
 } from '@/test/scriptedServer'
 import { continuePrompt } from '@/lib/chat/transport/continuation'
 import { isContextLengthError } from '@/lib/compaction'
@@ -649,6 +652,157 @@ describe('a stream that ends or goes wrong without the connection dropping', () 
     const s = serverOf([sends({ detail: 'model not deployed' })])
     const out = await settled(read(patient(s.model)))
     expect(String(out.error)).toContain('model not deployed')
+  })
+})
+
+describe('a reply that ends at a length nobody asked for', () => {
+  const cut = (wrote: number, read: number | undefined, ...events: unknown[]) =>
+    sends(...events, delta({}, 'length'), used(wrote, read))
+
+  it('goes on where it stopped, with room for the rest', async () => {
+    const s = serverOf([brief([says('one two ')], answers('three four'))])
+    const got = await settled(read(patient(s.model)))
+    expect(got).toMatchObject({ text: 'one two three four', finishReason: 'stop' })
+    expect(got.kinds.filter((k) => k === 'text-start')).toHaveLength(1)
+    expect(said(s.sent[1]).slice(1)).toEqual([
+      'assistant: one two ',
+      `user: ${continuePrompt('one two')}`,
+    ])
+    expect(s.sent.map((r) => r.limit)).toEqual([undefined, 32_000])
+    // The next one is given the room from the start.
+    await settled(read(patient(s.model)))
+    expect(s.sent.map((r) => r.limit)).toEqual([undefined, 32_000, 32_000])
+  })
+
+  it('goes on in pieces where the server never writes more at once', async () => {
+    const most =
+      (text: string): Reply =>
+      (sent) =>
+        cut(sent.limit === undefined ? 1024 : 4096, 10, says(text))(sent)
+    const s = serverOf([most('one '), most('two '), most('three '), answers('four')])
+    expect(await settled(read(patient(s.model)))).toMatchObject({
+      text: 'one two three four',
+      finishReason: 'stop',
+    })
+  })
+
+  it('does not go on for ever', async () => {
+    const s = serverOf(repeat(50, cut(4096, 10, says('and on and '))))
+    const got = await settled(read(patient(s.model)))
+    expect(got.finishReason).toBe('length')
+    expect(got.error).toBeUndefined()
+    expect(s.sent).toHaveLength(8)
+  })
+
+  it('is written again when all of it was thinking', async () => {
+    const s = serverOf([brief([thinks('hm')], sends(thinks('ah'), says('done'), delta({}, 'stop')))])
+    expect(await settled(read(patient(s.model)))).toMatchObject({
+      text: 'done',
+      finishReason: 'stop',
+    })
+    expect(said(s.sent[1])).toEqual(said(s.sent[0]))
+  })
+
+  it('is not written again when there is no more room to be had', async () => {
+    const s = serverOf(repeat(9, cut(4096, 10, thinks('hm'))))
+    expect(await settled(read(patient(s.model)))).toMatchObject({ finishReason: 'length' })
+    expect(s.sent).toHaveLength(2)
+  })
+
+  it('is written again when it ended inside a tool call, which is not run', async () => {
+    const abandoned: string[] = []
+    const s = serverOf([
+      brief(
+        [calls('c1', 'write', '{"path":"/a","tex')],
+        sends(calls('c2', 'write', '{"path":"/a"}'), delta({}, 'tool_calls'))
+      ),
+    ])
+    const model = listening(patient(s.model), { onAbandoned: (id) => abandoned.push(id) })
+    expect(await settled(read(model))).toMatchObject({
+      toolCalls: [{ id: 'c2', input: { path: '/a' } }],
+      finishReason: 'tool-calls',
+    })
+    expect(abandoned).toEqual(['c1'])
+  })
+
+  it('leaves a call alone that is badly spelt, not cut off', async () => {
+    const s = serverOf([
+      sends(calls('c1', 'write', '{"path":"C:\\Users\\me"}'), delta({}, 'tool_calls')),
+      sends(calls('c2', 'write', '["/a"]'), delta({}, 'tool_calls')),
+    ])
+    expect((await settled(read(patient(s.model)))).toolCalls.map((c) => c.id)).toEqual(['c1'])
+    expect((await settled(read(patient(s.model)))).toolCalls.map((c) => c.id)).toEqual(['c2'])
+    expect(s.sent).toHaveLength(2)
+  })
+
+  it('ends with the tool calls that are whole: the model goes on from their results', async () => {
+    const s = serverOf([
+      brief(
+        [
+          calls('c1', 'write', '{"path":"/a"}'),
+          calls('c2', 'write', '{"path":"/b","tex', 1),
+        ],
+        answers('unused')
+      ),
+    ])
+    expect(await settled(read(patient(s.model)))).toMatchObject({
+      toolCalls: [{ id: 'c1', input: { path: '/a' } }],
+      finishReason: 'tool-calls',
+    })
+    expect(s.sent).toHaveLength(1)
+  })
+
+  it('stays as it is when the window is full', async () => {
+    const s = serverOf([cut(1024, 7168, says('one two')), answers('three')])
+    expect(await settled(read(patient(s.model)))).toMatchObject({
+      text: 'one two',
+      finishReason: 'length',
+    })
+    expect(s.sent).toHaveLength(1)
+  })
+
+  it('stays as it is when the length was asked for, or is no limit of the kind', async () => {
+    const asked = serverOf([cut(1024, 10, says('one two')), answers('three')])
+    const result = streamText({
+      model: patient(asked.model),
+      prompt: 'go',
+      maxOutputTokens: 1024,
+      maxRetries: 0,
+    })
+    expect(await settled(Promise.resolve(result.text))).toBe('one two')
+    expect(asked.sent).toHaveLength(1)
+
+    const odd = serverOf([cut(1037, 10, says('one two')), answers('three')])
+    expect((await settled(read(patient(odd.model)))).text).toBe('one two')
+    const engine = serverOf([cut(1024, 10, says('one two')), answers('three')])
+    expect((await settled(read(patient(engine.model, { engine: true })))).text).toBe('one two')
+  })
+
+  it.each([
+    [400, "This model's maximum context length is 8192 tokens. However, you requested 32010 tokens (10 in the messages, 32000 in the completion)."],
+    [402, 'This request requires more credits, or fewer max_tokens. You requested up to 32000 tokens, but can only afford 900.'],
+    [413, 'Request too large for model `m` on tokens per minute (TPM): Limit 8000, Requested 32010'],
+  ])('goes on without that room where it is refused (%s)', async (status, refusal) => {
+    const s = serverOf([
+      cut(1024, 10, says('one two ')),
+      httpError(status, refusal),
+      answers('three'),
+    ])
+    expect(await settled(read(patient(s.model)))).toMatchObject({
+      text: 'one two three',
+      finishReason: 'stop',
+      error: undefined,
+    })
+    expect(s.sent.map((r) => r.limit)).toEqual([undefined, 32_000, undefined])
+  })
+
+  it('stays what it is when the rest cannot be had', async () => {
+    const s = serverOf([cut(1024, 10, says('one two ')), ...repeat(9, httpError(400, 'no'))])
+    expect(await settled(read(patient(s.model)))).toMatchObject({
+      text: 'one two ',
+      finishReason: 'length',
+      error: undefined,
+    })
   })
 })
 

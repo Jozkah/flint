@@ -785,6 +785,8 @@ export async function runSubagent(
     ]
 
     let finalText = ''
+    /** The last reply reached its limit, so the next one is the rest of it. */
+    let cutShort = false
     const sink: StreamSink = {
       onText: (delta) => events.onInner({ type: 'token', text: delta }),
       onToolStart: (id, name) =>
@@ -841,7 +843,8 @@ export async function runSubagent(
         onBatchFinished: opts.onBatchFinished,
         sink,
         onStep: ({ result, outcomes }) => {
-          if (result.text.trim()) finalText = result.text
+          if (result.text.trim()) finalText = (cutShort ? finalText : '') + result.text
+          cutShort = result.finishReason === 'length' && result.toolCalls.length === 0
           for (const [id, o] of outcomes) {
             events.onInner({
               type: 'tool_result',

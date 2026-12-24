@@ -37,6 +37,13 @@ export const calls = (id: string | null, name: string | null, args: string, inde
     ],
   })
 
+/** What the server says a reply came to, after the last piece of it. */
+export const used = (completion_tokens: number, prompt_tokens = 10) => ({
+  ...delta({}),
+  choices: [],
+  usage: { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens },
+})
+
 const headers = { 'content-type': 'text/event-stream' }
 
 const sse = (events: unknown[]): string =>
@@ -167,6 +174,17 @@ export const within =
       )
     return refuses(sent)
   }
+
+/**
+ * A server that ends a reply after 1,024 tokens, at `begun`, unless the request
+ * says how long it may be: `whole` is what it answers then.
+ */
+export const brief =
+  (begun: unknown[], whole: Reply): Reply =>
+  (sent) =>
+    (sent.limit === undefined
+      ? sends(...begun, delta({}, 'length'), used(1024))
+      : whole)(sent)
 
 export const repeat = (n: number, reply: Reply): Reply[] =>
   Array.from({ length: n }, () => reply)

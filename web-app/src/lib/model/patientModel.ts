@@ -28,6 +28,7 @@ import {
   waitFor,
   type FailureFacts,
 } from '@/lib/runRetry'
+import { recoverToolArgs } from '@/lib/toolCallRepair'
 
 /**
  * A model that does not give up on a server that falters.
@@ -45,12 +46,16 @@ import {
  * - a whole tool call: the reply ends there, as if the model had stopped to wait
  *   for the result, and goes on from that result as it would have anyway.
  *
+ * The same is done about a reply the server ended itself, at a length nobody
+ * asked for, only then the request says how long the rest may be.
+ *
  * This is the one place that waits. A failure it lets through is marked
  * (`markRetried`), so no layer above starts the same wait again.
  */
 
 type CallOptions = LanguageModelV3CallOptions
 type Part = LanguageModelV3StreamPart
+type Finish = Extract<Part, { type: 'finish' }>
 
 export type Patience = {
   /** How long a server that is down is waited for, from the first failure. */
@@ -114,15 +119,22 @@ const QUICK_TRIES = 3
 const MAX_DROPS = 3
 /** How often a server that shows nothing of its work is said to be at it. */
 const ALIVE_EVERY_MS = 5000
+/** What a reply may run to where the server would end it sooner by itself. */
+const ROOM = 32_000
+/** The requests such a reply may take when the server never writes that much at once. */
+const MAX_PIECES = 8
 
 /** Servers that have answered, and models seen to say when they are done. */
 const answered = new Set<string>()
 const finishers = new Set<string>()
+/** Models whose server ends a reply early unless it is told how long it may be. */
+const brief = new Set<string>()
 
 /** Test seam. */
 export function forgetServers(): void {
   answered.clear()
   finishers.clear()
+  brief.clear()
 }
 
 const CUT_OFF = "the model's reply ended before it finished: the stream was cut off"
@@ -139,6 +151,21 @@ const NO_USAGE = {
 
 const unreadable = (error: unknown): boolean =>
   TypeValidationError.isInstance(error) || JSONParseError.isInstance(error)
+
+/**
+ * Whether a reply was ended by a limit the server falls back on when it is given
+ * none. Such a limit is a round number. Where a full window ends a reply is not,
+ * but then what was read and written comes to one.
+ */
+function endedByDefault({ inputTokens, outputTokens }: Finish['usage']): boolean {
+  const wrote = outputTokens.total ?? 0
+  const read = inputTokens.total
+  return (
+    wrote >= 64 &&
+    (wrote % 128 === 0 || wrote % 100 === 0) &&
+    (!read || (read + wrote) % 1024 !== 0)
+  )
+}
 
 const stopped = (signal: AbortSignal | undefined): unknown =>
   signal?.reason instanceof Error
@@ -325,10 +352,34 @@ async function patientStream(
     revived: false,
     begun: false,
   }
-  const send = (ask: CallOptions) =>
-    persevere(request, (model) =>
-      model.doStream({ ...ask, includeRawChunks: true, abortSignal: halt.signal })
-    )
+  const finisher = `${patience.server ?? ''}|${line.model.modelId}`
+  const send = async (ask: CallOptions) => {
+    const upTo = (maxOutputTokens: number | undefined) =>
+      persevere(request, (model) =>
+        model.doStream({
+          ...ask,
+          maxOutputTokens,
+          includeRawChunks: true,
+          abortSignal: halt.signal,
+        })
+      )
+    if (ask.maxOutputTokens != null || !brief.has(finisher)) {
+      return upTo(ask.maxOutputTokens)
+    }
+    try {
+      return await upTo(ROOM)
+    } catch (refusal) {
+      // It may be more than the window, the plan or the credit has left.
+      if (
+        halt.signal.aborted ||
+        (!isContextLengthError(refusal) &&
+          isRetryable(classifyFailure(failureFacts(refusal))))
+      ) {
+        throw refusal
+      }
+      return upTo(undefined)
+    }
+  }
 
   let first: LanguageModelV3StreamResult
   try {
@@ -338,11 +389,13 @@ async function patientStream(
     throw failure
   }
 
-  const finisher = `${patience.server ?? ''}|${line.model.modelId}`
   let sentTo = line.model
   let source = first.stream.getReader()
   let how = patience.resume
   let drops = 0
+  /** Requests ended by the server's own limit, and what they came to. */
+  let pieces = 0
+  let wrote = 0
 
   // What the reader has been given so far.
   let text = ''
@@ -361,6 +414,11 @@ async function patientStream(
   const thinking = new Set<string>()
   const writing = new Set<string>()
   const calling = new Set<string>()
+  /**
+   * Tool calls whose arguments are of no use, until what comes next shows
+   * whether they were cut off: the SDK passes on what there is of one.
+   */
+  const halves: Part[] = []
   let started = false
 
   /** When the reader last heard anything. */
@@ -402,68 +460,43 @@ async function patientStream(
     open.clear()
   }
 
-  /** Carries on after `failure`, or returns the failure to report instead. */
-  const recover = async (failure: unknown): Promise<{ failure: unknown } | null> => {
-    if (
-      halt.signal.aborted ||
-      isContextLengthError(failure) ||
-      !isRetryable(classifyFailure(failureFacts(failure)))
-    ) {
-      return { failure }
-    }
-    const abandon = () => {
-      for (const id of calling) hooks.onAbandoned?.(id)
-      calling.clear()
-    }
-    if (wholeCalls > 0) {
-      void source.cancel().catch(() => {})
-      ending = null
-      abandon()
-      flush()
-      close(thinking, 'reasoning-end')
-      close(writing, 'text-end')
-      queue.push({
-        type: 'finish',
-        finishReason: { unified: 'tool-calls', raw: undefined },
-        usage: NO_USAGE,
-      })
-      over = true
-      return null
-    }
-    // An engine goes on inside a word; asked in words, a model begins a new one.
-    const partial = () => (how === 'user-turn' ? text : text + loose)
-    const begun = () => partial().trim() !== ''
+  /** Tool calls that will never be whole are left out of the reply. */
+  const abandon = () => {
+    for (const id of calling) hooks.onAbandoned?.(id)
+    calling.clear()
+    halves.length = 0
+  }
+
+  // An engine goes on inside a word; asked in words, a model begins a new one.
+  const partial = () => (how === 'user-turn' ? text : text + loose)
+  const begun = () => partial().trim() !== ''
+
+  /** Asks for the rest of the reply, or for all of it while none of it can stand. */
+  const askOn = async () => {
     const ask = () => (how && begun() ? resuming(options, partial(), thought, how) : options)
-    if (ranItself || drops >= MAX_DROPS || (begun() && !how)) {
-      return { failure: markRetried(failure) }
-    }
+    let next: LanguageModelV3StreamResult
     try {
-      drops++
-      await untilWorthTrying(request, failure, sentTo, drops, 0)
-      let next: LanguageModelV3StreamResult
-      try {
-        next = await send(ask())
-      } catch (refusal) {
-        // Not every server goes on from a prefill, and one that does not says
-        // the request is invalid. Any of them can be asked in words.
-        if (
-          !begun() ||
-          how === 'user-turn' ||
-          classifyFailure(failureFacts(refusal)) !== 'invalid'
-        ) {
-          throw refusal
-        }
-        how = 'user-turn'
-        next = await send(ask())
+      next = await send(ask())
+    } catch (refusal) {
+      // Not every server goes on from a prefill, and one that does not says
+      // the request is invalid. Any of them can be asked in words.
+      if (
+        !begun() ||
+        how === 'user-turn' ||
+        classifyFailure(failureFacts(refusal)) !== 'invalid'
+      ) {
+        throw refusal
       }
-      void source.cancel().catch(() => {})
-      source = next.stream.getReader()
-      sentTo = line.model
-    } catch (last) {
-      return { failure: last }
-    } finally {
-      hooks.onWait?.(null)
+      how = 'user-turn'
+      next = await send(ask())
     }
+    void source.cancel().catch(() => {})
+    source = next.stream.getReader()
+    sentTo = line.model
+  }
+
+  /** Makes what `askOn` brings join what the reader has. */
+  const rejoin = () => {
     garbled = undefined
     ending = null
     abandon()
@@ -481,6 +514,79 @@ async function patientStream(
       const rest = withoutRepeats(before + text, how === 'user-turn', midWord)
       goingOn = { part, begun: false, rest }
     } else close(writing, 'text-end')
+  }
+
+  /**
+   * Goes on with a reply the server ended at a length of its own: what there is
+   * of it stays, and the rest is asked for with room to write it in.
+   */
+  const goOnPast = async (end: Finish): Promise<boolean> => {
+    if (
+      options.maxOutputTokens != null ||
+      patience.engine ||
+      ranItself ||
+      !endedByDefault(end.usage)
+    ) {
+      return false
+    }
+    const hadRoom = brief.has(finisher)
+    brief.add(finisher)
+    if (wholeCalls > 0) {
+      abandon()
+      hand({ ...end, finishReason: { ...end.finishReason, unified: 'tool-calls' } })
+      return true
+    }
+    pieces++
+    wrote += end.usage.outputTokens.total ?? 0
+    // Thinking is not picked up but begun anew, and would come to as much again.
+    const enough = begun() ? !how || pieces >= MAX_PIECES || wrote >= ROOM : hadRoom
+    if (enough) return false
+    try {
+      await askOn()
+    } catch {
+      return false
+    }
+    rejoin()
+    return true
+  }
+
+  /** Carries on after `failure`, or returns the failure to report instead. */
+  const recover = async (failure: unknown): Promise<{ failure: unknown } | null> => {
+    if (
+      halt.signal.aborted ||
+      isContextLengthError(failure) ||
+      !isRetryable(classifyFailure(failureFacts(failure)))
+    ) {
+      return { failure }
+    }
+    if (wholeCalls > 0) {
+      void source.cancel().catch(() => {})
+      ending = null
+      abandon()
+      flush()
+      close(thinking, 'reasoning-end')
+      close(writing, 'text-end')
+      queue.push({
+        type: 'finish',
+        finishReason: { unified: 'tool-calls', raw: undefined },
+        usage: NO_USAGE,
+      })
+      over = true
+      return null
+    }
+    if (ranItself || drops >= MAX_DROPS || (begun() && !how)) {
+      return { failure: markRetried(failure) }
+    }
+    try {
+      drops++
+      await untilWorthTrying(request, failure, sentTo, drops, 0)
+      await askOn()
+    } catch (last) {
+      return { failure: last }
+    } finally {
+      hooks.onWait?.(null)
+    }
+    rejoin()
     return null
   }
 
@@ -617,11 +723,21 @@ async function patientStream(
           continue
         }
 
+        if (
+          part.type === 'tool-call' &&
+          !part.providerExecuted &&
+          recoverToolArgs(part.input) === undefined
+        ) {
+          halves.push(part)
+          continue
+        }
+
         if (part.type === 'finish' && !failed) {
           const { unified, raw } = part.finishReason
           if (raw !== undefined || (unified !== 'other' && unified !== 'error')) {
             finishers.add(finisher)
             if (garbled) console.warn('[model] skipped an unreadable event', garbled)
+            if (unified === 'length' && (await goOnPast(part))) continue
           } else if (
             // It just stopped. A model that never says it is done may well have
             // been: only one known to say so was cut off part-way.
@@ -636,6 +752,7 @@ async function patientStream(
           }
         }
 
+        if (part.type !== 'raw') for (const half of halves.splice(0)) hand(half)
         hand(part)
       }
     },

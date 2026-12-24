@@ -1054,7 +1054,9 @@ async function afterStep(
     st.messages.push(
       nudgeFor(
         deps,
-        'Your last reply had no text and no tool call. If a tool call was denied or failed, that is not the end of the task: say what you could not do and answer with what you have, or call a different tool. Otherwise answer the request, or call a tool to continue the work.'
+        result.finishReason === 'length'
+          ? 'Your last reply reached the output limit before it said anything: all of it was thinking, or a tool call too long to finish. Think only briefly, then answer or call a tool, and do long work in several smaller calls.'
+          : 'Your last reply had no text and no tool call. If a tool call was denied or failed, that is not the end of the task: say what you could not do and answer with what you have, or call a different tool. Otherwise answer the request, or call a tool to continue the work.'
       )
     )
     return CONTINUE
