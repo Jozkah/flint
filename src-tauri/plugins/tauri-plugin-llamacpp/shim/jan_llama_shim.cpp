@@ -67,6 +67,17 @@ void set_err(char * err, size_t err_len, const std::string & msg) {
     err[n] = '\0';
 }
 
+// Flint's defaults where they differ from llama-server's, set before the
+// user's settings are read so that those still win.
+void our_defaults(common_params & params) {
+    // With `tool_choice` "none" (or one that names tools) and this on, the
+    // server writes a sentence of its own into the last *user* message. In an
+    // agent run that is the task at the very start, so its closing answer
+    // would have the whole run read again, and be told to say that it cannot
+    // access tools. Flint says such things itself, at the end.
+    params.prompt_hints = false;
+}
+
 jan_llama_engine * finish_start(std::unique_ptr<jan_llama_engine> engine,
                                 char * err, size_t err_len);
 
@@ -368,6 +379,7 @@ jan_llama_engine * jan_llama_engine_start(const char * const * argv,
             raw.push_back(const_cast<char *>(s.c_str()));
         }
 
+        our_defaults(engine->params);
         if (!common_params_parse(argc, raw.data(), engine->params, LLAMA_EXAMPLE_SERVER)) {
             set_err(err, err_len, "failed to parse server arguments");
             return nullptr;
@@ -410,6 +422,7 @@ jan_llama_engine * jan_llama_engine_start_from_preset(const char *       ini_pat
         // are silently dropped and an unset key means something different here
         // than it does on the command line. pctx already built them.
         engine->params = pctx.default_params;
+        our_defaults(engine->params);
 
         common_preset global;
         // load_from_ini takes a std::filesystem::path since v0.6.0. A bare
@@ -556,6 +569,15 @@ namespace {
 jan_llama_engine * finish_start(std::unique_ptr<jan_llama_engine> engine,
                                 char * err, size_t err_len) {
     try {
+        // server.cpp, server_prepare_params: an encoder-decoder model (T5) runs
+        // in one slot, and load_model refuses any other number. Flint's presets
+        // ask for several, so such a model would not load without this.
+        if (!engine->params.model.path.empty() && engine->params.n_parallel != 1 &&
+            common_get_gguf_info(engine->params.model.path).is_enc_dec) {
+            LOG_WRN("%s", "encoder-decoder model, using n_parallel = 1\n");
+            engine->params.n_parallel = 1;
+        }
+
         // server.cpp:152-157, in llama-server's main() -- which neither entry
         // point here goes through. n_parallel = -1 is the SERVER default, and
         // server_context loops `for (i = 0; i < n_parallel; i++)` to build its

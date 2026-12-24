@@ -13,10 +13,10 @@
 // vendor/llama.cpp and with engine::PINNED_* on the Rust side; the shim
 // re-exports llama_version()/llama_build_number() so a mismatch is caught at
 // runtime instead of producing a silently wrong engine.
-pub const LLAMA_CPP_TAG: &str = "b13054";
-pub const LLAMA_CPP_BUILD_NUMBER: u32 = 13054;
-pub const LLAMA_CPP_COMMIT: &str = "999c3ff8f69e050cbc1ceea9617582aa64a5e5ef";
-pub const LLAMA_CPP_VERSION: &str = "1.1.1";
+pub const LLAMA_CPP_TAG: &str = "b13681";
+pub const LLAMA_CPP_BUILD_NUMBER: u32 = 13681;
+pub const LLAMA_CPP_COMMIT: &str = "1d113fe07aaf9ab8cd2348b386df10c6df711374";
+pub const LLAMA_CPP_VERSION: &str = "1.2.0";
 
 const COMMANDS: &[&str] = &[
     // Cleanup command
@@ -164,6 +164,7 @@ mod engine {
         "llama",
         "cpp-httplib",
         "vendor-hash",
+        "vendor-wuffs",
     ];
 
     /// Windows needs a generator that is not Visual Studio, and a compiler
@@ -318,6 +319,7 @@ mod engine {
         "tools/mtmd",
         "vendor/cpp-httplib",
         "vendor/hash",
+        "vendor/wuffs",
     ];
 
     /// ggml, linked as shared libraries from stage 1. The compute backends are
@@ -423,12 +425,13 @@ mod engine {
     }
 
     /// The deepest path a cmake build tree here creates, relative to the root
-    /// the trees live under: nvcc's depfile for the longest-named CUDA
-    /// template instance,
+    /// the trees live under. Measured: 158 in the Shaderc tree the Vulkan
+    /// backend builds, below `ggml-build/vk-shaderc/sc/third_party/glslang/`;
+    /// 140 for nvcc's depfile of the longest-named CUDA template instance,
     /// `ggml-build/ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/Release/
-    /// template-instances/fattn-mma-f16-instance-ncols1_1-ncols2_16.cu.obj.d`.
-    /// Measured with a margin for upstream adding a longer instance name.
-    const DEEPEST_BUILD_PATH: usize = 150;
+    /// template-instances/fattn-mma-f16-instance-f16-f16-ncols1_4-ncols2_16.cu.obj.d`.
+    /// With a small margin for upstream adding a longer name.
+    const DEEPEST_BUILD_PATH: usize = 165;
 
     /// Written into OUT_DIR with the (possibly relocated) build root, so
     /// packaging can find the ggml prefix without repeating the logic below.
@@ -1000,7 +1003,7 @@ mod engine {
         })
     }
 
-    /// ggml/src/ggml-cuda/CMakeLists.txt's non-native default as of b13054,
+    /// ggml/src/ggml-cuda/CMakeLists.txt's non-native default as of b13681,
     /// with 75-virtual changed to 75-real (see the call site) and 121a-real
     /// dropped (below).
     /// check_upstream_cuda_archs fails the build if a tag bump changes it.
@@ -1068,7 +1071,7 @@ mod engine {
         assert!(
             upstream == ours,
             "{} names CUDA archs {upstream:?}, but default_cuda_archs (copied from \
-             b13054) covers {ours:?}. Update default_cuda_archs to the new list, \
+             b13681) covers {ours:?}. Update default_cuda_archs to the new list, \
              keeping 75 as -real (janhq/jan#9185), or set JAN_ENGINE_CUDA_ARCHS.",
             cml.display()
         );

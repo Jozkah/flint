@@ -91,10 +91,10 @@ runs:
           ccache-${{ runner.os }}-${{ inputs.variant }}-${{ hashFiles('src-tauri/plugins/tauri-plugin-llamacpp/build.rs') }}-
           ccache-${{ runner.os }}-${{ inputs.variant }}-
 
-    # No GitHub-hosted image ships a Vulkan shader compiler, and the desktop
-    # templates default to the vulkan variant on one. Guarded on glslc rather
-    # than on the runner label so a self-hosted image that carries the SDK does
-    # no apt or installer work at all.
+    # No GitHub-hosted image ships the Vulkan headers and loader, and the
+    # desktop templates default to the vulkan variant on one. Guarded on glslc,
+    # which comes with the SDK, rather than on the runner label so a self-hosted
+    # image that carries the SDK does no apt or installer work at all.
     - name: Provision the Vulkan SDK
       if: contains(format('-{0}-', inputs.variant), '-vulkan-')
       shell: bash

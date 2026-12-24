@@ -132,10 +132,18 @@ fi
 
 case ",$FEATURES," in
 *,engine-vulkan,*)
-  command -v glslc >/dev/null 2>&1 || command -v glslangValidator >/dev/null 2>&1 || {
-    echo "error: the vulkan backend needs the Vulkan SDK (glslc) on PATH" >&2
+  # The backend compiles its shaders at run time. It builds the compiler for
+  # that (Shaderc) from source, which takes Python, and has no use for glslc.
+  command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1 || {
+    echo "error: the vulkan backend builds Shaderc, which needs Python 3 on PATH" >&2
     exit 1
   }
-  echo "engine toolchain: Vulkan shader compiler found"
+  [ -n "${VULKAN_SDK:-}" ] || [ -f /usr/include/vulkan/vulkan.hpp ] ||
+    command -v glslc >/dev/null 2>&1 || pkg-config --exists vulkan 2>/dev/null || {
+    echo "error: the vulkan backend needs the Vulkan headers and loader" >&2
+    echo "       (install the Vulkan SDK and set VULKAN_SDK, or libvulkan-dev on Debian/Ubuntu)" >&2
+    exit 1
+  }
+  echo "engine toolchain: Vulkan headers and Python found"
   ;;
 esac
