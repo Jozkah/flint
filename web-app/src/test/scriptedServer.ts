@@ -181,6 +181,8 @@ export type Sent = {
     tool_calls?: { id: string }[]
   }[]
   tools: { function: { name: string } }[]
+  /** Its `tool_choice`. */
+  choice: unknown
   /** The most the reply may run to, when the request said. */
   limit: number | undefined
   signal: AbortSignal | null | undefined
@@ -209,12 +211,14 @@ export function scripted(replies: Reply[], objection?: (sent: Sent) => Reply | u
   const fetch = vi.fn(async (_input: unknown, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body ?? '{}')) as Partial<Sent> & {
       max_tokens?: number
+      tool_choice?: unknown
     }
     const request: Sent = {
       at: Date.now(),
       model: body.model ?? '',
       messages: body.messages ?? [],
       tools: body.tools ?? [],
+      choice: body.tool_choice,
       limit: body.max_tokens,
       signal: init?.signal,
     }

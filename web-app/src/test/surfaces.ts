@@ -243,14 +243,16 @@ export async function cowork(
       messages: history,
       signal: new AbortController().signal,
       deps: {
-        sendStep: (messages, abortSignal) =>
-          transport.sendMessages({
+        sendStep: (messages, abortSignal, step) => {
+          transport.textOnlyNext = step?.textOnly === true
+          return transport.sendMessages({
             chatId: 's1',
             messages,
             abortSignal,
             trigger: 'submit-message',
             messageId: undefined,
-          } as never),
+          } as never)
+        },
         stepFailure: () => transport.lastFailure,
         preflightRefusal: () => transport.lastPreflightRefusal,
         dispatch: async (call) => {

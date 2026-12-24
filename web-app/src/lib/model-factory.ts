@@ -65,6 +65,11 @@ import {
 } from '@/lib/model/earlierThinking'
 import { selfContainedHistory } from '@/lib/model/selfContainedHistory'
 import { withQuirks } from '@/lib/model/serverQuirks'
+import {
+  pastCallsNeedTools,
+  toolsStayInView,
+  withCallsOff,
+} from '@/lib/model/turnsWithoutCalls'
 import { requestUrlOf } from '@/lib/model/transportErrors'
 import { rememberApiFormat } from '@/lib/apiFormatMemory'
 import {
@@ -999,8 +1004,9 @@ export class ModelFactory {
     ensureAnthropicHeaders(provider, headers)
 
     const keyChain = providerRemoteApiKeyChain(provider)
-    const thinking = sealedThinking({ baseUrl: provider.base_url, modelId })
-    const sendFetch = withQuirks(getRuntimeFetch(), [thinking])
+    const server = { baseUrl: provider.base_url, modelId }
+    const thinking = sealedThinking(server)
+    const sendFetch = withQuirks(getRuntimeFetch(), [thinking, pastCallsNeedTools(server)])
     const fetchImpl =
       keyChain.length > 1
         ? createApiKeyRotatingFetch(
@@ -1011,23 +1017,25 @@ export class ModelFactory {
           )
         : createCustomFetch(sendFetch, parameters)
 
-    const anthropic = createAnthropic({
-      apiKey: requireRemoteApiKey(provider, keyChain),
-      baseURL: provider.base_url,
-      headers: Object.keys(headers).length > 0 ? headers : undefined,
-      fetch: fetchImpl,
-    })
+    const modelOver = (fetch: typeof globalThis.fetch) =>
+      createAnthropic({
+        apiKey: requireRemoteApiKey(provider, keyChain),
+        baseURL: provider.base_url,
+        headers: Object.keys(headers).length > 0 ? headers : undefined,
+        fetch,
+      })(modelId)
 
     const window = modelContextWindow(provider.models?.find((m) => m.id === modelId))
     // Anthropic rejects empty text blocks outright. They go first: the cache
     // marker belongs on the last message that is really sent.
     return wrapLanguageModel({
-      model: anthropic(modelId),
+      model: modelOver(fetchImpl),
       middleware: [
         marksThinkingThatGoesBack(thinking),
         replyCapMiddleware(anthropicReplyCap(modelId, window)),
         emptyTextMiddleware(),
         anthropicCacheMiddleware(),
+        toolsStayInView(modelOver(withCallsOff(fetchImpl))),
       ],
     })
   }
@@ -1130,7 +1138,7 @@ export class ModelFactory {
     })
     return wrapLanguageModel({
       model: bedrock(modelId),
-      middleware: bedrockSamplingMiddleware(parameters),
+      middleware: [bedrockSamplingMiddleware(parameters), toolsStayInView()],
     })
   }
 
@@ -1277,9 +1285,9 @@ export class ModelFactory {
     const imageTap = new ImageTap()
     // Groq's API rejects assistant `reasoning` fields, whatever name the user
     // gave the provider.
+    const server = { baseUrl: provider.base_url, modelId }
     const thinking = chatThinking({
-      baseUrl: provider.base_url,
-      modelId,
+      ...server,
       strict: provider.provider === 'groq' || isGroqEndpoint(provider),
     })
     // Under the parameter merge, so it sees the body with the effort in it: a
@@ -1287,8 +1295,9 @@ export class ModelFactory {
     const sendFetch = withReasoningRejectionRetry(
       withQuirks(getRuntimeFetch(), [
         thinking,
-        sealedThinking({ baseUrl: provider.base_url, modelId }),
-        callSignatures({ baseUrl: provider.base_url, modelId }),
+        sealedThinking(server),
+        callSignatures(server),
+        pastCallsNeedTools(server),
       ]),
       () => rememberReasoningRejected(provider.provider, modelId)
     )
