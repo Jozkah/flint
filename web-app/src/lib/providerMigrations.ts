@@ -5,6 +5,8 @@ import {
   predefinedProviders,
 } from '@/constants/providers'
 import type { ModelProviderState } from '@/lib/providerState'
+import { initialModelCapabilities } from '@/lib/models'
+import { isRequestyProvider } from '@/lib/requesty'
 
 /**
  * Upgrade a persisted model provider state written by an older version. Kept
@@ -655,5 +657,32 @@ export function migrateProviderState(
     })
   }
 
+  if (version <= 27 && state?.providers) {
+    // Models nobody had described started without Tools, and so did every
+    // model of nine built-in services and of a llama-server's own list: Cowork
+    // turned them away and Chat offered them nothing. Give the stored ones what
+    // they start with now, except where the user set it by hand or where the
+    // service's list always said it itself.
+    state.providers.forEach((provider) => {
+      if (isRequestyProvider(provider) || isOpenRouter(provider)) return
+      provider.models?.forEach((model) => {
+        const has = model.capabilities ?? []
+        if (model._userConfiguredCapabilities === true) return
+        if (!has.includes('completion') || has.includes('tools')) return
+        if (initialModelCapabilities(provider.provider, model.id, null).includes('tools')) {
+          model.capabilities = [...has, 'tools']
+        }
+      })
+    })
+  }
+
   return state
+}
+
+/** OpenRouter itself: by id, or by a base URL that points at it. */
+function isOpenRouter(provider: { provider: string; base_url?: string }): boolean {
+  return (
+    provider.provider === 'openrouter' ||
+    /^https?:\/\/(?:[^/]+\.)?openrouter\.ai(?:[:/]|$)/i.test(provider.base_url ?? '')
+  )
 }
