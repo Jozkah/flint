@@ -21,16 +21,24 @@ const pendingWrites = new Map<string, PendingWrite>()
 const writeKey = (threadId: string, messageId: string) =>
   `${threadId}:${messageId}`
 
-const persistUpdate = (message: ThreadMessage): Promise<void> =>
-  new Promise<unknown>((resolve) =>
+/** Writes handed to the backend and not yet confirmed, with their thread. */
+const inFlight = new Map<Promise<void>, string>()
+
+const persistUpdate = (message: ThreadMessage): Promise<void> => {
+  const write = new Promise<unknown>((resolve) =>
     resolve(getServiceHub().messages().modifyMessage(message))
-  ).then(
-    () => undefined,
-    (error) => {
-      console.error('Failed to persist message update:', error)
-      toast.error(i18n.t('common:messageSaveFailed'))
-    }
   )
+    .then(
+      () => undefined,
+      (error) => {
+        console.error('Failed to persist message update:', error)
+        toast.error(i18n.t('common:messageSaveFailed'))
+      }
+    )
+    .finally(() => inFlight.delete(write))
+  inFlight.set(write, message.thread_id)
+  return write
+}
 
 const takePending = (
   match: (message: ThreadMessage) => boolean
@@ -45,12 +53,17 @@ const takePending = (
   return taken
 }
 
-/** Write pending message updates now (all, or one thread's). Never rejects. */
+/**
+ * Write pending message updates now (all, or one thread's), and wait for the
+ * ones already on their way: a read after this sees them all. Never rejects.
+ */
 export const flushPendingMessageWrites = async (
   threadId?: string
 ): Promise<void> => {
-  const due = takePending((m) => threadId === undefined || m.thread_id === threadId)
-  await Promise.all(due.map(persistUpdate))
+  takePending((m) => threadId === undefined || m.thread_id === threadId).forEach(persistUpdate)
+  await Promise.all(
+    [...inFlight].flatMap(([write, id]) => (threadId === undefined || id === threadId ? [write] : []))
+  )
 }
 
 /**

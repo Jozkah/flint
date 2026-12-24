@@ -7,7 +7,10 @@ vi.mock('@/hooks/useServiceHub', () => ({
     messages: () => ({
       fetchMessages: async () => store.messages,
       createMessage: async (m: ThreadMessage) => m,
-      modifyMessage: async (m: ThreadMessage) => m,
+      modifyMessage: async (m: ThreadMessage) => {
+        store.messages = store.messages.map((x) => (x.id === m.id ? m : x))
+        return m
+      },
       deleteMessage: async () => undefined,
     }),
     threads: () => ({ updateThread: async () => undefined }),
@@ -19,6 +22,7 @@ import { useThreads } from '@/hooks/useThreads'
 import { useAppState } from '@/hooks/useAppState'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { BRANCH_CHANGED_EVENT } from '@/lib/branchSelect'
+import { cancelPendingMessageWrites } from '@/lib/messageWriteQueue'
 import { appSources } from '../sources'
 import { appExtras } from '../appExtras'
 
@@ -46,6 +50,7 @@ const branched = () => [
 ]
 
 beforeEach(() => {
+  cancelPendingMessageWrites('c1')
   store.messages = branched()
   useMessages.setState({ messages: { c1: store.messages } })
   useThreads.setState({
@@ -110,6 +115,16 @@ describe('chat and Cowork messages on the phone', () => {
     const [reply] = await appSources.chatMessages('c1')
     expect(reply.text).toBe('## Answer')
     expect(reply.reasoning).toBe('The user wants $$ a table')
+  })
+
+  it('sends the whole reply when a phone reads it the moment it ends', async () => {
+    const partial = msg('a', 'assistant', null)
+    store.messages = [partial]
+    useMessages.setState({ messages: { c1: [partial] } })
+    const whole = { ...partial, content: [{ type: ContentType.Text, text: { value: 'All of it.', annotations: [] } }] }
+    useMessages.getState().updateMessage(whole)
+    const [reply] = await appSources.chatMessages('c1')
+    expect(reply.text).toBe('All of it.')
   })
 
   it('converts one page of a chat, the same as paging the whole chat', async () => {
