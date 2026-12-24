@@ -69,6 +69,7 @@ import {
 import { plainContents } from '@/lib/model/refusedContents'
 import { refusedDefinitions } from '@/lib/model/refusedDefinitions'
 import { refusedSettings } from '@/lib/model/refusedSettings'
+import { optionalArguments } from '@/lib/model/optionalArguments'
 import { selfContainedHistory } from '@/lib/model/selfContainedHistory'
 import { withQuirks } from '@/lib/model/serverQuirks'
 import { withoutSilentTurns } from '@/lib/model/silentTurns'
@@ -1145,7 +1146,7 @@ export class ModelFactory {
       ? openai.chat(modelId)
       : wrapLanguageModel({
           model: openai.responses(modelId),
-          middleware: selfContainedHistory(),
+          middleware: [selfContainedHistory(), optionalArguments()],
         })
   }
 

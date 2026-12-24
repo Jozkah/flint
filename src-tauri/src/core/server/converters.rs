@@ -584,6 +584,9 @@ impl UpstreamConverter for OpenAIResponsesConverter {
                         "name": func.get("name").cloned().unwrap_or(Value::Null),
                         "description": func.get("description").cloned().unwrap_or(Value::Null),
                         "parameters": func.get("parameters").cloned().unwrap_or(json!({})),
+                        // Left out, it is on here and off in chat/completions,
+                        // and the model fills in every optional argument.
+                        "strict": func.get("strict").and_then(Value::as_bool).unwrap_or(false),
                     }))
                 })
                 .collect();
@@ -2427,7 +2430,7 @@ mod openai_responses_tests {
         let out = conv().convert_request(&body);
         assert_eq!(
             out["tools"],
-            json!([{"type": "function", "name": "getw", "description": "d", "parameters": {"type": "object"}}])
+            json!([{"type": "function", "name": "getw", "description": "d", "parameters": {"type": "object"}, "strict": false}])
         );
         let input = out["input"].as_array().unwrap();
         assert_eq!(input[0], json!({"role": "user", "content": "weather?"}));

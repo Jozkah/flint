@@ -65,4 +65,19 @@ describe('the tools a model is offered', () => {
   ])('reach %s', async (_who, id, provider) => {
     expect(await offered(id, provider)).toEqual(['write'])
   })
+
+  /** Unless told otherwise, that API has a model fill in every argument there is. */
+  it.each([
+    ['OpenAI', { provider: 'openai', base_url: 'https://api.openai.com/v1' }],
+    ['Azure', { provider: 'azure', base_url: 'https://me.openai.azure.com/openai/v1' }],
+    ['a server asked over the Responses API', {
+      provider: 'my-server',
+      base_url: 'https://llm-host/v1',
+      models: [{ id: 'gpt-5', capabilities: ['tools'], apiFormat: 'responses' }],
+    }],
+  ])('keep their optional arguments optional at %s', async (_who, provider) => {
+    expect(await offered('gpt-5', provider)).toEqual(['write'])
+    expect(h.sent[0].url).toMatch(/\/responses$/)
+    expect(h.sent[0].body.tools).toMatchObject([{ name: 'write', strict: false }])
+  })
 })
