@@ -687,6 +687,8 @@ function childStep(opts: {
         usage.observe(part)
         if (part.type !== 'finish') return undefined
         return {
+          // `length` is how the runner knows the output limit ended the reply.
+          finishReason: part.finishReason,
           usage: usage.total((part as any).totalUsage),
           streamCutOff: streamCutOff(part),
         }
@@ -763,6 +765,10 @@ export async function runSubagent(
     ]
 
     let finalText = ''
+    // The last reply stopped mid-answer, so the next one carries on from it.
+    let cutOff = false
+    // Why the last reply held neither an answer nor a tool call, if it did not.
+    let silent: 'limit' | 'empty' | null = null
     const sink: StreamSink = {
       onText: (delta) => events.onInner({ type: 'token', text: delta }),
       onToolStart: (id, name) =>
@@ -808,7 +814,18 @@ export async function runSubagent(
         onBatchFinished: opts.onBatchFinished,
         sink,
         onStep: ({ result, outcomes }) => {
-          if (result.text.trim()) finalText = result.text
+          silent =
+            result.text.trim() || result.toolCalls.length > 0
+              ? null
+              : result.finishReason === 'length'
+                ? 'limit'
+                : 'empty'
+          if (result.text.trim()) {
+            finalText = cutOff ? finalText + result.text : result.text
+            cutOff =
+              result.toolCalls.length === 0 &&
+              (result.finishReason === 'length' || result.errorText !== undefined)
+          }
           for (const [id, o] of outcomes) {
             events.onInner({
               type: 'tool_result',
@@ -881,6 +898,23 @@ export async function runSubagent(
         ...(finalText && capSubagentOutput(finalText) !== finalText
           ? { capped: true, full: finalText }
           : {}),
+      }
+    }
+    if (silent) {
+      // `finalText` is then a line it wrote on the way ("one last check, then
+      // the review"). Handed over as the report, it read as a finished task
+      // and the parent started the same task again.
+      return {
+        output:
+          `The subagent '${resolved.name}' gave no answer: ` +
+          (silent === 'limit'
+            ? 'its last reply reached the output limit while it was still thinking. The same task may well end the same way: give it a smaller one, or tell the user that a higher Max Output Tokens may help.'
+            : 'its last replies were empty.') +
+          (finalText ? `\n\nThe last thing it wrote was:\n${capSubagentOutput(finalText)}` : ''),
+        usage: outcome.usage,
+        isError: true,
+        sessionTokens,
+        messages: outcome.messages,
       }
     }
     const capped = finalText ? capSubagentOutput(finalText) : ''
