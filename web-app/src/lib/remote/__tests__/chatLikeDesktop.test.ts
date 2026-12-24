@@ -83,6 +83,12 @@ describe('a reply that failed', () => {
     expect(u0.notes ?? a0.notes).toBeUndefined()
   })
 
+  it('says all of it', async () => {
+    const long = 'The connection failed. '.repeat(30).trim()
+    store.messages = [msg('u', 'user', { error: long })]
+    expect((await appSources.chatMessages('t1'))[0].notes?.[0].text).toBe(`The reply failed: ${long}`)
+  })
+
   it('says why before the reason is saved with the message', async () => {
     store.messages = [msg('u', 'user')]
     useMessageErrors.setState({ errors: { u: 'The key was refused' } })

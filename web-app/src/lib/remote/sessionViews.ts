@@ -102,7 +102,7 @@ export function chatErrorText(m: ThreadMessage, live?: string): string {
             : '')
   const code = m.error_code ? String(m.error_code) : ''
   const text = said || code
-  return text ? `The reply failed: ${text.slice(0, 300)}` : 'The reply failed'
+  return text ? `The reply failed: ${text.slice(0, 2000)}` : 'The reply failed'
 }
 
 export function threadMessageText(m: ThreadMessage): string {
