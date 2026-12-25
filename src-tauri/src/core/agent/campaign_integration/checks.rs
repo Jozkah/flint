@@ -10,7 +10,7 @@ use std::sync::{Mutex, OnceLock};
 
 use regex::Regex;
 
-use super::{campaign_lock, integration_record, run_check, CommandRun, TASK_CHECK_SECS};
+use super::{campaign_lock, integration_record, part_of_repo, run_check, CommandRun, TASK_CHECK_SECS};
 use crate::core::agent::campaign::{Campaign, CampaignTask};
 use crate::core::agent::worktree::{self, WorktreeRecord};
 
@@ -53,14 +53,15 @@ pub(super) fn fails_without(
 
 /// The check on the campaign's branch as it stands, run once for each commit.
 fn before(data_folder: &Path, c: &Campaign, roots: &Path, command: &str) -> Option<Before> {
-    static SEEN: OnceLock<Mutex<HashMap<(String, String), Option<Before>>>> = OnceLock::new();
+    static SEEN: OnceLock<Mutex<HashMap<[String; 3], Option<Before>>>> = OnceLock::new();
     let seen = || SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     let integration = integration_record(c, roots).ok()?;
     let source = Path::new(&integration.source_root);
     let tip = worktree::run(source, &["rev-parse", "--verify", &format!("refs/heads/{}", integration.branch)]).ok()?;
     let lock = campaign_lock(data_folder, &format!("{}//before", c.id));
     let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let key = (tip.clone(), command.to_string());
+    // Another campaign may start from the same commit in another part of it.
+    let key = [tip.clone(), part_of_repo(c), command.to_string()];
     if let Some(known) = seen().get(&key) {
         return known.clone();
     }

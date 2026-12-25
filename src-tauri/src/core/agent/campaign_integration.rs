@@ -975,10 +975,11 @@ fn task_check_evidence(
                         tail(&run.output, MAX_CHECK_OUTPUT)
                     );
                     if !failed(&run) && !run.timed_out {
-                        text.push_str(
+                        text.push_str(&format!(
                             "\n[Flint ran this itself, on the work as it is and with the packages installed in the \
-                             user's checkout. It counts over any run of the worker that ended otherwise.]",
-                        );
+                             user's checkout. It counts over the worker's own runs of `{command}`, not over a run of \
+                             another command.]"
+                        ));
                     }
                     if let Some(why) = &undecided {
                         text.push_str(&format!("\n[This result says nothing about the work: {why}]"));
@@ -3642,11 +3643,13 @@ two
         finished(&f, "a", Some(("a.txt", "a\n")));
         set_check(&f, "git hash-object a.txt");
         let shown = tests_shown(&f, "a", true);
-        assert!(shown.contains("counts over any run of the worker"), "{shown}");
+        // Over the same command. It may be a smaller one: `cargo check` says nothing
+        // about the worker's `cargo test`.
+        assert!(shown.contains("counts over the worker's own runs of `git hash-object a.txt`, not over"), "{shown}");
         verify_finish(&f.data, &f.id, "a", Some("VERDICT: BLOCKED\nEVIDENCE: x"), None, 0, false).unwrap();
         set_check(&f, "exit 3");
         let shown = tests_shown(&f, "a", true);
-        assert!(!shown.contains("counts over any run"), "{shown}");
+        assert!(!shown.contains("counts over the worker"), "{shown}");
     }
 
     /// In a project whose tests are red already no task could ever pass.
@@ -3674,6 +3677,35 @@ two
         // Nothing is left behind in the repository.
         let listed = worktree::run(&f.src, &["worktree", "list", "--porcelain"]).unwrap();
         assert!(!listed.contains("flint-check"), "{listed}");
+    }
+
+    /// Two campaigns in two parts of one repository may start from one commit. What
+    /// failed before in the one says nothing about the other.
+    #[test]
+    fn what_failed_before_is_asked_for_each_part_of_a_repository() {
+        let f = fixture("parts", vec![plan("a", &[]), plan("b", &[])]);
+        let part = |name: &str| f.src.join("packages").join(name);
+        for name in ["one", "two"] {
+            std::fs::create_dir_all(part(name)).unwrap();
+            std::fs::write(part(name).join("old.txt"), format!("FAILED {name}\n")).unwrap();
+        }
+        git(&f.src, &["add", "-A"]);
+        git(&f.src, &["commit", "-q", "-m", "parts"]);
+        git(Path::new(&f.integration.path), &["merge", "-q", "main"]);
+        start(&f);
+        for (name, task) in [("one", "a"), ("two", "b")] {
+            let agent = part(name).join(".jan").join("agent");
+            std::fs::create_dir_all(&agent).unwrap();
+            std::fs::write(agent.join("agent.toml"), "[campaign]\ngate = \"cat old.txt; exit 1\"\n").unwrap();
+            campaign::update(&f.data, &f.id, |c| {
+                c.source_root = part(name).to_string_lossy().to_string();
+                Ok(((), vec![]))
+            })
+            .unwrap();
+            finished(&f, task, Some((&format!("{task}.txt"), "x\n")));
+            let shown = tests_shown(&f, task, true);
+            assert!(shown.contains(&format!("FAILED {name}")) && shown.contains("without this task's work"), "{shown}");
+        }
     }
 
     #[test]
