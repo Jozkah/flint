@@ -9,6 +9,7 @@ vi.mock('@/lib/agentTools', () => ({
 import { dispatchCoworkTool, effectiveMode } from '../coworkDispatch'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { useToolApproval } from '@/hooks/useToolApproval'
+import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import type { CoworkMode } from '../coworkMode'
 
 const ctx = (
@@ -37,6 +38,15 @@ beforeEach(() => {
   executeAgentTool.mockReset()
   executeAgentTool.mockResolvedValue({ content: 'ok' })
   useToolApproval.setState({ permissionMode: 'ask' })
+})
+
+// "Cowork session is asking for access", while three of them were running.
+it('has a request for access say which session asks', async () => {
+  const id = useCoworkSessions.getState().createSession()
+  useCoworkSessions.getState().renameSession(id, 'Fix the login')
+  const request = { toolCallId: 'a1', toolName: 'request_access', input: { path: 'C:/other', reason: 'x' } }
+  await dispatchCoworkTool(request, { ...ctx('auto'), sessionId: id })
+  expect(executeAgentTool.mock.calls[0][3]).toMatchObject({ taskLabel: 'Fix the login' })
 })
 
 describe('Bypass means no prompt for host tools', () => {
