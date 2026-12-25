@@ -22,7 +22,7 @@ struct Cases {
 }
 
 fn cases() -> Cases {
-    let list = include_str!("../../../../../web-app/src/lib/textToolCalls.fixtures.json");
+    let list = include_str!("../../../../../../web-app/src/lib/textToolCalls.fixtures.json");
     serde_json::from_str(list).expect("the cases")
 }
 

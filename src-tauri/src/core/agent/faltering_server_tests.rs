@@ -668,5 +668,5 @@ async fn a_native_provider_that_refuses_is_not_asked_again() {
     }
 }
 
-#[path = "refusals_tests.rs"]
+#[path = "refusals/tests/mod.rs"]
 mod refusals_tests;

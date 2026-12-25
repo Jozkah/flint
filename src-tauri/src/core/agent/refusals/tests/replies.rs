@@ -174,7 +174,7 @@ async fn credit_that_comes_free_is_waited_for() {
 /// list.
 #[tokio::test]
 async fn a_model_that_is_gone_is_named_with_what_to_do() {
-    let list = include_str!("../../../../../web-app/src/lib/model/missingModel.fixtures.json");
+    let list = include_str!("../../../../../../web-app/src/lib/model/missingModel.fixtures.json");
     let list: Value = serde_json::from_str(list).expect("fixtures");
     let words = |of: &str| -> Vec<String> {
         serde_json::from_value(list[of].clone()).expect("a list of wordings")

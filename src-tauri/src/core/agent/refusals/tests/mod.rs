@@ -8,17 +8,11 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-#[path = "refusals_tests/conversation.rs"]
 mod conversation;
-#[path = "refusals_tests/definitions.rs"]
 mod definitions;
-#[path = "refusals_tests/lengths.rs"]
 mod lengths;
-#[path = "refusals_tests/replies.rs"]
 mod replies;
-#[path = "refusals_tests/signatures.rs"]
 mod signatures;
-#[path = "refusals_tests/written_calls.rs"]
 mod written_calls;
 
 /// A server that turns down each request `objects` has something to say about,
@@ -613,7 +607,7 @@ async fn a_model_that_cannot_do_both_here_is_asked_where_it_can() {
 #[tokio::test]
 async fn a_model_that_is_only_served_elsewhere_is_asked_there() {
     let list: BTreeMap<&str, Vec<&str>> =
-        serde_json::from_str(include_str!("../../../../web-app/src/lib/model/needsResponses.fixtures.json"))
+        serde_json::from_str(include_str!("../../../../../../web-app/src/lib/model/needsResponses.fixtures.json"))
             .expect("fixtures");
     for words in list["other"].iter().copied() {
         let server = Fussy::new(move |body| body.get("messages").map(|_| (400, openai(words)))).await;
