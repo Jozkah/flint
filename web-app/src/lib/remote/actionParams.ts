@@ -3,9 +3,7 @@
 
 import type { PlannedAttachments } from './attachments'
 import { RemoteRpcError } from './bridge'
-import type { CoworkAccessId, CoworkModeId, ModelRef, ReasoningMode } from './protocol'
-
-export const MAX_TEXT = 100_000
+import { MAX_MESSAGE_CHARS, type CoworkAccessId, type CoworkModeId, type ModelRef, type ReasoningMode } from './protocol'
 
 export function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null
@@ -17,7 +15,7 @@ export function textOf(p: Record<string, unknown>, allowEmpty = false): string {
   const text = typeof p.text === 'string' ? p.text.trim() : ''
   if (!text && allowEmpty) return ''
   if (!text) throw new RemoteRpcError('bad_params', 'The message is empty')
-  if (text.length > MAX_TEXT) throw new RemoteRpcError('bad_params', 'The message is too long')
+  if (text.length > MAX_MESSAGE_CHARS) throw new RemoteRpcError('bad_params', 'The message is too long')
   return text
 }
 

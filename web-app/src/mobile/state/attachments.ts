@@ -7,7 +7,8 @@ import { client, toast, waitToRetry } from './app'
 import { downscaleImage } from '../ui/downscale'
 import { RemoteCallError } from '../api/client'
 import { t } from '../i18n'
-import type { RemoteAttachment } from '@/lib/remote/protocol'
+import { MAX_MESSAGE_CHARS, MAX_REQUEST_BYTES, type RemoteAttachment } from '@/lib/remote/protocol'
+import { nextPastedTextName } from '@/lib/largePaste'
 
 export type PhoneAttachment = {
   localId: string
@@ -77,6 +78,21 @@ export async function addFiles(key: string, files: File[]): Promise<void> {
       }
     })
   )
+}
+
+/** Room in a request for what goes with the text. */
+const REQUEST_REST_BYTES = 4096
+
+/** What a paste attaches: files, and a text that would not fit in a message. */
+export function pastedFiles(key: string, data: Pick<DataTransfer, 'files' | 'getData'>, typed: string): File[] {
+  if (data.files.length) return Array.from(data.files)
+  const text = data.getData('text/plain')
+  const fits =
+    typed.length + text.length <= MAX_MESSAGE_CHARS &&
+    new Blob([JSON.stringify(typed + text)]).size <= MAX_REQUEST_BYTES - REQUEST_REST_BYTES
+  if (fits) return []
+  const names = (attachments.get().by[key] ?? []).map((a) => a.name)
+  return [new File([text], nextPastedTextName(names), { type: 'text/plain' })]
 }
 
 export function addDeskFile(key: string, path: string) {

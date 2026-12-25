@@ -4,7 +4,7 @@ import { I } from '../ui/icons'
 import { DictateButton, insertInto } from '../ui/dictate'
 import { openSheet } from '../state/app'
 import type { ComposerModel } from '../state/app'
-import { attachKey, attachments, removeAttachment, type PhoneAttachment } from '../state/attachments'
+import { addFiles, attachKey, attachments, pastedFiles, removeAttachment, type PhoneAttachment } from '../state/attachments'
 import { readDraft, writeDraft } from '../state/keep'
 import { useRpc } from '../state/rpc'
 import { t } from '../i18n'
@@ -155,6 +155,12 @@ export function Composer({
           value={text}
           enterKeyHint={newline ? 'enter' : 'send'}
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            const pasted = key ? pastedFiles(key, e.clipboardData, text) : []
+            if (!key || !pasted.length) return
+            e.preventDefault()
+            void addFiles(key, pasted)
+          }}
           onKeyDown={(e) => {
             const mod = e.ctrlKey || e.metaKey
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (mod || !newline)) {
