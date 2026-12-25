@@ -1129,6 +1129,28 @@ describe('a reply that ends where the window does', () => {
     expect((await learned(wrote, read, limit)).told).toEqual([])
   })
 
+  // One reply in two hundred that ends early comes to a round number by chance,
+  // and a model with a million tokens was planned for with 16,384 from then on.
+  it.each([
+    ['went past it', 40_000, []],
+    ['filled it', 16_062, [16_384, 16_384]],
+    ['did not come near it', 5_000, [16_384]],
+  ])('believes it only of a model that %s before', async (_, read, expected) => {
+    const told: number[] = []
+    const ends = (reason: string, prompt: number) =>
+      sends(says('one two'), delta({}, reason), used(323, prompt))
+    const s = serverOf([ends(read === 16_062 ? 'length' : 'stop', read), ends('length', 16_061)])
+    const model = patient(s.model, { onFullWindow: (tokens) => told.push(tokens) })
+    for (let n = 0; n < 2; n++) {
+      await settled(
+        Promise.resolve(
+          streamText({ model, prompt: 'go', maxRetries: 0, maxOutputTokens: 8_192 }).text
+        )
+      )
+    }
+    expect(told).toEqual(expected)
+  })
+
   it('says so of one that comes in one piece too', async () => {
     const told: number[] = []
     const s = serverOf([completes('one two', 'length', undefined, used(323, 16_061))])

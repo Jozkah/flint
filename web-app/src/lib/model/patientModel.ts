@@ -168,6 +168,8 @@ const finishers = new Set<string>()
 const brief = new Map<string, { room: number; itself: number }>()
 /** Models seen to think, and how far over a limit their server lets them run. */
 const thinkers = new Map<string, number>()
+/** The most tokens a model has taken at once, with what it wrote. */
+const taken = new Map<string, number>()
 
 /** Test seam. */
 export function forgetServers(): void {
@@ -175,7 +177,10 @@ export function forgetServers(): void {
   finishers.clear()
   brief.clear()
   thinkers.clear()
+  taken.clear()
 }
+
+const nameOf = ({ server = '' }: Patience, { modelId }: LanguageModelV3) => `${server}|${modelId}`
 
 const CUT_OFF = "the model's reply ended before it finished: the stream was cut off"
 const BROKEN_OFF = "the model's reply was broken off by the service that runs it"
@@ -215,22 +220,26 @@ const roundAt = (tokens: number, ...steps: number[]): number | undefined =>
     .find((round) => Math.abs(round - tokens) <= 1)
 
 /**
- * Whether a reply ended because the window was full, which is then passed on. It
- * is shorter than asked for and not cut at a length servers choose, and what was
- * read and written comes to a window.
+ * Whether the reply of `model` ended because the window was full, which is then
+ * passed on. It is shorter than asked for and not cut at a length servers choose,
+ * and what was read and written comes to a window, one the model never went past.
  */
 function filledWindow(
   { onFullWindow }: Patience,
+  model: string,
   { finishReason, usage }: Pick<Finish, 'finishReason' | 'usage'>,
   limit = Infinity
 ): boolean {
-  const read = usage.inputTokens.total
-  const wrote = usage.outputTokens.total
+  const read = usage.inputTokens.total ?? 0
+  const wrote = usage.outputTokens.total ?? 0
+  const most = taken.get(model) ?? 0
+  taken.set(model, Math.max(most, read + wrote))
   if (finishReason.unified !== 'length' || !read || !wrote) return false
   if (wrote >= limit || roundAt(wrote, 128, 100)) return false
   const window = roundAt(read + wrote, 1024, 1000)
-  if (window) onFullWindow?.(window)
-  return !!window
+  if (!window || window + 1 < most) return false
+  onFullWindow?.(window)
+  return true
 }
 
 const stopped = (signal: AbortSignal | undefined): unknown =>
@@ -528,7 +537,7 @@ async function patientStream(
   const release = () => options.abortSignal?.removeEventListener('abort', onStop)
 
   const request = fresh({ line, patience, hooks, signal: halt.signal })
-  const finisher = `${patience.server ?? ''}|${line.model.modelId}`
+  const finisher = nameOf(patience, line.model)
   /** The limit with `extra` for thinking on top, or undefined where that is too little to help. */
   const raised = (limit: number, extra: number) =>
     extra >= limit / 2 ? limit + Math.floor(extra) : undefined
@@ -1058,9 +1067,10 @@ async function patientStream(
           } else if (raw !== undefined || (unified !== 'other' && unified !== 'error')) {
             finishers.add(finisher)
             if (garbled) console.warn('[model] skipped an unreadable event', garbled)
+            const full = filledWindow(patience, finisher, part, most)
             if (
               unified === 'length' &&
-              !filledWindow(patience, part, most) &&
+              !full &&
               ((await goOnPast(part)) || (await goOnThinking(part)))
             ) {
               continue
@@ -1125,7 +1135,7 @@ export function withPatience(
               const reply = await persevere(request, (current) =>
                 current.doGenerate({ ...toldOf(options, request.fault), maxOutputTokens })
               )
-              filledWindow(patience, reply, maxOutputTokens)
+              filledWindow(patience, nameOf(patience, line.model), reply, maxOutputTokens)
               return reply
             })
           }
