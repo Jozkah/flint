@@ -382,21 +382,21 @@ export function createCampaignRunner(
               'stopped. Look at your worktree (git status, git log) and ' +
               'continue from where it stopped; do not redo finished work.\n\n'
             : ''
+    // A task without a pane runs in a page of `CampaignRunHost`. Only one of a
+    // campaign does, so that it goes on whatever the panes show.
+    if (host.openPane(sessionId) === 'full' && c.tasks.some((t) => isLiveTask(t.status))) {
+      // Another conversation took the pane while the copy was made. That is no
+      // fault of the task: it stays queued and starts once there is room. It has
+      // nothing to send until then, since a queued one may have a page as well.
+      await drop()
+      return 'no-room'
+    }
     // Else a run that never begins would pass for one that has ended.
     host.forgetEnding?.(sessionId)
     host.enqueueSeed(
       sessionId,
       resolverBrief ? lead + resolverBrief : lead + seed
     )
-
-    // A task without a pane runs in a page of `CampaignRunHost`. Only one of a
-    // campaign does, so that it goes on whatever the panes show.
-    if (host.openPane(sessionId) === 'full' && c.tasks.some((t) => isLiveTask(t.status))) {
-      // Another conversation took the pane while the copy was made. That is no
-      // fault of the task: it stays queued and starts once there is room.
-      await drop()
-      return 'no-room'
-    }
     startedAt.set(task.id, now())
     await api.transition(c.id, {
       task: {

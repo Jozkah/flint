@@ -426,6 +426,20 @@ describe('campaign runner: starting tasks', () => {
     expect((await f.runner.kick('c1')).started).toEqual(['b'])
   })
 
+  // `CampaignRunHost` has a page for a queued task that has a session, and that
+  // page sent what was waiting there: the task ran, and ran again once started.
+  it('gives a task that is to go on nothing to do before it has started', async () => {
+    const f = fixture(
+      [task('a', 'running', [], { sessionId: 'one' }), task('b', 'queued', [], { sessionId: 'two' })],
+      {},
+      { openPane: () => 'full', freePanes: () => 1 }
+    )
+    f.sessions.set('two', { title: 'b', mode: 'auto', link: null })
+    expect((await f.runner.kick('c1')).started).toEqual([])
+    expect(f.current().tasks.map((t) => t.status)).toEqual(['running', 'queued'])
+    expect(f.seeds.has('two')).toBe(false)
+  })
+
   it('two campaigns do not count on the same free pane', async () => {
     const pane = { free: 1 }
     const host = {
@@ -1250,12 +1264,15 @@ describe('campaign runner: conflict resolver', () => {
     expect(f.sessions.size).toBe(0)
   })
 
-  it('goes back to conflict when no pane is free', async () => {
-    const f = fixture([conflicted()], {}, { openPane: () => 'full' })
+  // There is one attempt for each conflict, and it was used up when every pane
+  // showed another conversation.
+  it('starts one without a pane when none is free', async () => {
+    const f = fixture([conflicted(), task('b', 'running')], {}, { openPane: () => 'full' })
     withResolve(f)
     const out = await f.runner.resolve('c1', ['a'])
-    expect(out[0].started).toBe(false)
-    expect(f.current().tasks[0].status).toBe('conflict')
+    expect(out[0]).toMatchObject({ taskId: 'a', started: true })
+    expect(f.current().tasks[0].status).toBe('running')
+    expect(f.seeds.size).toBe(1)
   })
 
   it('starts one by itself when a merge conflicts', async () => {

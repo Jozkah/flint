@@ -125,10 +125,10 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
     } catch (e) {
       return back(`resolver mailbox: ${errorText(e)}`)
     }
+    // Without a free pane it runs in a page of `CampaignRunHost`: this is the only
+    // attempt that the conflict gets.
+    host.openPane(sessionId)
     host.enqueueSeed(sessionId, plan.brief)
-    if (host.openPane(sessionId) === 'full') {
-      return back('no free pane for the resolver')
-    }
     startedAt.set(task.id, now())
     await api.transition(c.id, { task: { id: task.id, to: 'running' } })
     return { ok: true, plan }
