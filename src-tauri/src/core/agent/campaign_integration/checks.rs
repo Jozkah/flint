@@ -87,13 +87,10 @@ fn on_a_copy<T>(source: &Path, commit: &str, work: impl FnOnce(&Path) -> Option<
 /// The lines of a check's output that name a failure, without what differs from
 /// one run to the next: colours, times, places in a file and the copy's folder.
 pub(super) fn failures(output: &str, copy: &Path) -> BTreeSet<String> {
-    static NAMES: OnceLock<Regex> = OnceLock::new();
-    static VARIES: OnceLock<Vec<(Regex, &str)>> = OnceLock::new();
-    let names = NAMES.get_or_init(|| {
-        Regex::new(r"(?i)fail|error|✖|✗|✘|×|\bnot ok\b|panick|exception|cannot|could not|traceback").unwrap()
-    });
-    let varies = VARIES.get_or_init(|| {
-        [
+    static FORMS: OnceLock<Option<(Regex, Vec<(Regex, &str)>)>> = OnceLock::new();
+    let forms = FORMS.get_or_init(|| {
+        let names = r"(?i)fail|error|✖|✗|✘|×|\bnot ok\b|panick|exception|cannot|could not|traceback";
+        let varies = [
             (r"\x1b\[[0-9;]*[A-Za-z]", ""),
             (r"\b\d+(?:[.,]\d+)?\s?(?:ms|µs|s|m|min|sec|seconds?)\b", "#"),
             (r":\d+(?::\d+)?\b|\(\d+(?:, ?\d+)?\)", ":#"),
@@ -102,9 +99,10 @@ pub(super) fn failures(output: &str, copy: &Path) -> BTreeSet<String> {
             (r"\s+", " "),
         ]
         .into_iter()
-        .map(|(find, with)| (Regex::new(find).unwrap(), with))
-        .collect()
+        .map(|(find, with)| Some((Regex::new(find).ok()?, with)));
+        Some((Regex::new(names).ok()?, varies.collect::<Option<_>>()?))
     });
+    let Some((names, varies)) = forms else { return BTreeSet::new() };
     let folder = copy.to_string_lossy();
     output
         .lines()
