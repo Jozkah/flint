@@ -867,9 +867,9 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
             // script block the command is compiled in, so it runs plainly.
             let constrained = format!(
                 "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {{ \
-                 Invoke-Expression '{body}' | Out-Default; \
-                 $global:__JanThrown = @($Error | Where-Object {{ \
-                 $_.FullyQualifiedErrorId -match 'ConstrainedLanguage|OnlyToCoreTypes' }}).Count\n\
+                 Invoke-Expression '{body}' | Out-Default; {POWERSHELL_CUT_SHORT}; \
+                 $global:__JanThrown = @($Error | Where-Object {{ $_.InvocationInfo -and \
+                 $_.InvocationInfo.MyCommand.CommandType -notmatch 'Cmdlet|Application' }}).Count\n\
                  {POWERSHELL_EXIT} }}"
             );
             format!(
@@ -883,7 +883,7 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
                  {files}\n\
                  {node}\n\
                  {nested}\n\
-                 . ([scriptblock]::Create('{body}')) | Out-Default\n\
+                 . ([scriptblock]::Create('{body}')) | Out-Default; {POWERSHELL_CUT_SHORT}\n\
                  $global:__JanThrown = @($Error | Select-Object -First ([Math]::Max(0, $Error.Count - $global:__JanErrors)) | \
                  Where-Object {{ $_ -is [System.Management.Automation.ErrorRecord] -and \
                  $_.InvocationInfo.MyCommand -isnot [System.Management.Automation.CmdletInfo] -and \
@@ -901,6 +901,11 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
         _ => command.to_string(),
     }
 }
+
+/// Follows the line that runs a command. That line only fails when the command
+/// did not run to its end: it does not parse, or it cut a table off and went on
+/// to the next one, which `Out-Default` cannot print.
+const POWERSHELL_CUT_SHORT: &str = "if (-not $?) { $global:__JanOk = $false }";
 
 /// Ends a command with the status it earned; see [`located`].
 const POWERSHELL_EXIT: &str = "if ($global:__JanThrown -or -not $global:__JanOk) \
@@ -1283,6 +1288,13 @@ mod located_tests {
         let (code, out, err) = locked("[IO.File]::ReadAllText('x'); 'after'");
         assert!(out.contains("after") && err.contains("language mode"), "{out} / {err}");
         assert_eq!(code, 1, "{out} / {err}");
+        // So is any other statement that threw, and a command that is none.
+        for broken in ["1/0; 'after'", "Write-Output (1 +", "Write-Output 'open"] {
+            let (code, out, err) = locked(broken);
+            assert!(!err.is_empty(), "{broken}: {out}");
+            assert_eq!(code, 1, "{broken}: {out} / {err}");
+        }
+        assert_eq!(locked("Get-Command no-such-thing-jan -ErrorAction SilentlyContinue; 'ok'").0, 0);
     }
 
     /// b6343e27/3a6cdcf3: entering the workspace by its full path goes through
@@ -1448,6 +1460,33 @@ mod located_tests {
         let (code, out, _) = run_wrapped("[pscustomobject]@{a='one'}; cmd /c exit 3");
         assert!(out.contains("one"), "{out:?}");
         assert_eq!(code, 3, "{out}");
+    }
+
+    /// PowerShell gives up on a command that cuts a table off and goes on to
+    /// another one. What came after was not run, so it did not succeed.
+    #[cfg(windows)]
+    #[test]
+    fn a_command_that_its_output_ended_has_failed() {
+        for cut in ["-First 3", "-Last 3", "-Skip 3"] {
+            let table = "1..9 | ForEach-Object { [pscustomobject]@{n=$_} } | Format-Table n";
+            let (code, out, err) = run_wrapped(&format!("{table} | Select-Object {cut}; {table}; Set-Content after.txt x; 'after'"));
+            assert!(!out.contains("after"), "{cut}: {out} / {err}");
+            assert!(err.contains("not in the correct sequence"), "{cut}: {err}");
+            assert_eq!(code, 1, "{cut}: {out} / {err}");
+        }
+        // One that went on after an error is judged by its last statement.
+        for fine in [
+            "Get-Item nothere.txt; 'ok'",
+            "Get-Item nothere.txt 2>&1 | Out-Null; 'ok'",
+            "cmd /c exit 1; 'ok'",
+            "cmd /c \"echo note 1>&2\"; 'ok'",
+            "1..3 | ForEach-Object { if ($_ -eq 2) { Get-Item nothere.txt }; $_ }; 'ok'",
+            "1..9 | Select-Object -First 2; 'ok'; return",
+            "Get-ChildItem | Sort-Object Name | Select-Object -First 1 | Format-Table Name; 'ok'",
+        ] {
+            let (code, out, err) = run_wrapped(fine);
+            assert_eq!(code, 0, "{fine}: {out} / {err}");
+        }
     }
 
     #[cfg(windows)]
