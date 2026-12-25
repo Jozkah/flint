@@ -148,7 +148,9 @@ impl ConnLimiter {
         let total = self.total.clone().try_acquire_owned().ok()?;
         let mut counts = self.per_ip.lock().unwrap_or_else(|e| e.into_inner());
         let n = counts.entry(ip).or_insert(0);
-        if *n >= self.per_ip_cap {
+        // A proxy on this computer (Tailscale Serve, Caddy) brings every device
+        // here from the same address; only the limit for all holds for it.
+        if *n >= self.per_ip_cap && !ip.to_canonical().is_loopback() {
             return None;
         }
         *n += 1;
@@ -1405,6 +1407,17 @@ mod conn_cap_tests {
         drop(a1);
         assert!(limiter.try_acquire(c).is_some());
         assert!(limiter.try_acquire(a).is_some());
+    }
+
+    #[test]
+    fn devices_behind_a_proxy_on_this_computer_do_not_share_one_devices_limit() {
+        let limiter = ConnLimiter::new(8, 2);
+        for proxy in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+            let ip: IpAddr = proxy.parse().unwrap();
+            let open: Vec<_> = (0..8).map_while(|_| limiter.try_acquire(ip)).collect();
+            assert_eq!(open.len(), 8, "{proxy}");
+            assert!(limiter.try_acquire(ip).is_none(), "the limit for all holds");
+        }
     }
 
     #[tokio::test]
