@@ -1,8 +1,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { ClipboardEvent, KeyboardEvent, ReactNode } from 'react'
+import type { JSONContent } from '@tiptap/core'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
-import StarterKit from '@tiptap/starter-kit'
-import { Markdown } from '@tiptap/markdown'
+import { Fragment, Slice } from '@tiptap/pm/model'
+import type { EditorView } from '@tiptap/pm/view'
 import {
   Bold,
   Braces,
@@ -14,6 +15,16 @@ import {
   Quote,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import {
+  ComposerKit,
+  ComposerShortcuts,
+  PLAIN_SHORTCUTS,
+  codeBlock,
+  composerDoc,
+  composerText,
+  pageText,
+  plainLines,
+} from '@/lib/composerText'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import type { MentionPreview } from '@/lib/chatMentionPreview'
 import { MentionPills, pillLabels, previewForToken, setMentionLabels } from '@/lib/mentionPills'
@@ -24,14 +35,14 @@ export type RichComposerHandle = {
   element: HTMLElement | null
   /** Caret at the very start/end of the draft (collapsed), else null. */
   caretEdge: () => 'start' | 'end' | 'both' | null
-  /** Insert plain text at the caret, one paragraph per line. */
+  /** Insert plain text at the caret, as a paste of it would. */
   insertText: (text: string) => void
 }
 
 type Props = {
   value: string
-  onChange: (markdown: string) => void
-  onSend: (markdown: string, steer: boolean) => void
+  onChange: (text: string) => void
+  onSend: (text: string, steer: boolean) => void
   onPaste: (event: ClipboardEvent) => void
   onKeyDownCapture?: (event: KeyboardEvent) => void
   /** Plain Enter adds a new line; only Ctrl/Cmd+Enter or the send button sends. */
@@ -44,7 +55,45 @@ type Props = {
   mentions?: MentionPreview[]
 }
 
-/** Inline formatting with Markdown as the saved and sent message format. */
+const inCode = (view: EditorView) =>
+  !!view.state.selection.$from.parent.type.spec.code
+
+/** Put `blocks` in at the caret: a line at either end joins the one there. */
+function put(view: EditorView, blocks: JSONContent[]) {
+  const { schema, tr } = view.state
+  const isLine = (block: JSONContent) => (block.type === 'paragraph' ? 1 : 0)
+  const slice = new Slice(
+    Fragment.fromJSON(schema, blocks),
+    isLine(blocks[0]),
+    isLine(blocks[blocks.length - 1])
+  )
+  view.dispatch(tr.replaceSelection(slice).scrollIntoView())
+}
+
+/** Put plain `text` in at the caret, line for line. */
+function putText(view: EditorView, text: string) {
+  if (!inCode(view)) return put(view, plainLines(text))
+  const lines = text.replace(/\r\n?/g, '\n')
+  view.dispatch(view.state.tr.insertText(lines).scrollIntoView())
+}
+
+/**
+ * What a copied part of a web page says as text, or null when its plain text
+ * says as much: cells of a table and lines of code are only whole there.
+ */
+function pageLines(html: string, copied: Slice): string | null {
+  const nodes = (copied.content.toJSON() ?? []) as JSONContent[]
+  const blocks = copied.content.firstChild?.isInline
+    ? [{ type: 'paragraph', content: nodes }]
+    : nodes
+  const says = (node: JSONContent): boolean =>
+    !!node.marks?.length ||
+    !['paragraph', 'text', 'hardBreak'].includes(node.type ?? '') ||
+    !!node.content?.some(says)
+  return /<table[\s>]/i.test(html) || !blocks.some(says) ? null : pageText(blocks)
+}
+
+/** Inline formatting of a text that is saved and sent as it is typed. */
 export const RichComposerEditor = forwardRef<RichComposerHandle, Props>(
   function RichComposerEditor({ value, onChange, onSend, onPaste, onKeyDownCapture, enterInsertsNewline, placeholder, className, domAttributes, mentions }, ref) {
     const { t } = useTranslation()
@@ -81,22 +130,51 @@ export const RichComposerEditor = forwardRef<RichComposerHandle, Props>(
         }),
       []
     )
-    // The Markdown this editor last handed to `onChange`. When `value` comes
+    // The text this editor last handed to `onChange`. When `value` comes
     // back equal to it the document already matches, so the per-keystroke
     // re-serialization below can be skipped.
     const emitted = useRef<string | null>(null)
     const editor = useEditor({
-      extensions: [StarterKit, Markdown, pills],
-      content: value,
-      contentType: 'markdown',
+      extensions: [ComposerKit, ComposerShortcuts, pills],
+      enableInputRules: [ComposerShortcuts.name, ...PLAIN_SHORTCUTS],
+      enablePasteRules: false,
+      content: composerDoc(value),
       immediatelyRender: false,
       shouldRerenderOnTransaction: false,
       onUpdate: ({ editor }) => {
-        const markdown = editor.getMarkdown()
-        emitted.current = markdown
-        onChange(markdown)
+        const text = composerText(editor.getJSON())
+        emitted.current = text
+        onChange(text)
       },
       editorProps: {
+        clipboardTextParser: (text, $context) => {
+          const { schema } = $context.doc.type
+          return new Slice(Fragment.fromJSON(schema, plainLines(text)), 1, 1)
+        },
+        clipboardTextSerializer: ({ content, openStart }) => {
+          const only = content.childCount === 1 ? content.firstChild : null
+          // A part of a code block is code, not a block of its own.
+          if (only?.type.spec.code && openStart > 0) return only.textContent
+          return composerText({ type: 'doc', content: content.toJSON() ?? [] })
+        },
+        handlePaste: (view, event, copied) => {
+          const html = event.clipboardData?.getData('text/html')
+          // Plain text, or a part of this very box.
+          if (!html || html.includes('data-pm-slice') || inCode(view)) return false
+          const text = event.clipboardData?.getData('text/plain') ?? ''
+          // VS Code names the language: its lines are a block, and the text
+          // goes on below it, where Enter sends.
+          const from = event.clipboardData?.getData('vscode-editor-data')
+          if (from && text.includes('\n')) {
+            const [line] = plainLines('')
+            put(view, [codeBlock(text.replace(/\r\n?/g, '\n'), JSON.parse(from).mode), line])
+            return true
+          }
+          const page = from ? null : pageLines(html, copied)
+          if (page !== null) put(view, composerDoc(page).content!)
+          else if (text) putText(view, text)
+          return page !== null || !!text
+        },
         // A function, so the label follows a live language switch.
         attributes: () => ({
           role: 'textbox',
@@ -121,8 +199,8 @@ export const RichComposerEditor = forwardRef<RichComposerHandle, Props>(
               return false
             }
             event.preventDefault()
-            const markdown = editor?.getMarkdown() ?? ''
-            onSend(markdown, event.ctrlKey || event.metaKey)
+            const text = editor ? composerText(editor.getJSON()) : ''
+            onSend(text, event.ctrlKey || event.metaKey)
             return true
           }
           return false
@@ -173,11 +251,9 @@ export const RichComposerEditor = forwardRef<RichComposerHandle, Props>(
         return atStart && atEnd ? 'both' : atStart ? 'start' : atEnd ? 'end' : null
       },
       insertText: (text) => {
-        const paragraphs = text.split(/\r\n?|\n/).map((line) => ({
-          type: 'paragraph',
-          content: line ? [{ type: 'text', text: line }] : [],
-        }))
-        editor?.chain().focus().insertContent(paragraphs).run()
+        if (!editor) return
+        editor.commands.focus()
+        putText(editor.view, text)
       },
     }), [editor])
 
@@ -188,8 +264,8 @@ export const RichComposerEditor = forwardRef<RichComposerHandle, Props>(
       // The draft moved on without this editor: forget what it last sent, so
       // a later value equal to that is compared against the document again.
       emitted.current = null
-      if (editor.getMarkdown() !== value) {
-        editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false })
+      if (composerText(editor.getJSON()) !== value) {
+        editor.commands.setContent(composerDoc(value), { emitUpdate: false })
       }
     }, [editor, value])
 

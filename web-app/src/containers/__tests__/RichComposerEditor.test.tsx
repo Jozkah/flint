@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import type { Editor } from '@tiptap/core'
 import { RichComposerEditor } from '../RichComposerEditor'
 
 describe('RichComposerEditor', () => {
@@ -39,7 +40,7 @@ describe('RichComposerEditor', () => {
     const onSend = vi.fn()
     render(
       <RichComposerEditor
-        value={' > quote\n\n```js\nconst x = 1\n```'}
+        value={'> quote\n\n```js\nconst x = 1\n```'}
         onChange={vi.fn()}
         onSend={onSend}
         onPaste={vi.fn()}
@@ -49,8 +50,10 @@ describe('RichComposerEditor', () => {
     const input = await screen.findByRole('textbox', { name: 'common:composer.messageLabel' })
     expect(input.querySelector('blockquote')?.textContent).toContain('quote')
     expect(input.querySelector('pre code')?.textContent).toContain('const x = 1')
-    const code = input.querySelector('pre code')!
-    fireEvent.click(code)
+    const { editor } = input as unknown as { editor: Editor }
+    let code = 0
+    editor.state.doc.descendants((node, at) => void (node.type.name === 'codeBlock' && (code = at)))
+    act(() => void editor.commands.setTextSelection(code + 3))
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(onSend).not.toHaveBeenCalled()
   })

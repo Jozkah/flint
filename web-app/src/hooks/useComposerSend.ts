@@ -3,10 +3,7 @@ import { useRouter } from '@tanstack/react-router'
 import { generateId } from 'ai'
 import { toast } from 'sonner'
 import { stripInvisible } from '@/lib/invisibleText'
-import {
-  refusedDraftToRestore,
-  unescapeComposerMarkdown,
-} from '@/lib/composerText'
+import { refusedDraftToRestore } from '@/lib/composerText'
 import { isSendableAttachment } from '@/lib/attachmentChip'
 import { offerToEnableMentionedServers } from '@/lib/mcpMention'
 import { modelKey, unavailableModels } from '@/lib/modelReplace'
@@ -236,11 +233,9 @@ export function useComposerSend(deps: ComposerSendDeps) {
       capabilityAsked = false,
     }: { steer?: boolean; allowNoWeb?: boolean; capabilityAsked?: boolean } = {}
   ) => {
-    // The composer's Markdown escapes `*`, `_` and friends; the message is
-    // sent and shown as typed.
     // Tag characters and bidi controls pasted along with text are hidden
     // instructions the sender cannot see; they never reach the model.
-    const typed = stripInvisible(unescapeComposerMarkdown(typedRaw)).text
+    const typed = stripInvisible(typedRaw).text
     // What the composer held when this send began; typing after that is not
     // part of the message and must survive the clear.
     const draftAtStart = latestPromptRef.current

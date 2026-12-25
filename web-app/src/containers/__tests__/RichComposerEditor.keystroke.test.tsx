@@ -29,7 +29,7 @@ describe('RichComposerEditor per-keystroke cost', () => {
   it('serializes the document once and applies one transaction per typed character', async () => {
     const editor = await mount('a draft that is already a few lines long\n\nsecond paragraph')
     editor.commands.focus('end')
-    const serialize = vi.spyOn(editor, 'getMarkdown')
+    const serialize = vi.spyOn(editor, 'getJSON')
     const transactions = vi.fn()
     editor.on('transaction', transactions)
     const keys = 20
@@ -38,7 +38,7 @@ describe('RichComposerEditor per-keystroke cost', () => {
         editor.commands.insertContent('x')
       })
     }
-    // Before the fix, 20 keys cost 40 getMarkdown calls and 42 transactions. The extra
+    // Before the fix, 20 keys cost 40 serializations and 42 transactions. The extra
     // transaction was the mention-label refresh, which rebuilt the decorations
     // over the whole document although no label had changed.
     expect(serialize.mock.calls.length).toBe(keys)
