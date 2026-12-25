@@ -251,6 +251,8 @@ export type CoworkDetail = {
   access: 'review-only' | 'managed-worktree' | 'edit-folder'
   model: { id: string; provider: string } | null
   todos: CoworkTodo[]
+  /** Web search in this session: its own choice, else Settings. */
+  webSearch?: boolean
   usage: { inputTokens: number; outputTokens: number } | null
   /** The last request against the session's context window (the ring). */
   context?: { usedTokens: number; windowTokens: number | null }
@@ -282,6 +284,15 @@ export type RemoteApproval = {
   origin?: string
   /** The diff a file-changing call would make, cut to a phone-sized length. */
   preview?: string
+  /** The card's own words for yes and no, when they are not the usual ones. */
+  allowLabel?: string
+  denyLabel?: string
+  /** Yes needs the computer (a folder is picked there); no works here. */
+  onComputer?: boolean
+  /** Lines of a write that look like a secret, with the value masked. */
+  found?: { where: string; rule: string; snippet: string }[]
+  /** A question answered together with yes, e.g. how campaign tasks work. */
+  choice?: { question: string; options: { id: string; label: string; description?: string }[]; defaultId: string }
 }
 export type ApprovalsListResult = { approvals: RemoteApproval[] }
 
@@ -308,6 +319,8 @@ export type SettingsSnapshot = {
   version: string
   theme: 'auto' | 'light' | 'dark'
   spellCheck: boolean | null
+  /** Settings › Chat: Enter makes a new line, and Ctrl+Enter sends. */
+  enterNewline?: boolean
   language: string | null
   localApi: { enabled: boolean; host: string; port: number; prefix: string; cors: boolean; hasKey: boolean }
   webSearch: { enabled: boolean; provider: string | null }

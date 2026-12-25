@@ -96,7 +96,7 @@ export type RemoteSources = {
   appearance: () => AppearanceResult
   streamSnapshot?: (kind: SessionKind, id: string) => StreamSnapshot | null
   queue?: (id: string) => QueuedItem[]
-  coworkChanges?: (id: string) => CoworkChanges | null
+  coworkChanges?: (id: string) => CoworkChanges | null | Promise<CoworkChanges | null>
   coworkActivity?: (id: string) => CoworkActivity | null
   library?: () => LibraryItem[] | Promise<LibraryItem[]>
   permissions?: () => Promise<{ approvals: boolean; alwaysAllow: boolean } | null>
@@ -163,6 +163,15 @@ export function createRemoteHandlers(
   campaigns?: RemoteCampaigns
 ): RemoteHandlers {
   const actionHandlers = actions ? createActionHandlers(actions) : undefined
+  /** The conversations stopped at a question for the user. */
+  const waitingIds = () =>
+    new Set([
+      ...src.approvals().map((a) => a.threadId),
+      ...(src.asks?.() ?? []).map((a) => a.threadId),
+      ...(src.prompts?.() ?? []).flatMap((p) => (p.threadId ? [p.threadId] : [])),
+    ])
+  const roomNow = (id: string, stored: SessionStatus): SessionStatus =>
+    waitingIds().has(id) ? 'waiting' : src.running().room.has(id) ? 'running' : stored
   return {
     ...plannedHandlers,
     ...createExtraHandlers(extras),
@@ -212,8 +221,8 @@ export function createRemoteHandlers(
 
     'thread.queue': (params) => ({ items: need(src.queue, 'The queue')(requireId(params)) }),
 
-    'cowork.changes': (params) => {
-      const changes = need(src.coworkChanges, 'Changes')(requireId(params))
+    'cowork.changes': async (params) => {
+      const changes = await need(src.coworkChanges, 'Changes')(requireId(params))
       if (!changes) throw new RemoteRpcError('not_found', 'No such session')
       return changes
     },
@@ -231,11 +240,7 @@ export function createRemoteHandlers(
       const kind = KINDS.includes(p.kind as SessionKind) ? (p.kind as SessionKind) : undefined
       const limit = clampLimit(p.limit)
       const running = src.running()
-      const waiting = new Set([
-        ...src.approvals().map((a) => a.threadId),
-        ...(src.asks?.() ?? []).map((a) => a.threadId),
-        ...(src.prompts?.() ?? []).flatMap((p) => (p.threadId ? [p.threadId] : [])),
-      ])
+      const waiting = waitingIds()
       const status = (k: SessionKind, id: string): SessionStatus =>
         waiting.has(id) ? 'waiting' : running[k].has(id) ? 'running' : 'idle'
 
@@ -271,7 +276,7 @@ export function createRemoteHandlers(
             id: r.id,
             kind: 'room',
             title: r.title,
-            status: running.room.has(r.id) ? 'running' : roomStatus(r.status),
+            status: roomNow(r.id, roomStatus(r.status)),
             updatedAt: toMs(r.updatedAt),
           })
         }
@@ -325,7 +330,7 @@ export function createRemoteHandlers(
     'rooms.get': async (params) => {
       const room = await src.roomDetail(requireId(params))
       if (!room) throw new RemoteRpcError('not_found', 'No such room')
-      return src.running().room.has(room.id) ? { ...room, status: 'running' } : room
+      return { ...room, status: roomNow(room.id, room.status) }
     },
 
     'rooms.summaries': async (params) => {
@@ -334,10 +339,9 @@ export function createRemoteHandlers(
         throw new RemoteRpcError('bad_params', 'ids must be a list of room ids')
       }
       const ids = [...new Set(raw as string[])].slice(0, MAX_PAGE)
-      const running = src.running().room
       const found = await Promise.all(ids.map((id) => src.roomDetail(id)))
       return {
-        rooms: found.flatMap((room) => (room ? [running.has(room.id) ? { ...room, status: 'running' as const } : room] : [])),
+        rooms: found.flatMap((room) => (room ? [{ ...room, status: roomNow(room.id, room.status) }] : [])),
       }
     },
 
@@ -345,10 +349,7 @@ export function createRemoteHandlers(
       const id = requireId(params)
       const detail = src.coworkDetail(id)
       if (!detail) throw new RemoteRpcError('not_found', 'No such session')
-      const waiting =
-        src.approvals().some((a) => a.threadId === id) ||
-        (src.asks?.() ?? []).some((a) => a.threadId === id) ||
-        (src.prompts?.() ?? []).some((p) => p.threadId === id)
+      const waiting = waitingIds().has(id)
       const running = src.running().cowork.has(id)
       return { ...detail, status: waiting ? 'waiting' : running ? 'running' : detail.status }
     },

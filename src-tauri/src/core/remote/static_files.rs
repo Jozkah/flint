@@ -4,6 +4,7 @@
 //! then the resolved file must still sit inside the root after symlinks are
 //! followed: either check alone would be enough today, both keep it so.
 
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 /// Shown when no phone bundle is installed yet.
@@ -85,6 +86,57 @@ pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf, StaticError> {
         return Err(StaticError::NotFound);
     }
     Ok(real)
+}
+
+/// Whether an `Accept-Encoding` header takes gzip.
+pub fn accepts_gzip(header: &str) -> bool {
+    header.split(',').any(|part| {
+        let mut bits = part.split(';').map(str::trim);
+        bits.next()
+            .is_some_and(|name| name.eq_ignore_ascii_case("gzip"))
+            && !bits
+                .filter_map(|b| b.strip_prefix("q="))
+                .any(|q| q.parse::<f32>() == Ok(0.0))
+    })
+}
+
+/// Whether gzip makes this file smaller: text and plain TrueType do shrink,
+/// pictures and WOFF fonts are packed already, and a file of about one
+/// network packet arrives no sooner.
+pub fn worth_packing(content_type: &str, len: usize) -> bool {
+    len >= 1024
+        && (content_type.starts_with("text/")
+            || matches!(
+                content_type,
+                "application/json"
+                    | "application/manifest+json"
+                    | "application/wasm"
+                    | "image/svg+xml"
+                    | "font/ttf"
+            ))
+}
+
+pub fn gzip(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    out.write_all(bytes)?;
+    out.finish()
+}
+
+/// How long the browser may keep a file. The build puts a hash of the content
+/// into every name under `assets/`, so those never change; the page names
+/// them, and the service worker must not wait on a cache, so both are asked
+/// for each time.
+pub fn cache_control(rel: &str, path: &Path) -> &'static str {
+    if path
+        .file_name()
+        .is_some_and(|n| n == "index.html" || n == "sw.js")
+    {
+        "no-store"
+    } else if rel.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "public, max-age=3600"
+    }
 }
 
 pub fn content_type(path: &Path) -> &'static str {

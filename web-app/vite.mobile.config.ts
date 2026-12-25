@@ -15,6 +15,7 @@ import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 import fs from 'fs'
 import packageJson from './package.json'
+import { workerWords } from './src/mobile/sw/words'
 
 const OUT_DIR = path.resolve(__dirname, '../src-tauri/resources/mobile')
 const PUBLIC = path.resolve(__dirname, 'public')
@@ -64,10 +65,20 @@ function sharedAssets(): Plugin {
       order: 'post',
       handler(html, ctx) {
         if (ctx.server) return html
-        return html.replace(
-          '<meta charset="UTF-8" />',
-          `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`
-        )
+        // start.ts loads the app itself (main.tsx) only once the words are
+        // there; naming its files here fetches them meanwhile.
+        const app = Object.values(ctx.bundle ?? {}).find((c) => c.type === 'chunk' && c.moduleIds.some((id) => id.endsWith('/src/mobile/main.tsx')))
+        if (app?.type !== 'chunk') throw new Error('the phone app is not in the build')
+        const ahead = [
+          ...[app.fileName, ...app.imports].filter((f) => !html.includes(f)).map((f) => `<link rel="modulepreload" crossorigin href="/m/${f}">`),
+          ...[...(app.viteMetadata?.importedCss ?? [])].map((f) => `<link rel="stylesheet" crossorigin href="/m/${f}">`),
+        ]
+        return html
+          .replace(
+            '<meta charset="UTF-8" />',
+            `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`
+          )
+          .replace('</head>', `  ${ahead.join('\n    ')}\n  </head>`)
       },
     },
     // Build: copy them next to the bundle, and name the page index.html,
@@ -92,6 +103,15 @@ async function buildServiceWorker() {
     configFile: false,
     logLevel: 'warn',
     resolve: { alias: { '@': path.resolve(__dirname, './src') } },
+    plugins: [
+      {
+        name: 'flint-worker-words',
+        enforce: 'pre',
+        transform(code, id) {
+          return id.endsWith('/mobile.json') ? { code: JSON.stringify(workerWords(JSON.parse(code))), map: null } : null
+        },
+      },
+    ],
     build: {
       outDir: OUT_DIR,
       emptyOutDir: false,
@@ -125,6 +145,9 @@ export default defineConfig({
     outDir: OUT_DIR,
     emptyOutDir: true,
     target: ['es2020', 'safari15'],
+    // The page's policy is `font-src 'self'`, so a font inlined as `data:` would
+    // be refused; one of KaTeX's is small enough for Vite to inline.
+    assetsInlineLimit: (file) => (/\.(woff2?|ttf)$/.test(file) ? false : undefined),
     rollupOptions: {
       input: path.resolve(__dirname, 'mobile.html'),
     },

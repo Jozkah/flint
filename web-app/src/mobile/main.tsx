@@ -1,4 +1,4 @@
-// Entry of the phone app (mobile.html). Runs in a phone's browser against the
+// The phone app, loaded by start.ts. Runs in a phone's browser against the
 // desktop's remote-access server, or inside the iOS shell against that
 // server through the shell's pinned-TLS proxy (./shell.ts). Nothing here may
 // import Tauri.
@@ -8,6 +8,7 @@ import './mobile.css'
 import './mobile-polish.css'
 import './mobile-motion.css'
 import './ios.css'
+import './wide.css'
 import { applyIosClass } from './platform'
 import { App } from './App'
 import { checkPairing } from './state/pairing'
@@ -16,9 +17,9 @@ import { EventSocket, eventsUrl } from './api/events'
 import { localPairingStore, mirrorToken } from './api/storage'
 import { idbSet, TOKEN_KEY } from './api/idb'
 import { registerServiceWorker } from './sw/register'
-import { startInstallCapture } from './state/install'
 import { app, handleEvent, installRuntime } from './state/app'
-import { invalidate } from './state/rpc'
+import { invalidate, reconnected } from './state/rpc'
+import { startKeeping } from './state/keep'
 import { readPairingFragment } from './state/router'
 import { apply as applyTheme, startTheme } from './theme'
 import { getLanguage, LANGUAGE_KEY, onLanguageChange } from './i18n'
@@ -37,8 +38,6 @@ import {
 } from './shell'
 
 applyIosClass()
-// Before any await: Chrome may offer the install dialog right after load.
-startInstallCapture()
 applyTheme()
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme)
 const root = createRoot(document.getElementById('root')!)
@@ -114,8 +113,7 @@ async function boot() {
     onState: (conn) => {
       const was = app.get().conn
       app.set({ conn })
-      // Back online: whatever was shown may be out of date.
-      if (conn === 'connected' && was !== 'connected') invalidate([''])
+      if (conn === 'connected' && was !== 'connected') reconnected()
     },
     onUnauthorized: () => {
       store.clear()
@@ -133,6 +131,7 @@ async function boot() {
   })
   client.setUnauthorizedHandler(() => app.set({ auth: 'unpaired' }))
   installRuntime({ client, socket })
+  startKeeping()
   const syncHidden = () => socket.setHidden(document.visibilityState === 'hidden')
   document.addEventListener('visibilitychange', syncHidden)
   syncHidden()

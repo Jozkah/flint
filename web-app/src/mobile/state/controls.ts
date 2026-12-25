@@ -1,5 +1,5 @@
 // Small calls several screens make: room controls and notification defaults.
-import type { NotificationPrefs, SessionKind } from '@/lib/remote/protocol'
+import type { NotificationPrefs, RoomDetail, SessionKind } from '@/lib/remote/protocol'
 import { act, client, closeSheet, go, toast } from './app'
 import { invalidate } from './rpc'
 import { t } from '../i18n'
@@ -7,6 +7,14 @@ import { t } from '../i18n'
 export const DEFAULT_NOTIFY: NotificationPrefs = { approvals: true, runFinished: true, roomTurns: true, errors: true }
 
 /** A room control, as the desktop's room toolbar calls it. */
+/** What setting a room going again means for its state, in the desktop's words:
+ * a paused one resumes; a new, stopped or finished one starts. */
+export function roomStartOf(roomStatus: RoomDetail['roomStatus'] | undefined) {
+  return roomStatus === 'draft' || roomStatus === 'stopped' || roomStatus === 'completed' || roomStatus === 'failed'
+    ? { action: 'start' as const, label: t('rightpanel.start'), done: t('rightpanel.started') }
+    : { action: 'resume' as const, label: t('rightpanel.resume'), done: t('rightpanel.resumed') }
+}
+
 export function roomAct(props: { id?: unknown }, action: 'pause' | 'resume' | 'stop' | 'cancel' | 'synthesize' | 'final' | 'start', done: string) {
   const id = typeof props.id === 'string' ? props.id : undefined
   if (!id) return

@@ -46,6 +46,13 @@ describe('CoworkSandboxChip', () => {
     expect(document.body.textContent).not.toContain('none')
   })
 
+  it('keeps only its icon where the composer is too narrow for the words', async () => {
+    getSandboxStatus.mockResolvedValue({ backend: 'none', enforces: false })
+    render(<CoworkSandboxChip />)
+    expect(await screen.findByRole('button', { name: 'common:sandbox.a11y' })).toBeInTheDocument()
+    expect(screen.getByText('common:sandbox.noTerminal')).toHaveClass('max-sm:sr-only')
+  })
+
   it('re-probes on Check again and hides itself once a backend appears', async () => {
     getSandboxStatus.mockResolvedValue({ backend: 'none', enforces: false })
     refreshSandboxStatus.mockResolvedValue({

@@ -16,8 +16,9 @@ import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
 import { clampLimit, limitCeiling, limitMin } from './roomUi'
 import { participantReasoningControls } from '@/lib/rooms/participantReasoning'
-import { DEFAULT_THINKING_BUDGET_LEVEL, THINKING_BUDGET_LEVELS, thinkingBudgetLabel, type ThinkingBudgetLevelKey } from '@/lib/thinkingBudget'
-import { effortLabel, isEffortLevel } from '@/lib/modelEffort'
+import { DEFAULT_THINKING_BUDGET_LEVEL, THINKING_BUDGET_LEVELS, type ThinkingBudgetLevelKey } from '@/lib/thinkingBudget'
+import { effortLabel, thinkingBudgetLabel } from '@/lib/effortLabels'
+import { isEffortLevel } from '@/lib/modelEffort'
 
 export type T = (key: string, options?: Record<string, unknown>) => string
 

@@ -1,9 +1,9 @@
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ReasoningEffortSlider } from '@/containers/ReasoningEffortSlider'
 import { useTranslation } from '@/i18n/react-i18next-compat'
+import { effortLabel } from '@/lib/effortLabels'
 import {
   clampEffort,
-  effortLabel,
   type EffortChoice,
   type EffortLevel,
 } from '@/lib/modelEffort'

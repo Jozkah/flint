@@ -6,6 +6,9 @@ import { AgentBrowserWindow } from '@/containers/AgentBrowserWindow'
 import { BrowserVerifyPanel } from '@/containers/BrowserVerifyPanel'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { type WidgetHost } from '@/lib/visualize/hostContext'
+import { useOwnHeaderMenu, usePhoneSubview } from '@/components/shell/HeaderSlot'
+import { CoworkPhoneMenu } from '@/containers/CoworkPhoneMenu'
+import { usePhoneLayout } from '@/hooks/usePhoneLayout'
 import HeaderPage from '@/containers/HeaderPage'
 import {
   CoworkSplitWorkspace,
@@ -1031,6 +1034,7 @@ export function CoworkPage() {
     projectInitRoot,
     projectInitOffered,
     belowComposerControls,
+    startChips,
     quietModelSelector,
     railToolbar,
     inspectorVisible,
@@ -1114,6 +1118,14 @@ export function CoworkPage() {
     },
   })
 
+  // A phone (not a narrow pane): one view, one title, one menu.
+  const handset = usePhoneLayout() && phone && !paneChrome
+  useOwnHeaderMenu(handset)
+  usePhoneSubview(
+    handset && view !== 'content' ? t(`common:coworkLayout.${view}`) : null,
+    () => showView('content')
+  )
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
       {paneChrome ? (
@@ -1156,6 +1168,19 @@ export function CoworkPage() {
               {progressButton}
             </div>
           )}
+          {handset && (
+            <>
+              {headerStop}
+              <CoworkPhoneMenu
+                view={view}
+                onView={(next) => {
+                  // Straight to the changes: an empty panel says nothing.
+                  if (next === 'output' && !rail) openRail({ kind: 'diff' })
+                  else showView(next)
+                }}
+              />
+            </>
+          )}
           {!phone && (
             <div className="ml-auto flex shrink-0 items-center gap-1">
               {!showComposerRailButtons && outputToggle}
@@ -1170,7 +1195,7 @@ export function CoworkPage() {
       </HeaderPage>
       )}
 
-      {phone && !paneChrome && (
+      {phone && !paneChrome && !handset && (
         // On a phone the header has no room beside the breadcrumb, so the
         // view switch -- and Stop, while the composer is out of sight -- get a
         // row of their own over the page.
@@ -1193,20 +1218,28 @@ export function CoworkPage() {
               : 'gap-4'
             : phone
               ? 'gap-0 pb-2'
-              : 'gap-4 px-1 pt-3.5 pb-4'
+              : 'gap-4 px-1 pt-3.5 pb-4',
+          handset && 'px-1 pb-0'
         )}
       >
         <Frame
           className={cn(
             'h-full min-h-0 flex-1 motion-safe:animate-rise-in',
             view !== 'content' && 'hidden',
+            // No frame on a phone: its edges cost the text a tenth of the width.
+            handset && 'overflow-visible bg-transparent p-0 shadow-none',
             paneChrome?.isActive && ACTIVE_PANE_RING
           )}
           data-testid="cowork-content-view"
         >
           {/* No title row: the title is the breadcrumb's, and the run's
               state sits beside it in the header. */}
-          <FrameBody className="min-h-0 overflow-hidden">
+          <FrameBody
+            className={cn(
+              'min-h-0 overflow-hidden',
+              handset && 'rounded-none border-0 bg-transparent'
+            )}
+          >
           {/* The live plan, pinned over the transcript so it never scrolls
               away. */}
           {session && !session.progressUi?.unpinned ? (
@@ -1341,6 +1374,7 @@ export function CoworkPage() {
   compactNowRef={compactNowRef}
   paneSessionIdRef={paneSessionIdRef}
   belowComposerControls={belowComposerControls}
+  startChips={startChips}
   quietModelSelector={quietModelSelector}
   showComposerRailButtons={showComposerRailButtons}
   phone={phone}
@@ -1360,15 +1394,17 @@ export function CoworkPage() {
             )}
             data-testid="cowork-details-view"
           >
-            <Button
-              variant="ghost"
-              size="sm"
-              className="self-start pointer-coarse:h-11"
-              onClick={() => showView('content')}
-            >
-              <ArrowLeft className="size-4" aria-hidden />
-              {t('common:coworkLayout.back')}
-            </Button>
+            {!handset && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="self-start pointer-coarse:h-11"
+                onClick={() => showView('content')}
+              >
+                <ArrowLeft className="size-4" aria-hidden />
+                {t('common:coworkLayout.back')}
+              </Button>
+            )}
             <CoworkSessionDetails inline summary={sessionDetailsSummary}>
               {detailsBody}
             </CoworkSessionDetails>
@@ -1379,6 +1415,7 @@ export function CoworkPage() {
           <CoworkInspectorFrame
             tabs={railToolbar('tabs')}
             onBack={() => showView('content')}
+            bare={handset}
             onDismiss={closeRail}
           >
         {rail?.kind === 'preview' && (

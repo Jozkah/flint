@@ -4,11 +4,11 @@ import { invokeCommand } from '@/lib/backend'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { useMessageQueue } from '@/stores/message-queue-store'
 import { holdQueueThenStop } from '@/lib/chatSteering'
-import { chatIsWorking } from '@/lib/chat/liveChat'
 import { abortAll, abortRun } from '@/lib/coworkRunner'
 import { roomController } from '@/lib/rooms/controller'
 import { useRoomsStore } from '@/lib/rooms/store'
 import { RemoteRpcError } from './bridge'
+import { chatRunning } from './chatRuns'
 import type { RemoteActions } from './actions'
 import type { AppActionContext } from './appActionsShared'
 
@@ -36,7 +36,7 @@ export function stopActions(ctx: AppActionContext): Pick<
         return true
       }
       if (kind === 'chat') {
-        if (!chatIsWorking(id)) return false
+        if (!chatRunning(id)) return false
         const entry = await ensureChatComposer(id)
         if (!entry?.stop) {
           throw new RemoteRpcError('unavailable', 'Could not reach the chat to stop it')

@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import type { StudioItemWire, StudioModelWire, StudioStatusResult } from '@/lib/remote/protocol'
-import { durationText } from '@/lib/studio/helpers'
+import { durationText } from '../ui/words'
 import { Grab, Kv, Pills } from '../ui/bits'
 import { I } from '../ui/icons'
 import { client, closeSheet, toast } from '../state/app'

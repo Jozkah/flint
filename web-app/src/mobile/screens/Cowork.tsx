@@ -4,13 +4,14 @@ import { Composer } from '../shell/Composer'
 import { accessLabel, modeLabel } from '../shell/labels'
 import { I } from '../ui/icons'
 import { Empty, Loading } from '../ui/bits'
-import { AssistantHeader, Notes, Prose, Reasoning, ToolTimeline, UserBubble } from '../ui/messages'
+import { Prose } from '../ui/markdown'
+import { AssistantHeader, Notes, Reasoning, ToolTimeline, UserBubble } from '../ui/messages'
 import { ApprovalCard } from '../ui/ApprovalCard'
 import { AskCard } from '../ui/AskCard'
 import { PromptCard } from '../ui/PromptCard'
 import { ChangeBars, WhatChanged } from '../ui/changes'
 import { PendingBubble, QueueBar, ResolvedLine, StreamingMessage } from '../ui/live'
-import { client, openDrawer, openSheet, sendMessage, toast, useApp } from '../state/app'
+import { client, openDrawer, openSheet, postMessage, toast, useApp } from '../state/app'
 import { useRpc } from '../state/rpc'
 import { pendingFor, prunePending, useLive } from '../state/live'
 import { useFollow, useStickToBottom } from '../ui/hooks'
@@ -85,7 +86,6 @@ export default function Cowork({ id }: { id: string }) {
   }, [id, msgs.data])
   const ref = useStickToBottom(messages.length + mine.length + questions.length + pending.length + (stream?.text.length ?? 0) + (stream?.tools.length ?? 0))
   const running = d?.status === 'running' || d?.status === 'waiting' || Boolean(stream && !stream.done)
-  const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')?.id
   const todos = d?.todos ?? []
   const done = todos.filter((t) => t.status === 'completed').length
   const mode = modeLabel(d?.mode ?? 'ask')
@@ -141,7 +141,6 @@ export default function Cowork({ id }: { id: string }) {
         {messages.map((m) => {
           if (m.role === 'user') return <UserBubble key={m.id} text={m.text} attachments={m.attachments} />
           if (m.role !== 'assistant') return null
-          const isLast = m.id === lastAssistant
           return (
             <div key={m.id} style={{ display: 'contents' }}>
               {(m.text || m.reasoning) && (
@@ -153,16 +152,17 @@ export default function Cowork({ id }: { id: string }) {
               )}
               {m.tools && m.tools.length > 0 && <ToolTimeline steps={m.tools} />}
               <Notes items={m.notes} />
-              {isLast && mine.map((a) => <ApprovalCard key={a.requestId} a={a} />)}
             </div>
           )
         })}
-        {!lastAssistant && mine.map((a) => <ApprovalCard key={a.requestId} a={a} />)}
         {pending.map((p) => (
           <PendingBubble key={p.clientId} p={p} />
         ))}
         {stream && <StreamingMessage s={stream} model={d?.model?.id} />}
-        {/* After the reply in flight: the question is what the run stopped on. */}
+        {/* After the reply in flight: these are what the run stopped on. */}
+        {mine.map((a) => (
+          <ApprovalCard key={a.requestId} a={a} />
+        ))}
         {questions.map((a) => (
           <AskCard key={a.requestId} a={a} />
         ))}
@@ -187,7 +187,7 @@ export default function Cowork({ id }: { id: string }) {
             <button
               type="button"
               className="btn sm pri"
-              onClick={() => void sendMessage('cowork.send', { id, text: t('cowork.continueMessage'), resume: true })}
+              onClick={() => postMessage('cowork.send', { id, text: t('cowork.continueMessage'), resume: true })}
             >
               {d.ending.by === 'steps' || d.ending.by === 'tokens' || d.ending.by === 'interrupted' ? t('cowork.keepGoing') : t('cowork.tryAgain')}
             </button>
@@ -216,8 +216,8 @@ export default function Cowork({ id }: { id: string }) {
         running={running}
         stopFor={{ kind: 'cowork', id }}
         allowWhileRunning
-        onSend={async (text) => (await sendMessage('cowork.send', { id, text })) !== undefined}
-        onSteer={async (text) => (await sendMessage('cowork.send', { id, text, steer: true })) !== undefined}
+        onSend={(text) => postMessage('cowork.send', { id, text })}
+        onSteer={(text) => postMessage('cowork.send', { id, text, steer: true })}
       />
       <div className="runrow">
         <button type="button" className={`rq${d?.mode === 'auto' ? ' amber' : ''}`} onClick={() => openSheet('mode', { id, value: d?.mode })}>

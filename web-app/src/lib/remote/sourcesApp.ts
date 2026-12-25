@@ -6,7 +6,10 @@ import { useAppState } from '@/hooks/useAppState'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { allApprovalRequests, useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { getServiceHub } from '@/hooks/useServiceHub'
+import { isDecisionOnlyModel } from '@/lib/decisionModel'
+import { isImageOnlyModel } from '@/lib/imageOnlyModel'
 import { getProviderTitle, isLocalProvider } from '@/lib/utils'
+import { VOICE_MODEL_ID } from '@/lib/voice/voiceModel'
 import { useHardware } from '@/hooks/useHardware'
 import { useLocalApiServer } from '@/hooks/useLocalApiServer'
 import { useGeneralSetting } from '@/hooks/useGeneralSetting'
@@ -58,7 +61,8 @@ export const modelSources: Pick<RemoteSources, 'providers' | 'loadedModels' | 'f
         title: getProviderTitle(p.provider),
         local: Boolean(isLocalProvider(p.provider)),
         models: p.models
-          .filter((m) => !m.embedding)
+          // The ones the desktop's own picker leaves out: they cannot chat.
+          .filter((m) => !m.embedding && !isImageOnlyModel(m) && !isDecisionOnlyModel(m) && m.id !== VOICE_MODEL_ID)
           .map((m) => ({ id: m.id, name: m.displayName ?? m.name })),
       })),
   loadedModels: async () => {
@@ -105,7 +109,7 @@ export const appSourcesMisc: Pick<RemoteSources, 'systemInfo' | 'mcpServers' | '
   mcpServers: () =>
     Object.entries(useMCPServers.getState().mcpServers).map(([name, cfg]) => ({
       name,
-      active: cfg.active !== false,
+      active: Boolean(cfg.active),
       transport: cfg.type ?? 'stdio',
       ...(cfg.description ? { description: cfg.description } : {}),
     })),
@@ -123,6 +127,7 @@ export const appSourcesMisc: Pick<RemoteSources, 'systemInfo' | 'mcpServers' | '
       version: VERSION,
       theme: theme === 'light' || theme === 'dark' ? theme : 'auto',
       spellCheck: general.spellCheckChatInput,
+      enterNewline: general.enterKeyInsertsNewline,
       language: general.currentLanguage ?? null,
       localApi: {
         enabled: useAppState.getState().serverStatus === 'running',
@@ -155,7 +160,7 @@ export const appSourcesMisc: Pick<RemoteSources, 'systemInfo' | 'mcpServers' | '
       agentTools: useAgentToolsConfig.getState().agentToolsEnabled,
       mcpServers: {
         total: servers.length,
-        active: servers.filter((c) => c.active !== false).length,
+        active: servers.filter((c) => c.active).length,
       },
       providers: {
         total: providers.length,

@@ -98,13 +98,13 @@ export function CoworkWorktreeRecovery(props: WorktreeRecoveryProps) {
         className={`flex items-center gap-1.5 ${open ? 'mb-1 text-fg-2' : ''}`}
       >
         <GitBranch aria-hidden className="size-3.5 shrink-0" />
-        <span>
+        <span className="max-sm:min-w-0 max-sm:truncate">
           {t('common:worktreeRecovery.hint', { count: props.orphans.length })}
         </span>
         <span aria-hidden>·</span>
         <button
           type="button"
-          className="underline-offset-2 hover:underline"
+          className="touch-target relative shrink-0 underline-offset-2 hover:underline"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
         >
@@ -114,10 +114,12 @@ export function CoworkWorktreeRecovery(props: WorktreeRecoveryProps) {
         </button>
         {props.onHide ? (
           <>
-            <span aria-hidden>·</span>
+            {/* A phone has room for one answer here; the other shows once
+                the list is open. */}
+            <span aria-hidden className={open ? undefined : 'max-sm:hidden'}>·</span>
             <button
               type="button"
-              className="underline-offset-2 hover:underline"
+              className={`shrink-0 underline-offset-2 hover:underline ${open ? '' : 'max-sm:hidden'}`}
               onClick={props.onHide}
             >
               {t('common:worktreeRecovery.dontShow')}

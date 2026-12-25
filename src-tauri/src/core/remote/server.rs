@@ -53,7 +53,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
 use super::auth::Device;
-use super::hub::{event_matches, ClaimError, RemoteHub, RpcReject};
+use super::hub::{computer_name, event_matches, ClaimError, RemoteHub, RpcReject};
 use super::preview;
 use super::static_files;
 use super::uploads::{UploadError, CHUNK_SIZE};
@@ -498,7 +498,12 @@ async fn route(
                 "Method not allowed",
             );
         }
-        return serve_static(&hub, rel).await;
+        let gzip = req
+            .headers()
+            .get(header::ACCEPT_ENCODING)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(static_files::accepts_gzip);
+        return serve_static(&hub, rel, gzip).await;
     }
     let Some(api) = path.strip_prefix(API_PREFIX) else {
         return error(StatusCode::NOT_FOUND, "not_found", "Not found");
@@ -513,12 +518,23 @@ async fn route(
             match hub.claim_pairing(peer, &body.code, &body.device_name) {
                 Ok(c) => json_resp(
                     StatusCode::OK,
-                    json!({ "status": "pending", "pollId": c.poll_id, "confirmNumber": c.confirm_number }),
+                    json!({
+                        "status": "pending",
+                        "pollId": c.poll_id,
+                        "confirmNumber": c.confirm_number,
+                        // Only the link carries it; a typed code learns it here.
+                        "computerName": computer_name(),
+                    }),
                 ),
                 Err(ClaimError::RateLimited) => error(
                     StatusCode::TOO_MANY_REQUESTS,
                     "rate_limited",
                     "Too many attempts; try again later",
+                ),
+                Err(ClaimError::CodeLocked) => error(
+                    StatusCode::UNAUTHORIZED,
+                    "code_locked",
+                    "Too many wrong codes were typed; show a new one on the computer",
                 ),
                 Err(ClaimError::InvalidCode) => error(
                     StatusCode::UNAUTHORIZED,
@@ -890,7 +906,7 @@ async fn proxy_preview(hub: &RemoteHub, ticket: &str, upstream: &str, head: bool
     out.body(Full::new(body)).unwrap_or_else(|_| error(StatusCode::BAD_GATEWAY, "bad_gateway", "Bad response"))
 }
 
-async fn serve_static(hub: &RemoteHub, rel: &str) -> Resp {
+async fn serve_static(hub: &RemoteHub, rel: &str, gzip: bool) -> Resp {
     let placeholder = || {
         Response::builder()
             .status(StatusCode::OK)
@@ -913,22 +929,28 @@ async fn serve_static(hub: &RemoteHub, rel: &str) -> Resp {
     match static_files::resolve(root, rel) {
         Ok(path) => match tokio::fs::read(&path).await {
             Ok(bytes) => {
-                // The service worker too: its updates must not wait on a cache.
-                let is_index = path
-                    .file_name()
-                    .is_some_and(|n| n == "index.html" || n == "sw.js");
-                Response::builder()
+                let content_type = static_files::content_type(&path);
+                let mut out = Response::builder()
                     .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, static_files::content_type(&path))
+                    .header(header::CONTENT_TYPE, content_type)
                     .header(
                         header::CACHE_CONTROL,
-                        if is_index {
-                            "no-store"
-                        } else {
-                            "public, max-age=3600"
-                        },
-                    )
-                    .body(Full::new(Bytes::from(bytes)))
+                        static_files::cache_control(rel, &path),
+                    );
+                let mut body = Bytes::from(bytes);
+                if static_files::worth_packing(content_type, body.len()) {
+                    out = out.header(header::VARY, "accept-encoding");
+                    if gzip {
+                        let plain = body.clone();
+                        let packed =
+                            tokio::task::spawn_blocking(move || static_files::gzip(&plain)).await;
+                        if let Ok(Ok(packed)) = packed {
+                            out = out.header(header::CONTENT_ENCODING, "gzip");
+                            body = Bytes::from(packed);
+                        }
+                    }
+                }
+                out.body(Full::new(body))
                     .expect("static response parts are valid")
             }
             Err(_) => error(StatusCode::NOT_FOUND, "not_found", "Not found"),

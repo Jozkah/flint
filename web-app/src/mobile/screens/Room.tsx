@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { RoomDetail } from '@/lib/remote/protocol'
 import { TopThread } from '../shell/TopBar'
 import { Composer } from '../shell/Composer'
@@ -7,11 +7,13 @@ import { I } from '../ui/icons'
 import { Tx } from '../ui/trans'
 import { Avatar, Empty, Loading } from '../ui/bits'
 import { compact, duration, speakerColor } from '../ui/format'
-import { Prose } from '../ui/messages'
-import { openDrawer, openSheet, sendMessage } from '../state/app'
+import { Prose } from '../ui/markdown'
+import { openDrawer, openSheet, postMessage } from '../state/app'
 import { useRpc } from '../state/rpc'
-import { pendingFor, useLive } from '../state/live'
-import { PendingBubble, StreamingMessage } from '../ui/live'
+import { pendingFor, prunePending, useLive, withStream } from '../state/live'
+import { PendingBubble, ResolvedLine, StreamingMessage } from '../ui/live'
+import { ApprovalCard } from '../ui/ApprovalCard'
+import { Notes } from '../ui/messages'
 import { useFollow, useStickToBottom } from '../ui/hooks'
 import { t } from '../i18n'
 
@@ -43,18 +45,26 @@ function UsageStrip({ room }: { room: RoomDetail }) {
 export default function Room({ id }: { id: string }) {
   const { data: room, error } = useRpc('rooms.get', { id })
   const msgs = useRpc('thread.messages', { id, kind: 'room', limit: 100 })
-  const messages = msgs.data?.messages ?? []
-  const stream = useLive((s) => s.streams[id])
+  const { messages, stream: streamShown } = withStream(msgs.data?.messages ?? [], useLive((s) => s.streams[id]))
   const pending = pendingFor(
     useLive((s) => s.pending),
     id,
     messages
   )
   useFollow('room', id)
-  const streamShown = stream && !messages.some((m) => m.id === stream.messageId) ? stream : null
-  const ref = useStickToBottom(messages.length + pending.length + (streamShown?.text.length ?? 0))
+  useEffect(() => {
+    if (msgs.data) prunePending(id, msgs.data.messages)
+  }, [id, msgs.data])
   const [to, setTo] = useState<string>('everyone')
-  const running = room?.status === 'running'
+  // A run stopped at a question still runs.
+  const running = room?.status === 'running' || room?.roomStatus === 'running'
+  // Its participants' tool calls ask too: answer them here.
+  const status = useRpc('status', {})
+  const approvals = useRpc('approvals.list', {}, (status.data?.approvalsWaiting ?? 0) > 0)
+  const mine = (approvals.data?.approvals ?? []).filter((a) => a.threadId === id)
+  const resolvedAll = useLive((s) => s.resolved)
+  const resolved = Object.entries(resolvedAll).filter(([rid, r]) => r.threadId === id && !mine.some((a) => a.requestId === rid))
+  const ref = useStickToBottom(messages.length + pending.length + mine.length + (streamShown?.text.length ?? 0))
   const next = room?.participants.find((p) => p.id === room.nextSpeakerId) ?? room?.participants[0]
   const byName = (name?: string) => room?.participants.find((p) => p.name === name)
 
@@ -107,6 +117,13 @@ export default function Room({ id }: { id: string }) {
         {messages.map((m) => {
           const p = byName(m.author)
           const isUser = m.role === 'user'
+          if (m.role === 'system') {
+            return (
+              <div key={m.id} className="rmnote" data-testid="room-note">
+                {m.text}
+              </div>
+            )
+          }
           return (
             <div key={m.id} className="rm msg">
               <div className="who">
@@ -119,7 +136,8 @@ export default function Room({ id }: { id: string }) {
                   </>
                 )}
               </div>
-              <Prose text={m.text} />
+              {m.text && <Prose text={m.text} />}
+              <Notes items={m.notes} />
             </div>
           )
         })}
@@ -127,6 +145,12 @@ export default function Room({ id }: { id: string }) {
           <PendingBubble key={p.clientId} p={p} />
         ))}
         {streamShown && <StreamingMessage s={streamShown} />}
+        {mine.map((a) => (
+          <ApprovalCard key={a.requestId} a={a} />
+        ))}
+        {resolved.map(([rid, r]) => (
+          <ResolvedLine key={rid} r={r} />
+        ))}
       </div>
       <Composer
         placeholder={t('room.placeholder')}
@@ -161,7 +185,8 @@ export default function Room({ id }: { id: string }) {
             </button>
           </>
         }
-        onSend={async (text) => (await sendMessage('room.send', { id, text, to: to === 'everyone' ? null : to })) !== undefined}
+        draftKey={`room:${id}`}
+        onSend={(text) => postMessage('room.send', { id, text, to: to === 'everyone' ? null : to })}
       />
     </>
   )

@@ -20,7 +20,8 @@ use super::config::{
     TlsSource,
 };
 use super::hub::{
-    Frontend, OutboundEvent, PairingRequestEvent, RemoteHub, RpcError, RpcRequestEvent,
+    computer_name, Frontend, OutboundEvent, PairingRequestEvent, RemoteHub, RpcError,
+    RpcRequestEvent,
 };
 use super::server::{self, RunningServer};
 use super::tls;
@@ -466,19 +467,12 @@ pub async fn remote_set_config(
 #[serde(rename_all = "camelCase")]
 pub struct PairingInfo {
     pub code: String,
+    /// The digits to type in a browser that has no link to open.
+    pub typed_code: String,
     pub expires_in_ms: u64,
     /// For the QR code. The code rides in the fragment, which browsers never
     /// send to a server or put in a Referer.
     pub url: String,
-}
-
-/// This computer's name, for the phone's "Pair with <computer>?".
-fn computer_name() -> Option<String> {
-    hostname::get()
-        .ok()
-        .and_then(|h| h.into_string().ok())
-        .map(|h| h.split('.').next().unwrap_or_default().trim().to_string())
-        .filter(|h| !h.is_empty())
 }
 
 /// The link the QR code carries. The code (and the computer's name, shown
@@ -507,6 +501,7 @@ pub async fn remote_start_pairing(state: State<'_, RemoteState>) -> Result<Pairi
     Ok(PairingInfo {
         url: pairing_url(&base, &p.code, computer_name().as_deref()),
         code: p.code,
+        typed_code: p.typed_code,
         expires_in_ms: p.expires_in_ms,
     })
 }

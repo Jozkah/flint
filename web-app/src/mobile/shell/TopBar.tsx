@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import { D } from '../ui/bits'
 import { I } from '../ui/icons'
-import { back, go, openDrawer, openSheet, useApp } from '../state/app'
+import { back, closeDrawer, go, openDrawer, openSheet, useApp } from '../state/app'
+import { useLayout } from '../state/layout'
 import { useRpc } from '../state/rpc'
 import { routeFor } from '../state/sessions'
 import { isIos } from '../platform'
@@ -73,8 +74,12 @@ function Bell() {
 
 export function SidebarButton() {
   const route = useApp((s) => s.route)
+  const wide = useLayout() !== 'phone'
+  const navHidden = useApp((s) => s.navHidden)
+  // The sidebar is there already.
+  if (wide && !navHidden) return null
   // iOS: pushed screens get a back chevron; tab roots keep the sessions drawer.
-  if (isIos() && !isTabRoot(route)) {
+  if (!wide && isIos() && !isTabRoot(route)) {
     return (
       <button type="button" className="ib ios-back" onClick={() => back(backFallback(route))} aria-label={t('topbar.back')}>
         <I n="chevl" size={22} />
@@ -89,8 +94,15 @@ export function SidebarButton() {
 }
 
 export function PanelButton() {
+  const open = useApp((s) => s.drawer === 'right')
   return (
-    <button type="button" className="ib" onClick={() => openDrawer('right')} aria-label={t('topbar.openPanel')}>
+    <button
+      type="button"
+      className="ib"
+      onClick={() => (open ? closeDrawer('right') : openDrawer('right'))}
+      aria-label={t('topbar.openPanel')}
+      aria-expanded={open}
+    >
       <D n="sidebar-right" size={18} />
     </button>
   )

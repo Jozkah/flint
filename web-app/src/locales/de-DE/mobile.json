@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}} kommt in einem späteren Update",
     "this": "Das",
     "cantReach": "Dein Computer ist nicht erreichbar",
+    "deviceOffline": "Dieses Gerät ist offline",
     "windowClosed": "Das Flint-Fenster ist auf deinem Computer nicht geöffnet",
     "timeout": "Dein Computer hat nicht rechtzeitig geantwortet",
     "wentWrong": "Etwas ist schiefgelaufen",
@@ -316,21 +317,24 @@
   "pairing": {
     "who": "„{{computer}}“",
     "declined": "Die Kopplung wurde auf {{who}} abgelehnt.",
-    "expired": "Der Kopplungscode ist abgelaufen. Zeige am Computer einen neuen QR-Code an und scanne ihn erneut.",
-    "invalidCode": "Dieser Kopplungscode ist falsch, abgelaufen oder bereits verwendet. Zeige am Computer einen neuen QR-Code an.",
+    "expired": "Der Kopplungscode ist abgelaufen. Zeige am Computer einen neuen an.",
+    "invalidCode": "Dieser Code ist falsch, abgelaufen oder bereits verwendet. Prüfe ihn oder zeige am Computer einen neuen an.",
+    "codeLabel": "Kopplungscode",
+    "codeLocked": "Es wurden zu viele falsche Codes eingegeben. Wähle am Computer „Neuer Code“ und gib diesen ein.",
+    "tooMany": "Zu viele Versuche. Warte ein paar Minuten und versuche es dann erneut.",
     "unreachable": "Dein Computer ist nicht erreichbar.",
     "connect": "Mit Flint verbinden",
     "title": "Mit {{who}} koppeln?",
     "checkNumber": "Prüfe, ob diese Nummer mit der auf deinem Computer übereinstimmt, und bestätige dann dort.",
-    "nameFirst": "Gib diesem Handy einen Namen und bestätige dann auf deinem Computer.",
+    "nameFirst": "Gib diesem Gerät einen Namen und bestätige dann auf deinem Computer.",
     "confirmationNumber": "Bestätigungsnummer {{number}}",
-    "nameLabel": "Dieses Handy benennen",
+    "nameLabel": "Dieses Gerät benennen",
     "sending": "Wird gesendet…",
     "pair": "Koppeln",
     "waiting": "Warten auf deine Bestätigung am Computer…",
-    "removeHint": "Du kannst dieses Handy jederzeit in Einstellungen › Fernzugriff auf deinem Computer entfernen.",
-    "unpairedTitle": "Dieses Handy ist nicht gekoppelt",
-    "unpairedBody": "Es wurde möglicherweise am Computer entfernt. Öffne zum Verbinden Flint auf deinem Computer, gehe zu Einstellungen › Fernzugriff, wähle „Handy koppeln“ und scanne den QR-Code mit der Kamera dieses Handys.",
+    "removeHint": "Du kannst dieses Gerät jederzeit in Einstellungen › Fernzugriff auf deinem Computer entfernen.",
+    "unpairedTitle": "Dieses Gerät ist nicht gekoppelt",
+    "unpairedBody": "Öffne Flint auf deinem Computer, gehe zu Einstellungen › Fernzugriff und wähle „Gerät koppeln“. Gib dann den angezeigten Code ein.",
     "checkAgain": "Erneut prüfen"
   },
   "push": {
@@ -452,7 +456,7 @@
   },
   "settings": {
     "groups": {
-      "phone": "Dieses Handy",
+      "phone": "Dieses Gerät",
       "general": "Allgemein",
       "models": "Modelle & Werkzeuge",
       "advanced": "Erweitert"
@@ -497,19 +501,19 @@
       "foot": "Was die Benachrichtigungsliste zeigt, solange Flint auf diesem Handy geöffnet ist."
     },
     "managed": "{{what}} werden am Computer verwaltet.",
-    "unpaired": "Dieses Handy ist nicht mehr gekoppelt",
+    "unpaired": "Dieses Gerät ist nicht mehr gekoppelt",
     "remote": {
-      "foot": "Lauschadresse, Netzwerkschnittstelle und Freigaberichtlinie für Handys sind Sicherheitseinstellungen und bleiben am Computer.",
-      "allowApprovals": "Freigaben von Handys erlauben",
-      "allowAlways": "„Immer erlauben“ von Handys erlauben",
+      "foot": "Lauschadresse, Netzwerkschnittstelle und Freigaberichtlinie für gekoppelte Geräte sind Sicherheitseinstellungen und bleiben am Computer.",
+      "allowApprovals": "Freigaben von gekoppelten Geräten erlauben",
+      "allowAlways": "„Immer erlauben“ von gekoppelten Geräten erlauben",
       "nameFoot": "Der Name des gekoppelten Geräts gehört zum Kopplungseintrag des Computers; Umbenennen ist aus der Ferne nicht möglich.",
       "paired": "Gekoppelt",
       "reachable": "Erreichbar über",
-      "unpairFoot": "Der Computer vergisst dieses Handy. Koppele erneut mit einem neuen QR-Code.",
-      "unpair": "Dieses Handy entkoppeln"
+      "unpairFoot": "Der Computer vergisst dieses Gerät. Um Flint hier wieder zu nutzen, koppele es erneut.",
+      "unpair": "Dieses Gerät entkoppeln"
     },
     "name": "Name",
-    "readOnlyPhone": "Auf diesem Handy schreibgeschützt",
+    "readOnlyPhone": "Auf diesem Gerät schreibgeschützt",
     "loading": "Wird geladen…",
     "hw": {
       "os": "Betriebssystem",
@@ -629,7 +633,25 @@
     "dark": "Dunkel",
     "light": "Hell"
   },
+  "effort": {
+    "low": "Niedrig",
+    "medium": "Mittel",
+    "high": "Hoch",
+    "xhigh": "Sehr hoch"
+  },
+  "duration": {
+    "seconds": "{{count}} s",
+    "minutes": "{{count}} min"
+  },
   "studio": {
+    "phase": {
+      "queued": "Wartet",
+      "encoding": "Prompt wird gelesen",
+      "sampling": "Wird gezeichnet",
+      "decoding": "Wird abgeschlossen",
+      "saving": "Wird gespeichert",
+      "working": "In Arbeit"
+    },
     "status": {
       "making": "Wird erstellt",
       "done": "Fertig",
@@ -801,12 +823,14 @@
     "thinking": "Denkt nach…",
     "pending": {
       "sending": "Wird gesendet…",
+      "waiting": "Wartet auf die Verbindung",
       "sent": "Gesendet",
       "queued": "In Warteschlange · wird gesendet, wenn der aktuelle Lauf endet",
       "steered": "Steuerung · geht beim nächsten Schritt an den Lauf",
       "failed": "Nicht gesendet"
     },
     "retry": "Wiederholen",
+    "edit": "Bearbeiten",
     "discard": "Verwerfen",
     "messageFrom": "Nachricht von {{from}}: {{text}}",
     "held": "Zurückgehalten · am Computer senden",
@@ -1162,6 +1186,7 @@
     "commandsSkills": "Befehle & Skills",
     "effort": "Aufwand",
     "effortOwn": "Dieses Modell bestimmt sein Denken selbst.",
+    "effortDefault": "Standard",
     "effortReset": "Aufwand zurückgesetzt",
     "reset": "Zurücksetzen",
     "faster": "Schneller",
@@ -1328,7 +1353,8 @@
       "interrupted": "Unterbrochen: Fortsetzen, um weiterzumachen",
       "done": "Alles erledigt",
       "failed": "Angehalten: Etwas ist fehlgeschlagen",
-      "cancelled": "Abgebrochen"
+      "cancelled": "Abgebrochen",
+      "gateFailed": "Abschließende Prüfungen fehlgeschlagen: Die Arbeit ist zusammengeführt, aber nicht verifiziert"
     },
     "group": {
       "needs-you": "Du bist gefragt",
@@ -1351,7 +1377,10 @@
       "notStarted": "Konnte nicht starten",
       "queued": "In der Warteschlange",
       "merged": "Zusammengeführt",
-      "skipped": "Übersprungen"
+      "skipped": "Übersprungen",
+      "verifyBlocked": "Fertig, aber die Prüfung konnte keine Entscheidung treffen",
+      "resolving": "Löst einen Konflikt",
+      "waitingSkipped": "Wartet auf {{names}}, was übersprungen wurde"
     },
     "files_one": "{{count}} Datei, +{{added}} -{{removed}}",
     "files_other": "{{count}} Dateien, +{{added}} -{{removed}}",

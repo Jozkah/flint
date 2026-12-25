@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { SessionSummary } from '@/lib/remote/protocol'
 import { D, FlintMark } from '../ui/bits'
 import { I } from '../ui/icons'
-import { closeAll, go, openSheet, useApp } from '../state/app'
+import { closeDrawer, go, openSheet, useApp } from '../state/app'
 import { useRpc } from '../state/rpc'
 import { byKind, grouped, reachLabel, useSessions } from '../state/sessions'
 import type { Route } from '../state/router'
@@ -159,7 +159,7 @@ export function LeftNav() {
       <div className="brand">
         <FlintMark />
         <b>Flint</b>
-        <button type="button" className="ib" onClick={closeAll} aria-label={t('rightpanel.close')}>
+        <button type="button" className="ib" onClick={() => closeDrawer('left')} aria-label={t('rightpanel.close')}>
           <D n="sidebar-right" />
         </button>
       </div>

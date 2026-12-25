@@ -1,6 +1,7 @@
-// Pairing from the QR code's link (`/m/#pair=<code>&name=<computer>`): name
-// this phone, send the claim, show the 6-digit number to compare with the
-// computer's, and wait there until the desktop user confirms.
+// Pairing, from the QR code's link (`/m/#pair=<code>&name=<computer>`) or with
+// the short code typed in: name this device, send the claim, show the 6-digit
+// number to compare with the computer's, and wait there until the desktop user
+// confirms.
 import { useEffect, useRef, useState } from 'react'
 import type { PairStatus } from '@/lib/remote/protocol'
 import { I } from '../ui/icons'
@@ -13,21 +14,36 @@ import { t } from '../i18n'
 
 const POLL_MS = 1500
 
+const TYPED_DIGITS = 8
+
 type Phase =
-  | { step: 'name' }
+  | { step: 'form'; problem?: string }
   | { step: 'sending' }
   | { step: 'waiting'; confirmNumber: string }
-  | { step: 'failed'; message: string }
+
+/** The digits of what was typed: any spacing, and the wide digits a Japanese
+ * or Chinese keyboard writes. */
+const digitsOf = (typed: string) => typed.normalize('NFKC').replace(/\D/g, '')
+
+/** The computer's refusals the user can act on. */
+const REFUSALS: Record<string, string> = {
+  invalid_code: 'pairing.invalidCode',
+  code_locked: 'pairing.codeLocked',
+  rate_limited: 'pairing.tooMany',
+}
+
+const whoIs = (computer?: string) => (computer ? t('pairing.who', { computer }) : t('common.yourComputer'))
 
 export function Pairing({
   code,
-  computer,
+  computer: linkComputer,
   client,
   store,
   onPaired,
   pollMs = POLL_MS,
 }: {
-  code: string
+  /** From the link; without one the page asks for the code. */
+  code?: string
   computer?: string
   client: RemoteClient
   store: PairingStore
@@ -35,9 +51,12 @@ export function Pairing({
   pollMs?: number
 }) {
   const [name, setName] = useState(guessDeviceName)
-  const [phase, setPhase] = useState<Phase>({ step: 'name' })
+  const [typed, setTyped] = useState('')
+  const [computer, setComputer] = useState(linkComputer)
+  // The link's code works once: when it is refused, only a new one helps.
+  const [linkDead, setLinkDead] = useState(false)
+  const [phase, setPhase] = useState<Phase>({ step: 'form' })
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const who = computer ? t('pairing.who', { computer }) : t('common.yourComputer')
 
   useEffect(
     () => () => {
@@ -46,17 +65,22 @@ export function Pairing({
     []
   )
 
+  const byHand = !code || linkDead
+  const digits = digitsOf(typed)
+  const ready = !byHand || digits.length === TYPED_DIGITS
   const sendingRef = useRef(false)
 
   const start = async () => {
     // Enter and the button can both fire before the 'sending' state renders.
-    if (sendingRef.current) return
+    if (sendingRef.current || !ready) return
     sendingRef.current = true
     if (pollRef.current) clearTimeout(pollRef.current)
     const deviceName = name.trim().slice(0, 64) || guessDeviceName()
     setPhase({ step: 'sending' })
     try {
-      const r = await client.pair(code, deviceName)
+      const r = await client.pair(byHand ? digits : code, deviceName)
+      const computerName = computer ?? r.computerName ?? undefined
+      setComputer(computerName)
       setPhase({ step: 'waiting', confirmNumber: r.confirmNumber })
       const poll = async () => {
         let s: PairStatus
@@ -72,7 +96,7 @@ export function Pairing({
             token: s.token,
             deviceId: s.deviceId,
             deviceName,
-            ...(computer ? { computerName: computer } : {}),
+            ...(computerName ? { computerName } : {}),
             pairedAt: Date.now(),
           })
           // Drop the code from the address bar and history.
@@ -85,26 +109,29 @@ export function Pairing({
         } else if (s.status === 'pending') {
           pollRef.current = setTimeout(poll, pollMs)
         } else if (s.status === 'rejected') {
-          sendingRef.current = false
-          setPhase({ step: 'failed', message: t('pairing.declined', { who }) })
+          usedUp(t('pairing.declined', { who: whoIs(computerName) }))
         } else {
-          sendingRef.current = false
-          setPhase({ step: 'failed', message: t('pairing.expired') })
+          usedUp(t('pairing.expired'))
         }
       }
       pollRef.current = setTimeout(poll, pollMs)
     } catch (e) {
+      const refusal = e instanceof RemoteCallError ? REFUSALS[e.code] : undefined
+      if (refusal === REFUSALS.invalid_code) setLinkDead(true)
       sendingRef.current = false
       setPhase({
-        step: 'failed',
-        message:
-          e instanceof RemoteCallError && e.code === 'invalid_code'
-            ? t('pairing.invalidCode')
-            : e instanceof RemoteCallError
-              ? e.message
-              : t('pairing.unreachable'),
+        step: 'form',
+        problem: refusal ? t(refusal) : e instanceof RemoteCallError ? e.message : t('pairing.unreachable'),
       })
     }
+  }
+
+  /** Declined or left unanswered: the code is spent, whichever way it came. */
+  const usedUp = (problem: string) => {
+    sendingRef.current = false
+    setLinkDead(true)
+    setTyped('')
+    setPhase({ step: 'form', problem })
   }
 
   const number = phase.step === 'waiting' ? phase.confirmNumber : null
@@ -119,11 +146,11 @@ export function Pairing({
         <div className="pair" data-testid="pairing">
           <FlintMark size={56} />
           <div>
-            <b style={{ fontSize: 18 }}>{t('pairing.title', { who })}</b>
+            <b style={{ fontSize: 18 }}>
+              {byHand && !number ? t('pairing.unpairedTitle') : t('pairing.title', { who: whoIs(computer) })}
+            </b>
             <p className="muted" style={{ margin: '6px 0 0', fontSize: 13.5 }}>
-              {number
-                ? t('pairing.checkNumber')
-                : t('pairing.nameFirst')}
+              {number ? t('pairing.checkNumber') : byHand ? t('pairing.unpairedBody') : t('pairing.nameFirst')}
             </p>
           </div>
           {number && (
@@ -131,8 +158,25 @@ export function Pairing({
               {number.slice(0, 3)} {number.slice(3)}
             </div>
           )}
-          {phase.step === 'name' || phase.step === 'sending' ? (
+          {phase.step !== 'waiting' ? (
             <>
+              {byHand && (
+                <label className="field">
+                  {t('pairing.codeLabel')}
+                  <input
+                    className="typed-code"
+                    value={typed}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    placeholder="0000 0000"
+                    // With a keyboard at hand the code can be typed at once; on
+                    // a phone this would cover half the page with keys.
+                    autoFocus={!!window.matchMedia?.('(pointer: fine)')?.matches}
+                    onChange={(e) => setTyped(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && void start()}
+                  />
+                </label>
+              )}
               <label className="field">
                 {t('pairing.nameLabel')}
                 <input
@@ -143,50 +187,24 @@ export function Pairing({
                   onKeyDown={(e) => e.key === 'Enter' && void start()}
                 />
               </label>
-              <button type="button" className="btn pri big" disabled={phase.step === 'sending'} onClick={() => void start()}>
+              {phase.step === 'form' && phase.problem && (
+                <p role="alert" style={{ margin: 0, color: 'var(--destructive)', fontSize: 13.5 }}>
+                  {phase.problem}
+                </p>
+              )}
+              <button type="button" className="btn pri big" disabled={phase.step === 'sending' || !ready} onClick={() => void start()}>
                 {phase.step === 'sending' ? t('pairing.sending') : t('pairing.pair')}
               </button>
             </>
-          ) : phase.step === 'waiting' ? (
+          ) : (
             <span className="muted" style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }} role="status">
               <I n="loader" spin size={14} />
               {t('pairing.waiting')}
             </span>
-          ) : (
-            <>
-              <p role="alert" style={{ margin: 0, color: 'var(--destructive)', fontSize: 13.5 }}>
-                {phase.message}
-              </p>
-              <button type="button" className="btn big" onClick={() => setPhase({ step: 'name' })}>
-                {t('common.tryAgain')}
-              </button>
-            </>
           )}
           <span className="muted" style={{ fontSize: 12 }}>
             {t('pairing.removeHint')}
           </span>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-export function Unpaired() {
-  return (
-    <div className="app">
-      <div id="views">
-        <div className="pair" data-testid="unpaired">
-          <FlintMark size={56} />
-          <div>
-            <b style={{ fontSize: 18 }}>{t('pairing.unpairedTitle')}</b>
-            <p className="muted" style={{ margin: '6px 0 0', fontSize: 13.5 }}>
-              {t('pairing.unpairedBody')}
-            </p>
-          </div>
-          <button type="button" className="btn big" onClick={() => location.reload()}>
-            <I n="refresh" />
-            {t('pairing.checkAgain')}
-          </button>
         </div>
       </div>
     </div>

@@ -7,9 +7,9 @@ import {
   deleteCoworkSession,
 } from '@/lib/coworkSessionLifecycle'
 import { RemoteRpcError } from './bridge'
+import { chatRunning } from './chatRuns'
 import { SPEAKING_MODES } from '@/lib/rooms/types'
 import { composerFor } from './composer'
-import { useAppState } from '@/hooks/useAppState'
 import type {
   CreateRoomInput,
   ParticipantInput,
@@ -163,7 +163,7 @@ export async function handleMobileMutation(
     const id = str(p.id)
     if (!id) throw new Error('Thread id is required')
     // Stop an in-flight reply first so it doesn't stream into a deleted thread.
-    if (useAppState.getState().busyThreads[id]) composerFor('chat', id)?.stop?.()
+    if (chatRunning(id)) composerFor('chat', id)?.stop?.()
     useThreads.getState().deleteThread(id)
     return { ok: true }
   }

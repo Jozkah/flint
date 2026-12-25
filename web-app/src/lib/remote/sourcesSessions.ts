@@ -1,9 +1,9 @@
 // `RemoteSources` for sessions: lists, what is running, and their messages.
 
+import { coworkWebSearchScope, webSearchOnFor } from '@/hooks/useWebSearchChoice'
 import { useThreads } from '@/hooks/useThreads'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
-import { useAppState } from '@/hooks/useAppState'
 import { allApprovalRequests, useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { useRoomsStore } from '@/lib/rooms/store'
 import { getRoomPersistence } from '@/lib/rooms/persistence'
@@ -14,11 +14,12 @@ import type { CoworkActivity, CoworkChanges, RemoteMessage } from './protocol'
 import { useMessageQueue } from '@/stores/message-queue-store'
 import { sessionPrStatuses, usePrStatusStore } from '@/stores/pr-status-store'
 import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
-import { collectCodeFileDiffs } from '@/lib/coworkDiffs'
 import { formatChangeSummary } from '@/lib/coworkChangeSummary'
+import { runningChats } from './chatRuns'
 import { coworkReplyOf, roomReplyOf } from './events'
 import { streamSnapshot } from './streams'
 import { coworkToolStep } from './live'
+import { coworkDiffsOf, t } from './appExtrasShared'
 import {
   coworkContextOf,
   MAX_HUNKS,
@@ -61,11 +62,7 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
     }))
   },
   running: () => ({
-    chat: new Set(
-      Object.entries(useAppState.getState().busyThreads)
-        .filter(([, busy]) => busy)
-        .map(([id]) => id)
-    ),
+    chat: runningChats(),
     cowork: new Set(Object.keys(useCoworkRun.getState().runs)),
     room: new Set(useRoomsStore.getState().runningRoomIds),
   }),
@@ -109,14 +106,20 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
         ? [
             {
               id: r.message.id,
-              role: r.message.author.kind === 'user' ? 'user' : 'assistant',
-              text: r.message.text,
+              role:
+                r.message.author.kind === 'user' ? 'user' : r.message.kind === 'system' ? 'system' : 'assistant',
+              text: r.message.note ? t(`rooms:notes.${r.message.note.key}`, r.message.note.values) : r.message.text,
               createdAt: r.message.createdAt,
               author:
                 'name' in r.message.author ? r.message.author.name : undefined,
               ...('participantId' in r.message.author
                 ? speakerOf(room, r.message.author.participantId)
                 : {}),
+              ...(r.message.error
+                ? { notes: [{ kind: 'error' as const, text: r.message.error.message }] }
+                : r.message.status === 'interrupted'
+                  ? { notes: [{ kind: 'stopped' as const, text: t('rooms:transcript.interrupted') }] }
+                  : {}),
             },
           ]
         : []
@@ -135,7 +138,12 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
     if (!session) return null
     const context = coworkContextOf(session)
     const ending = coworkEndingOf(session)
-    return { ...coworkDetailOf(session), ...(context ? { context } : {}), ...(ending ? { ending } : {}) }
+    return {
+      ...coworkDetailOf(session),
+      webSearch: webSearchOnFor(coworkWebSearchScope(id)),
+      ...(context ? { context } : {}),
+      ...(ending ? { ending } : {}),
+    }
   },
   streamSnapshot: (kind, id) =>
     kind === 'cowork'
@@ -154,11 +162,11 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
         held: Boolean(m.held),
         ...(m.from ? { from: m.from.displayName } : {}),
       })),
-  coworkChanges: (id): CoworkChanges | null => {
+  coworkChanges: async (id): Promise<CoworkChanges | null> => {
     const found = coworkTurnsOf(id)
     if (!found) return null
-    const { session, turns, subagents, running } = found
-    const diffs = collectCodeFileDiffs(turns, subagents)
+    const { session, running } = found
+    const diffs = await coworkDiffsOf(found)
     const counts = {
       fileCount: diffs.length,
       additions: diffs.reduce((n, d) => n + d.additions, 0),

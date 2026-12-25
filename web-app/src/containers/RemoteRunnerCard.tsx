@@ -170,7 +170,7 @@ function RunOnServer({ info }: { info: RunnerInfo }) {
           </li>
         ))}
       </ul>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <select
           aria-label={t('integrations:remoteRunner.access')}
           className="rounded border bg-transparent px-2 py-1 text-xs"

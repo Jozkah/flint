@@ -632,8 +632,33 @@ describe('the layout at each width', () => {
     ).toHaveAttribute('aria-pressed', 'false')
   })
 
-  it('shows one view at a time on a phone, keeping the composer mounted', async () => {
+  it('puts a phone’s other views in the header menu, and goes back from them', async () => {
     setViewport(390)
+    await renderRoute()
+    // No row of tabs over the page: the conversation has it to itself.
+    const menu = await screen.findByTestId('cowork-phone-menu')
+    expect(screen.queryByTestId('cowork-view-switch')).toBeNull()
+    await userEvent.click(menu)
+    // Straight to the changes, where an empty panel would say nothing.
+    await userEvent.click(await screen.findByTestId('cowork-view-output'))
+    const inspector = await screen.findByTestId('cowork-inspector')
+    expect(inspector).toHaveAttribute('data-layout', 'full')
+    expect(isHidden(screen.getByTestId('cowork-content-view'))).toBe(true)
+    // Hidden, not unmounted: the draft lives in the composer.
+    expect(screen.getByTestId('composer')).toBeInTheDocument()
+    // The page header goes back from here, so the panel has no button for it.
+    expect(within(inspector).queryByRole('button', { name: 'common:coworkLayout.back' })).toBeNull()
+
+    await userEvent.click(screen.getByTestId('cowork-phone-menu'))
+    await userEvent.click(await screen.findByTestId('cowork-view-details'))
+    expect(await screen.findByTestId('session-details-body')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('cowork-phone-menu'))
+    await userEvent.click(await screen.findByTestId('cowork-view-content'))
+    await waitFor(() => expect(isHidden(screen.getByTestId('cowork-content-view'))).toBe(false))
+  })
+
+  it('shows one view at a time on a small tablet, keeping the composer mounted', async () => {
+    setViewport(700)
     await renderRoute()
     const switcher = await screen.findByRole('group', {
       name: 'common:coworkLayout.views',

@@ -155,11 +155,13 @@ export function RoomView({ roomId }: { roomId: string }) {
       >
         <Frame
           className={cn(
-            'h-full min-h-0 motion-safe:animate-rise-in',
+            'h-full min-h-0 motion-safe:animate-rise-in max-sm:overflow-visible max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none',
             pane === 'controls' && '@max-5xl/room:hidden'
           )}
         >
           <FrameHeader
+            // The page header names the room on a phone.
+            className="max-sm:hidden"
             icon={<MessagesSquare />}
             title={room.title || t('rooms:list.untitled')}
             actions={
@@ -170,7 +172,7 @@ export function RoomView({ roomId }: { roomId: string }) {
           />
           {/* The transcript owns its own vertical scroll (see RoomTranscript), so
               the body only bounds its height and pins the composer beneath it. */}
-          <FrameBody className="min-h-0 overflow-hidden">
+          <FrameBody className="min-h-0 overflow-hidden max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent">
             <RoomUsageBar room={room} />
             <RoomTranscript
               room={room}

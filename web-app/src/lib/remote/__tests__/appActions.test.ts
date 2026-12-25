@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
-  createThread: vi.fn(async (_m: unknown, _t: unknown) => ({ id: 't-new' })),
+  createThread: vi.fn(async (_m: unknown, _t: unknown, _a?: unknown) => ({ id: 't-new' })),
+  chooseSearch: vi.fn(),
+  describer: null as unknown,
+  plan: vi.fn(),
+  setSearchForAll: vi.fn(),
   deleteThread: vi.fn(),
   busy: {} as Record<string, boolean>,
   composerFor: vi.fn(),
@@ -34,7 +38,16 @@ vi.mock('@/hooks/useModelProvider', () => ({
     updateProvider: h.updateProvider,
   }),
 }))
-vi.mock('@/hooks/useWebSearchConfig', () => ({ useWebSearchConfig: h.store({}) }))
+vi.mock('@/hooks/useWebSearchConfig', () => ({
+  useWebSearchConfig: h.store({ setWebSearchEnabled: h.setSearchForAll }),
+}))
+vi.mock('@/hooks/useWebSearchChoice', () => ({
+  useWebSearchChoice: h.store({ set: h.chooseSearch }),
+  coworkWebSearchScope: (id: string) => `cowork:${id}`,
+}))
+vi.mock('@/hooks/useAssistant', () => ({
+  useAssistant: h.store({ currentAssistant: { id: 'quartz', name: 'Quartz' } }),
+}))
 vi.mock('@/hooks/useDirectEditGrants', () => ({ useDirectEditGrants: h.store({}) }))
 vi.mock('@/hooks/useToolApprovalRequests', () => ({
   allApprovalRequests: () => [],
@@ -52,7 +65,7 @@ vi.mock('@/lib/rooms/persistence', () => ({ getRoomPersistence: () => ({}) }))
 vi.mock('@/lib/rooms/store', () => ({ useRoomsStore: h.store({ runningRoomIds: [] }) }))
 vi.mock('@/lib/permissionRequest', () => ({ describePermissionRequest: vi.fn() }))
 vi.mock('@/lib/models', () => ({ resolveThreadModelId: (_p: unknown, id: unknown) => id }))
-vi.mock('../api', () => ({ remoteApi: {} }))
+vi.mock('../api', () => ({ remoteApi: { takeUploads: async () => [] } }))
 vi.mock('../composer', () => ({
   composerFor: (...a: unknown[]) => h.composerFor(...a),
   waitForChatActions: vi.fn(),
@@ -68,7 +81,8 @@ vi.mock('@/hooks/useChatAttachments', () => ({
 }))
 vi.mock('@/hooks/useAttachments', () => ({ useAttachments: h.store({ parseMode: 'auto' }) }))
 vi.mock('@/i18n/react-i18next-compat', () => ({ i18n: { t: (k: string) => k } }))
-vi.mock('../attachments', () => ({ planAttachments: vi.fn() }))
+vi.mock('@/lib/imageDescription', () => ({ currentDescriber: () => h.describer }))
+vi.mock('../attachments', () => ({ planAttachments: h.plan }))
 
 import { appActions } from '../appActions'
 import { useChatSessions } from '@/stores/chat-session-store'
@@ -147,6 +161,24 @@ describe('appActions createChat hand-off', () => {
     vi.unstubAllGlobals()
   })
 
+  it('starts it with the assistant the computer has selected, as the desktop does', async () => {
+    vi.stubGlobal('sessionStorage', { setItem: () => {} })
+    await appActions(vi.fn()).createChat({ text: 'hi' })
+    expect(h.createThread).toHaveBeenCalledWith({ id: 'm', provider: 'p' }, 'hi', { id: 'quartz', name: 'Quartz' })
+    expect(h.chooseSearch).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps a web search choice with that chat, not with every chat', async () => {
+    vi.stubGlobal('sessionStorage', { setItem: () => {} })
+    await appActions(vi.fn()).createChat({ text: 'hi', webSearch: false })
+    expect(h.chooseSearch).toHaveBeenCalledWith('t-new', false)
+    appActions(vi.fn()).setSessionWebSearch('cowork', 'w1', true)
+    expect(h.chooseSearch).toHaveBeenCalledWith('cowork:w1', true)
+    expect(h.setSearchForAll).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
   it('deletes the new thread and reports unavailable when sessionStorage rejects the write', async () => {
     vi.stubGlobal('sessionStorage', {
       setItem: () => {
@@ -161,5 +193,20 @@ describe('appActions createChat hand-off', () => {
     expect(h.deleteThread).toHaveBeenCalledWith('t-new')
     expect(navigate).not.toHaveBeenCalled()
     vi.unstubAllGlobals()
+  })
+})
+
+describe('appActions images', () => {
+  const planned = async () => {
+    await appActions(vi.fn()).prepareAttachments('d', { kind: 'chat', id: null }, [])
+    return h.plan.mock.lastCall?.[1]
+  }
+
+  it('takes an image for a model that cannot see only when another model can describe it', async () => {
+    h.describer = null
+    expect(await planned()).toMatchObject({ vision: false })
+    h.describer = { modelId: 'seer' }
+    expect(await planned()).toMatchObject({ vision: true })
+    h.describer = null
   })
 })

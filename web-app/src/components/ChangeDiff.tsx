@@ -132,7 +132,9 @@ const GUTTER: Record<ChangeLine['kind'], string> = {
   gap: '',
 }
 
-const GRID = 'grid grid-cols-[38px_38px_18px_minmax(0,1fr)] whitespace-pre'
+// A phone shows one column of line numbers, so the change gets the width.
+const GRID =
+  'grid grid-cols-[38px_38px_18px_minmax(0,1fr)] max-sm:grid-cols-[30px_16px_minmax(0,1fr)] whitespace-pre'
 
 /**
  * A `write`/`edit` diff: the change a call made, or -- in its approval prompt
@@ -166,9 +168,10 @@ export const ChangeDiff = memo(
         ),
       [diff]
     )
-    const gutter = (line: NumberedLine, num: string) => (
+    const gutter = (line: NumberedLine, num: string, className?: string) => (
       <span
         className={cn(
+          className,
           'select-none pr-2 text-right text-subtle-foreground tabular-nums',
           GUTTER[line.kind]
         )}
@@ -195,14 +198,14 @@ export const ChangeDiff = memo(
           {lines.map((line, i) =>
             line.kind === 'hunk' || line.kind === 'gap' ? (
               <div key={i} className={cn(GRID, ROW[line.kind])}>
-                <span />
+                <span className="max-sm:hidden" />
                 <span />
                 <span />
                 <span>{line.text || ' '}</span>
               </div>
             ) : (
               <div key={i} className={cn(GRID, 'text-fg-2', ROW[line.kind])}>
-                {gutter(line, line.oldNum)}
+                {gutter(line, line.oldNum, 'max-sm:hidden')}
                 {gutter(line, line.newNum)}
                 <span
                   aria-hidden={line.kind === 'ctx'}

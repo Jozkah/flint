@@ -59,7 +59,7 @@ export function NewTemporaryChatButton() {
         <Button
           variant="ghost"
           size="icon-sm"
-          className="text-muted-foreground hover:text-foreground pointer-coarse:size-11"
+          className="text-muted-foreground hover:text-foreground pointer-coarse:size-11 max-sm:rounded-full max-sm:bg-secondary max-sm:text-foreground max-sm:shadow-[inset_0_0_0_0.8px_var(--border)]"
           onClick={start}
           aria-label={t('common:temporaryChat')}
         >

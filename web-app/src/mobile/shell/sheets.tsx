@@ -7,7 +7,7 @@ import { invalidate, useRpc } from '../state/rpc'
 import { reachLabel, useSessions } from '../state/sessions'
 import { respond } from '../ui/respond'
 import { usePhonePermissions } from '../ui/hooks'
-import { DEFAULT_NOTIFY, forkFrom, regenerateTitleOf, roomAct } from '../state/controls'
+import { DEFAULT_NOTIFY, forkFrom, regenerateTitleOf, roomAct, roomStartOf } from '../state/controls'
 import { ContextCard } from '../ui/reply'
 import { effortStops, stopLabel } from '../ui/effort'
 import { ASSISTANT_ICON } from '../ui/assistants'
@@ -82,7 +82,7 @@ function ReasonSheet({ props }: { props: Props }) {
   const id = str(props.id)
   const participant = participantId(props)
   const composer = useApp((s) => s.composer)
-  const current = str(props.reason) ?? (target === 'home' ? composer.reason : undefined)
+  const current = str(props.reason) ?? (target === 'home' ? (composer.reason ?? 'auto') : undefined)
   const setReason = (reason: 'auto' | 'on' | 'off', label: string) => {
     if (target === 'home') { app.set((s) => ({ composer: { ...s.composer, reason } })); closeSheet(); toast(label); return }
     if (target === 'chat' && id) { closeSheet(); void act('settings.set', { scope: 'chat', id, reasoning: reason }, label); return }
@@ -120,7 +120,7 @@ function PermDetailsSheet({ props }: { props: Props }) {
   const a = props.approval as RemoteApproval | undefined
   const perms = usePhonePermissions()
   if (!a) return <Title>{t('approval.details')}</Title>
-  return <><Title sub={t('sheets.permScope')}>{t('approval.details')}</Title><div className="scopes">{a.scopes.filter((s) => s.scope !== 'always' || perms.alwaysAllow).map((s, i) => <button key={s.scope} type="button" className={`scope${i === 0 ? ' sug' : ''}`} disabled={!perms.approvals} onClick={() => { closeSheet(); void respond(a, 'allow', s.scope, s.label) }}><b>{s.label}{s.broader && <span className="broader">● {t('sheets.broader')}</span>}</b><small>{perms.approvals ? s.explanation : t('sheets.approvalsDisabled')}</small></button>)}</div><div className="ssec">{t('sheets.technical')}</div><Kv k={t('sheets.tool')} v={<span className="mono">{a.toolName}</span>} /><Kv k={t('sheets.server')} v={a.serverName ?? t('sheets.builtIn')} /><div className="cmd">{a.argumentsJson}</div></>
+  return <><Title sub={t('sheets.permScope')}>{t('approval.details')}</Title><div className="scopes">{a.scopes.filter((s) => s.scope !== 'always' || perms.alwaysAllow).map((s, i) => <button key={s.scope} type="button" className={`scope${i === 0 ? ' sug' : ''}`} disabled={!perms.approvals} onClick={() => { closeSheet(); void respond(a, 'allow', s.scope, s.label, str(props.choice)) }}><b>{s.label}{s.broader && <span className="broader">● {t('sheets.broader')}</span>}</b><small>{perms.approvals ? s.explanation : t('sheets.approvalsDisabled')}</small></button>)}</div><div className="ssec">{t('sheets.technical')}</div><Kv k={t('sheets.tool')} v={<span className="mono">{a.toolName}</span>} /><Kv k={t('sheets.server')} v={a.serverName ?? t('sheets.builtIn')} /><div className="cmd">{a.argumentsJson}</div></>
 }
 
 function RunsSheet() {
@@ -216,8 +216,10 @@ function SessionMenu({ props }: { props: Props }) {
 }
 function RoomMenu({ props }: { props: Props }) {
   const id = str(props.id)
+  const { data: room } = useRpc('rooms.get', { id: id ?? '' }, Boolean(id))
+  const start = roomStartOf(room?.roomStatus)
   return <><Title>{str(props.title) ?? t('room.crumb')}</Title>
-    <Group><Action icon="pause" label={t('rightpanel.pause')} run={() => roomAct(props, 'pause', t('rightpanel.paused'))} /><Action icon="play" label={t('rightpanel.resume')} run={() => roomAct(props, 'resume', t('rightpanel.resumed'))} /><Action icon="vote" label={t('rightpanel.callVote')} run={() => openSheet('vote', props)} /><Action icon="file" label={t('rightpanel.synthesize')} run={() => roomAct(props, 'synthesize', t('rightpanel.synthesisAsked'))} /><Action icon="sq" label={t('sheets.stopRoom')} run={() => roomAct(props, 'stop', t('rightpanel.stopped'))} /></Group>
+    <Group><Action icon="pause" label={t('rightpanel.pause')} run={() => roomAct(props, 'pause', t('rightpanel.paused'))} /><Action icon="play" label={start.label} run={() => roomAct(props, start.action, start.done)} /><Action icon="vote" label={t('rightpanel.callVote')} run={() => openSheet('vote', props)} /><Action icon="file" label={t('rightpanel.synthesize')} run={() => roomAct(props, 'synthesize', t('rightpanel.synthesisAsked'))} /><Action icon="sq" label={t('sheets.stopRoom')} run={() => roomAct(props, 'stop', t('rightpanel.stopped'))} /></Group>
     <Group><DesktopOnly title={t('sheets.splitView')} /><DesktopOnly title={t('sheets.moveToGroup')} /><Action icon="refresh" label={t('sheets.regenerateTitle')} run={() => { if (id) void regenerateTitleOf('room', id) }} /></Group>
     <Group><button type="button" className="opt" onClick={() => openSheet('clearroom', props)}><I n="erase" /><span className="tx"><b>{t('sheets.clearRoomAction')}</b></span></button><Action icon="trash" label={t('common.delete')} danger run={() => { if (id && window.confirm(t('sheets.deleteRoomConfirm'))) void mobileMutation({ mobileOp: 'room.delete', id }, t('sheets.roomDeleted')).then(() => go({ name: 'rooms' })) }} /></Group></>
 }
@@ -265,11 +267,13 @@ function PlusSheet({ props }: { props: Props }) {
   const tools = useRpc('tools.list', {})
   const details = useRpc('chat.details', { id: id ?? '' }, target === 'chat' && Boolean(id))
   const homeWeb = useApp((s) => s.composer.web)
-  const web = target === 'home' ? homeWeb : (settings.data?.webSearch.enabled ?? false)
+  const session = useRpc('cowork.get', { id: id ?? '' }, cowork && Boolean(id))
+  // This conversation's own choice, else the one made for the next, else Settings.
+  const web = (id ? (cowork ? session.data?.webSearch : details.data?.webSearch) : homeWeb) ?? settings.data?.webSearch.enabled ?? false
   const provider = settings.data?.webSearchProviders?.find((p) => p.id === settings.data?.webSearch.provider)?.name ?? settings.data?.webSearch.provider ?? t('sheets.web')
   const toggleWeb = () => {
-    if (target === 'home') { app.set((s) => ({ composer: { ...s.composer, web: !s.composer.web } })); return }
-    void act('settings.set', { key: 'webSearch', value: !web }, !web ? t('settings.web.on') : t('settings.web.off')).then(() => invalidate(['settings.get']))
+    if (!id) { app.set((s) => ({ composer: { ...s.composer, web: !web } })); return }
+    void act('settings.set', { scope: cowork ? 'cowork' : 'chat', id, webSearch: !web }, !web ? t('settings.web.on') : t('settings.web.off')).then(() => invalidate([cowork ? 'cowork.get' : 'chat.details']))
   }
   const active = (tools.data?.servers ?? []).filter((x) => x.active).length
   const d = details.data
@@ -304,15 +308,15 @@ function EffortSheet({ props }: { props: Props }) {
   const e = data?.effort
   if (!e) return <><Title>{t('sheets.effort')}</Title><p className="sh">{t('sheets.effortOwn')}</p></>
   const { stops, shown } = effortStops(e)
-  const i = Math.max(0, stops.indexOf(shown))
-  const at = stops.length > 1 ? i / (stops.length - 1) : 0
+  const i = shown ? stops.indexOf(shown) : -1
+  const at = stops.length > 1 ? Math.max(0, i) / (stops.length - 1) : 0
   const choose = (choice: EffortChoiceWire | null, label: string) => void act('chat.effort', { id, choice }, label).then(() => invalidate(['chat.details']))
   return <><Grab />
     <div className="kv" style={{ background: 'none', border: 0, padding: 0 }}><h3>{t('sheets.effort')}</h3>{e.overridden && <button type="button" className="btn sm ghost" onClick={() => choose(null, t('sheets.effortReset'))}>{t('sheets.reset')}</button>}</div>
     <div className="kv" style={{ background: 'none', border: 0, padding: 0, fontSize: 12 }}><span>{t('sheets.faster')}</span><span>{t('sheets.smarter')}</span></div>
     <div className="etrack" role="radiogroup" aria-label={t('sheets.effort')}>
       {stops.map((x, j) => <button key={x} type="button" role="radio" aria-checked={j === i} className="estop" aria-label={stopLabel(x)} onClick={() => choose(x, t('sheets.effortChosen', { label: stopLabel(x) }))}><i /></button>)}
-      <span className="ethumb" style={{ left: `calc(${at * 100}% - ${at * 28}px)` }} />
+      {i >= 0 && <span className="ethumb" style={{ left: `calc(${at * 100}% - ${at * 28}px)` }} />}
     </div>
     <div className="elabels">{stops.map((x) => <span key={x}>{stopLabel(x)}{x === e.recommended && <small>{t('ask.recommended')}</small>}</span>)}</div>
     <p className="sh">{e.canDisable ? `${t('sheets.canTurnOff', { name: data?.model?.name ?? t('sheets.thisModel') })} ` : ''}{t('sheets.appliesToChat')}</p></>

@@ -218,6 +218,9 @@ describe('AddEditMCPServer', () => {
     render(<AddEditMCPServer {...props} />)
     // Toggle JSON mode — title="integrations:mcpDialog.jsonToggle"
     const toggle = document.querySelector('[title="integrations:mcpDialog.jsonToggle"]')!
+    // Its word needs its own width: as a 44px square it ran under the dialog's X.
+    expect(toggle).toHaveClass('pointer-coarse:h-11')
+    expect(toggle).not.toHaveClass('pointer-coarse:size-11')
     fireEvent.click(toggle)
     const editor = screen.getByTestId('code-editor') as HTMLTextAreaElement
     fireEvent.change(editor, { target: { value: '"not-an-object"' } })

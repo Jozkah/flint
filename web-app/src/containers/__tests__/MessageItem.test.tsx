@@ -13,6 +13,9 @@ vi.mock('@/i18n/react-i18next-compat', async () => ({
 }))
 
 const selectedModelRef = vi.hoisted(() => ({ current: { id: 'm1' } as any }))
+const phone = vi.hoisted(() => ({ on: false }))
+vi.mock('@/hooks/usePhoneLayout', () => ({ usePhoneLayout: () => phone.on }))
+
 vi.mock('@/hooks/useModelProvider', () => ({
   useModelProvider: (selector: any) =>
     selector({ selectedModel: selectedModelRef.current }),
@@ -455,6 +458,39 @@ describe('MessageItem', () => {
     const regenBtn = screen.getByLabelText('chat:actions.regenerate')
     fireEvent.click(regenBtn)
     expect(onRegenerate).toHaveBeenCalledWith('msg-1')
+    // On a phone the row wraps: the buttons at its end used to be cut off.
+    const row = screen.getByTestId('reply-actions')
+    expect(row).toContainElement(regenBtn)
+    expect(row).toHaveClass('pointer-coarse:flex-wrap', 'pointer-coarse:h-auto')
+  })
+
+  it('keeps three buttons under a reply on a phone, and the rest in one menu', async () => {
+    phone.on = true
+    const onFork = vi.fn()
+    try {
+      render(
+        <MessageItem
+          message={makeMsg() as any}
+          isFirstMessage
+          isLastMessage
+          status={'ready' as any}
+          actions={{ onRegenerate: vi.fn(), onFork, onEdit: vi.fn(), onDelete: vi.fn() }}
+        />
+      )
+      const row = screen.getByTestId('reply-actions')
+      expect(within(row).getByLabelText('chat:actions.regenerate')).toBeInTheDocument()
+      expect(within(row).queryByLabelText('chat:actions.fork')).toBeNull()
+      // Who answered is told by its place; the message box names the model.
+      expect(screen.queryByTestId('assistant-message-header')).toBeNull()
+      fireEvent.click(within(row).getByLabelText('common:more'))
+      const menu = await screen.findByRole('menu')
+      for (const name of ['chat:actions.copy', 'common:editMessage', 'chat:actions.delete'])
+        expect(within(menu).getByText(name)).toBeInTheDocument()
+      fireEvent.click(within(menu).getByText('chat:actions.fork'))
+      expect(onFork).toHaveBeenCalledWith('msg-1')
+    } finally {
+      phone.on = false
+    }
   })
 
   // C092: after the last reply is deleted the user message is last and had no

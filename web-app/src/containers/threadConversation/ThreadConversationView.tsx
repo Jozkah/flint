@@ -5,7 +5,7 @@
 import { switchedFromOf } from '@/lib/assistantSwitch'
 import { runGoesOnBelow } from '@/lib/transcriptRows'
 import { replyWaitingToGoOn } from '@/lib/chat/turnRecovery'
-import { Fragment, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { cn } from '@/lib/utils'
 import HeaderPage from '@/containers/HeaderPage'
@@ -38,11 +38,12 @@ import { modelWaitStatus } from '@/lib/runStatus'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { CompactingIndicator, CompactionDivider } from '@/containers/CompactionDivider'
 import { Button } from '@/components/ui/button'
-import { Columns2, Download, Loader2, MoreHorizontal, PanelRight } from 'lucide-react'
+import { Briefcase, Download, Loader2, MoreHorizontal, PanelRight } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Icon } from '@/components/ui/icon'
@@ -57,6 +58,9 @@ import { endsAt } from '@/lib/chatCompaction'
 import { PathRootsContext } from '@/lib/codeOpen'
 import { ChatFoldersChip } from '@/containers/ChatFoldersChip'
 import { ContinueInCoworkButton } from '@/containers/ContinueInCoworkButton'
+import { ConvertToCoworkDialog } from '@/containers/dialogs/ConvertToCoworkDialog'
+import { useOwnHeaderMenu } from '@/components/shell/HeaderSlot'
+import { HeaderMenuItems } from '@/components/shell/TopHeader'
 import DropdownModelProvider from '@/containers/DropdownModelProvider'
 import { TemporaryChatBanner } from '@/containers/TemporaryChatBanner'
 import { GuestRequestsBanner } from '@/containers/GuestRequestsBanner'
@@ -65,7 +69,7 @@ import { MemoryProposalList } from '@/containers/MemoryProposalCard'
 import { route } from '@/constants/routes'
 import { Shimmer } from '@/components/ai-elements/shimmer'
 import { ACTIVE_PANE_RING } from '@/hooks/useCoworkPane'
-import { paneDraftScope, useSplitConversation } from '@/hooks/useSplitConversation'
+import { paneDraftScope } from '@/hooks/useSplitConversation'
 import type { useThreadDetails } from '@/hooks/threadConversation/useThreadDetails'
 import type { useThreadVersioning } from '@/hooks/threadConversation/useThreadVersioning'
 import type { useChatCompaction } from '@/hooks/threadConversation/useChatCompaction'
@@ -231,7 +235,9 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
 
   // Who this conversation is: the title, on the chat frame's header row.
   const identity = (
-    <div className="flex min-w-0 flex-1 items-center gap-3">
+    <div
+      className="flex min-w-0 flex-1 items-center gap-3"
+    >
       <Icon name="comment" size={16} />
       <h1
         ref={titleRef}
@@ -243,6 +249,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
         className={
           cn(
             'min-w-0 text-sm leading-none font-medium',
+
             isSplit ? 'flex-1' : 'truncate',
             isSplit && isActive
               ? 'text-foreground'
@@ -308,6 +315,11 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
       new Date(),
       { allVersions }
     )
+  // On a phone this menu is the header's only one, so it ends with what the
+  // header's own would hold.
+  useOwnHeaderMenu(isPhone && !isSplit)
+  const [convertOpen, setConvertOpen] = useState(false)
+  const canConvert = threadId !== TEMPORARY_CHAT_ID && chatMessages.length > 0
   const controlsWith = (extra: ReactNode) => (
     <>
       <TemporaryChatBanner threadId={threadId} />
@@ -319,9 +331,9 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
-                variant="outline"
+                variant="ghost"
                 size="icon-sm"
-                className="size-[30px] sm:hidden pointer-coarse:size-11"
+                className="size-11 rounded-full bg-secondary text-foreground shadow-[inset_0_0_0_0.8px_var(--border)] sm:hidden"
                 aria-label={t('common:more')}
               >
                 <MoreHorizontal className="size-4" />
@@ -337,18 +349,25 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                 versions
                 extra={<SaveChatPicturesItem threadId={threadId} />}
               />
-              {extra && (
-                <DropdownMenuItem
-                  onSelect={() => useSplitConversation.getState().addPane()}
-                >
-                  <Columns2 className="size-4" />
-                  <span>{t('chat:split.open')}</span>
+              {canConvert && (
+                <DropdownMenuItem onSelect={() => setConvertOpen(true)}>
+                  <Briefcase className="size-4" />
+                  <span>{t('chat:convertToCowork.menu')}</span>
                 </DropdownMenuItem>
               )}
+              <DropdownMenuSeparator />
+              <HeaderMenuItems />
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        {!isSplit && threadId !== TEMPORARY_CHAT_ID && chatMessages.length > 0 && (
+        {convertOpen && (
+          <ConvertToCoworkDialog
+            threadId={threadId}
+            open={convertOpen}
+            onOpenChange={setConvertOpen}
+          />
+        )}
+        {!isSplit && canConvert && (
           <ContinueInCoworkButton
             threadId={threadId}
             className="size-[30px] max-sm:hidden"
@@ -393,7 +412,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
       className={cn(
         'flex h-full min-h-0 flex-col',
         // The page's own breathing room; a split pane sits flush in its half.
-        !isSplit && 'px-1 pt-3.5 pb-4'
+        !isSplit && 'px-1 pt-3.5 pb-4 max-sm:pt-0 max-sm:pb-0'
       )}
     >
       {!isSplit && (
@@ -402,7 +421,8 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
               the conversation. The breadcrumb already names the chat. */}
           <div className="flex w-full min-w-0 items-center gap-1.5 md:pr-1">
             {statusMark}
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            {/* Asks for no width of its own, so it gives way to the title. */}
+            <div className="flex w-0 min-w-0 flex-1 items-center gap-1.5">
               {projectChip}
             </div>
             {controlsWith(contextControls)}
@@ -447,6 +467,8 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
         <Frame
           className={cn(
             'h-full min-h-0 min-w-0 flex-1',
+            // No frame on a phone: its edges cost the text a tenth of the width.
+            !isSplit && 'max-sm:overflow-visible max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none',
             // The pane being worked in: its hairline in the ring colour.
             isSplit &&
               isActive &&
@@ -461,7 +483,9 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
               isSplit ? `conversation-pane-header-${paneId}` : undefined
             }
             data-active={isSplit ? isActive : undefined}
-            className="min-h-9"
+            // On a phone the breadcrumb names the chat and the message box its
+            // model, so the row says nothing new.
+            className={cn('min-h-9', !isSplit && 'max-sm:hidden')}
           >
             {identity}
             {isSplit ? (
@@ -470,11 +494,6 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
               </div>
             ) : (
               <>
-                {isPhone && (
-                  <div className="min-w-0 shrink">
-                    <DropdownModelProvider model={threadModel} />
-                  </div>
-                )}
                 {firstCreatedAt && (
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums max-sm:hidden">
                     {t('chat:startedAt', {
@@ -485,7 +504,12 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
               </>
             )}
           </FrameHeader>
-          <FrameBody className="min-h-0 overflow-hidden">
+          <FrameBody
+            className={cn(
+              'min-h-0 overflow-hidden',
+              !isSplit && 'max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent'
+            )}
+          >
         {/* Messages Area */}
         <div
           className="message-zoom flex-1 relative min-w-0"
@@ -509,12 +533,12 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
           {/* 13.5px at the default size; the message zoom scales it. */}
           <Conversation
             contextRef={stickRef}
-            className="absolute inset-0 text-start text-[calc(var(--text-base)*0.84375)] leading-[1.6] text-fg-2"
+            className="absolute inset-0 text-start text-[calc(var(--text-base)*0.84375)] leading-[1.6] text-fg-2 max-sm:text-[calc(var(--text-base)*0.9375)]"
           >
             <ConversationContent
               className={cn(
                 'transcript-list mx-auto w-full min-w-0 max-w-[calc(780px+2.5rem)] pt-[22px] pb-4',
-                isSplit ? 'px-4' : 'px-5'
+                isSplit ? 'px-4' : 'px-5 max-sm:px-0 max-sm:pt-2'
               )}
             >
               {messageWindow.hasEarlier && (
@@ -661,7 +685,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
           className={cn(
             'relative mx-auto w-full min-w-0 max-w-[calc(780px+2rem)] pt-2.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]',
             "before:pointer-events-none before:absolute before:inset-x-0 before:-top-9 before:z-10 before:h-9 before:bg-linear-to-b before:from-transparent before:to-card before:content-['']",
-            isSplit ? 'px-3' : 'px-4'
+            isSplit ? 'px-3' : 'px-4 max-sm:px-0'
           )}
         >
           {/* Approvals a subagent raises have no tool card to sit under. */}
@@ -690,12 +714,8 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
           ) : (
           <ChatInput
             model={threadModel}
-            // Under the composer, as in Cowork. A phone keeps it in the header.
-            modelControl={
-              isPhone && !isSplit ? undefined : (
-                <DropdownModelProvider variant="quiet" model={threadModel} />
-              )
-            }
+            // Under the composer, as in Cowork; in it on a phone.
+            modelControl={<DropdownModelProvider variant="quiet" model={threadModel} />}
             groupOptions
             onSubmit={handleSubmit}
             onStop={stopTurn}

@@ -704,7 +704,7 @@ export function AppSidebar() {
       <Sheet open={openMobile} onOpenChange={setOpenMobile}>
         <SheetContent
           side="left"
-          className="w-[250px] gap-0 p-0 sm:max-w-[250px] [&>button[data-slot=sheet-close]]:hidden"
+          className="w-[min(86vw,340px)] gap-0 p-0 sm:w-[250px] sm:max-w-[250px] [&>button[data-slot=sheet-close]]:hidden"
           data-testid="navigation-sheet"
         >
           <SheetTitle className="sr-only">{t('common:appRail.label')}</SheetTitle>

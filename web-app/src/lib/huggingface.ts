@@ -2,6 +2,8 @@ import i18n from '@/i18n'
 import { invokeCommand as invoke } from '@/lib/backend'
 import { mergeById, searchVariants } from '@/lib/huggingfaceSearch'
 
+export { inferModalities, inferParameterCount } from '@/lib/huggingfaceTraits'
+
 export type HuggingFaceFormat = 'gguf' | 'mlx' | 'all' | 'image' | 'video'
 
 export type HuggingFaceFile = {
@@ -440,14 +442,6 @@ export function mlxModelId(repo: string): string {
   return repo
 }
 
-export function inferParameterCount(model: HuggingFaceModel): number | null {
-  const haystack = [model.id, ...model.tags].join(' ')
-  const matches = [...haystack.matchAll(/(?:^|[-_\s])(\d+(?:\.\d+)?)\s*[bB](?:[-_\s]|$)/g)]
-  if (!matches.length) return null
-  const values = matches.map((m) => Number(m[1])).filter(Number.isFinite)
-  return values.length ? Math.max(...values) : null
-}
-
 export function inferArchitecture(model: HuggingFaceModel): string | null {
   const haystack = [model.id, ...model.tags].join(' ').toLowerCase()
   const names = [
@@ -455,17 +449,6 @@ export function inferArchitecture(model: HuggingFaceModel): string | null {
     'command-r', 'yi', 'falcon', 'starcoder', 'codellama', 'granite', 'smollm',
   ]
   return names.find((name) => haystack.includes(name)) ?? null
-}
-
-export function inferModalities(model: HuggingFaceModel, files: HuggingFaceFile[] = []): string[] {
-  const tags = model.tags.map((t) => t.toLowerCase())
-  const out = new Set<string>()
-  if (model.pipelineTag?.includes('image') || tags.some((t) => /vision|multimodal|image-text/.test(t))) out.add('vision')
-  if (model.pipelineTag?.includes('audio') || tags.some((t) => /audio|speech/.test(t))) out.add('audio')
-  if (tags.some((t) => /embedding|feature-extraction/.test(t))) out.add('embedding')
-  if (files.some((f) => f.name.toLowerCase().includes('mmproj'))) out.add('multimodal')
-  if (!out.size) out.add('text')
-  return [...out]
 }
 
 /** Whether a repo's file list says how big its files are (a search result often does not). */

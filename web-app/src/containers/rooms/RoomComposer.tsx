@@ -283,7 +283,7 @@ export function RoomComposer({ room }: { room: Room }) {
   return (
     // The fade lets the transcript dissolve into the composer instead of
     // stopping at a hard edge; the composer itself sits above it.
-    <div data-composer className="relative shrink-0 px-3 pt-2 pb-3 before:pointer-events-none before:absolute before:inset-x-0 before:-top-9 before:h-9 before:bg-gradient-to-b before:from-transparent before:to-card">
+    <div data-composer className="relative shrink-0 px-3 pt-2 pb-3 max-sm:px-0 before:pointer-events-none before:absolute before:inset-x-0 before:-top-9 before:h-9 before:bg-gradient-to-b before:from-transparent before:to-card">
       <ClearRoomDialog
         open={clearOpen}
         running={room.status === 'running'}
@@ -317,7 +317,7 @@ export function RoomComposer({ room }: { room: Room }) {
           e.preventDefault()
           void dropPaths(paths)
         }}
-        className="relative z-10 mx-auto flex w-full max-w-[780px] flex-col rounded-xl border-[0.8px] border-border bg-card shadow-lift transition-[border-color,box-shadow,transform] duration-300 ease-expo focus-within:border-border-strong focus-within:ring-[3px] focus-within:ring-ring/25 focus-within:shadow-pop motion-safe:focus-within:-translate-y-0.5"
+        className="relative z-10 mx-auto flex w-full max-w-[780px] flex-col rounded-xl max-sm:rounded-3xl border-[0.8px] border-border bg-card shadow-lift transition-[border-color,box-shadow,transform] duration-300 ease-expo focus-within:border-border-strong focus-within:ring-[3px] focus-within:ring-ring/25 focus-within:shadow-pop motion-safe:focus-within:-translate-y-0.5"
         onSubmit={(e) => {
           e.preventDefault()
           void (limitStop ? extend() : send())
@@ -523,14 +523,14 @@ export function RoomComposer({ room }: { room: Room }) {
           data-testid="room-composer-text"
           className="block min-h-[calc(2lh+0.75rem)] w-full resize-none border-0 bg-transparent px-3 pt-1.5 pb-1.5 text-[length:calc(var(--ui-font-base)*0.84375)] leading-normal text-foreground outline-hidden placeholder:truncate placeholder:text-muted-foreground"
         />
-        <div className="flex items-center justify-between gap-2 px-2 pb-2">
+        <div className="flex items-center justify-between gap-2 px-2 pb-2 max-sm:px-2.5 max-sm:pb-2.5">
           <div className="flex min-w-0 items-center gap-1">
           <button
             type="button"
             aria-label={t('rooms:composer.mention')}
             title={t('rooms:composer.mention')}
             onClick={mentionButton}
-            className="grid size-7 cursor-pointer place-items-center rounded-[7px] text-secondary-foreground outline-hidden transition-[background-color,color,transform] duration-150 ease-expo hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 active:scale-[.96] [&_svg]:size-[15px]"
+            className="grid size-7 cursor-pointer place-items-center rounded-[7px] max-sm:size-10 max-sm:rounded-full max-sm:bg-secondary dark:max-sm:bg-accent max-sm:shadow-[inset_0_0_0_0.8px_var(--border)] text-secondary-foreground outline-hidden transition-[background-color,color,transform] duration-150 ease-expo hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 active:scale-[.96] [&_svg]:size-[15px]"
           >
             <AtSign aria-hidden />
           </button>
@@ -580,7 +580,7 @@ export function RoomComposer({ room }: { room: Room }) {
                 aria-label={t('rooms:composer.send')}
                 disabled={!ready}
                 data-ready={ready || undefined}
-                className="grid size-7 cursor-pointer place-items-center rounded-lg border border-primary bg-grad text-on-grad outline-hidden transition-[transform,opacity,filter,box-shadow] duration-250 ease-expo hover:brightness-110 focus-visible:ring-[3px] focus-visible:ring-ring/40 active:scale-[.96] disabled:cursor-default disabled:opacity-55 data-ready:shadow-pop motion-safe:data-ready:animate-send-ready dark:border-white/80"
+                className="grid size-7 cursor-pointer place-items-center rounded-lg max-sm:size-11 max-sm:rounded-full border border-primary bg-grad text-on-grad outline-hidden transition-[transform,opacity,filter,box-shadow] duration-250 ease-expo hover:brightness-110 focus-visible:ring-[3px] focus-visible:ring-ring/40 active:scale-[.96] disabled:cursor-default disabled:opacity-55 data-ready:shadow-pop motion-safe:data-ready:animate-send-ready dark:border-white/80"
               >
                 <ArrowUp aria-hidden className="size-3.5" strokeWidth={2.4} />
               </button>

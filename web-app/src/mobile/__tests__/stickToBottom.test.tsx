@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderHook } from '@testing-library/react'
 import { isNearBottom, useStickToBottom } from '../ui/hooks'
 
@@ -30,6 +30,29 @@ describe('useStickToBottom', () => {
     const { el, hook } = setup()
     hook.rerender({ dep: 1 })
     expect(el.scrollTop).toBe(1000)
+  })
+
+  it('stays there when the page gets shorter (keyboard, a growing message box)', () => {
+    let resized = () => {}
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: () => void) {
+        resized = cb
+      }
+      observe() {}
+      disconnect() {}
+    })
+    try {
+      const { el } = setup()
+      el.scrollTop = 900
+      resized()
+      expect(el.scrollTop).toBe(1000)
+      el.scrollTop = 200
+      el.dispatchEvent(new Event('scroll'))
+      resized()
+      expect(el.scrollTop).toBe(200)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('leaves a reader who scrolled up alone', () => {

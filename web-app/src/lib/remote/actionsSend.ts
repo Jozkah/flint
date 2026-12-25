@@ -38,18 +38,20 @@ export function sendHandlers(ctx: ActionContext): Pick<RemoteHandlers, 'chat.sen
       const reasoning = REASONING.includes(p.reasoning as ReasoningMode) ? (p.reasoning as ReasoningMode) : undefined
       const model = modelOf(p.model)
       return cache.once(`${ctx.device.id}:chat:${clientId}`, async () => {
-        if (typeof p.webSearch === 'boolean') a.setWebSearch(p.webSearch)
+        const webSearch = typeof p.webSearch === 'boolean' ? p.webSearch : undefined
         const att = await prepare(ctx.device.id, { kind: 'chat', id: isNew ? null : id, model }, p, text)
         if (isNew) {
           const newId = await a.createChat({
             text: textWith(text, att),
             model,
             ...(reasoning ? { reasoning } : {}),
+            ...(webSearch !== undefined ? { webSearch } : {}),
             ...(att.files.length ? { files: att.files } : {}),
             ...(att.docs.length ? { docs: att.docs } : {}),
           })
           return { kind: 'chat', id: newId, delivery: 'sent', ...(att.rejected.length ? { rejected: att.rejected } : {}) } satisfies SendResult
         }
+        if (webSearch !== undefined) a.setSessionWebSearch('chat', id, webSearch)
         if (reasoning) a.setChatReasoning(id, reasoning)
         return deliver('chat', id, textWith(text, att), p.steer === true, () => a.chatBusy(id), att)
       })
@@ -75,6 +77,7 @@ export function sendHandlers(ctx: ActionContext): Pick<RemoteHandlers, 'chat.sen
       return cache.once(`${ctx.device.id}:cowork:${clientId}`, async () => {
         const att = await prepare(ctx.device.id, { kind: 'cowork', id: isNew ? null : id, model }, p, text)
         const sid = isNew ? a.createCowork({ folder, mode, model }) : id
+        if (typeof p.webSearch === 'boolean') a.setSessionWebSearch('cowork', sid, p.webSearch)
         if (!isNew && mode) a.setCoworkMode(sid, mode)
         if (!isNew && p.resume === true && !a.coworkBusy(sid)) a.recoverInterrupted?.(sid)
         return deliver('cowork', sid, textWith(text, att), p.steer === true, () => a.coworkBusy(sid), att)

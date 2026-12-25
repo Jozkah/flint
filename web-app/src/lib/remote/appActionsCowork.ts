@@ -30,7 +30,12 @@ export function coworkActions(): Pick<
     createCowork: ({ folder, mode, model }) => {
       const store = useCoworkSessions.getState()
       const id = store.createSession()
-      if (folder) store.setFolder(id, folder)
+      if (folder) {
+        store.setFolder(id, folder)
+        // A folder attached on the desktop may be edited at once. Write access
+        // cannot be given from a phone, which shows the session as review only.
+        store.setAccess(id, 'review-only')
+      }
       if (mode) store.setMode(id, mode)
       if (model) store.setModel(id, model)
       return id

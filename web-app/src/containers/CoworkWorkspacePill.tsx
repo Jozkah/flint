@@ -19,6 +19,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { useServiceHub } from '@/hooks/useServiceHub'
+import { usePhoneLayout } from '@/hooks/usePhoneLayout'
 import { basenameOf } from '@/lib/coworkPreview'
 import { truncateMiddle } from '@/lib/utils'
 import { useComposerCollapsed } from '@/containers/ComposerDensity'
@@ -128,6 +129,8 @@ export function CoworkWorkspacePill({
   const [open, setOpen] = useState(false)
   const serviceHub = useServiceHub()
   const folderName = folder ? basenameOf(folder) : null
+  // On a phone the empty chip says what it is for: there is no hover.
+  const spelledOut = usePhoneLayout() && !quiet && !folderName
   const {
     primaryAccess,
     extraAccess,
@@ -150,7 +153,7 @@ export function CoworkWorkspacePill({
       <PopoverTrigger asChild>
         <Button
           variant={folderName && !quiet ? 'outline' : 'ghost'}
-          size={folderName ? 'xs' : 'icon-xs'}
+          size={folderName || spelledOut ? 'xs' : 'icon-xs'}
           data-variant={variant}
           className={
             quiet
@@ -160,6 +163,8 @@ export function CoworkWorkspacePill({
                 : 'size-7 shrink-0 text-muted-foreground pointer-coarse:size-11'
               : folderName
               ? 'group/ws h-[30px] min-w-[2.125rem] shrink justify-start gap-2 overflow-hidden px-2.5 text-xs font-medium text-muted-foreground pointer-coarse:h-11'
+              : spelledOut
+              ? 'h-[30px] w-auto shrink-0 px-3 text-xs font-medium text-muted-foreground pointer-coarse:h-11'
               : 'size-[30px] shrink-0 text-muted-foreground pointer-coarse:size-11'
           }
           title={folderName && (shortName || chipText) ? folderName : undefined}
@@ -229,7 +234,7 @@ export function CoworkWorkspacePill({
               )}
             </>
           ) : (
-            <span className="relative">
+            <span className="relative inline-flex items-center">
               <FolderPlus className="size-[18px] shrink-0" />
               {pendingFolder ? (
                 <span
@@ -238,6 +243,11 @@ export function CoworkWorkspacePill({
                   className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-amber-500"
                 />
               ) : null}
+              {spelledOut && (
+                <span className="ml-1.5 text-secondary-foreground">
+                  {t('common:workspace.attach')}
+                </span>
+              )}
             </span>
           )}
         </Button>

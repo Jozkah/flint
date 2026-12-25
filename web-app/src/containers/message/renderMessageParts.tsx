@@ -100,13 +100,13 @@ export function renderMessageTextPart(
           <div
             data-slot="user-bubble"
             className={cn(
-              'relative inline-block max-w-[min(85%,36rem)] rounded-[14px] rounded-br-[4px] px-3 py-2.5 text-[calc(var(--text-base)*0.8125)] leading-normal text-foreground shadow-[inset_0_0_0_0.8px_var(--border)]',
+              'relative inline-block max-w-[min(85%,36rem)] rounded-[14px] rounded-br-[4px] px-3 py-2.5 text-[calc(var(--text-base)*0.8125)] leading-normal text-foreground shadow-[inset_0_0_0_0.8px_var(--border)] max-sm:rounded-[20px] max-sm:rounded-br-md max-sm:px-4 max-sm:text-[calc(var(--text-base)*0.9375)] max-sm:shadow-none',
               coloredUserBubble
                 ? // The accent tint, only when the setting asks for it.
                   'bg-acc-tint'
                 : // A neutral block otherwise: the right-aligned column
                   // and the tone are enough to find the user's own turns.
-                  'bg-muted'
+                  'bg-muted max-sm:bg-secondary dark:max-sm:bg-accent'
             )}
           >
             {/* janhq/jan#8864: typed while the agent worked and handed to

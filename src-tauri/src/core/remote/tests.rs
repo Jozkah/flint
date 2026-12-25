@@ -199,6 +199,112 @@ fn a_new_code_replaces_the_old_one() {
     assert_eq!(book.claim(&old.code, "p", t0), Err(PairError::InvalidCode));
 }
 
+/// A typed code that is not `code`.
+fn wrong(code: &str) -> String {
+    let first = if code.starts_with('0') { '1' } else { '0' };
+    format!("{first}{}", &code[1..])
+}
+
+#[test]
+fn a_typed_code_pairs_however_it_is_spaced() {
+    let t0 = Instant::now();
+    for write in [
+        |c: &str| c.to_string(),
+        |c: &str| format!(" {} {} ", &c[..4], &c[4..]),
+        |c: &str| format!("{}-{}", &c[..4], &c[4..]),
+    ] {
+        let mut book = PairingBook::default();
+        let start = book.start(t0);
+        assert_eq!(start.typed_code.len(), TYPED_CODE_DIGITS);
+        assert!(start.typed_code.chars().all(|c| c.is_ascii_digit()));
+        assert!(book.claim(&write(&start.typed_code), "Laptop", t0).is_ok());
+        // One pairing, two ways in: neither works a second time.
+        assert_eq!(
+            book.claim(&start.typed_code, "p", t0),
+            Err(PairError::InvalidCode)
+        );
+        assert_eq!(
+            book.claim(&start.code, "p", t0),
+            Err(PairError::InvalidCode)
+        );
+    }
+}
+
+#[test]
+fn a_typed_code_expires_and_dies_with_a_used_link() {
+    let mut book = PairingBook::default();
+    let t0 = Instant::now();
+    let late = book.start(t0);
+    assert_eq!(
+        book.claim(
+            &late.typed_code,
+            "p",
+            t0 + PAIRING_TTL + Duration::from_secs(1)
+        ),
+        Err(PairError::InvalidCode)
+    );
+    let used = book.start(t0);
+    assert!(book.claim(&used.code, "phone", t0).is_ok());
+    assert_eq!(
+        book.claim(&used.typed_code, "p", t0),
+        Err(PairError::InvalidCode)
+    );
+}
+
+#[test]
+fn wrong_typed_codes_lock_the_typed_code_only() {
+    let mut book = PairingBook::default();
+    let t0 = Instant::now();
+    let start = book.start(t0);
+    for _ in 1..TYPED_CODE_TRIES {
+        assert_eq!(
+            book.claim(&wrong(&start.typed_code), "p", t0),
+            Err(PairError::InvalidCode)
+        );
+    }
+    assert_eq!(
+        book.claim(&wrong(&start.typed_code), "p", t0),
+        Err(PairError::CodeLocked)
+    );
+    // The right one no longer helps either, but the link still does.
+    assert_eq!(
+        book.claim(&start.typed_code, "p", t0),
+        Err(PairError::CodeLocked)
+    );
+    assert!(book.claim(&start.code, "phone", t0).is_ok());
+    // A new code starts over.
+    let next = book.start(t0);
+    assert!(book.claim(&next.typed_code, "Laptop", t0).is_ok());
+}
+
+#[test]
+fn what_cannot_be_a_typed_code_uses_up_no_try() {
+    let mut book = PairingBook::default();
+    let t0 = Instant::now();
+    let start = book.start(t0);
+    for _ in 0..TYPED_CODE_TRIES * 2 {
+        for junk in ["", "1234567", "123456789", "1234567a", "guess"] {
+            assert_eq!(book.claim(junk, "p", t0), Err(PairError::InvalidCode));
+        }
+    }
+    assert!(book.claim(&start.typed_code, "Laptop", t0).is_ok());
+}
+
+#[test]
+fn many_addresses_share_one_limit_on_typed_codes() {
+    let (hub, rec) = hub();
+    let start = hub.start_pairing();
+    for n in 1..=TYPED_CODE_TRIES {
+        let ip = IpAddr::from([192, 168, 1, n as u8]);
+        let _ = hub.claim_pairing(ip, &wrong(&start.typed_code), "p");
+    }
+    assert_eq!(
+        hub.claim_pairing(IP, &start.typed_code, "p").unwrap_err(),
+        ClaimError::CodeLocked
+    );
+    assert!(rec.pairings.lock().unwrap().is_empty());
+}
+
 #[test]
 fn nothing_is_issued_until_the_desktop_confirms() {
     let mut book = PairingBook::default();
@@ -230,6 +336,25 @@ fn nothing_is_issued_until_the_desktop_confirms() {
         book.poll(&claim.poll_id, t0 + APPROVED_POLL_GRACE + Duration::from_secs(1)),
         PollResult::Expired
     );
+}
+
+#[test]
+fn a_refused_device_hears_it_even_when_a_new_code_is_out() {
+    let mut book = PairingBook::default();
+    let t0 = Instant::now();
+    let start = book.start(t0);
+    let claim = book.claim(&start.code, "Laptop", t0).unwrap();
+    let nobody = |_: &str| -> (Device, String) { panic!("no device for a refusal") };
+    assert!(book
+        .confirm(&claim.request_id, false, t0, nobody)
+        .unwrap()
+        .is_none());
+    // The desktop shows the next code at once, before the page has asked.
+    let next = book.start(t0);
+    assert_eq!(book.poll(&claim.poll_id, t0), PollResult::Rejected);
+    assert_eq!(book.poll(&claim.poll_id, t0), PollResult::Expired);
+    // Hearing about the old request leaves the new code alone.
+    assert!(book.claim(&next.typed_code, "Laptop", t0).is_ok());
 }
 
 #[test]
@@ -749,6 +874,21 @@ fn listener_accepts_the_custom_host_name_and_nothing_else() {
     assert!(!l.hosts.contains("flint.example.com"));
 }
 
+#[test]
+fn gzip_is_used_only_when_the_browser_takes_it() {
+    for (header, yes) in [
+        ("gzip, deflate, br", true),
+        ("br;q=1.0, GZIP;q=0.8", true),
+        ("", false),
+        ("br, deflate", false),
+        ("gzip;q=0", false),
+        ("gzip; q=0.0, br", false),
+        ("x-gzip-like", false),
+    ] {
+        assert_eq!(static_files::accepts_gzip(header), yes, "{header:?}");
+    }
+}
+
 // -- HTTP server --------------------------------------------------------------
 
 async fn serve(hub: Arc<RemoteHub>) -> (server::RunningServer, SocketAddr) {
@@ -865,6 +1005,86 @@ async fn http_requires_a_token_and_the_right_host_and_origin() {
 }
 
 #[tokio::test]
+async fn page_files_are_packed_and_kept_by_the_browser() {
+    use std::io::Read;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("mobile");
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::create_dir_all(root.join("images")).unwrap();
+    let script = "export const word = 'lighthouse';\n".repeat(500);
+    std::fs::write(root.join("index.html"), "<!doctype html>".repeat(200)).unwrap();
+    std::fs::write(root.join("sw.js"), &script).unwrap();
+    std::fs::write(root.join("assets/app-Ab12Cd34.js"), &script).unwrap();
+    std::fs::write(root.join("assets/tiny-Ab12Cd34.js"), "1").unwrap();
+    std::fs::write(root.join("assets/font-Ab12Cd34.woff2"), vec![7u8; 4000]).unwrap();
+    std::fs::write(root.join("images/mark.png"), vec![7u8; 4000]).unwrap();
+    let (cfg, rec) = (RemoteConfig::default(), Arc::new(Recorder::default()));
+    let hub = Arc::new(
+        RemoteHub::new(cfg, DeviceStore::in_memory(), rec, None).with_static_dirs(vec![root]),
+    );
+    let (srv, addr) = serve(hub).await;
+    let get = |path: &str, encoding: &'static str| {
+        let req = client()
+            .get(format!("http://{addr}/m/{path}"))
+            .header("accept-encoding", encoding);
+        async move { req.send().await.unwrap() }
+    };
+    let head = |r: &reqwest::Response, name: &str| {
+        r.headers()
+            .get(name)
+            .map(|v| v.to_str().unwrap().to_string())
+    };
+
+    // Text is packed for a browser that takes it, and is the same file.
+    let r = get("assets/app-Ab12Cd34.js", "gzip, deflate, br").await;
+    assert_eq!(head(&r, "content-encoding").as_deref(), Some("gzip"));
+    assert_eq!(head(&r, "vary").as_deref(), Some("accept-encoding"));
+    assert!(head(&r, "content-type")
+        .unwrap()
+        .starts_with("text/javascript"));
+    // Its name changes with its content, so the browser never asks again.
+    assert_eq!(
+        head(&r, "cache-control").as_deref(),
+        Some("public, max-age=31536000, immutable")
+    );
+    let packed = r.bytes().await.unwrap();
+    assert!(packed.len() < script.len() / 10, "{}", packed.len());
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(&packed[..])
+        .read_to_string(&mut text)
+        .unwrap();
+    assert_eq!(text, script);
+
+    // Anyone else gets it as it is, and a cache in between is told so.
+    let r = get("assets/app-Ab12Cd34.js", "identity").await;
+    assert_eq!(head(&r, "content-encoding"), None);
+    assert_eq!(head(&r, "vary").as_deref(), Some("accept-encoding"));
+    assert_eq!(r.text().await.unwrap(), script);
+
+    // Nothing to win: too small, or packed already.
+    for path in [
+        "assets/tiny-Ab12Cd34.js",
+        "assets/font-Ab12Cd34.woff2",
+        "images/mark.png",
+    ] {
+        let r = get(path, "gzip").await;
+        assert_eq!(head(&r, "content-encoding"), None, "{path}");
+    }
+
+    // Same name, new content after an update: these are asked for again.
+    for (path, kept) in [
+        ("", "no-store"),
+        ("chat/12", "no-store"),
+        ("sw.js", "no-store"),
+        ("images/mark.png", "public, max-age=3600"),
+    ] {
+        let r = get(path, "gzip").await;
+        assert_eq!(head(&r, "cache-control").as_deref(), Some(kept), "{path}");
+    }
+    srv.stop();
+}
+
+#[tokio::test]
 async fn http_pairing_flow() {
     let (hub, rec) = hub();
     let (srv, addr) = serve(hub.clone()).await;
@@ -919,6 +1139,39 @@ async fn http_pairing_flow() {
         .await
         .unwrap();
     assert_eq!(again.status(), 401);
+    srv.stop();
+}
+
+#[tokio::test]
+async fn http_pairing_with_a_typed_code() {
+    let (hub, rec) = hub();
+    let (srv, addr) = serve(hub.clone()).await;
+    let base = format!("http://{addr}/remote/v1");
+    let c = client();
+    let post = |code: String| {
+        c.post(format!("{base}/pair"))
+            .json(&json!({ "code": code, "deviceName": "Laptop" }))
+            .send()
+    };
+    let start = hub.start_pairing();
+    for n in 1..=TYPED_CODE_TRIES {
+        let r = post(wrong(&start.typed_code)).await.unwrap();
+        assert_eq!(r.status(), 401);
+        let body: Value = r.json().await.unwrap();
+        let want = if n < TYPED_CODE_TRIES {
+            "invalid_code"
+        } else {
+            "code_locked"
+        };
+        assert_eq!(body["error"]["code"], want);
+        assert!(body.get("computerName").is_none());
+    }
+    let start = hub.start_pairing();
+    let r: Value = post(start.typed_code).await.unwrap().json().await.unwrap();
+    assert_eq!(r["status"], "pending");
+    // A typed code brings no name along, unlike the link.
+    assert_eq!(r["computerName"].as_str(), computer_name().as_deref());
+    assert_eq!(rec.pairings.lock().unwrap()[0].device_name, "Laptop");
     srv.stop();
 }
 

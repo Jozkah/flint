@@ -223,6 +223,8 @@ export function NarrowStatusStrip({
   // A condensed strip (a phone) shows the most urgent item with its words
   // and counts the rest; a wider one shows every chip.
   const shown = condensed ? chips.slice(0, 1) : chips
+  // With no item of its own to name, the strip names itself, not "+1".
+  const unnamed = condensed && shown.length === 0
   const rest =
     (condensed ? chips.length - shown.length : 0) + summary.more
   return (
@@ -259,7 +261,11 @@ export function NarrowStatusStrip({
           onClick={open}
           className={CHIP}
         >
-          +{rest}
+          {unnamed ? (
+            <span className="font-sans">{t('common:coworkStrip.label')}</span>
+          ) : (
+            `+${rest}`
+          )}
         </button>
       )}
       {anyBar && (

@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}} arriverà in un aggiornamento futuro",
     "this": "Questo",
     "cantReach": "Impossibile raggiungere il tuo computer",
+    "deviceOffline": "Questo dispositivo è offline",
     "windowClosed": "La finestra di Flint non è aperta sul tuo computer",
     "timeout": "Il tuo computer non ha risposto in tempo",
     "wentWrong": "Qualcosa è andato storto",
@@ -321,21 +322,24 @@
   "pairing": {
     "who": "“{{computer}}”",
     "declined": "L'associazione è stata rifiutata su {{who}}.",
-    "expired": "Il codice di associazione è scaduto. Mostra un nuovo codice QR sul computer e inquadralo di nuovo.",
-    "invalidCode": "Questo codice di associazione è sbagliato, scaduto o già usato. Mostra un nuovo codice QR sul computer.",
+    "expired": "Il codice di associazione è scaduto. Mostrane uno nuovo sul computer.",
+    "invalidCode": "Questo codice è sbagliato, scaduto o già usato. Controllalo o mostrane uno nuovo sul computer.",
+    "codeLabel": "Codice di associazione",
+    "codeLocked": "Sono stati digitati troppi codici sbagliati. Scegli Nuovo codice sul computer e digita quello.",
+    "tooMany": "Troppi tentativi. Attendi qualche minuto, poi riprova.",
     "unreachable": "Impossibile raggiungere il tuo computer.",
     "connect": "Connettiti a Flint",
     "title": "Associare a {{who}}?",
     "checkNumber": "Controlla che questo numero corrisponda a quello sul tuo computer, poi conferma lì.",
-    "nameFirst": "Dai un nome a questo telefono, poi conferma sul computer.",
+    "nameFirst": "Dai un nome a questo dispositivo, poi conferma sul computer.",
     "confirmationNumber": "Numero di conferma {{number}}",
-    "nameLabel": "Dai un nome a questo telefono",
+    "nameLabel": "Dai un nome a questo dispositivo",
     "sending": "Invio…",
     "pair": "Associa",
     "waiting": "In attesa che tu confermi sul computer…",
-    "removeHint": "Puoi rimuovere questo telefono in qualsiasi momento in Impostazioni › Accesso remoto sul tuo computer.",
-    "unpairedTitle": "Questo telefono non è associato",
-    "unpairedBody": "Potrebbe essere stato rimosso sul computer. Per connetterti, apri Flint sul computer, vai in Impostazioni › Accesso remoto, scegli Associa un telefono e inquadra il codice QR con la fotocamera di questo telefono.",
+    "removeHint": "Puoi rimuovere questo dispositivo in qualsiasi momento in Impostazioni › Accesso remoto sul tuo computer.",
+    "unpairedTitle": "Questo dispositivo non è associato",
+    "unpairedBody": "Sul computer, apri Flint, vai in Impostazioni › Accesso remoto e scegli Associa un dispositivo. Poi digita il codice mostrato.",
     "checkAgain": "Controlla di nuovo"
   },
   "push": {
@@ -457,7 +461,7 @@
   },
   "settings": {
     "groups": {
-      "phone": "Questo telefono",
+      "phone": "Questo dispositivo",
       "general": "Generale",
       "models": "Modelli e strumenti",
       "advanced": "Avanzate"
@@ -503,19 +507,19 @@
       "foot": "Cosa mostra l'elenco delle notifiche mentre Flint è aperto su questo telefono."
     },
     "managed": "{{what}} sono gestiti sul computer.",
-    "unpaired": "Questo telefono non è più associato",
+    "unpaired": "Questo dispositivo non è più associato",
     "remote": {
-      "foot": "Ascolto, interfaccia di rete e politica di approvazione dei telefoni sono impostazioni di sicurezza e restano sul computer.",
-      "allowApprovals": "Consenti approvazioni dai telefoni",
-      "allowAlways": "Consenti “Consenti sempre” dai telefoni",
+      "foot": "Ascolto, interfaccia di rete e politica di approvazione dei dispositivi associati sono impostazioni di sicurezza e restano sul computer.",
+      "allowApprovals": "Consenti approvazioni dai dispositivi associati",
+      "allowAlways": "Consenti “Consenti sempre” dai dispositivi associati",
       "nameFoot": "Il nome del dispositivo associato appartiene al record di associazione del computer; rinominarlo non è esposto da remoto.",
       "paired": "Associato",
       "reachable": "Raggiungibile tramite",
-      "unpairFoot": "Il computer dimentica questo telefono. Associalo di nuovo con un nuovo codice QR.",
-      "unpair": "Disassocia questo telefono"
+      "unpairFoot": "Il computer dimentica questo dispositivo. Per usare di nuovo Flint qui, associalo ancora.",
+      "unpair": "Disassocia questo dispositivo"
     },
     "name": "Nome",
-    "readOnlyPhone": "Sola lettura su questo telefono",
+    "readOnlyPhone": "Sola lettura su questo dispositivo",
     "loading": "Caricamento…",
     "hw": {
       "os": "Sistema operativo",
@@ -635,7 +639,25 @@
     "dark": "Scuro",
     "light": "Chiaro"
   },
+  "effort": {
+    "low": "Basso",
+    "medium": "Medio",
+    "high": "Alto",
+    "xhigh": "Molto alto"
+  },
+  "duration": {
+    "seconds": "{{count}} s",
+    "minutes": "{{count}} min"
+  },
   "studio": {
+    "phase": {
+      "queued": "In attesa",
+      "encoding": "Lettura del prompt",
+      "sampling": "Disegno",
+      "decoding": "Rifinitura",
+      "saving": "Salvataggio",
+      "working": "In lavorazione"
+    },
     "status": {
       "making": "In creazione",
       "done": "Fatto",
@@ -810,12 +832,14 @@
     "thinking": "Sta pensando…",
     "pending": {
       "sending": "Invio…",
+      "waiting": "In attesa della connessione",
       "sent": "Inviato",
       "queued": "In coda · parte al termine dell'esecuzione corrente",
       "steered": "Guida · arriva all'esecuzione al suo prossimo passaggio",
       "failed": "Non inviato"
     },
     "retry": "Riprova",
+    "edit": "Modifica",
     "discard": "Scarta",
     "messageFrom": "Messaggio da {{from}}: {{text}}",
     "held": "Trattenuto · invialo dal computer",
@@ -1177,6 +1201,7 @@
     "commandsSkills": "Comandi e skill",
     "effort": "Impegno",
     "effortOwn": "Questo modello dimensiona da solo il proprio pensiero.",
+    "effortDefault": "Predefinito",
     "effortReset": "Impegno ripristinato",
     "reset": "Ripristina",
     "faster": "Più veloce",
@@ -1345,7 +1370,8 @@
       "interrupted": "Interrotta: riprendi per continuare",
       "done": "Tutto fatto",
       "failed": "Interrotta: qualcosa è andato storto",
-      "cancelled": "Annullata"
+      "cancelled": "Annullata",
+      "gateFailed": "Controlli finali non riusciti: il lavoro è unito ma non verificato"
     },
     "group": {
       "needs-you": "Serve te",
@@ -1368,7 +1394,10 @@
       "notStarted": "Non è stato possibile avviarla",
       "queued": "In coda",
       "merged": "Unita",
-      "skipped": "Saltata"
+      "skipped": "Saltata",
+      "verifyBlocked": "Terminata, ma il controllo non ha potuto decidere",
+      "resolving": "Risoluzione di un conflitto",
+      "waitingSkipped": "In attesa di {{names}}, che è stata saltata"
     },
     "files_one": "{{count}} file, +{{added}} -{{removed}}",
     "files_other": "{{count}} file, +{{added}} -{{removed}}",

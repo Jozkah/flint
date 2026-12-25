@@ -3,6 +3,7 @@
 // their real state), and approvals answered while it watched.
 
 import type {
+  RemoteAttachment,
   RemoteEvent,
   RemoteMessage,
   RemoteToolStep,
@@ -24,7 +25,10 @@ export type LiveStream = {
   done: boolean
 }
 
-export type PendingStatus = 'sending' | 'sent' | 'queued' | 'steered' | 'failed'
+/** `waiting`: the connection is away; it goes out when that is back. */
+export type PendingStatus = 'sending' | 'waiting' | 'sent' | 'queued' | 'steered' | 'failed'
+
+export type SendMethod = 'chat.send' | 'cowork.send' | 'room.send'
 
 export type PendingSend = {
   clientId: string
@@ -34,6 +38,13 @@ export type PendingSend = {
   text: string
   status: PendingStatus
   at: number
+  /** The whole request, so that trying again sends the same thing. */
+  method: SendMethod
+  params: Record<string, unknown>
+  /** The files that go with it, to show. */
+  files?: RemoteAttachment[]
+  /** Stored messages that said the same before this one was sent. */
+  known?: string[]
 }
 
 export type Resolution = { by: 'phone' | 'computer'; label: string; threadId?: string }
@@ -143,6 +154,15 @@ export function setSnapshot(id: string, snap: StreamSnapshot | null) {
   })
 }
 
+/** A conversation's stored messages and the reply being written, without
+ * showing one twice. Reading the messages meanwhile brings a half-saved copy
+ * of that reply, which would stand still until the end. */
+export function withStream<M extends { id: string }>(messages: M[], stream: LiveStream | undefined): { messages: M[]; stream: LiveStream | null } {
+  if (!stream || !messages.some((m) => m.id === stream.messageId)) return { messages, stream: stream ?? null }
+  const live = !stream.done && Boolean(stream.text || stream.reasoning || stream.tools.length)
+  return live ? { messages: messages.filter((m) => m.id !== stream.messageId), stream } : { messages, stream: null }
+}
+
 export function dropStream(id: string) {
   live.set((s) => {
     if (!s.streams[id]) return {}
@@ -165,8 +185,10 @@ export function newClientId(): string {
   return `m-${Date.now().toString(36)}-${(seq++).toString(36)}-${rand}`
 }
 
-export function addPending(p: Omit<PendingSend, 'at' | 'status'>) {
-  live.set((s) => ({ pending: [...s.pending, { ...p, status: 'sending', at: Date.now() }] }))
+export function addPending(p: Omit<PendingSend, 'at' | 'status'>, status: 'sending' | 'waiting' = 'sending'): PendingSend {
+  const added = { ...p, status, at: Date.now() }
+  live.set((s) => ({ pending: [...s.pending, added] }))
+  return added
 }
 
 export function settlePending(clientId: string, result: SendResult | null) {
@@ -181,31 +203,61 @@ export function settlePending(clientId: string, result: SendResult | null) {
   }))
 }
 
+/** Says whether a message is on its way or waiting for the connection. */
+export function markPending(clientId: string, status: 'sending' | 'waiting') {
+  if (live.get().pending.some((p) => p.clientId === clientId && p.status !== status)) {
+    live.set((s) => ({ pending: s.pending.map((p) => (p.clientId === clientId ? { ...p, status } : p)) }))
+  }
+}
+
+export const isPending = (clientId: string) => live.get().pending.some((p) => p.clientId === clientId)
+
 export function dropPending(clientId: string) {
   live.set((s) => ({ pending: s.pending.filter((p) => p.clientId !== clientId) }))
 }
 
-/** Sends still to show in a conversation: not failed-and-dismissed, and not
- * yet in the stored messages (matched by text, after the send). */
-export function pendingFor(
-  pending: PendingSend[],
-  id: string,
-  messages: RemoteMessage[]
-): PendingSend[] {
-  return pending.filter(
-    (p) =>
-      p.id === id &&
-      !messages.some((m) => m.role === 'user' && m.text.trim() === p.text.trim() && m.createdAt >= p.at - 60_000)
-  )
+const saysTheSame = (m: RemoteMessage, p: PendingSend) => m.role === 'user' && m.text.trim() === p.text.trim()
+
+/** Which stored message each send has become, by its text. A message that was
+ * there before the send is not it, and one message is one send: "continue"
+ * twice is two messages. */
+function storedAs(pending: PendingSend[], messages: RemoteMessage[]): Map<string, string> {
+  const out = new Map<string, string>()
+  const used = new Set<string>()
+  for (const p of pending) {
+    const m = messages.find(
+      (x) => saysTheSame(x, p) && !used.has(x.id) && !p.known?.includes(x.id) && x.createdAt >= p.at - 60_000
+    )
+    if (!m) continue
+    used.add(m.id)
+    out.set(p.clientId, m.id)
+  }
+  return out
+}
+
+/** The messages in which a new send's text already stands. */
+export const alreadySaid = (text: string, messages: RemoteMessage[]): string[] =>
+  messages.filter((m) => m.role === 'user' && m.text.trim() === text.trim()).map((m) => m.id)
+
+/** Sends still to show in a conversation: those the stored messages do not
+ * hold yet. */
+export function pendingFor(pending: PendingSend[], id: string, messages: RemoteMessage[]): PendingSend[] {
+  const mine = pending.filter((p) => p.id === id)
+  const stored = storedAs(mine, messages)
+  return mine.filter((p) => !stored.has(p.clientId))
 }
 
 /** Forgets sends the stored messages now hold. */
 export function prunePending(id: string, messages: RemoteMessage[]) {
-  const keep = pendingFor(live.get().pending.filter((p) => p.id === id), id, messages)
-  const before = live.get().pending.filter((p) => p.id === id)
-  if (keep.length !== before.length) {
-    live.set((s) => ({ pending: [...s.pending.filter((p) => p.id !== id), ...keep] }))
-  }
+  const stored = storedAs(live.get().pending.filter((p) => p.id === id), messages)
+  if (!stored.size) return
+  const ids = [...stored.values()]
+  live.set((s) => ({
+    pending: s.pending
+      .filter((p) => !stored.has(p.clientId))
+      // What one send became is not what a later one with the same text did.
+      .map((p) => (p.id === id && messages.some((m) => ids.includes(m.id) && saysTheSame(m, p)) ? { ...p, known: [...(p.known ?? []), ...ids] } : p)),
+  }))
 }
 
 // ---------------------------------------------------------------------------

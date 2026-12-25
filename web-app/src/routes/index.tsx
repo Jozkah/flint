@@ -13,10 +13,6 @@ import { route } from '@/constants/routes'
 import { hasUsableProvider, isSetupCompleted } from '@/lib/providerReadiness'
 import { useBedrockCredentials } from '@/hooks/useBedrockCredentials'
 import { FlintMark } from '@/components/shell/FlintMark'
-import { useMediaQuery } from '@/hooks/useMediaQuery'
-
-/** Below Tailwind's `sm`: the page header has room for one button. */
-const PHONE_QUERY = '(max-width: 639px)'
 
 import { parseThreadModel, type ThreadModel } from '@/lib/parseThreadModel'
 
@@ -58,7 +54,6 @@ function Index() {
   useBedrockCredentials((state) => state.saved)
   const hasValidProviders = hasUsableProvider(providers)
   const [setupDone, setSetupDone] = useState(() => isSetupCompleted())
-  const isPhone = useMediaQuery(PHONE_QUERY)
 
   useEffect(() => {
     setCurrentThreadId(undefined)
@@ -79,7 +74,7 @@ function Index() {
   }
 
   return (
-    <ChatPaneDropZone className="flex h-full min-h-0 flex-col px-1 pt-3.5 pb-4">
+    <ChatPaneDropZone className="flex h-full min-h-0 flex-col px-1 pt-3.5 pb-4 max-sm:pt-0 max-sm:pb-0">
       <HeaderPage>
         <PageHeaderRow>
           <div className="flex-1" />
@@ -87,23 +82,12 @@ function Index() {
               or the first local one on a first run (janhq/jan#7703). The
               composer's own picker, which used to ask for this, is not
               rendered, so without it nothing was ever selected. */}
-          {/* On a phone the model sits on the frame's header row instead. */}
           <NewTemporaryChatButton />
         </PageHeaderRow>
       </HeaderPage>
       {/* No frame: the greeting sits on the page itself, with the composer
           pinned under it, so the empty state reads calm and open. */}
       <div className="relative flex min-h-0 flex-1 flex-col motion-safe:animate-rise-in">
-        {isPhone && (
-          <div className="flex shrink-0 justify-end px-3 pb-1">
-            <div className="min-w-0 shrink">
-              <DropdownModelProvider
-                model={threadModel}
-                useLastUsedModel={!threadModel}
-              />
-            </div>
-          </div>
-        )}
         <div className="flex min-h-0 flex-1 flex-col items-center overflow-x-hidden overflow-y-auto px-[18px] py-8 [scrollbar-width:thin] max-[431px]:py-4">
           {/* Centred when it fits, top-aligned (and scrolling) when not. */}
           <div className="my-auto flex w-full max-w-[720px] flex-col gap-6 max-[431px]:gap-4">
@@ -131,7 +115,7 @@ function Index() {
                     type="button"
                     data-testid={`suggestion-${key}`}
                     onClick={() => fillComposer(text)}
-                    className="rounded-[10px] bg-secondary px-3.5 py-1.5 text-[length:calc(var(--ui-font-base)*0.8125)] text-secondary-foreground shadow-[inset_0_0_0_0.8px_var(--border)] transition-[background-color,color,transform] duration-150 outline-hidden hover:-translate-y-px hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40"
+                    className="rounded-[10px] bg-secondary px-3.5 py-1.5 max-sm:rounded-full max-sm:px-4 max-sm:py-2.5 text-[length:calc(var(--ui-font-base)*0.8125)] text-secondary-foreground shadow-[inset_0_0_0_0.8px_var(--border)] transition-[background-color,color,transform] duration-150 outline-hidden hover:-translate-y-px hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40"
                   >
                     {text}
                   </button>
@@ -142,20 +126,18 @@ function Index() {
           </div>
         </div>
         {/* The composer stays put while the greeting scrolls. */}
-        <div className="mx-auto w-full max-w-[calc(760px+2rem)] shrink-0 px-4 pt-2.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto w-full max-w-[calc(760px+2rem)] shrink-0 px-4 pt-2.5 max-sm:px-0 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
           <ChatInput
             showSpeedToken={false}
             model={threadModel}
             initialMessage={true}
             groupOptions
             modelControl={
-              isPhone ? undefined : (
-                <DropdownModelProvider
-                  variant="quiet"
-                  model={threadModel}
-                  useLastUsedModel={!threadModel}
-                />
-              )
+              <DropdownModelProvider
+                variant="quiet"
+                model={threadModel}
+                useLastUsedModel={!threadModel}
+              />
             }
           />
         </div>

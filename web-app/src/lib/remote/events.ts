@@ -3,7 +3,6 @@
 // stores that already hold this state, so no run path needs to know about
 // remote access.
 
-import { useAppState } from '@/hooks/useAppState'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import {
   allApprovalRequests,
@@ -12,10 +11,12 @@ import {
 import { useRoomsStore } from '@/lib/rooms/store'
 import { useMessageQueue } from '@/stores/message-queue-store'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
+import { watchChatRuns } from './chatRuns'
 import { coworkLiveReply, type LiveReply } from './live'
 import { reportLiveReply, setStreamSink } from './streams'
 import { threadTopic, type RemoteEvent, type SessionKind } from './protocol'
 import { asksIn } from './appAsks'
+import { openToAnswer } from './details'
 import { appPrompts } from './appPrompts'
 import { useAccessRequests } from '@/lib/accessRequests'
 import { useBrowserAgentPrompt } from '@/hooks/useBrowserAgentPrompt'
@@ -145,9 +146,13 @@ export function roomReplyOf(roomId: string): LiveReply | null {
   }
 }
 
-/** A message queue belongs to a Cowork session or a chat. */
-const queueKind = (id: string): SessionKind =>
-  useCoworkSessions.getState().sessions.some((s) => s.id === id) ? 'cowork' : 'chat'
+/** Whether an id is a Cowork session's, a room's or a chat's. */
+export const kindOfConversation = (id: string): SessionKind =>
+  useCoworkSessions.getState().sessions.some((s) => s.id === id)
+    ? 'cowork'
+    : useRoomsStore.getState().summaries.some((r) => r.id === id)
+      ? 'room'
+      : 'chat'
 
 function watchPrompts(emit: RemoteEmit): (() => void)[] {
   let prev = new Set(appPrompts().map((p) => p.id))
@@ -209,7 +214,7 @@ export function startRemoteEventForwarding(emit: RemoteEmit): () => void {
     watchRecord(
       useMessageQueue,
       (s) => s.queues,
-      (ids) => ids.forEach((id) => updated(queueKind(id), id))
+      (ids) => ids.forEach((id) => updated(kindOfConversation(id), id))
     ),
     // A Cowork session's stored messages (a run committed, a message sent).
     watchRecord(
@@ -230,7 +235,8 @@ export function startRemoteEventForwarding(emit: RemoteEmit): () => void {
               requestId: id,
               toolName: a.toolName,
               threadId: a.threadId,
-              kind: queueKind(a.threadId),
+              kind: kindOfConversation(a.threadId),
+              ...(openToAnswer(a) ? { openToAnswer: true } : {}),
             })
           }
         }
@@ -260,17 +266,10 @@ export function startRemoteEventForwarding(emit: RemoteEmit): () => void {
         removed.forEach((id) => emit({ type: 'ask.resolved', requestId: id }))
       }
     ),
-    runWatcher(
-      'chat',
-      useAppState,
-      (s) =>
-        new Set(
-          Object.entries(s.busyThreads)
-            .filter(([, b]) => b)
-            .map(([id]) => id)
-        ),
-      emit
-    ),
+    watchChatRuns({
+      started: (id) => emit({ type: 'run.started', kind: 'chat', id }),
+      finished: (id) => emit({ type: 'run.finished', kind: 'chat', id }),
+    }),
     runWatcher('cowork', useCoworkRun, (s) => new Set(Object.keys(s.runs)), emit),
     runWatcher('room', useRoomsStore, (s) => new Set(s.runningRoomIds), emit),
   ]

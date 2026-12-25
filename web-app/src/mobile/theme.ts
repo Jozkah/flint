@@ -53,8 +53,9 @@ export function startTheme() {
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', apply)
   let last = app.get().theme
   let lastAuth = app.get().auth
+  let lastConn = app.get().conn
   app.subscribe(() => {
-    const { theme, auth } = app.get()
+    const { theme, auth, conn } = app.get()
     if (theme !== last) {
       last = theme
       apply()
@@ -62,6 +63,12 @@ export function startTheme() {
     if (auth !== lastAuth) {
       lastAuth = auth
       if (auth === 'paired') void loadAccent()
+    }
+    // On a new connection too: the first try may have failed, and the
+    // computer's colours may have changed while it was away.
+    if (conn !== lastConn) {
+      lastConn = conn
+      if (conn === 'connected') void loadAccent()
     }
   })
 }

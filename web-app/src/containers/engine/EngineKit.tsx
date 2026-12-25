@@ -32,7 +32,7 @@ export function PageHead({
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex min-w-0 flex-col gap-4 leading-none motion-safe:animate-rise-in">
-        <h1 className="text-2xl leading-none font-medium tracking-[-0.01em] text-foreground">
+        <h1 className="text-2xl leading-none font-medium tracking-[-0.01em] text-foreground max-sm:sr-only">
           {title}
         </h1>
         {description && (
@@ -65,7 +65,7 @@ export function EnginePage({
       <div
         data-testid={testId}
         className={cn(
-          'mx-auto flex w-full max-w-[1800px] min-w-0 flex-col gap-6 px-1 pt-4 pb-[calc(2rem+env(safe-area-inset-bottom))]',
+          'mx-auto flex w-full max-w-[1800px] min-w-0 flex-col gap-6 px-1 pt-4 max-sm:gap-5 max-sm:pt-2 pb-[calc(2rem+env(safe-area-inset-bottom))]',
           className
         )}
       >
@@ -106,11 +106,17 @@ export function KpiTile({
   return (
     <Frame
       data-testid={testId}
-      className={cn('motion-safe:animate-rise-in', className)}
+      // On a phone a tile is its figure over its name: four of them used to
+      // take half the screen before the page itself began.
+      className={cn(
+        'motion-safe:animate-rise-in max-sm:flex-col-reverse max-sm:rounded-2xl max-sm:bg-secondary max-sm:p-3 max-sm:shadow-none',
+        className
+      )}
       style={{ animationDelay: `${delay}ms` }}
     >
       <FrameHeader
         title={title}
+        className="max-sm:p-0 max-sm:pt-1.5 max-sm:[&>div:last-child:not(:first-child)]:hidden"
         actions={
           icon ? (
             <span className="text-muted-foreground [&_svg:not([class*='size-'])]:size-4">
@@ -119,7 +125,7 @@ export function KpiTile({
           ) : undefined
         }
       />
-      <FrameBody className="min-h-[68px] items-start justify-between gap-2 px-3 py-2.5">
+      <FrameBody className="min-h-[68px] items-start justify-between gap-2 px-3 py-2.5 max-sm:min-h-0 max-sm:border-0 max-sm:bg-transparent max-sm:p-0">
         <div className="text-2xl leading-none font-medium text-foreground tabular-nums">
           {typeof value === 'string' ? <CountUp value={value} delayMs={delay + 150} /> : value}
           {unit && (
@@ -134,7 +140,7 @@ export function KpiTile({
             <TooltipTrigger asChild>
               <div
                 tabIndex={0}
-                className="w-full min-w-0 truncate rounded-sm text-xs text-muted-foreground outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/40"
+                className="w-full min-w-0 truncate rounded-sm text-xs text-muted-foreground outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/40 max-sm:hidden"
               >
                 {sub}
               </div>
@@ -162,7 +168,7 @@ export function KpiRow({
     <div className="@container">
       <div
         className={cn(
-          'grid gap-4',
+          'grid gap-4 max-sm:gap-2',
           columns === 4
             ? 'grid-cols-1 @[19rem]:grid-cols-2 xl:grid-cols-4'
             : 'grid-cols-1 @[19rem]:grid-cols-2 sm:grid-cols-3 @[19rem]:max-sm:[&>*:last-child:nth-child(odd)]:col-span-2'
@@ -313,7 +319,7 @@ export function SearchField({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="w-full min-w-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none md:text-xs"
+        className="w-full min-w-0 self-stretch bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none md:text-xs"
       />
       {trailing && (
         <div className="flex shrink-0 items-center gap-0.5 border-l border-border pl-1">

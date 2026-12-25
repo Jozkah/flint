@@ -1,5 +1,7 @@
 import { useSecondClock } from '@/lib/sharedClock'
 import { memo, useState, useCallback, useMemo } from 'react'
+import { usePhoneLayout } from '@/hooks/usePhoneLayout'
+import { EditMessageDialog } from '@/containers/dialogs/EditMessageDialog'
 import type { UIMessage, ChatStatus } from 'ai'
 import { hasRawToolCall } from '@/lib/rawToolCallText'
 import { EnableToolsCard } from '@/containers/message/EnableToolsCard'
@@ -221,10 +223,16 @@ export const MessageItem = memo(
     // composer) instead of at the pointer.
     const [ctxPoint, setCtxPoint] = useState({ x: 0, y: 0 })
 
+    const phone = usePhoneLayout()
+    const [editing, setEditing] = useState(false)
+    // Opened by a right click anywhere on the message, or by a phone's More
+    // button in it.
     const openContextMenu = useCallback((e: React.MouseEvent) => {
       e.preventDefault()
       e.stopPropagation()
-      const box = e.currentTarget.getBoundingClientRect()
+      const box = (
+        e.currentTarget.closest('[data-message-id]') ?? e.currentTarget
+      ).getBoundingClientRect()
       setCtxPoint({ x: e.clientX - box.left, y: e.clientY - box.top })
       setCtxMenuOpen(true)
     }, [])
@@ -575,8 +583,10 @@ export const MessageItem = memo(
         {message.role === 'assistant' && compactionRecord ? (
           <CompactionDivider record={compactionRecord} />
         ) : null}
-        {/* A small, quiet line naming who answered and when. */}
-        {message.role === 'assistant' && !continuation && (
+        {/* A small, quiet line naming who answered and when. A phone leaves it
+            out: a reply is told from a message by its place, and the message
+            box names the model. A change of assistant is still named. */}
+        {message.role === 'assistant' && !continuation && (!phone || switchedFrom) && (
           <AssistantMessageHeader
             avatar={
               typeof metadata?.assistantAvatar === 'string'
@@ -694,6 +704,7 @@ export const MessageItem = memo(
             onRegenerate={onRegenerate}
             isLastMessage={isLastMessage}
             handleRegenerate={handleRegenerate}
+            onMore={phone ? openContextMenu : undefined}
             t={t}
           />
         )}
@@ -739,6 +750,7 @@ export const MessageItem = memo(
             midReply={midReply}
             metadata={metadata}
             usedSkills={usedSkills}
+            onMore={phone ? openContextMenu : undefined}
             t={t}
           />
         )}
@@ -770,7 +782,26 @@ export const MessageItem = memo(
               : undefined
           }
           onDelete={onDelete && !isStreaming ? handleDelete : undefined}
+          onEdit={
+            phone && onEdit && !isStreaming && status !== CHAT_STATUS.SUBMITTED
+              ? () => setEditing(true)
+              : undefined
+          }
+          onFork={
+            phone && onFork && message.role === 'assistant' && !isStreaming
+              ? () => onFork(message.id)
+              : undefined
+          }
         />
+        {editing && onEdit && (
+          <EditMessageDialog
+            message={getFullTextContent()}
+            imageUrls={imageUrls.length > 0 ? imageUrls : undefined}
+            onSave={handleEdit}
+            open
+            onOpenChange={setEditing}
+          />
+        )}
 
         {/* Image Preview Dialog */}
         {viewer && (

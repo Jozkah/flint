@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react'
 import ChatInput from '@/containers/ChatInput'
 import { type SandboxApplyActions } from '@/containers/CoworkApplyAllDialog'
 import { CoworkBarStack } from '@/containers/CoworkBarStack'
+import { CoworkChildApprovals } from '@/containers/CoworkChildApprovals'
 import { CoworkHandoffNotice } from '@/containers/CoworkHandoffNotice'
 import { CoworkProjectInit } from '@/containers/CoworkProjectInit'
 import { CoworkReviewReady } from '@/containers/CoworkReviewReady'
@@ -17,6 +18,11 @@ import { SharedFolderBar } from '@/containers/SharedFolderBar'
 import { SharedFolderIsolationHint } from '@/containers/SharedFolderIsolationHint'
 import SkillSelector from '@/containers/SkillSelector'
 import { useCoworkParallel } from '@/hooks/useCoworkParallel'
+import { usePhoneLayout } from '@/hooks/usePhoneLayout'
+import {
+  allApprovalRequests,
+  useToolApprovalRequests,
+} from '@/hooks/useToolApprovalRequests'
 import { ensureCurrentSession, useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { type CoworkRail } from '@/hooks/useCoworkView'
 import { type WorktreeRecord, useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
@@ -93,6 +99,8 @@ type CoworkComposerAreaProps = {
   compactNowRef: RefObject<(opts?: { thenContinue?: boolean; }) => Promise<void>>
   paneSessionIdRef: RefObject<string | undefined>
   belowComposerControls: JSX.Element
+  /** Folder and access, over a phone's box before the session begins. */
+  startChips: JSX.Element
   quietModelSelector: JSX.Element
   showComposerRailButtons: boolean
   phone: boolean
@@ -152,10 +160,29 @@ export function CoworkComposerArea({
   showComposerRailButtons,
   phone,
   railToolbar,
+  startChips,
 }: CoworkComposerAreaProps) {
   const { t } = useTranslation()
+  // The window is a phone's (not merely a narrow pane of a wide one).
+  const handset = usePhoneLayout() && !paneChrome
+  const sessionId = session?.id
+  // A server's session keeps its turns there, so none are counted here.
+  const begun = running || !!session?.remote || !!session?.turns.length
+  // Docked right here, so the strip need not point at them.
+  const docked = useToolApprovalRequests((s) =>
+    handset
+      ? allApprovalRequests(s).filter((e) => e.origin && e.threadId === sessionId)
+          .length
+      : 0
+  )
   return (
-    <div className={cn('shrink-0 px-3.5 pt-2', paneChrome ? 'pb-3.5' : 'pb-1.5')}>
+    <div
+      className={cn(
+        'shrink-0 px-3.5 pt-2',
+        paneChrome ? 'pb-3.5' : 'pb-1.5',
+        handset && 'px-0 pb-[max(0.875rem,env(safe-area-inset-bottom))]'
+      )}
+    >
         <div className="mx-auto w-full max-w-[780px]">
           {/* Work a crashed or closed run left behind. Shown where the
               session is about to start, because that is the moment someone
@@ -179,7 +206,7 @@ export function CoworkComposerArea({
           <CoworkBarStack max={Infinity}>
             {folder &&
               !recoveryHiddenHere &&
-              ((!worktree && (session?.turns.length ?? 0) === 0) ||
+              ((!worktree && !begun) ||
                 effective.downgradedFrom === 'managed-worktree') && (
               <div className="px-1 pb-2">
                 <CoworkWorktreeRecovery
@@ -318,7 +345,7 @@ export function CoworkComposerArea({
                 </NarrowBarsSheet>
                 {stripMode && (
                 <NarrowStatusStrip
-                  waiting={waitingIds.length}
+                  waiting={Math.max(0, waitingIds.length - docked)}
                   summary={barsSummary}
                   files={{
                     count: changeCounts.fileCount,
@@ -351,6 +378,19 @@ export function CoworkComposerArea({
             project={folder}
             draftScope={coworkPane?.draftScope}
           />
+          {handset && docked > 0 && (
+            <div className="pb-2">
+              <CoworkChildApprovals sessionId={sessionId} docked />
+            </div>
+          )}
+          {handset && !begun && (
+            <div
+              className="flex items-center gap-2 overflow-x-auto pb-2.5 [scrollbar-width:none] *:shrink-0 *:rounded-full *:border-0 *:bg-secondary *:px-3.5 *:shadow-[inset_0_0_0_0.8px_var(--border)]"
+              data-testid="cowork-start-chips"
+            >
+              {startChips}
+            </div>
+          )}
           <ChatInput
             showSpeedToken={false}
             initialMessage={true}

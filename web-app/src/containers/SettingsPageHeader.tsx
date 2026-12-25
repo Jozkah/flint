@@ -61,7 +61,7 @@ function LeaveSettingsButton() {
       title={t('common:back')}
       onClick={leaveSettings}
       className={cn(
-        'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-nav-hover hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 outline-hidden',
+        'touch-target relative flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-nav-hover hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 outline-hidden max-sm:hidden',
         sidebarOpen && 'md:hidden'
       )}
     >
@@ -223,7 +223,7 @@ export function SettingsPageBody({
     <div className="flex h-full min-h-0 w-full gap-5 pl-1">
       {showSections && <SettingsSections />}
       <div className="-mr-3 h-full min-h-0 w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-4 [scrollbar-width:thin]">
-      <div className="flex min-w-0 items-start pt-4 pb-[calc(2rem+env(safe-area-inset-bottom))]">
+      <div className="flex min-w-0 items-start pt-4 max-sm:pt-2 pb-[calc(2rem+env(safe-area-inset-bottom))]">
         <div
           data-testid={testId}
           data-settings-body
@@ -234,7 +234,7 @@ export function SettingsPageBody({
             <div className="flex flex-wrap items-start justify-between gap-4 pt-0.5 pb-1">
               <div className="flex min-w-0 flex-col gap-4 leading-none">
                 {title && (
-                  <h2 className="text-2xl leading-none font-medium text-foreground">
+                  <h2 className="text-2xl leading-none font-medium text-foreground max-sm:sr-only">
                     {title}
                   </h2>
                 )}
