@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::learned_window::is_outgrown_by;
 use super::unreadable;
+use super::upstream::{log_brief, log_safe_upstream_url};
 use crate::core::openai_schema::normalize_openai_tools_in_chat_body;
 
 mod beside_tools;
@@ -137,7 +138,11 @@ pub(super) fn learn(refused: &Refused<'_>, said: &str) -> bool {
         .learn(refused, &complaint, &words, &sentences);
     let learned = fit(url, sent.clone()) != *sent;
     if learned {
-        log::warn!("agent: {url} refused a request to {model} and is asked in another way: {said}");
+        log::warn!(
+            "agent: {} refused a request to {model} and is asked in another way: {}",
+            log_safe_upstream_url(url),
+            log_brief(said),
+        );
     }
     learned
 }

@@ -35,7 +35,9 @@ use crate::core::agent::events::StreamEvent;
 use crate::core::agent::patience::{see_through, MAX_DROPS};
 use crate::core::agent::refusals::{self, Refused};
 use crate::core::agent::{missing_model, unreadable};
-use crate::core::agent::upstream::{converter_http_client, plan_native, NativeCall};
+use crate::core::agent::upstream::{
+    converter_http_client, log_safe_upstream_url, plan_native, NativeCall,
+};
 use crate::core::server::converters::OpenAIResponsesConverter;
 
 /// How long a pooled connection may sit idle. Deliberately shorter than any
@@ -734,6 +736,8 @@ fn disposition_for_status(status: u16) -> Disposition {
         // (see the caller) and this is the fallback when the chain is exhausted.
         429 => Disposition::Retry,
         408 | 409 | 425 => Disposition::Retry,
+        // The server cannot do this at all.
+        501 | 505 => Disposition::Fatal,
         s if (500..600).contains(&s) => Disposition::Retry,
         _ => Disposition::Fatal,
     }
@@ -1502,7 +1506,7 @@ async fn attempt_with_key(
         // Another key may have more to spend, and then the reply need not be short.
         if !progressed && key_index + 1 == plan.keys.len() {
             if let Some(most) = failure.affordable(plan.wire.reply_limit()) {
-                log::warn!("agent: {url} has credit for a reply of {most} tokens");
+                log::warn!("agent: {} has credit for a reply of {most} tokens", log_safe_upstream_url(url));
                 let error = state.last_err.clone();
                 return KeyOutcome::Done(Err(Ended { affordable: Some(most), ..Ended::for_good(error) }));
             }
@@ -3174,6 +3178,9 @@ mod tests {
         assert!(matches!(disposition_for_status(400), Disposition::Fatal));
         assert!(matches!(disposition_for_status(404), Disposition::Fatal));
         assert!(matches!(disposition_for_status(422), Disposition::Fatal));
+        // The server cannot do this at all, however often it is asked.
+        assert!(matches!(disposition_for_status(501), Disposition::Fatal));
+        assert!(matches!(disposition_for_status(505), Disposition::Fatal));
     }
 
     fn failure(cause: Cause, said: &str) -> Failure {

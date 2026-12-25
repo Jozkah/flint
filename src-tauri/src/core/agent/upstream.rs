@@ -1146,10 +1146,10 @@ pub(crate) async fn resolve_api_type_for_model(
             }
             pc.get(model_id).map(|c| c.provider.clone())
         });
-    let cfg = provider_name.and_then(|p| pc.get(&p).cloned());
-    drop(pc);
-
-    cfg?.api_type_for(model_id).map(String::from)
+    let cfg = pc.get(&provider_name?)?;
+    let bare = strip_provider_prefix(model_id, &pc);
+    let is_its_own = cfg.models.iter().any(|m| m == model_id);
+    cfg.api_type_for(if is_its_own { model_id } else { &bare }).map(String::from)
 }
 
 pub(crate) fn copy_optional_chat_params(
@@ -4016,8 +4016,8 @@ mod tests {
             let config = ProviderConfig {
                 provider: "mine".into(),
                 base_url: Some("https://mine.example/v1".into()),
-                models: vec!["both".into(), "there".into()],
-                responses_models: vec!["there".into()],
+                models: vec!["both".into(), "there".into(), "mine/odd".into()],
+                responses_models: vec!["there".into(), "mine/odd".into()],
                 api_type: api_type.map(Into::into),
                 ..Default::default()
             };
@@ -4027,6 +4027,11 @@ mod tests {
         assert_eq!(api_of("there", None).await.as_deref(), Some("openai-responses"));
         assert_eq!(api_of("there", Some("openai")).await.as_deref(), Some("openai-responses"));
         assert_eq!(api_of("both", None).await, None);
+        // As the terminal lets a person name one of several providers.
+        assert_eq!(api_of("mine/there", None).await.as_deref(), Some("openai-responses"));
+        assert_eq!(api_of("mine/both", None).await, None);
+        // The name of a model can begin with one.
+        assert_eq!(api_of("mine/odd", None).await.as_deref(), Some("openai-responses"));
         // A provider with a protocol of its own keeps it.
         assert_eq!(api_of("there", Some("anthropic")).await.as_deref(), Some("anthropic"));
     }
