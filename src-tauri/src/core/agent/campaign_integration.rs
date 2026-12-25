@@ -705,6 +705,9 @@ pub fn verify_prepare(
         tests.push_str(&format!("\n\n{ran}"));
     }
     let is_empty = evidence.diff.trim().is_empty() && evidence.fresh_chars == 0 && !evidence.has_leftover;
+    if is_empty {
+        evidence.diffs.push_str(&merged_work(&c, dir));
+    }
     let markers = resolver_markers(&t, dir, &evidence.changed, &evidence.fresh);
     let facts = TaskEvidence { empty: is_empty, markers: markers.clone(), check: check.clone(), at: campaign::now() };
     if !markers.is_empty() {
@@ -833,6 +836,23 @@ fn task_diff_evidence(c: &Campaign, t: &CampaignTask, record: &WorktreeRecord) -
     }
     let has_leftover = !leftover.is_empty();
     DiffEvidence { stat, diff, diffs, changed, fresh, fresh_chars, has_leftover }
+}
+
+/// What the campaign has merged so far, for a task that changed nothing: one that
+/// looks at the work of the others is judged by that.
+fn merged_work(c: &Campaign, dir: &Path) -> String {
+    let tip = format!("refs/heads/{}", c.integration_branch);
+    let git = |args: &[&str]| worktree::run(dir, args).unwrap_or_default();
+    if c.base_sha.is_empty() {
+        return String::new();
+    }
+    let diff = git(&["diff", "--no-color", &c.base_sha, &tip, "--"]);
+    if diff.trim().is_empty() {
+        return String::new();
+    }
+    let stat = git(&["diff", "--no-color", "--stat", &c.base_sha, &tip, "--"]);
+    let cut = if diff.chars().count() > MAX_DIFF { "\n[diff cut]" } else { "" };
+    format!("\n\n[what the campaign has merged so far, by other tasks]\n{stat}\n\n{}{cut}", clip_text(&diff, MAX_DIFF))
 }
 
 /// Which of the `paths` a task changed the campaign's branch has by now with the
@@ -3496,6 +3516,28 @@ two
         // A task with nothing else is shown with what it did.
         let seen = shown("c");
         assert!(seen.contains("repaired") && !seen.contains("has them already"), "{seen}");
+    }
+
+    /// Seen live: the last task of a plan was to see that every helper is exported.
+    /// It changes nothing, so the checker had nothing to see that by.
+    #[test]
+    fn a_task_that_only_looks_is_judged_by_what_the_campaign_has_merged() {
+        let f = fixture("looks", vec![plan("a", &[]), plan("b", &["a"]), plan("c", &[])]);
+        start(&f);
+        work(&f, "a", "helper.js", "export const pick = 1\n");
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+        finished(&f, "b", None);
+        finished(&f, "c", Some(("c.txt", "c\n")));
+        let shown = |id: &str| {
+            let req = verify_prepare(&f.data, &f.roots, &f.id, id, "m", false).unwrap();
+            req.request["messages"][1]["content"].as_str().unwrap().to_string()
+        };
+        let looks = shown("b");
+        assert!(looks.contains("has merged so far") && looks.contains("+export const pick = 1"), "{looks}");
+        // It counts as one without a change all the same.
+        let t = campaign::get(&f.data, &f.id).unwrap().task("b").unwrap().clone();
+        assert!(t.evidence.unwrap().empty);
+        assert!(!shown("c").contains("export const pick"));
     }
 
     /// Work that does not go together with what was merged is left as it is: the
