@@ -56,6 +56,16 @@ export function retryHintDetail(hint: string | undefined): string | null {
 }
 
 /**
+ * What a task's `detail` holds for its next attempt: a person's direction, and
+ * what a check found. After a start that failed it stands behind the reason
+ * (`campaign::for_the_next_attempt`).
+ */
+export function forTheNextAttempt(detail: string): string {
+  const mark = /(^|\n\n)(?=hint: |verification )/.exec(detail)
+  return mark ? detail.slice(mark.index + mark[1].length) : ''
+}
+
+/**
  * The lead of a retry's seed turn: the person's direction, fenced as theirs,
  * and what a check had found of the attempt before it, which the backend keeps
  * behind the direction.

@@ -4678,16 +4678,17 @@ pub(crate) async fn evaluate_goal(
 /// One stateless, tool-free model call against `model_id`, through the same
 /// provider path a turn uses (provider configs, credentials, snapshot, secret
 /// filter). Used by hosts that need a model's judgement outside a session: the
-/// server's campaign verifier and planner. Returns the chat completion.
+/// server's campaign verifier and planner. Returns the chat completion, and
+/// whether something was left out of the request to make it fit.
 #[cfg(feature = "cli")]
 pub(crate) async fn utility_completion(
     args: &OrchestrationArgs,
     model_id: &str,
     agent_name: &str,
     request: &serde_json::Value,
-) -> Result<serde_json::Value, HarnessError> {
+) -> Result<(serde_json::Value, bool), HarnessError> {
     let model = HttpModelInvoker::for_helper(args, model_id, agent_name, Default::default()).await?;
-    crate::core::agent::compaction::ask_within(&model, request).await.map(|(completion, _)| completion)
+    crate::core::agent::compaction::ask_within(&model, request).await
 }
 
 /// Summary of still-open (pending/in-progress) todos, or `None` when there is

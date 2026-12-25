@@ -9,6 +9,7 @@ import type {
   CampaignTask,
   CampaignTaskStatus,
 } from '@/lib/campaignModel'
+import { forTheNextAttempt } from '@/lib/campaignSeed'
 import type { CampaignLink } from '@/types/coworkSession'
 
 // ---------------------------------------------------------------------------
@@ -72,6 +73,12 @@ export function couldNotStart(
     task.status === 'blocked' &&
     !all.some((t) => t.status !== 'merged' && task.dependsOn?.includes(t.id))
   )
+}
+
+/** Why a task could not start, without what its `detail` keeps for the next try. */
+export function whyNotStarted(task: Pick<CampaignTask, 'detail'>): string {
+  const { detail } = task
+  return detail.slice(0, detail.length - forTheNextAttempt(detail).length).trim()
 }
 
 const CLOSED: ReadonlySet<CampaignTaskStatus> = new Set(['merged', 'cancelled'])

@@ -259,10 +259,12 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
       let reply: string | null = null
       let error: string | null = null
       let tokens = 0
+      let inPart = false
       try {
         const r = await host.askVerifier(prepared.request, c)
         reply = r.text
         tokens = r.tokens
+        inPart = r.inPart
         // No verdict in the reply: one more try with a reminder appended.
         if (!findVerdict(reply)) {
           const again = await host.askVerifier(
@@ -276,12 +278,20 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
             c
           )
           tokens += again.tokens
+          inPart ||= again.inPart
           if (findVerdict(again.text)) reply = again.text
         }
       } catch (e) {
         error = errorText(e) || 'the verifier could not run'
       }
-      const out = await api.verifyFinish(id, taskId, reply, error, tokens)
+      const out = await api.verifyFinish(
+        id,
+        taskId,
+        reply,
+        error,
+        tokens,
+        inPart
+      )
       const fresh = out.campaign
       if (out.next === 'verified') {
         await integrate(id).catch((e) =>

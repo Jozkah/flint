@@ -95,7 +95,7 @@ describe('checking a finished campaign task', () => {
 
   it('gives a slow machine the time it needs', async () => {
     const { server, verdict } = check(slowly(25 * MINUTE, completes(VERDICT)))
-    expect((await verdict)?.text).toBe(VERDICT)
+    expect(await verdict).toMatchObject({ text: VERDICT, inPart: false })
     expect(server.sent).toHaveLength(1)
   })
 
@@ -125,7 +125,8 @@ describe('checking a finished campaign task', () => {
         `This model's maximum context length is ${tokens} tokens. However, you requested ${wanted} tokens.`
       )(sent)
     })
-    expect((await verdict)?.text).toBe(VERDICT)
+    // Half a change is no ground to pass the whole.
+    expect(await verdict).toMatchObject({ text: VERDICT, inPart: true })
     expect(server.sent).toHaveLength(2)
     const read = String(server.sent.at(-1)!.messages.at(-1)!.content)
     expect(read).toMatch(/^BEGIN the task\n/)

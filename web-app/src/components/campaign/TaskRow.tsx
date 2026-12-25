@@ -34,6 +34,7 @@ import {
   recoveryOf,
   taskActionsOf,
   wordOf,
+  whyNotStarted,
 } from '@/lib/campaignView'
 import { RecheckNotice, StrandedNotice } from '@/components/campaign/TaskNotices'
 import { TaskDetailsPanel, TaskStoryPanel, TaskStuckBox } from '@/components/campaign/TaskRowPanels'
@@ -194,10 +195,12 @@ export function TaskRow({
 
   const reason = recovery
     ? recovery.reason
-    : needsHelp || next === 'start'
-      ? task.detail
-      : (checkFindingsOf(task) ??
-        (failure?.error || (failed || stuck ? task.detail : '')))
+    : next === 'start'
+      ? whyNotStarted(task)
+      : needsHelp
+        ? task.detail
+        : (checkFindingsOf(task) ??
+          (failure?.error || (failed || stuck ? task.detail : '')))
   const stuckBox = stuck ? (
     <TaskStuckBox
       task={task}

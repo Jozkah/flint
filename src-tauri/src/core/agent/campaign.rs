@@ -1438,6 +1438,24 @@ pub struct TaskPatch {
 
 /// Marks a `detail` that is a person's direction for the next attempt.
 pub(crate) const RETRY_HINT_PREFIX: &str = "hint: ";
+/// Marks one that is what a check found of the attempt before.
+const FOUND_PREFIX: &str = "verification ";
+
+/// Where a paragraph of `detail` begins with `mark`.
+fn marked(detail: &str, mark: &str) -> Option<usize> {
+    if detail.starts_with(mark) {
+        return Some(0);
+    }
+    detail.find(&format!("\n\n{mark}")).map(|at| at + 2)
+}
+
+/// What a task's `detail` holds for its next attempt: a person's direction, and
+/// what a check found. After a start that failed it stands behind the reason.
+pub(crate) fn for_the_next_attempt(detail: &str) -> &str {
+    // Whichever comes first: a mark inside the other's text is a part of it.
+    let at = [RETRY_HINT_PREFIX, FOUND_PREFIX].iter().filter_map(|mark| marked(detail, mark)).min();
+    at.map_or("", |at| &detail[at..])
+}
 
 fn apply_patch(t: &mut CampaignTask, p: TaskPatch) {
     let cap = |s: String, n: usize| s.chars().take(n).collect::<String>();
@@ -1466,12 +1484,17 @@ fn apply_patch(t: &mut CampaignTask, p: TaskPatch) {
     }
     if let Some(v) = p.detail {
         let detail = cap(v, MAX_DETAIL);
-        // The next attempt is told what the check found besides the direction.
-        t.detail = if detail.starts_with(RETRY_HINT_PREFIX) && t.detail.starts_with("verification ") {
-            format!("{detail}\n\n{}", t.detail)
+        let before = for_the_next_attempt(&t.detail);
+        let kept = if t.status == TaskStatus::Blocked {
+            // It did not start, so nobody was told.
+            before
+        } else if detail.starts_with(RETRY_HINT_PREFIX) {
+            // The next attempt is told what the check found besides the direction.
+            marked(before, FOUND_PREFIX).map_or("", |at| &before[at..])
         } else {
-            detail
+            ""
         };
+        t.detail = if kept.is_empty() { detail } else { format!("{detail}\n\n{kept}") };
     }
 }
 

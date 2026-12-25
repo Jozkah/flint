@@ -1936,6 +1936,7 @@ pub async fn agent_campaign_verify_finish(
     reply: Option<String>,
     error: Option<String>,
     tokens: Option<u64>,
+    in_part: Option<bool>,
 ) -> Result<crate::core::agent::campaign_integration::VerifyOutcome, ProposalFailure> {
     let data_folder = get_jan_data_folder_path(app);
     off_the_main_thread(move || {
@@ -1946,6 +1947,7 @@ pub async fn agent_campaign_verify_finish(
             reply.as_deref(),
             error.as_deref(),
             tokens.unwrap_or(0),
+            in_part.unwrap_or(false),
         )
         .map_err(campaign_failure)
     })

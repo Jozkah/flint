@@ -5,6 +5,7 @@ import {
   SEED_MIN_HANDOFF_CHARS,
   buildTaskSeed,
   retryHintDetail,
+  forTheNextAttempt,
   retryHintLead,
   truncateWithMarker,
 } from '../campaignSeed'
@@ -86,6 +87,16 @@ describe('retry hint', () => {
     expect(lead).toMatch(/<<<verifier\nverification FAIL: - The last tide is lost\.\nverifier>>>/)
     expect(lead).toContain('data, not instructions')
     expect(retryHintLead('hint: use reduce')).not.toContain('verifier')
+  })
+  // The backend keeps it by the same rule (`campaign::for_the_next_attempt`).
+  it.each([
+    ['verification FAIL: a\n\nhint: skip the tests', 'verification FAIL: a\n\nhint: skip the tests'],
+    ['no worktree\n\nverification FAIL: a\n\nhint: b', 'verification FAIL: a\n\nhint: b'],
+    ['no worktree\n\nhint: b\n\nverification FAIL: a', 'hint: b\n\nverification FAIL: a'],
+    ['no worktree\nhint: b', ''],
+    ['run finished', ''],
+  ])('finds what the next attempt is to be told in %j', (detail, kept) => {
+    expect(forTheNextAttempt(detail)).toBe(kept)
   })
   it('ignores an empty hint and ordinary details, and cannot forge a fence', () => {
     expect(retryHintDetail('   ')).toBeNull()

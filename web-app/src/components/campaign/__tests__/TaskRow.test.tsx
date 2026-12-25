@@ -86,7 +86,11 @@ describe('why a task did not work out', () => {
   })
 
   it('is what kept it from starting, where it could not be started', async () => {
-    const { reason, story } = await show({ status: 'blocked', detail: 'worktree: disk full' })
+    // Behind it stands what the next try is to be told. That is not for here.
+    const { reason, story } = await show({
+      status: 'blocked',
+      detail: 'worktree: disk full\n\nhint: use reduce\n\nverification FAIL: the last tide is lost',
+    })
     expect(reason).toBe('worktree: disk full')
     expect(story).toContain('It could not be started.')
   })

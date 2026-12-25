@@ -265,7 +265,9 @@ export const campaignApi = {
     taskId: string,
     reply: string | null,
     error: string | null,
-    tokens: number
+    tokens: number,
+    /** The verifier's window had no room for all of the evidence. */
+    inPart: boolean
   ) =>
     invoke<VerifyOutcome>('agent_campaign_verify_finish', {
       id,
@@ -273,6 +275,7 @@ export const campaignApi = {
       reply,
       error,
       tokens,
+      inPart,
     }),
   mergeTask: (id: string, taskId: string) =>
     invoke<MergeReport>('agent_campaign_merge_task', { id, taskId }),

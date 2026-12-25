@@ -238,6 +238,7 @@ impl crate::core::agent::r#loop::ModelInvoker for ReviewInvoker<'_> {
     ) -> Result<serde_json::Value, tauri_plugin_agent_tools::harness_error::HarnessError> {
         crate::core::agent::r#loop::utility_completion(self.args, &self.model, "reviewer", request)
             .await
+            .map(|(completion, _)| completion)
     }
 }
 

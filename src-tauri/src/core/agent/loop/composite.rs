@@ -488,7 +488,7 @@ impl CompositeToolInvoker {
         let question = args.get("question").and_then(|v| v.as_str()).unwrap_or_default();
         let request = advisor::request(&model, &messages, question);
         match utility_completion(&ctx.parent_args, &model, "advisor", &request).await {
-            Ok(completion) => advisor::note(&model, &completion),
+            Ok((completion, _)) => advisor::note(&model, &completion),
             Err(e) => format!("ERROR [upstream]: the advisor call failed: {}", e.message()),
         }
     }

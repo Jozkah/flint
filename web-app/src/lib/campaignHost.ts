@@ -131,6 +131,8 @@ export function createRunnerHost(): RunnerHost {
     },
     ensureWorktree: (sid, project, folder, options) =>
       useCoworkWorktrees.getState().ensure(sid, project, folder, options),
+    dropWorktree: (sid, folder) =>
+      useCoworkWorktrees.getState().discard(sid, folder, false),
     attachWorktree: async (sid, path, folder) => {
       const granted = await useDirectEditGrants
         .getState()
@@ -224,7 +226,7 @@ export function createRunnerHost(): RunnerHost {
         provider.models?.find((m) => m.id === modelId),
         provider
       )
-      const { text } = await runUtilityAgentWithin(window, {
+      const { text, shortened } = await runUtilityAgentWithin(window, {
         kind: 'classify',
         session: campaign.coordinatorSession,
         model: await createPatientModel(modelId, provider),
@@ -245,7 +247,11 @@ export function createRunnerHost(): RunnerHost {
       const sent =
         (system?.content.length ?? 0) +
         rest.reduce((n, m) => n + m.content.length, 0)
-      return { text, tokens: Math.ceil((sent + text.length) / 4) }
+      return {
+        text,
+        tokens: Math.ceil((sent + text.length) / 4),
+        inPart: shortened,
+      }
     },
     runInfo: (sid) => {
       const state = useCoworkRun.getState()

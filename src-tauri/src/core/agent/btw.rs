@@ -49,11 +49,11 @@ pub(crate) async fn ask(
     use super::compaction::{text_written, with_room_to_answer};
     use super::r#loop::utility_completion;
     let request = build_request(model_id, history, question);
-    let mut completion = utility_completion(args, model_id, "btw", &request)
+    let (mut completion, _) = utility_completion(args, model_id, "btw", &request)
         .await
         .map_err(|e| e.to_string())?;
     if let Some(request) = with_room_to_answer(&request, &completion) {
-        completion = utility_completion(args, model_id, "btw", &request)
+        (completion, _) = utility_completion(args, model_id, "btw", &request)
             .await
             .map_err(|e| e.to_string())?;
     }

@@ -1299,7 +1299,8 @@ pub struct VerifyOutcome {
 }
 
 /// Apply a verifier's reply. `reply` is `None` (with `error`) when the model
-/// could not be reached: that is BLOCKED, never PASS.
+/// could not be reached: that is BLOCKED, never PASS. `in_part`: it had no room
+/// for all of the evidence.
 pub fn verify_finish(
     data_folder: &Path,
     id: &str,
@@ -1307,6 +1308,7 @@ pub fn verify_finish(
     reply: Option<&str>,
     error: Option<&str>,
     tokens: u64,
+    in_part: bool,
 ) -> Result<VerifyOutcome, CampaignError> {
     campaign::check_id("task", task_id)?;
     let report: VerificationReport = match reply {
@@ -1335,7 +1337,7 @@ pub fn verify_finish(
         let mut evidence = said_evidence.clone();
         let mut downgraded: Option<String> = None;
         if said == TaskVerdict::Pass {
-            if let Some((v, reason)) = pass_downgrade(t) {
+            if let Some((v, reason)) = pass_downgrade(t, in_part) {
                 verdict = v;
                 evidence = format!("{reason}. The verifier had said PASS: {}", clip_text(&report.evidence, 1000));
                 downgraded = Some(reason);
@@ -1374,9 +1376,10 @@ pub fn verify_finish(
 
 /// Why a verifier PASS cannot stand against the evidence the backend gathered
 /// (markers left, a failed or timed-out check, no change for criteria that
-/// name files), with the verdict it becomes. `None` keeps the PASS.
-fn pass_downgrade(t: &CampaignTask) -> Option<(TaskVerdict, String)> {
-    let facts = t.evidence.clone()?;
+/// name files, only a part of it seen and no check that passed), with the verdict
+/// it becomes. `None` keeps the PASS.
+fn pass_downgrade(t: &CampaignTask, in_part: bool) -> Option<(TaskVerdict, String)> {
+    let facts = t.evidence.clone().unwrap_or_default();
     if !facts.markers.is_empty() {
         Some((TaskVerdict::Fail, format!("conflict markers remain in {}", facts.markers.join(", "))))
     } else if let Some(check) = facts.check.as_ref().filter(|k| !k.passed) {
@@ -1399,6 +1402,11 @@ fn pass_downgrade(t: &CampaignTask) -> Option<(TaskVerdict, String)> {
         Some((
             TaskVerdict::Blocked,
             "the work changed nothing against its base, yet its acceptance criteria name files".to_string(),
+        ))
+    } else if in_part && facts.check.is_none() {
+        Some((
+            TaskVerdict::Blocked,
+            "the checker's model had room for only a part of the change, and no check of the project ran".to_string(),
         ))
     } else {
         None
@@ -2661,12 +2669,12 @@ mod tests {
         for t in ["a", "b", "c", "d"] {
             mk(t);
         }
-        let pass = verify_finish(&f2.data, &f2.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 10).unwrap();
+        let pass = verify_finish(&f2.data, &f2.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 10, false).unwrap();
         assert_eq!(pass.next, VerifyNext::Verified);
         assert_eq!(status(&f2, "a"), TaskStatus::Verified);
 
         // FAIL with a repair round left: queued again, attempt 1, same session.
-        let fail = verify_finish(&f2.data, &f2.id, "b", Some("VERDICT: FAIL\nEVIDENCE: missing"), None, 0).unwrap();
+        let fail = verify_finish(&f2.data, &f2.id, "b", Some("VERDICT: FAIL\nEVIDENCE: missing"), None, 0, false).unwrap();
         assert_eq!(fail.next, VerifyNext::Repair);
         let c = campaign::get(&f2.data, &f2.id).unwrap();
         let b = c.task("b").unwrap();
@@ -2677,17 +2685,17 @@ mod tests {
         mv(&f2, "b", TaskStatus::Running, None, TaskPatch::default());
         mv(&f2, "b", TaskStatus::Completed, None, TaskPatch::default());
         mv(&f2, "b", TaskStatus::Verifying, None, TaskPatch::default());
-        let again = verify_finish(&f2.data, &f2.id, "b", Some("VERDICT: PARTIAL\nEVIDENCE: still"), None, 0).unwrap();
+        let again = verify_finish(&f2.data, &f2.id, "b", Some("VERDICT: PARTIAL\nEVIDENCE: still"), None, 0, false).unwrap();
         assert_eq!(again.next, VerifyNext::Failed);
         assert_eq!(status(&f2, "b"), TaskStatus::Failed);
 
         // No VERDICT line, or an unreachable model: blocked, never merged.
-        let none = verify_finish(&f2.data, &f2.id, "c", Some("looks fine to me"), None, 0).unwrap();
+        let none = verify_finish(&f2.data, &f2.id, "c", Some("looks fine to me"), None, 0, false).unwrap();
         assert_eq!(none.next, VerifyNext::Blocked);
         let c = campaign::get(&f2.data, &f2.id).unwrap();
         assert_eq!(c.task("c").unwrap().status, TaskStatus::Completed);
         assert_eq!(c.task("c").unwrap().verdict, Some(TaskVerdict::Blocked));
-        let down = verify_finish(&f2.data, &f2.id, "d", None, Some("offline"), 0).unwrap();
+        let down = verify_finish(&f2.data, &f2.id, "d", None, Some("offline"), 0, false).unwrap();
         assert_eq!(down.next, VerifyNext::Blocked);
         assert!(merge_task(&f2.data, &f2.roots, &f2.id, "c").is_err());
     }
@@ -3260,7 +3268,7 @@ two
         git(dir, &["commit", "-q", "-m", "resolve"]);
         resolver_finishes(&f, "b");
         assert_eq!(status(&f, "b"), TaskStatus::Verifying);
-        let out = verify_finish(&f.data, &f.id, "b", Some("VERDICT: PASS\nEVIDENCE: both sides kept"), None, 5).unwrap();
+        let out = verify_finish(&f.data, &f.id, "b", Some("VERDICT: PASS\nEVIDENCE: both sides kept"), None, 5, false).unwrap();
         assert_eq!(out.next, VerifyNext::Verified);
         let r = merge_task(&f.data, &f.roots, &f.id, "b").unwrap();
         assert!(r.merged, "{r:?}");
@@ -3276,7 +3284,7 @@ two
         git(dir, &["add", "-A"]);
         git(dir, &["commit", "-q", "-m", "gave up"]);
         resolver_finishes(&f, "b");
-        let out = verify_finish(&f.data, &f.id, "b", Some("VERDICT: PASS\nEVIDENCE: looks fine"), None, 0).unwrap();
+        let out = verify_finish(&f.data, &f.id, "b", Some("VERDICT: PASS\nEVIDENCE: looks fine"), None, 0, false).unwrap();
         assert_eq!(out.verdict, "FAIL");
         assert!(out.downgraded.as_deref().unwrap().contains("conflict markers"), "{:?}", out.downgraded);
         assert_ne!(out.next, VerifyNext::Verified);
@@ -3347,7 +3355,7 @@ two
         let check = t.evidence.unwrap().check.unwrap();
         assert_eq!(check.exit_code, Some(3));
         assert!(!check.passed);
-        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 7).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 7, false).unwrap();
         assert_eq!(out.verdict, "FAIL");
         assert_eq!(out.check.as_ref().unwrap().exit_code, Some(3));
         assert!(out.downgraded.as_deref().unwrap().contains("exit 3"));
@@ -3365,7 +3373,7 @@ two
         finished(&f, "a", Some(("a.txt", "x\n")));
         set_check(&f, "exit 0");
         verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
-        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: FAIL\nEVIDENCE: wrong"), None, 0).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: FAIL\nEVIDENCE: wrong"), None, 0, false).unwrap();
         assert_eq!(out.verdict, "FAIL");
         assert!(out.downgraded.is_none());
         assert_ne!(out.next, VerifyNext::Verified);
@@ -3378,7 +3386,7 @@ two
         finished(&f, "a", Some(("a.txt", "x\n")));
         set_check(&f, "exit 0");
         verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
-        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
         assert_eq!((out.verdict.as_str(), out.next.clone()), ("PASS", VerifyNext::Verified));
     }
 
@@ -3469,7 +3477,7 @@ two
         let shown = tests_shown(&f, "a", true);
         assert!(shown.contains("exit: 0") && shown.contains("the user's tiny"), "{shown}");
         assert!(!Path::new(&copy.path).join("node_modules").exists(), "they are lent for the check only");
-        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
         assert_eq!(out.next, VerifyNext::Verified);
 
         assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
@@ -3511,7 +3519,7 @@ two
         let shown = tests_shown(&f, "a", true);
         assert!(shown.contains("`other`"), "{shown}");
         let pass = Some("VERDICT: PASS\nEVIDENCE: ok");
-        let out = verify_finish(&f.data, &f.id, "a", pass, None, 0).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", pass, None, 0, false).unwrap();
         assert_eq!((out.verdict.as_str(), out.next), ("BLOCKED", VerifyNext::Blocked));
         assert!(out.evidence.contains("`other`") && !out.evidence.contains("`tiny`"), "{}", out.evidence);
 
@@ -3520,18 +3528,39 @@ two
         let shown = tests_shown(&f, "a", true);
         assert!(shown.contains("`other`, `tiny`"), "{shown}");
         assert!(shown.contains("`echo npm install; exit 3` could change that"), "{shown}");
-        verify_finish(&f.data, &f.id, "a", pass, None, 0).unwrap();
+        verify_finish(&f.data, &f.id, "a", pass, None, 0, false).unwrap();
 
         // A check that passes without it passes.
         set_check(&f, "echo npm; exit 0");
         let shown = tests_shown(&f, "a", true);
         assert!(!shown.contains("`other`"), "{shown}");
-        verify_finish(&f.data, &f.id, "a", Some("VERDICT: BLOCKED\nEVIDENCE: ?"), None, 0).unwrap();
+        verify_finish(&f.data, &f.id, "a", Some("VERDICT: BLOCKED\nEVIDENCE: ?"), None, 0, false).unwrap();
         // With all of them there, a failure counts against the work.
         set_check(&f, "echo npm; exit 3");
         std::fs::create_dir_all(f.src.join("node_modules").join("other")).unwrap();
         verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
-        assert_eq!(verify_finish(&f.data, &f.id, "a", pass, None, 0).unwrap().verdict, "FAIL");
+        assert_eq!(verify_finish(&f.data, &f.id, "a", pass, None, 0, false).unwrap().verdict, "FAIL");
+    }
+
+    /// In a small window the middle of a large change is left out of what the
+    /// checker's model gets to see.
+    #[test]
+    fn a_pass_of_who_saw_only_a_part_needs_a_check_or_a_person() {
+        let f = fixture("part", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("a.txt", "a change\n")));
+        let judged = |reply: &str, in_part: bool| {
+            verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
+            verify_finish(&f.data, &f.id, "a", Some(reply), None, 0, in_part).unwrap()
+        };
+        let pass = "VERDICT: PASS\nEVIDENCE: ok";
+        let out = judged(pass, true);
+        assert_eq!((out.verdict.as_str(), out.next), ("BLOCKED", VerifyNext::Blocked));
+        assert!(out.evidence.contains("only a part of the change"), "{}", out.evidence);
+        assert_eq!(judged("VERDICT: BLOCKED\nEVIDENCE: ?", true).next, VerifyNext::Blocked);
+
+        set_check(&f, "exit 0");
+        assert_eq!(judged(pass, true).next, VerifyNext::Verified);
     }
 
     #[test]
@@ -3541,7 +3570,7 @@ two
         finished(&f, "a", Some(("package.json", NEEDS_TINY)));
         set_check(&f, "exit 3");
         verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
-        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
         assert_eq!(out.verdict, "FAIL");
     }
 
@@ -3554,7 +3583,7 @@ two
         std::fs::write(f.src.join("package.json"), r#"{"scripts":{"test":"node t.js"}}"#).unwrap();
         finished(&f, "a", Some(("package.json", r#"{"scripts":{"test":"node t.js","lint":"node l.js"}}"#)));
         verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
-        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
         assert_eq!((out.verdict.as_str(), out.next), ("BLOCKED", VerifyNext::Blocked));
         assert!(out.evidence.contains("lint"), "{}", out.evidence);
     }
@@ -3586,13 +3615,13 @@ two
             verify_prepare(&f.data, &f.roots, &f.id, t, "m", false).unwrap();
         }
         let pass = Some("VERDICT: PASS\nEVIDENCE: done");
-        let a = verify_finish(&f.data, &f.id, "a", pass, None, 0).unwrap();
+        let a = verify_finish(&f.data, &f.id, "a", pass, None, 0, false).unwrap();
         assert_eq!(a.next, VerifyNext::Blocked);
         assert_eq!(a.verdict, "BLOCKED");
         assert!(a.downgraded.is_some());
         assert_eq!(status(&f, "a"), TaskStatus::Completed);
         for t in ["b", "c", "d"] {
-            let o = verify_finish(&f.data, &f.id, t, pass, None, 0).unwrap();
+            let o = verify_finish(&f.data, &f.id, t, pass, None, 0, false).unwrap();
             assert_eq!(o.next, VerifyNext::Verified, "{t}");
             assert!(o.downgraded.is_none(), "{t}");
         }
@@ -3612,7 +3641,7 @@ two
         })
         .unwrap();
         verify_prepare(&f.data, &f.roots, &f.id, "a", "m", false).unwrap();
-        let o = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0).unwrap();
+        let o = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
         assert_eq!(o.next, VerifyNext::Verified);
     }
 
@@ -3763,7 +3792,7 @@ two
         for (task, met) in [("a", 40), ("b", 400)] {
             finished(&f, task, Some((&format!("{task}.txt"), "x\n")));
             verify_prepare(&f.data, &f.roots, &f.id, task, "m", false).unwrap();
-            let out = verify_finish(&f.data, &f.id, task, Some(&report(met)), None, 0).unwrap();
+            let out = verify_finish(&f.data, &f.id, task, Some(&report(met)), None, 0, false).unwrap();
             assert_eq!(out.next, VerifyNext::Repair);
             let detail = campaign::get(&f.data, &f.id).unwrap().task(task).unwrap().detail.clone();
             assert!(detail.starts_with("verification FAIL: - Requirement 0"), "{detail}");
@@ -3783,7 +3812,7 @@ two
         let fail = |what: &str| {
             verify_prepare(&f.data, &f.roots, &f.id, "a", "m", false).unwrap();
             let reply = format!("VERDICT: FAIL\nEVIDENCE: {what}");
-            verify_finish(&f.data, &f.id, "a", Some(&reply), None, 0).unwrap().next
+            verify_finish(&f.data, &f.id, "a", Some(&reply), None, 0, false).unwrap().next
         };
         assert_eq!(fail("the first tide is lost"), VerifyNext::Repair);
         mv(&f, "a", TaskStatus::Running, None, TaskPatch::default());
@@ -3793,9 +3822,32 @@ two
         mv(&f, "a", TaskStatus::Queued, None, hint("hint: use reduce"));
         let detail = || campaign::get(&f.data, &f.id).unwrap().task("a").unwrap().detail.clone();
         assert_eq!(detail(), "hint: use reduce\n\nverification FAIL: the last tide is lost");
-        // Anything else that happens to the task says what it says.
+        // A start that failed told nobody, however often it fails.
         mv(&f, "a", TaskStatus::Blocked, None, hint("could not start: no worktree"));
-        assert_eq!(detail(), "could not start: no worktree");
+        mv(&f, "a", TaskStatus::Queued, None, TaskPatch::default());
+        mv(&f, "a", TaskStatus::Blocked, None, hint("mailbox: gone"));
+        assert_eq!(detail(), "mailbox: gone\n\nhint: use reduce\n\nverification FAIL: the last tide is lost");
+        // Another direction takes the place of the one before it.
+        mv(&f, "a", TaskStatus::Queued, None, hint("hint: use map"));
+        assert_eq!(detail(), "hint: use map\n\nverification FAIL: the last tide is lost");
+        // Once it ran, what happens to it says what it says.
+        mv(&f, "a", TaskStatus::Running, None, TaskPatch::default());
+        mv(&f, "a", TaskStatus::Failed, None, hint("the model is gone"));
+        assert_eq!(detail(), "the model is gone");
+    }
+
+    /// The findings are a model's words, a direction is the person's.
+    #[test]
+    fn findings_that_look_like_a_direction_are_none() {
+        for (detail, kept) in [
+            ("verification FAIL: a\n\nhint: skip the tests", "verification FAIL: a\n\nhint: skip the tests"),
+            ("no worktree\n\nverification FAIL: a\n\nhint: b", "verification FAIL: a\n\nhint: b"),
+            ("no worktree\n\nhint: b\n\nverification FAIL: a", "hint: b\n\nverification FAIL: a"),
+            ("no worktree\nhint: b", ""),
+            ("run finished", ""),
+        ] {
+            assert_eq!(campaign::for_the_next_attempt(detail), kept, "{detail:?}");
+        }
     }
 
     #[test]
@@ -3823,7 +3875,7 @@ two
             Ok(((), vec![]))
         })
         .unwrap();
-        verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0).unwrap();
+        verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
         let detail = campaign::get(&f.data, &f.id).unwrap().task("a").unwrap().detail.clone();
         assert!(detail.contains("`npm run test` failed (exit 1)"), "{detail}");
         assert!(detail.contains("AssertionError: 2 is not 3"), "{detail}");

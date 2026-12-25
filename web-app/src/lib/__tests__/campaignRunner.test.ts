@@ -290,6 +290,57 @@ describe('campaign runner: starting tasks', () => {
     expect(f.sessions.get('sess-1')?.model).toEqual({ provider: 'acp', id: 'claude-code' })
   })
 
+  // What the backend keeps behind the reason of a start that failed.
+  it.each([
+    ['verification FAIL: the last tide is lost', '<<<verifier\nverification FAIL: the last tide is lost\nverifier>>>'],
+    ['hint: use reduce', '<<<direction\nuse reduce\ndirection>>>'],
+  ])('tells the next start what the one that failed was to be told: %s', async (kept, told) => {
+    const f = fixture([
+      task('a', 'queued', [], { sessionId: 'sess-old', detail: `mailbox: gone\n\n${kept}` }),
+    ])
+    f.sessions.set('sess-old', { title: 't', mode: 'auto', link: {} })
+    await f.runner.kick('c1')
+    const seed = f.seeds.get('sess-old')
+    expect(seed).toContain(told)
+    expect(seed).not.toContain('mailbox: gone')
+  })
+
+  /** One more copy of the project at every start of the app, otherwise. */
+  it.each([
+    ['its access', { attachWorktree: async () => ({ ok: false as const, reason: 'no grant' }) }],
+    [
+      'its mailbox',
+      {
+        registerMailbox: async () => {
+          throw new Error('taken')
+        },
+      },
+    ],
+    ['its pane', { openPane: () => 'full' as const }],
+  ])('leaves no copy behind of a start that failed for want of %s', async (what, broken) => {
+    const gone: string[] = []
+    const dropWorktree = async (sid: string, folder: string) => void gone.push(`${sid} ${folder}`)
+    const f = fixture([task('a')], {}, { ...broken, dropWorktree })
+    await f.runner.kick('c1')
+    expect(f.current().tasks[0].status).toBe(what === 'its pane' ? 'queued' : 'blocked')
+    expect(gone).toEqual(['sess-1 /data'])
+    expect(f.sessions.size).toBe(0)
+  })
+
+  it('leaves the copy of an earlier run alone when it cannot go on in it', async () => {
+    const dropWorktree = vi.fn(async () => undefined)
+    const f = fixture(
+      [task('a', 'queued', [], { sessionId: 'sess-old' })],
+      {},
+      { attachWorktree: async () => ({ ok: false as const, reason: 'no grant' }), dropWorktree }
+    )
+    f.sessions.set('sess-old', { title: 't', mode: 'auto', link: {} })
+    await f.runner.kick('c1')
+    expect(f.current().tasks[0].status).toBe('blocked')
+    expect(dropWorktree).not.toHaveBeenCalled()
+    expect(f.sessions.has('sess-old')).toBe(true)
+  })
+
   it('parks a task that cannot get a worktree and removes the session it made', async () => {
     const f = fixture([task('a')], {}, {
       ensureWorktree: async () => ({ ok: false as const, reason: 'not a git repo' }),
@@ -680,7 +731,7 @@ function withIntegration(f: Fx, reply: string, opts: { askFails?: boolean } = {}
   })
   const askVerifier = vi.fn(async () => {
     if (opts.askFails) throw new Error('model offline')
-    return { text: reply, tokens: 5 }
+    return { text: reply, tokens: 5, inPart: false }
   })
   Object.assign(f.host, { askVerifier })
   return { askVerifier }
@@ -703,10 +754,11 @@ describe('campaign runner: verify and merge', () => {
   ])('asks the verifier once more, with a reminder, after: %s', async (reply) => {
     const f = fixture([task('a')])
     const { askVerifier } = withIntegration(f, reply)
-    askVerifier.mockResolvedValueOnce({ text: reply, tokens: 5 })
+    askVerifier.mockResolvedValueOnce({ text: reply, tokens: 5, inPart: false })
     askVerifier.mockResolvedValueOnce({
       text: 'VERDICT: PASS\nEVIDENCE: ok',
       tokens: 5,
+      inPart: false,
     })
     await f.runner.kick('c1')
     await settleA(f)
@@ -719,12 +771,69 @@ describe('campaign runner: verify and merge', () => {
     expect(second.messages.some((m) => m.role === 'assistant')).toBe(true)
   })
 
+  it.each([
+    [[false], false],
+    [[true], true],
+    // The second look is at the same evidence, cut the same way.
+    [[true, false], true],
+    [[false, true], true],
+  ])('says that the verifier saw only a part: %j', async (looks, inPart) => {
+    const f = fixture([task('a')])
+    const { askVerifier } = withIntegration(f, 'looks fine to me')
+    looks.forEach((part, i) =>
+      askVerifier.mockResolvedValueOnce({
+        text: i === looks.length - 1 ? 'VERDICT: PASS\nEVIDENCE: ok' : 'hm',
+        tokens: 5,
+        inPart: part,
+      })
+    )
+    await f.runner.kick('c1')
+    await settleA(f)
+    await vi.waitFor(() => expect(f.api.verifyFinish).toHaveBeenCalledTimes(1))
+    const said = vi.mocked(f.api.verifyFinish).mock.calls[0]
+    expect(said.at(-1)).toBe(inPart)
+    expect(said).toHaveLength(6)
+  })
+
   it('after a restart, a completed task with no verdict is verified again (bounded)', async () => {
     const f = fixture([task('a', 'completed')], { status: 'interrupted' })
     const { askVerifier } = withIntegration(f, 'VERDICT: PASS\nEVIDENCE: ok')
     await f.runner.resume('c1')
     await vi.waitFor(() => expect(askVerifier).toHaveBeenCalledTimes(1))
     await vi.waitFor(() => expect(f.current().tasks[0].status).toBe('merged'))
+  })
+
+  // It passed its check while the campaign was paused, or the app was closed
+  // between the two. Nothing else would ever merge it.
+  it.each(['running', 'interrupted'] as const)(
+    'merges what passed its check, on resume (%s)',
+    async (status) => {
+      const f = fixture(
+        [
+          task('a', 'verified', [], { verdict: 'PASS' }),
+          task('b', 'pending', ['a']),
+        ],
+        { status }
+      )
+      const { askVerifier } = withIntegration(f, 'VERDICT: PASS')
+      await f.runner.resume('c1')
+      await vi.waitFor(() =>
+        expect(f.current().tasks.map((t) => t.status)).toEqual([
+          'merged',
+          'running',
+        ])
+      )
+      expect(askVerifier).not.toHaveBeenCalled()
+    }
+  )
+
+  it('has nothing to merge on a resume without a passed check', async () => {
+    const f = fixture([task('a')], { status: 'running' })
+    withIntegration(f, 'VERDICT: PASS')
+    await f.runner.resume('c1')
+    // A merge would have its turn before this.
+    await f.runner.kick('c1')
+    expect(f.api.integrate).not.toHaveBeenCalled()
   })
 
   it('does not verify again a task that already has a verdict', async () => {
