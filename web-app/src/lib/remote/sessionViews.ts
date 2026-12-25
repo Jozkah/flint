@@ -11,6 +11,7 @@ import { replyMetaOf } from './replyMeta'
 import { activePathOf, getVersionInfo, hasBranching } from '@/lib/message-branching'
 import { messageExtrasOf, toolStepsOf } from './details'
 import { convertThreadMessageToUIMessage } from '@/lib/messages'
+import { flushPendingMessageWrites } from '@/lib/messageWriteQueue'
 import { isInterrupted } from '@/lib/coworkInflight'
 import type { CoworkEndingKind, RemoteMessage, SessionKind, StreamSnapshot } from './protocol'
 import { useAssistant } from '@/hooks/useAssistant'
@@ -100,8 +101,10 @@ export function chatErrorText(m: ThreadMessage): string {
   return text ? `The reply failed: ${text.slice(0, 300)}` : 'The reply failed'
 }
 
+/** What the reply says. Its thinking travels on its own, as `reasoning`. */
 export function threadMessageText(m: ThreadMessage): string {
   return (m.content ?? [])
+    .filter((c) => c.type !== 'reasoning')
     .map((c) => removeReasoningContent(c.text?.value ?? ''))
     .filter(Boolean)
     .join('\n')
@@ -128,6 +131,9 @@ export function coworkEndingOf(session: CoworkSession): { by: CoworkEndingKind; 
  * and how one of its messages reads on a phone; null for no such chat. */
 export async function chatActivePath(id: string) {
   if (!useThreads.getState().threads[id]) return null
+  // A phone reads the chat the moment a reply ends, while the last version of
+  // it still waits to be written: the file holds only its latest checkpoint.
+  await flushPendingMessageWrites(id)
   const stored = await getServiceHub().messages().fetchMessages(id)
   const messages = activePathOf(stored, useThreads.getState().threads[id]?.metadata)
   const branched = hasBranching(stored)

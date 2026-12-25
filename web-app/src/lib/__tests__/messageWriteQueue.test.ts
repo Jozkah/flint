@@ -62,6 +62,20 @@ describe('message write debounce', () => {
     expect(h.modify).toHaveBeenCalledTimes(2)
   })
 
+  it('flush also waits for a write already on its way', async () => {
+    let written = () => {}
+    h.modify.mockReturnValueOnce(new Promise<void>((r) => (written = r)))
+    useMessages.getState().updateMessage(msg('a'))
+    vi.advanceTimersByTime(MESSAGE_PERSIST_DELAY_MS)
+    let flushed = false
+    const flush = flushPendingMessageWrites('t1').then(() => (flushed = true))
+    await flushPendingMessageWrites('t2')
+    expect(flushed).toBe(false)
+    written()
+    await flush
+    expect(flushed).toBe(true)
+  })
+
   it('flush of one thread leaves other threads pending', async () => {
     useMessages.getState().updateMessage(msg('a'))
     useMessages.getState().updateMessage(msg('x', 'm9', 't2'))
