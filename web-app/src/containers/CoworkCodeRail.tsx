@@ -131,7 +131,7 @@ export function CoworkCodeRail({
           if (!copy) return
           // Confirmed in the peek ("Apply whole file…"), with the change in view.
           void sandboxApply
-            .apply(copy.path, true)
+            .apply(copy.path, true, copy.plan)
             .then(() => toast.success(t('common:changes.applyReplaced')))
             .catch((e) =>
               toast.error(

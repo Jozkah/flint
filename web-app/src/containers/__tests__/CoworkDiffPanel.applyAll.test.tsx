@@ -83,8 +83,8 @@ describe('Apply all to folder', () => {
 
     await user.click(mine)
     await user.click(within(dialog).getByTestId('apply-all-confirm'))
-    expect(actions.apply).toHaveBeenNthCalledWith(1, 'new.md', false)
-    expect(actions.apply).toHaveBeenNthCalledWith(2, 'mine.md', true)
+    expect(actions.apply).toHaveBeenNthCalledWith(1, 'new.md', false, expect.anything())
+    expect(actions.apply).toHaveBeenNthCalledWith(2, 'mine.md', true, expect.anything())
     expect(await within(dialog).findAllByText('common:changes.applyCreated')).toHaveLength(2)
     expect(toast.success).toHaveBeenCalledWith(
       'common:changes.applyAllSummary {"applied":2,"failed":0}'

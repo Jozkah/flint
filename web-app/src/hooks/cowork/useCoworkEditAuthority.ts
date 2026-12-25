@@ -106,9 +106,7 @@ export function useCoworkEditAuthority({
           project: plan.folder,
           destination: plan.destination,
         }),
-      apply: async (path, overwrite) => {
-        const plan = planFor(path)
-        if (!plan) throw new Error(`${path} is not in the session sandbox`)
+      apply: async (_path, overwrite, plan) => {
         const outcome = await applySandboxFile({
           session: applySessionId,
           path: plan.source,

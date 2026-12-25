@@ -148,35 +148,39 @@ pub fn probe_sandbox_file_to(
 const COPY_SCAN_FILES: usize = 400;
 /// A file larger than this is not compared.
 const COPY_SCAN_BYTES: u64 = 1024 * 1024;
+/// Folders whose files say nothing about it.
+const COPY_SCAN_SKIPS: &[&str] = &["node_modules", ".git", "dist", "build", "target", "out", "coverage", "__pycache__", "venv"];
 
 /// Which of the sandbox's top folders `names` is a copy of an attached folder,
 /// under a name of its own. A run that may not edit the project repairs a copy of
 /// it, `kit-fix/src/greet.js`; applied at that path, the project got a second one
-/// inside and kept its fault.
+/// inside and kept its fault. A folder that one of them has is that folder.
 pub fn copied_folders(sandbox: &Path, projects: &[PathBuf], names: &[String]) -> BTreeMap<String, PathBuf> {
     let plain = |name: &&String| plain_relative(name).is_ok_and(|p| p.components().count() == 1) && !name.starts_with('.');
     names
         .iter()
         .filter(plain)
+        .filter(|name| !projects.iter().any(|p| p.join(name).exists()))
         .filter_map(|name| {
-            let of = projects.iter().find(|p| !p.join(name).exists() && is_copy_of(&sandbox.join(name), p))?;
+            let of = projects.iter().find(|p| is_copy_of(&sandbox.join(name), p))?;
             Some((name.clone(), of.clone()))
         })
         .collect()
 }
 
-/// Whether `folder` holds a file of `project` at its place, unchanged, or nothing
-/// but files that have their place there.
+/// Whether `folder` holds what `project` does: half of its files or more have
+/// their place there, and one of them is the same, or in a folder and nearly so. A
+/// new part of a project begins with a `package.json` or a `README.md` as well.
 fn is_copy_of(folder: &Path, project: &Path) -> bool {
-    let (mut seen, mut placed) = (0, 0);
+    let (mut seen, mut placed, mut proven) = (0, 0, false);
     let mut open = VecDeque::from([PathBuf::new()]);
-    while let Some(at) = open.pop_front() {
+    'files: while let Some(at) = open.pop_front() {
         let Ok(entries) = std::fs::read_dir(folder.join(&at)) else { continue };
         for entry in entries.flatten() {
             let (Ok(kind), name) = (entry.file_type(), entry.file_name()) else { continue };
-            let relative = at.join(&name);
+            let (relative, name) = (at.join(&name), name.to_string_lossy().to_ascii_lowercase());
             if kind.is_dir() {
-                if name != "node_modules" && name != ".git" {
+                if !COPY_SCAN_SKIPS.contains(&name.as_str()) {
                     open.push_back(relative);
                 }
                 continue;
@@ -184,25 +188,35 @@ fn is_copy_of(folder: &Path, project: &Path) -> bool {
             if !kind.is_file() {
                 continue;
             }
+            if seen == COPY_SCAN_FILES {
+                break 'files;
+            }
             seen += 1;
             let original = project.join(&relative);
-            let len = |p: &Path| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
-            if let Some(size) = len(&original) {
-                placed += 1;
-                let copy = entry.path();
-                if (1..=COPY_SCAN_BYTES).contains(&size)
-                    && len(&copy) == Some(size)
-                    && std::fs::read(&copy).is_ok_and(|a| std::fs::read(&original).is_ok_and(|b| a == b))
-                {
-                    return true;
-                }
+            if !original.is_file() {
+                continue;
             }
-            if seen >= COPY_SCAN_FILES {
-                return false;
-            }
+            placed += 1;
+            // These are the same in many folders.
+            let common = name.starts_with('.') || name.starts_with("license") || name.starts_with("copying");
+            proven = proven || (!common && are_alike(&entry.path(), &original, relative.components().count() > 1));
         }
     }
-    seen > 0 && placed == seen
+    proven && placed * 2 >= seen
+}
+
+/// Whether two files hold the same, or with `nearly` for the most part.
+fn are_alike(copy: &Path, original: &Path, nearly: bool) -> bool {
+    let small = |p: &Path| std::fs::metadata(p).is_ok_and(|m| (1..=COPY_SCAN_BYTES).contains(&m.len()));
+    if !small(copy) || !small(original) {
+        return false;
+    }
+    let (Ok(a), Ok(b)) = (std::fs::read(copy), std::fs::read(original)) else { return false };
+    if a == b || !nearly {
+        return a == b;
+    }
+    let (Ok(a), Ok(b)) = (std::str::from_utf8(&a), std::str::from_utf8(&b)) else { return false };
+    similar::TextDiff::configure().timeout(std::time::Duration::from_millis(100)).diff_words(b, a).ratio() >= 0.6
 }
 
 /// What writing one change of a sandbox copy into the project did.
@@ -363,21 +377,33 @@ mod tests {
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
             std::fs::write(at, text).unwrap();
         };
-        for (file, text) in [("package.json", "{\"name\":\"kit\"}"), ("src/greet.js", "Helo"), ("README.md", "# kit"), ("index.html", "<p>")] {
+        for (file, text) in [
+            ("package.json", "{\"name\":\"kit\"}"),
+            ("src/greet.js", "export const greet = (name) => `Helo ${name}`\n"),
+            ("README.md", "# kit"),
+            ("index.html", "<p>"),
+            (".gitignore", "node_modules\n"),
+        ] {
             write(&kit.join(file), text);
         }
         for (file, text) in [
             // Copied whole, repaired, with a file of its own.
             ("kit-fix/node_modules/x/index.js", "x"),
             ("kit-fix/package.json", "{\"name\":\"kit\"}"),
-            ("kit-fix/src/greet.js", "Hello"),
+            ("kit-fix/src/greet.js", "export const greet = (name) => `Hello ${name}`\n"),
             ("kit-fix/src/new.js", "new"),
             // Only what was changed.
-            ("part/src/greet.js", "Hello"),
+            ("part/src/greet.js", "export const greet = (name) => `Hello ${name}`\n"),
             // Another program that happens to have such files too.
             ("demo/package.json", "{\"name\":\"demo\"}"),
             ("demo/index.html", "<h1>"),
             ("demo/main.js", "main"),
+            // New parts of the project, whose first file has a name that is taken at
+            // its top, or that begin with a file every folder has.
+            ("server/package.json", "{\"name\":\"kit-server\"}"),
+            ("tools/.gitignore", "node_modules\n"),
+            ("tools/run.js", "run"),
+            ("api/src/greet.js", "import express from 'express'\nexpress().listen(3000)\n"),
             // At its place already.
             ("src/greet.js", "Hello"),
             ("empty/a/b.txt", ""),
@@ -385,9 +411,28 @@ mod tests {
             write(&sandbox.join(file), text);
         }
         std::fs::create_dir_all(sandbox.join("nothing")).unwrap();
-        let names = ["kit-fix", "part", "demo", "src", "empty", "nothing", "gone", "..", ".jan", "a/b", ""].map(String::from);
+        let names =
+            ["kit-fix", "part", "demo", "src", "server", "tools", "api", "empty", "nothing", "gone", "..", ".jan", "a/b", ""]
+                .map(String::from);
         let found = copied_folders(&sandbox, &[base.path().join("missing"), kit.clone()], &names);
         assert_eq!(found, BTreeMap::from([("kit-fix".into(), kit.clone()), ("part".into(), kit)]));
+    }
+
+    /// `docs/README.md` of the first folder is no copy of the second one's README.
+    #[test]
+    fn a_folder_that_one_of_the_projects_has_is_no_copy_of_another() {
+        let base = tempfile::tempdir().unwrap();
+        let (sandbox, app, notes) = (base.path().join("sandbox"), base.path().join("app"), base.path().join("notes"));
+        for (at, text) in [
+            (sandbox.join("docs/README.md"), "# Notes\n"),
+            (app.join("docs/README.md"), "# App\n"),
+            (notes.join("README.md"), "# Notes\n"),
+        ] {
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap();
+        }
+        assert_eq!(copied_folders(&sandbox, &[app, notes.clone()], &["docs".into()]), BTreeMap::new());
+        assert_eq!(copied_folders(&sandbox, &[notes.clone()], &["docs".into()]), BTreeMap::from([("docs".into(), notes)]));
     }
 
     #[test]

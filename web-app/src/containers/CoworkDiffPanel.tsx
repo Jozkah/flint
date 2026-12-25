@@ -9,7 +9,7 @@ import { CoworkSidePanel } from '@/containers/CoworkSidePanel'
 import { CoworkApplyAllDialog, type SandboxApplyActions } from '@/containers/CoworkApplyAllDialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { CoworkFileDiff } from '@/lib/coworkDiffs'
-import type { SandboxApplyOutcome, SandboxApplyPlan } from '@/lib/coworkSandboxApply'
+import type { SandboxApplyPlan } from '@/lib/coworkSandboxApply'
 import { repoName, statusBadge, type GitScope } from '@/lib/coworkGit'
 import type { CoworkGitState } from '@/hooks/useCoworkGitStatus'
 import { groupSessionFiles } from '@/lib/coworkDiffGroups'
@@ -95,7 +95,7 @@ export function CoworkDiffPanel({
    * Copy a sandbox file into the attached folder. Absent when there is no
    * folder to copy into.
    */
-  onApplyFile?: (path: string, overwrite: boolean) => Promise<SandboxApplyOutcome>
+  onApplyFile?: SandboxApplyActions['apply']
   /**
    * Where a sandbox file would be copied, or null when it cannot be (a file
    * Flint edited in place, outside the sandbox). No plan, no Apply button:

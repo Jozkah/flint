@@ -85,7 +85,11 @@ export type ApplyAllResult =
  */
 export async function runApplyAll(
   entries: readonly ApplyAllEntry[],
-  apply: (path: string, overwrite: boolean) => Promise<SandboxApplyOutcome>,
+  apply: (
+    path: string,
+    overwrite: boolean,
+    plan: SandboxApplyPlan
+  ) => Promise<SandboxApplyOutcome>,
   onResult?: (result: ApplyAllResult) => void
 ): Promise<ApplyAllResult[]> {
   const results: ApplyAllResult[] = []
@@ -93,7 +97,7 @@ export async function runApplyAll(
     if (entry.kind !== 'apply' || !entry.checked) continue
     let result: ApplyAllResult
     try {
-      const outcome = await apply(entry.path, entry.probe === 'differs')
+      const outcome = await apply(entry.path, entry.probe === 'differs', entry.plan)
       result =
         outcome === 'exists'
           ? { path: entry.path, ok: false, conflict: true }

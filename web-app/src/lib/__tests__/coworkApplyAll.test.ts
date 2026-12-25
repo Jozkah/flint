@@ -67,9 +67,9 @@ describe('runApplyAll', () => {
     const seen: string[] = []
     const results = await runApplyAll(entries, apply, (r) => seen.push(r.path))
     expect(apply.mock.calls).toEqual([
-      ['a.md', false],
-      ['b.md', true],
-      ['d.md', false],
+      ['a.md', false, plan('a.md')],
+      ['b.md', true, plan('b.md')],
+      ['d.md', false, plan('d.md')],
     ])
     expect(seen).toEqual(['a.md', 'b.md', 'd.md'])
     expect(results).toEqual([
