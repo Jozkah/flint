@@ -6,6 +6,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('@/hooks/useServiceHub', () => ({ getServiceHub: () => ({}) }))
 
 import { useAppState } from '@/hooks/useAppState'
+import { useMessages } from '@/hooks/useMessages'
 import { useThreads } from '@/hooks/useThreads'
 import { useChatSessions } from '@/stores/chat-session-store'
 import { appActions } from '../appActions'
@@ -52,6 +53,25 @@ describe('a chat whose reply is being written', () => {
     chat('streaming')
     expect(await appActions(vi.fn()).stop('chat', 'c1')).toBe(true)
     expect(stop).toHaveBeenCalledOnce()
+  })
+})
+
+describe('a question asked on the computer', () => {
+  const say = (...messages: { id: string; role: string }[]) =>
+    useMessages.setState({ messages: { c1: messages } } as never)
+  const told = (emit: ReturnType<typeof vi.fn>) =>
+    emit.mock.calls.filter(([e]) => e.type === 'thread.updated').map(([e, topic]) => [e.kind, e.id, topic])
+
+  it('reaches a phone at once, not with the finished reply', () => {
+    say({ id: 'u1', role: 'user' }, { id: 'a1', role: 'assistant' })
+    const emit = vi.fn()
+    const stop = startRemoteEventForwarding(emit)
+    say({ id: 'u1', role: 'user' }, { id: 'a1', role: 'assistant' }, { id: 'u2', role: 'user' })
+    expect(told(emit)).toEqual([['chat', 'c1', 'thread:c1']])
+    // Its checkpoints are not news: the reply is followed as it is written.
+    say({ id: 'u1', role: 'user' }, { id: 'a1', role: 'assistant' }, { id: 'u2', role: 'user' }, { id: 'a2', role: 'assistant' })
+    expect(told(emit)).toHaveLength(1)
+    stop()
   })
 })
 
