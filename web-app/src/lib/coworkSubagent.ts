@@ -349,6 +349,14 @@ export function resolveSubagent(
     parentTools
   )
   if ('error' in narrowed) return narrowed
+  const named = saved?.allowed_tools?.filter((t) => !SUBAGENT_SKILL_TOOLS.includes(t)) ?? []
+  if (named.length > 0 && !named.some((t) => parentTools.includes(t))) {
+    return {
+      error:
+        `subagent '${req.subagent_name}' has no tools left: this run has none of ` +
+        `those that its definition names (${named.join(', ')}).`,
+    }
+  }
   if (saved) {
     let allowedTools = narrowed.tools
     if (denied.length > 0) {

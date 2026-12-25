@@ -485,6 +485,45 @@ export function intersectAgentTools(
   }
 }
 
+/**
+ * What Claude Code calls the tools that Flint has under another name; null for one
+ * that an agent does without here. The table of `map_claude_tools` in `subagent.rs`.
+ */
+const CLAUDE_TOOL_NAMES = new Map<string, string | null>(Object.entries({
+  read: 'read',
+  glob: 'find',
+  ls: 'ls',
+  grep: 'grep',
+  bash: 'bash',
+  edit: 'edit',
+  multiedit: 'edit',
+  write: 'write',
+  websearch: 'web_search',
+  webfetch: 'web_fetch',
+  todowrite: null,
+  notebookread: null,
+  notebookedit: null,
+  bashoutput: null,
+  killbash: null,
+  killshell: null,
+  exitplanmode: null,
+  askuserquestion: null,
+  skill: null,
+  slashcommand: null,
+  agent: null,
+  task: null,
+}))
+
+/** The tools a definition asks for, by the names they have here. */
+function namedHere(tools: readonly string[] | undefined): string[] | undefined {
+  if (!tools) return undefined
+  const here = tools.map((tool) => {
+    const name = CLAUDE_TOOL_NAMES.get(tool.toLowerCase())
+    return name === undefined ? tool : name
+  })
+  return [...new Set(here.filter((tool) => tool !== null))]
+}
+
 export function classifyCompatAgent(
   probe: AgentProbe,
   opts: {
@@ -532,10 +571,11 @@ export function classifyCompatAgent(
 
   // Which tools there are is known once a run has put them together. Before that
   // none is missing, and what is not there is taken away when the agent is called.
+  const asked = namedHere(probe.tools)
   const { granted, missing } =
     opts.availableTools.length > 0
-      ? intersectAgentTools(probe.tools, opts.availableTools)
-      : { granted: probe.tools && [...probe.tools], missing: [] }
+      ? intersectAgentTools(asked, opts.availableTools)
+      : { granted: asked, missing: [] }
   const unsupported = probe.unsupportedFields ?? []
 
   if (!opts.enabled) {
