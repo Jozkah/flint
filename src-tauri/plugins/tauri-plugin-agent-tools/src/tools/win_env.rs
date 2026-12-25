@@ -138,6 +138,7 @@ pub const NON_INTERACTIVE_ENV: &[(&str, &str)] = &[
     ("PAGER", "cat"),
     ("CI", "1"),
     ("NO_COLOR", "1"),
+    #[cfg(windows)]
     ("PYTHONIOENCODING", "utf-8"),
 ];
 

@@ -869,13 +869,13 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
             // script block the command is compiled in, so it runs plainly.
             let constrained = format!(
                 "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {{ \
-                 Invoke-Expression '{body}' | Out-Default; {POWERSHELL_CUT_SHORT}; \
+                 Invoke-Expression $__JanBody | Out-Default; {POWERSHELL_CUT_SHORT}; \
                  $global:__JanThrown = @($Error | Where-Object {{ $_.InvocationInfo -and \
                  $_.InvocationInfo.MyCommand.CommandType -notmatch 'Cmdlet|Application' }}).Count\n\
                  {POWERSHELL_EXIT} }}"
             );
             format!(
-                "{prelude}$null = New-PSDrive -Name JanWorkspace -PSProvider FileSystem -Root '{ws}' -Scope Global; \
+                "{prelude}$__JanBody = '{body}'; $null = New-PSDrive -Name JanWorkspace -PSProvider FileSystem -Root '{ws}' -Scope Global; \
                  Set-Location JanWorkspace:\\; $env:JAN_WORKSPACE = '{ws}'; $global:__JanOk = $true\n\
                  {constrained}\n\
                  {POWERSHELL_UTF8}\n\
@@ -887,7 +887,7 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
                  {shims}\n\
                  {files}\n\
                  {nested}\n\
-                 . ([scriptblock]::Create('{body}')) | Out-Default; {POWERSHELL_CUT_SHORT}\n\
+                 . ([scriptblock]::Create($__JanBody)) | Out-Default; {POWERSHELL_CUT_SHORT}\n\
                  $global:__JanThrown = @($Error | Select-Object -First ([Math]::Max(0, $Error.Count - $global:__JanErrors)) | \
                  Where-Object {{ $_ -is [System.Management.Automation.ErrorRecord] -and \
                  $_.InvocationInfo.MyCommand -isnot [System.Management.Automation.CmdletInfo] -and \
@@ -920,49 +920,59 @@ const POWERSHELL_UTF8: &str = "try { [Console]::OutputEncoding = $OutputEncoding
 /// found in a file that has it, and letters the code page lacks were written as `?`.
 ///
 /// A file that is no UTF-8 is still read in the old code page, and what is written
-/// after that too if that can be, so `(Get-Content a.ini) -replace ... | Set-Content
-/// a.ini` leaves it as it was. The first letters that are not English decide. `$n`
-/// bytes that are UTF-8 give fewer characters and no more bytes back; one that is
-/// not becomes a replacement character, which has three.
+/// next is too, so `(Get-Content a.ini) -replace ... | Set-Content a.ini` leaves it
+/// as it was. A cmdlet does not say which file it is about; hence one read counts
+/// for one write, and a binary file for none. The first 1,024 letters decide whether
+/// the code page has them all; one further on that it lacks is a `?`, as in 5.1.
+///
+/// The first letters that are not English decide. `$m` bytes that are UTF-8 give
+/// fewer characters and no more bytes back; one that is not becomes a replacement
+/// character, which has three. A letter cut off by the end of a block of 1,024 bytes
+/// waits for the next; a shorter block is the file's last, and there it is no UTF-8.
 ///
 /// PowerShell keeps its default in a field of its own; without that nothing changes.
 const POWERSHELL_FILES_UTF8: &str = r#"if ($PSVersionTable.PSVersion.Major -lt 6) { try {
 $__jf = [psobject].Assembly.GetType('System.Management.Automation.ClrFacade').GetField('_defaultEncoding', 'NonPublic, Static')
 $__jf.SetValue($null, (& ([scriptblock]::Create(@'
 class JanText : Text.UTF8Encoding {
-  static [Text.Encoding] $Old = [Text.Encoding]::Default
-  static [Text.Encoding] $Plain = [Text.UTF8Encoding]::new($false)
-  static [bool] $IsOld = $false
-  JanText() : base($false) { }
-  [Text.Decoder] GetDecoder() { return [JanTextDecoder]::new() }
-  [Text.Encoder] GetEncoder() { return [JanTextEncoder]::new() }
-}
-class JanTextEncoder : Text.Encoder {
-  [Text.Encoder] $By = [JanText]::Plain.GetEncoder()
-  [bool] $Sure = -not [JanText]::IsOld
-  [void] Judge([char[]]$c, [int]$i, [int]$n) {
-    if ($this.Sure -or [JanText]::Plain.GetByteCount($c, $i, $n) -eq $n) { return }
-    $this.Sure = $true
-    $t = [string]::new($c, $i, $n)
-    if ([string]::Equals([JanText]::Old.GetString([JanText]::Old.GetBytes($t)), $t, [StringComparison]::Ordinal)) { $this.By = [JanText]::Old.GetEncoder() }
-  }
-  [int] GetByteCount([char[]]$c, [int]$i, [int]$n, [bool]$end) { $this.Judge($c, $i, $n); return $this.By.GetByteCount($c, $i, $n, $end) }
-  [int] GetBytes([char[]]$c, [int]$i, [int]$n, [byte[]]$b, [int]$at, [bool]$end) { $this.Judge($c, $i, $n); return $this.By.GetBytes($c, $i, $n, $b, $at, $end) }
+static [Text.Encoding] $Old = [Text.Encoding]::Default
+static [Text.Encoding] $Plain = [Text.UTF8Encoding]::new($false)
+static [bool] $IsOld = $false
+JanText() : base($false) { }
+[int] GetMaxCharCount([int]$n) { return $n + 8 }
+[Text.Decoder] GetDecoder() { return [JanTextDecoder]::new() }
+[Text.Encoder] GetEncoder() { $e = [JanTextEncoder]::new(); [JanText]::IsOld = $false; return $e }
 }
 class JanTextDecoder : Text.Decoder {
-  [Text.Decoder] $By = [JanText]::Plain.GetDecoder()
-  [bool] $Sure = $false
-  [void] Judge([byte[]]$b, [int]$i, [int]$n) {
-    if ($this.Sure -or $n -eq 0) { return }
-    $c = [char[]]::new($n + 1)
-    $k = [JanText]::Plain.GetDecoder().GetChars($b, $i, $n, $c, 0, $false)
-    $old = [JanText]::Plain.GetByteCount($c, 0, $k) -gt $n
-    if (-not $old -and $k -eq $n) { return }
-    $this.Sure = $true; [JanText]::IsOld = $old
-    if ($old) { $this.By = [JanText]::Old.GetDecoder() }
-  }
-  [int] GetCharCount([byte[]]$b, [int]$i, [int]$n) { $this.Judge($b, $i, $n); return $this.By.GetCharCount($b, $i, $n) }
-  [int] GetChars([byte[]]$b, [int]$i, [int]$n, [char[]]$c, [int]$at) { $this.Judge($b, $i, $n); return $this.By.GetChars($b, $i, $n, $c, $at) }
+[Text.Decoder] $By
+[byte[]] $Held = [byte[]]::new(0)
+[int] GetCharCount([byte[]]$b, [int]$i, [int]$n) { return $n + 8 }
+[int] GetChars([byte[]]$b, [int]$i, [int]$n, [char[]]$c, [int]$at) {
+if ($this.By) { return $this.By.GetChars($b, $i, $n, $c, $at) }
+$m = $n + $this.Held.Length
+if ($this.Held.Length) { $a = [byte[]]::new($m); [Buffer]::BlockCopy($this.Held, 0, $a, 0, $this.Held.Length); [Buffer]::BlockCopy($b, $i, $a, $this.Held.Length, $n); $b = $a; $i = 0 }
+$t = [char[]]::new($m + 1)
+$k = [JanText]::Plain.GetDecoder().GetChars($b, $i, $m, $t, 0, $false)
+$good = [JanText]::Plain.GetByteCount($t, 0, $k)
+if ($good -le $m -and $k -lt $good) { $this.By = [JanText]::Plain.GetDecoder(); [JanText]::IsOld = $false }
+elseif ($good -gt $m -or ($k -lt $m -and $n -lt 1024)) { $this.By = [JanText]::Old.GetDecoder(); [JanText]::IsOld = [Array]::IndexOf($b, [byte]0, $i, $m) -lt 0 }
+if ($this.By) { return $this.By.GetChars($b, $i, $m, $c, $at) }
+$rest = [byte[]]::new($m - $k); [Buffer]::BlockCopy($b, $i + $k, $rest, 0, $m - $k); $this.Held = $rest
+[Array]::Copy($t, 0, $c, $at, $k)
+return $k
+}
+}
+class JanTextEncoder : Text.Encoder {
+[Text.Encoder] $By = [JanText]::Plain.GetEncoder()
+[bool] $Sure = -not [JanText]::IsOld
+[void] Judge([char[]]$c, [int]$i, [int]$n) {
+if ($this.Sure -or [JanText]::Plain.GetByteCount($c, $i, $n) -eq $n) { return }
+$this.Sure = $true
+$t = [string]::new($c, $i, $n)
+if ([string]::Equals([JanText]::Old.GetString([JanText]::Old.GetBytes($t)), $t, [StringComparison]::Ordinal)) { $this.By = [JanText]::Old.GetEncoder() }
+}
+[int] GetByteCount([char[]]$c, [int]$i, [int]$n, [bool]$end) { $this.Judge($c, $i, $n); return $this.By.GetByteCount($c, $i, $n, $end) }
+[int] GetBytes([char[]]$c, [int]$i, [int]$n, [byte[]]$b, [int]$at, [bool]$end) { $this.Judge($c, $i, $n); return $this.By.GetBytes($c, $i, $n, $b, $at, $end) }
 }
 [JanText]::new()
 '@))))
@@ -1478,6 +1488,35 @@ mod located_tests {
                    Select-String -Path f.txt -Pattern 'aße' -Quiet; Set-Content g.txt 'Größe ✓'; Get-Content g.txt } else { 'other' }";
         let said = ran(old.into());
         assert!(said == "other" || said == "Straße\nTraße\n\nTrue\nGröße ✓", "{said}");
+
+        // The rest is about the letters of a western Windows.
+        if said == "other" {
+            return;
+        }
+        let bytes = |name: &str, code: &str| format!("[IO.File]::WriteAllBytes((Join-Path $env:JAN_WORKSPACE '{name}'), $o.GetBytes({code}))");
+        let o = "$o = [Text.Encoding]::Default";
+        // It ends in its only letter, or the first one stands at the end of a block.
+        assert_eq!(ran(format!("{o}; {}; Get-Content h.txt; (Get-Content h.txt -Raw).Length", bytes("h.txt", "'café'"))), "café\n4");
+        assert_eq!(
+            ran(format!("{o}; {}; $t = Get-Content i.txt -Raw; $t.Length; $t.Substring(1022)", bytes("i.txt", "('x' * 1023) + 'éà und ü'"))),
+            "1031\nxéà und ü"
+        );
+        let split = "[IO.File]::WriteAllText((Join-Path $env:JAN_WORKSPACE 'j.txt'), ('x' * 1023) + 'éà und ✓')";
+        assert_eq!(ran(format!("{split}; $t = Get-Content j.txt -Raw; $t.Length; $t.Substring(1022)")), "1031\nxéà und ✓");
+        // A picture says nothing about the next file, and neither does a file about
+        // the one after that.
+        let picture = "[IO.File]::WriteAllBytes((Join-Path $env:JAN_WORKSPACE 'k.png'), [byte[]](0x89, 0x50, 0, 0xE4, 0x20, 0xF6))";
+        let written = |file: &str| show(file);
+        assert_eq!(ran(format!("{picture}; $null = Get-Content k.png; Set-Content l.txt 'Größe'; {}", written("l.txt"))), utf8("Größe\r\n"));
+        assert_eq!(
+            ran(format!("{o}; {}; $null = Get-Content h.txt; Set-Content m.txt 'ü'; Set-Content n.txt 'ü'; {}", bytes("h.txt", "'café'"), written("n.txt"))),
+            utf8("ü\r\n")
+        );
+        // What the old code page lacks makes a file one in UTF-8.
+        assert_eq!(
+            ran(format!("{o}; {}; $null = Get-Content h.txt; Set-Content p.txt 'ü✓'; {}", bytes("h.txt", "'café'"), written("p.txt"))),
+            utf8("ü✓\r\n")
+        );
     }
 
     /// Where a policy locks PowerShell down (App Control, AppLocker), or its temp
