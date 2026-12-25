@@ -644,6 +644,8 @@ async fn run_agent(
 
 /// `flint cli agent serve`: the API on this process's stdin and stdout.
 pub async fn serve_stdio(limits: ServeLimits) {
+    // Before the reader has the handle, as for the RPC mode.
+    crate::core::agent::r#loop::warm_stdin_is_terminal();
     let input = tokio::io::BufReader::new(tokio::io::stdin());
     serve(input, tokio::io::stdout(), Arc::new(AgentRunner), limits).await;
 }

@@ -515,6 +515,64 @@ fn closing_stdin_closes_the_active_turn() {
     let _ = std::fs::remove_dir_all(scratch);
 }
 
+/// A reply that calls `name`, and the one after it, from a scripted provider.
+fn calls_then_talks(name: &str, args: serde_json::Value) -> (String, std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>) {
+    let chunk = |delta: serde_json::Value, end: serde_json::Value| {
+        let choice = serde_json::json!({ "index": 0, "delta": delta, "finish_reason": end });
+        format!("data: {}\n\n", serde_json::json!({ "id": "stub-1", "object": "chat.completion.chunk", "created": 1, "model": "stub-model", "choices": [choice] }))
+    };
+    let call = serde_json::json!({ "index": 0, "id": "call-1", "type": "function", "function": { "name": name, "arguments": args.to_string() } });
+    let reply = [
+        chunk(serde_json::json!({ "tool_calls": [call] }), serde_json::Value::Null),
+        chunk(serde_json::json!({}), "tool_calls".into()),
+        "data: [DONE]\n\n".to_owned(),
+    ]
+    .concat();
+    scripted_provider(Box::leak(Box::new([&*reply.leak(), PROSE])))
+}
+
+/// Allows the one question the turn asks and reads on to the turn's end. A
+/// process that says nothing for 30 seconds is ended, so that reading stops.
+fn allow_and_finish(rpc: &mut Rpc) -> serde_json::Value {
+    let pid = rpc.child.id();
+    let (done, waited) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if waited.recv_timeout(Duration::from_secs(30)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let _ = tauri_plugin_agent_tools::tools::proc::kill_tree(pid);
+        }
+    });
+    let asked = rpc
+        .read_until(|record| record["method"] == "item/permission_request")
+        .expect("the question reaches the client");
+    let request = &asked["params"]["event"]["request_id"];
+    rpc.send(serde_json::json!({"jsonrpc":"2.0","id":5,"method":"permission/respond","params":{"requestId":request,"decision":"allow_once"}}));
+    let ended = rpc.read_until(|record| record["method"] == "turn/completed").expect("the turn ends");
+    let _ = done.send(());
+    ended
+}
+
+/// The client's stdin is being read while the turn runs. On Windows whoever
+/// asks about that handle meanwhile waits for the client's next line, which a
+/// client that waits for the question never writes.
+#[test]
+fn a_question_reaches_the_client_and_its_answer_the_turn() {
+    let (provider_url, seen) = calls_then_talks("write", serde_json::json!({ "path": "out.txt", "content": "hello" }));
+    let scratch = scratch("question");
+    let (home, project) = (scratch.join("home"), scratch.join("project"));
+    configure(&home, &provider_url);
+    let mut rpc = Rpc::open(&home);
+    rpc.handshake();
+    let session_id = rpc.start_session(&project);
+    rpc.ask(serde_json::json!({"jsonrpc":"2.0","id":4,"method":"turn/start","params":{"sessionId":session_id,"input":"write it"}}));
+
+    let ended = allow_and_finish(&mut rpc);
+    assert_eq!(ended["params"]["stopReason"], "completed", "{ended}");
+    assert_eq!(std::fs::read_to_string(project.join("out.txt")).unwrap(), "hello");
+    assert_eq!(seen.lock().unwrap().len(), 2, "the model heard of it");
+    rpc.close();
+    let _ = std::fs::remove_dir_all(scratch);
+}
+
 /// The model calls the declared host tool; its arguments satisfy the schema.
 const HOST_TOOL_CALL: &str = concat!(
     "data: {\"id\":\"stub-1\",\"object\":\"chat.completion.chunk\",\"created\":1,",
