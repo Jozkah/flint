@@ -7,6 +7,7 @@
  * budget runs out.
  */
 
+import { basenameOf } from '@/lib/coworkPreview'
 import { sameFolder } from '@/lib/coworkFolders'
 import { FIRST_MESSAGE_ADDENDUM, INSPECT_AND_PROPOSE_ADDENDUM } from '@/lib/coworkContinuity'
 import {
@@ -535,7 +536,9 @@ function workspaceBlock(opts: CoworkPromptOptions): string {
         : [
             'It is mounted READ-ONLY. You can read, search and list inside it, but every',
             'write, edit or shell command targeting it will be refused. To work on one of',
-            'its files, copy it into your workspace first and edit the copy there. Do not',
+            'its files, copy it into your workspace first, to the path it has in the project,',
+            'and edit the copy there. A copy of the whole project goes into a folder named',
+            `\`${basenameOf(opts.readOnlyFolder)}\`: the user applies your files by their path. Do not`,
             'retry a refused write against the original path. When the task is to change the',
             'project, deliver it as a change the user can apply: say which files you changed',
             'in your workspace and give a unified diff against the originals, or ask the user',

@@ -2705,6 +2705,24 @@ pub async fn agent_sandbox_apply_file(
     .map_err(|e| format!("the copy did not finish: {e}"))?
 }
 
+/// Which of the sandbox's top folders are a copy of an attached folder, so that a
+/// file in one is applied to its own place there.
+#[tauri::command]
+pub async fn agent_sandbox_copies(
+    app: tauri::AppHandle,
+    session: String,
+    projects: Vec<std::path::PathBuf>,
+    names: Vec<String>,
+) -> Result<std::collections::BTreeMap<String, std::path::PathBuf>, String> {
+    let data_folder = get_jan_data_folder_path(app);
+    tokio::task::spawn_blocking(move || {
+        let sandbox = workspace::session_workspace(&data_folder, &session)?;
+        Ok(tauri_plugin_agent_tools::sandbox_apply::copied_folders(&sandbox, &projects, &names))
+    })
+    .await
+    .map_err(|e| format!("the sandbox was not looked through: {e}"))?
+}
+
 /// What [`agent_sandbox_apply_file`] would do for one file, without writing:
 /// "Apply all" lists this for every file before the user confirms.
 #[tauri::command]

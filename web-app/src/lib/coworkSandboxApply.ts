@@ -52,12 +52,34 @@ export type SandboxApplyPlan = {
   /** Its path inside `folder`. */
   destination: string
   /**
-   * The sandbox path began with the folder's own name (a run that mirrored the
-   * project into the sandbox), so that segment was dropped. Copying to the
+   * The sandbox path began with the folder's own name, or with that of a copy of
+   * it (a run that mirrored the project into the sandbox), so that segment was
+   * dropped. Copying to the
    * same relative path would have made `KewScraper/KewScraper/go.mod`; this
    * destination is a guess the user confirms before anything is copied.
    */
   remapped: boolean
+}
+
+/** Top folders of a sandbox that are a copy of an attached folder, and of which. */
+export type SandboxCopies = Readonly<Record<string, string>>
+
+/**
+ * The top folders of the sandbox that `paths` are in and that may be a copy of an
+ * attached folder: those that do not carry its name.
+ */
+export function possibleCopies(
+  sandboxRoot: string | null,
+  folders: readonly string[],
+  paths: readonly string[]
+): string[] {
+  const own = new Set(folders.map((folder) => basenameOf(folder).toLowerCase()))
+  const names = paths.flatMap((path) => {
+    const [first, ...rest] = sandboxRelativePath(sandboxRoot, path)?.split('/') ?? []
+    const other = rest.length > 0 && !first.startsWith('.') && !own.has(first.toLowerCase())
+    return other ? [first] : []
+  })
+  return [...new Set(names)]
 }
 
 /**
@@ -66,21 +88,22 @@ export type SandboxApplyPlan = {
  * copy), or no folder to copy into.
  *
  * Takes every attached folder, so a session with several can map a mirrored
- * path to the folder it names; the first folder is the default.
+ * path to the folder it names, or is a copy of; the first folder is the default.
  */
 export function planSandboxApply(
   sandboxRoot: string | null,
   folders: readonly string[],
-  path: string
+  path: string,
+  copies: SandboxCopies = {}
 ): SandboxApplyPlan | null {
   const source = sandboxRelativePath(sandboxRoot, path)
   if (!source || folders.length === 0) return null
   if (isFlintInternalPath(sandboxRoot, path)) return null
   const [first, ...rest] = source.split('/')
   if (rest.length > 0) {
-    const named = folders.find(
-      (folder) => basenameOf(folder).toLowerCase() === first.toLowerCase()
-    )
+    const named =
+      folders.find((folder) => basenameOf(folder).toLowerCase() === first.toLowerCase()) ??
+      copies[first]
     if (named) {
       return { source, folder: named, destination: rest.join('/'), remapped: true }
     }

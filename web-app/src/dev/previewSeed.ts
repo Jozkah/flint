@@ -1196,6 +1196,7 @@ function seedCodeAnswers() {
   answer('agent_sandbox_apply_probe', (a) =>
     String(a.destination ?? a.path).endsWith('tooltip.ts') ? 'differs' : 'new'
   )
+  answer('agent_sandbox_copies', () => ({}))
   answer('agent_sandbox_apply_file', () => 'created')
   answer('agent_sandbox_apply_hunk', () => 'applied')
   answer('agent_pr_status', (a) => usePrStatusStore.getState().byFolder[String(a.project)]?.lookup ?? { kind: 'no_pull_request' })

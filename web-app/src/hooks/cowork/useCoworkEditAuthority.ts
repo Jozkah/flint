@@ -15,6 +15,7 @@ import { type DirectEditFacts } from '@/containers/dialogs/DirectEditConfirmDial
 import { useShowPromptSnapshot } from '@/hooks/useCoworkDisplay'
 import { applySandboxFile, planSandboxApply } from '@/lib/coworkSandboxApply'
 import { probeSandboxFile } from '@/lib/coworkApplyAll'
+import { useSandboxCopies } from '@/hooks/useSandboxCopies'
 import type { SandboxApplyActions } from '@/containers/CoworkApplyAllDialog'
 import { accessOf, type AccessMode } from '@/lib/coworkAccess'
 import { useDirectEditGrants } from '@/hooks/useDirectEditGrants'
@@ -84,12 +85,18 @@ export function useCoworkEditAuthority({
   // Review only output into the attached folder: per file, and "Apply all".
   const applySessionId = session?.id
   const refreshGit = git.refresh
+  const copies = useSandboxCopies(
+    isPlatformTauri() ? applySessionId : undefined,
+    workspacePath,
+    applyFolders,
+    fileDiffs
+  )
   const sandboxApply = useMemo<SandboxApplyActions | undefined>(() => {
     // Applying writes this machine's files through desktop-only commands; the
     // browser client of `flint serve` reviews without them.
     if (!isPlatformTauri() || !folder || !applySessionId) return undefined
     const planFor = (path: string) =>
-      planSandboxApply(workspacePath, applyFolders, path)
+      planSandboxApply(workspacePath, applyFolders, path, copies)
     return {
       planFor,
       probe: (_path, plan) =>
@@ -113,7 +120,7 @@ export function useCoworkEditAuthority({
         return outcome
       },
     }
-  }, [folder, applySessionId, workspacePath, applyFolders, refreshGit])
+  }, [folder, applySessionId, workspacePath, applyFolders, copies, refreshGit])
 
   /**
    * Ask the backend to authorize this folder, then switch the session.

@@ -1497,7 +1497,6 @@ export function CoworkPage() {
             fileDiffs={fileDiffs}
             openToolPath={openToolPath}
             workspacePath={workspacePath}
-            applyFolders={applyFolders}
             sandboxApply={sandboxApply}
             displayToolPath={displayToolPath}
             resolveToolPath={resolveToolPath}
