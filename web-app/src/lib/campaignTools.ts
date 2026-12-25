@@ -504,6 +504,22 @@ async function mergeTool(
   })
 }
 
+/** The plans whose approval is being asked for right now. */
+const beingAsked = new Set<string>()
+
+/**
+ * Close the plans that the coordinator of `made` recorded before it and that
+ * nobody can approve any more: its run ended while the question stood open.
+ */
+async function closeOlderPlans(deps: CampaignToolDeps, made: Campaign): Promise<void> {
+  const all = await deps.api.list().catch(() => [])
+  for (const c of all) {
+    if (c.id === made.id || c.status !== 'planned' || beingAsked.has(c.id)) continue
+    if (c.coordinatorSession !== made.coordinatorSession) continue
+    await deps.api.cancel(c.id, 'replaced by a newer plan').catch(() => undefined)
+  }
+}
+
 async function plan(
   input: Record<string, unknown>,
   call: PendingToolCall,
@@ -572,6 +588,7 @@ async function plan(
         },
         tasks: parsed.tasks,
       })
+      await closeOlderPlans(deps, campaign)
     } catch (e) {
       return fail(`the plan was refused: ${errorText(e)}`)
     }
@@ -586,6 +603,7 @@ async function plan(
   let allowed = false
   // The recommended way until the person picks the other one on the card.
   let access = DEFAULT_TASK_ACCESS
+  beingAsked.add(campaign.id)
   try {
     allowed = await ctx.onApprove(
       call.toolCallId,
@@ -622,6 +640,8 @@ async function plan(
     )
   } catch {
     allowed = false
+  } finally {
+    beingAsked.delete(campaign.id)
   }
   if (ctx.signal?.aborted) {
     return fail(

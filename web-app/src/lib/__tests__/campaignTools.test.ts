@@ -315,6 +315,32 @@ describe('campaign_plan', () => {
     expect(raw.runner.kick).toHaveBeenCalledWith('new1')
   })
 
+  // The run ended while the question stood open: the app was closed, or Stop was
+  // pressed. The coordinator made its plan anew, and the first one waited for ever.
+  it('closes the plan it made before that nobody can approve any more', async () => {
+    const { d, raw, records } = deps()
+    records.push(
+      campaign({ id: 'old', status: 'planned' }),
+      campaign({ id: 'elsewhere', status: 'planned', coordinatorSession: 'another' })
+    )
+    await executeCampaignTool(call('campaign_plan', PLAN), ctx(), d)
+    expect(raw.api.cancel.mock.calls).toEqual([['old', 'replaced by a newer plan']])
+  })
+
+  it('leaves a plan open whose approval is being asked for', async () => {
+    const { d, raw, records } = deps()
+    let answer = (_: boolean) => {}
+    const waits = ctx({ onApprove: vi.fn(() => new Promise<boolean>((r) => (answer = r))) })
+    const first = executeCampaignTool(call('campaign_plan', PLAN), waits, d)
+    await vi.waitFor(() => expect(waits.onApprove).toHaveBeenCalled())
+    records.push(campaign({ id: 'new1', status: 'planned' }))
+    raw.api.create.mockResolvedValueOnce(campaign({ id: 'new2', status: 'planned' }))
+    await executeCampaignTool(call('campaign_plan', PLAN), ctx(), d)
+    expect(raw.api.cancel).not.toHaveBeenCalled()
+    answer(true)
+    expect((await first).isError).toBeFalsy()
+  })
+
   it('puts the task-access choice on the card, recommended by default, and records it', async () => {
     const first = deps()
     const c = ctx({ mode: 'ask' })
