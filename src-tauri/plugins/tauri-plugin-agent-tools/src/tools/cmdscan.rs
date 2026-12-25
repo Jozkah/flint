@@ -1114,6 +1114,11 @@ fn as_it_stands(command: &str) -> Vec<String> {
 /// hold a quote of their own; and on Windows by PowerShell's rules, whatever the
 /// first says. What only the later ways find makes the line one that is not plain.
 pub fn read_commands(command: &str) -> Option<Vec<String>> {
+    // PowerShell's reading knows the comments by itself.
+    if cfg!(windows) { read_text(command) } else { read_text(&without_comments(command)) }
+}
+
+fn read_text(command: &str) -> Option<Vec<String>> {
     let ends = |text: &str| crate::resource::split_words(text).is_some();
     let mut shown = command.to_string();
     let mut out = Some(as_it_stands(command)).filter(|read| ends(command) && read.iter().all(|c| ends(c)));
@@ -1152,6 +1157,82 @@ pub fn read_commands(command: &str) -> Option<Vec<String>> {
     out
 }
 
+/// `command` without its comments, as a POSIX shell reads it. The apostrophe in
+/// `# Let's look` opened a quote, which made the line one that cannot be read, or hid
+/// what stood before the next such comment. Only what is one beyond doubt is left
+/// out, since a command in it is judged by nobody: no quote, bracket or here-document
+/// is open before it, and no quotes have stood in one another.
+fn without_comments(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    let mut documents: std::collections::VecDeque<(String, bool)> = Default::default();
+    // The sign that ends the quote; `$` for that of `$'it\'s'`.
+    let mut quote: Option<char> = None;
+    let mut open = 0i32;
+    let mut ticks = 0usize;
+    let mut nested = false;
+    let mut before = '\n';
+    for line in command.split_inclusive('\n') {
+        if quote.is_none() {
+            if let Some((word, tabs)) = documents.front() {
+                if ends_document(line, word, *tabs) {
+                    documents.pop_front();
+                }
+                out.push_str(line);
+                continue;
+            }
+        }
+        let mut end = line.len();
+        let mut chars = line.char_indices();
+        while let Some((at, c)) = chars.next() {
+            match (quote, c) {
+                (Some('\''), _) if c != '\'' => {}
+                (_, '\\') => {
+                    chars.next();
+                }
+                (Some('$') | Some('\''), '\'') | (Some('"'), '"') => quote = None,
+                (None, '\'') => quote = Some(if before == '$' { '$' } else { '\'' }),
+                (None, '"') => quote = Some('"'),
+                (None, '#')
+                    if !nested && open == 0 && ticks % 2 == 0 && " \t\n;&|()".contains(before) =>
+                {
+                    end = at;
+                    break;
+                }
+                (None, '<') if before != '<' => documents.extend(document_of(&line[at..])),
+                (None, '`') => ticks += 1,
+                (None, '(' | '{') => open += 1,
+                (None, ')' | '}') => open -= 1,
+                (Some('"'), '`') => nested = true,
+                (Some('"'), '(' | '{') if before == '$' => nested = true,
+                _ => {}
+            }
+            before = c;
+        }
+        out.push_str(&line[..end]);
+        if end < line.len() {
+            out.push_str(&line[line.trim_end_matches(['\n', '\r']).len()..]);
+            before = '\n';
+        }
+    }
+    out
+}
+
+/// The word that ends the here-document which `text` begins with, and whether tabs
+/// before it are left out.
+fn document_of(text: &str) -> Option<(String, bool)> {
+    let rest = text.strip_prefix("<<").filter(|rest| !rest.starts_with('<'))?;
+    let tabs = rest.starts_with('-');
+    let word = rest.trim_start_matches('-').trim_start_matches([' ', '\t']);
+    let end = word.find(|c: char| c.is_whitespace() || ";|&<>()".contains(c)).unwrap_or(word.len());
+    let word: String = word[..end].chars().filter(|c| !matches!(c, '\'' | '"' | '\\')).collect();
+    (!word.is_empty()).then_some((word, tabs))
+}
+
+fn ends_document(line: &str, word: &str, tabs: bool) -> bool {
+    let text = line.trim_end_matches(['\n', '\r']);
+    (if tabs { text.trim_start_matches('\t') } else { text }) == word
+}
+
 /// The line with the quotes in its here-documents (`<<EOF`) blanked. Their text is
 /// read by no shell, but its lines stay: a document may be a script for one, and
 /// where its word is not quoted what it computes is run. `None` without one.
@@ -1161,11 +1242,10 @@ fn without_document_quotes(command: &str) -> Option<String> {
     let mut any = false;
     for line in command.split_inclusive('\n') {
         if let Some((word, tabs)) = open.front() {
-            let text = line.trim_end_matches(['\n', '\r']);
-            if (if *tabs { text.trim_start_matches('\t') } else { text }) == word {
+            if ends_document(line, word, *tabs) {
                 open.pop_front();
                 // The word on its own is the end and no command.
-                out.push_str(&line[text.len()..]);
+                out.push_str(&line[line.trim_end_matches(['\n', '\r']).len()..]);
             } else {
                 out.push_str(&line.replace(['\'', '"'], " "));
             }
@@ -1178,15 +1258,10 @@ fn without_document_quotes(command: &str) -> Option<String> {
                 Some(q) if q == *c => quote = None,
                 Some(_) => {}
                 None if matches!(c, '\'' | '"') => quote = Some(*c),
-                None if line[*at..].starts_with("<<") && !line[*at..].starts_with("<<<") && (i == 0 || chars[i - 1].1 != '<') => {
-                    let rest = line[at + 2..].strip_prefix('-');
-                    let word = rest.unwrap_or(&line[at + 2..]).trim_start_matches([' ', '\t']);
-                    let end = word.find(|c: char| c.is_whitespace() || ";|&<>()".contains(c)).unwrap_or(word.len());
-                    let word: String = word[..end].chars().filter(|c| !matches!(c, '\'' | '"' | '\\')).collect();
-                    if !word.is_empty() {
-                        any = true;
-                        open.push_back((word, rest.is_some()));
-                    }
+                None if i == 0 || chars[i - 1].1 != '<' => {
+                    let document = document_of(&line[*at..]);
+                    any |= document.is_some();
+                    open.extend(document);
                 }
                 None => {}
             }
@@ -1559,7 +1634,7 @@ pub fn normalize(command: &str) -> String {
 
 #[cfg(test)]
 mod simple_command_tests {
-    use super::{as_it_stands, powershell_as_posix, simple_commands, NON_PLAIN_MARK};
+    use super::{as_it_stands, powershell_as_posix, read_text, simple_commands, without_comments, NON_PLAIN_MARK};
 
     /// What PowerShell runs, told by its own rules.
     fn powershell(command: &str) -> Vec<String> {
@@ -1596,6 +1671,41 @@ mod simple_command_tests {
         assert!(found.contains(&"rm -rf y".to_string()), "{found:?}");
         let found = simple_commands("bash <<EOF\nrm -rf x\necho it's $(rm -rf z)\nEOF");
         assert!(["rm -rf x", "rm -rf z"].iter().all(|c| found.contains(&c.to_string())), "{found:?}");
+    }
+
+    /// The apostrophe in a comment is no quote, and what is dropped is a comment: a
+    /// command that a shell runs is still there for the guards.
+    #[test]
+    fn a_comment_is_left_out_of_a_posix_line() {
+        for (line, left) in [
+            ("# Let's look\nls -la", "\nls -la"),
+            ("ls # don't\n\t# it's\r\npwd", "ls \n\t\r\npwd"),
+            ("ls;# it's one\nrm -rf x\n# it's two", "ls;\nrm -rf x\n"),
+            ("cat > a.sh <<'EOF'\n# it's text\nEOF\nls # that's all", "cat > a.sh <<'EOF'\n# it's text\nEOF\nls "),
+            ("git commit -m \"one\n# two\nthree\" # don't", "git commit -m \"one\n# two\nthree\" "),
+            ("echo $(ls) `pwd` # it's", "echo $(ls) `pwd` "),
+        ] {
+            assert_eq!(without_comments(line), left, "{line}");
+        }
+        for line in [
+            "echo a#b ${#x} $# \\# '# c' \"# d\" $'it\\'s # e'; rm -rf x",
+            "echo a\\\n#b; rm -rf x",
+            "echo \"$(echo \"a # b\")\"; rm -rf x",
+            "echo \"$(echo \")\" \"a # b's\")\"; rm -rf x",
+            "echo \"${x:-\"a # b\"}\" \"`echo \"a # b\"`\"; rm -rf x",
+            "echo ${x:- # b}; rm -rf x",
+            "echo a\u{a0}# b; rm -rf x",
+            "echo a\r# b; rm -rf x",
+            "echo $(( 1 # 2 )); rm -rf x",
+        ] {
+            assert_eq!(without_comments(line), line);
+        }
+        let read = |line: &str| read_text(&without_comments(line));
+        assert_eq!(read("# Let's look\nls -la"), Some(vec!["ls -la".to_string()]));
+        assert_eq!(
+            read("# it's one\nrm -rf x\n# it's two"),
+            Some(vec!["rm -rf x".to_string()])
+        );
     }
 
     /// What both read alike is listed once, and a rule for its programs covers it.
