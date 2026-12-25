@@ -2435,11 +2435,50 @@ pub(super) async fn execute_offline(plan: &GitPlan, argv: Vec<String>, cwd: &Pat
     execute_with(plan, argv, cwd, true).await
 }
 
+/// What a read prints, whole, for the rest of a pipe. `Err` holds the tool result
+/// where there is nothing to hand on.
+pub async fn output_to_hand_on(plan: &GitPlan, cwd: &Path) -> Result<String, String> {
+    let ran = run_with(plan, argv_for(plan), cwd, false).await?;
+    if ran.out.stdout.len() >= crate::tools::owned::CAPTURE_CAP {
+        return Err(format!(
+            "ERROR: `{}` prints more than {} KB, too much to hand on to the rest of the pipe. Narrow it down: name paths, \
+             or use `-n`, `--stat` or `--name-only`.",
+            ran.shown,
+            crate::tools::owned::CAPTURE_CAP / 1024
+        ));
+    }
+    if ran.out.stdout.is_empty() && !ran.out.status.success() {
+        return Err(ran.render());
+    }
+    Ok(String::from_utf8_lossy(&ran.out.stdout).into_owned())
+}
+
+/// A call that ran, with what its result is told from.
+struct Ran {
+    shown: String,
+    out: std::process::Output,
+    identity: Option<GitIdentity>,
+    url: Option<String>,
+}
+
+impl Ran {
+    fn render(&self) -> String {
+        render_output(&self.shown, &self.out, self.identity.as_ref(), self.url.as_deref())
+    }
+}
+
 async fn execute_with(plan: &GitPlan, argv: Vec<String>, cwd: &Path, offline: bool) -> String {
+    match run_with(plan, argv, cwd, offline).await {
+        Ok(ran) => ran.render(),
+        Err(text) => text,
+    }
+}
+
+async fn run_with(plan: &GitPlan, argv: Vec<String>, cwd: &Path, offline: bool) -> Result<Ran, String> {
     if plan.program == Program::Gh && plan.args.first().map(String::as_str) == Some("pr")
         && plan.args.get(1).map(String::as_str) == Some("create") {
         if let Err(reason) = pr_preflight(plan, cwd).await {
-            return format!("ERROR: pull request not opened: {reason}");
+            return Err(format!("ERROR: pull request not opened: {reason}"));
         }
     }
     let bin = match plan.program {
@@ -2447,10 +2486,10 @@ async fn execute_with(plan: &GitPlan, argv: Vec<String>, cwd: &Path, offline: bo
         Program::Gh => discover_gh(),
     };
     let Some(bin) = bin else {
-        return match plan.program {
+        return Err(match plan.program {
             Program::Git => "ERROR: Git is not installed on this machine. Ask the user to install Git for Windows (or git) and try again.".into(),
             Program::Gh => "ERROR: The GitHub CLI (`gh`) is not installed on this machine. Ask the user to install it and run `gh auth login` themselves, or use `git push` and let them open the pull request.".into(),
-        };
+        });
     };
     let mut cmd = tokio::process::Command::new(&bin);
     jan_process::HostProcessEnv::host_env(&mut cmd);
@@ -2470,11 +2509,11 @@ async fn execute_with(plan: &GitPlan, argv: Vec<String>, cwd: &Path, offline: bo
     };
     let shown = crate::secrets::redact_secrets(&plan.display());
     let out = match crate::tools::owned::output_with_timeout(&mut cmd, Duration::from_secs(secs)).await {
-        Err(_) => return format!("ERROR: `{shown}` timed out after {secs}s and was stopped"),
-        Ok(Err(e)) => return format!("ERROR: could not start {}: {e}", plan.program.as_str()),
+        Err(_) => return Err(format!("ERROR: `{shown}` timed out after {secs}s and was stopped")),
+        Ok(Err(e)) => return Err(format!("ERROR: could not start {}: {e}", plan.program.as_str())),
         Ok(Ok(out)) => out,
     };
-    render_output(&shown, &out, identity.as_ref(), url.as_deref())
+    Ok(Ran { shown, out, identity, url })
 }
 
 /// Nothing the repository's own files can name runs: no hooks, fsmonitor,
@@ -3761,7 +3800,7 @@ mod tests {
     async fn split_git_piece_checks_repo_config() {
         // The null-device split path in handlers/bash.rs must call the same check.
         let src = include_str!("handlers/bash.rs");
-        let at = src.find("Piece::Git { args: argv, dir } =>").expect("split git arm");
+        let at = src.find("async fn host_git_step(").expect("split git step");
         assert!(src[at..at + 1500].contains("check_repo_config"));
         // And that check refuses a planted filter driver in a real repository.
         let Some(bin) = crate::tools::git_native::discover_git() else { return };

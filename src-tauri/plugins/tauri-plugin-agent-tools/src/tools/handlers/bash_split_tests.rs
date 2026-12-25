@@ -190,6 +190,68 @@ async fn a_git_read_in_a_named_folder_runs_there_when_the_run_may_read_it() {
     }
 }
 
+/// How models look at a project: `cd` to it, ask Git, cut the answer short. All of
+/// it is reading and none of it needs the user; what is no part of Git stays in
+/// one shell of the sandbox.
+#[tokio::test]
+async fn git_after_a_cd_and_into_a_pipe_does_not_ask_to_leave_the_sandbox() {
+    if !crate::tools::jail::null_device_refuses_sandbox() {
+        return;
+    }
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("project");
+    let scratch = base.path().join("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let repo = root.join("kit Größe");
+    if repo_with_a_commit(&repo).is_none() {
+        return;
+    }
+    std::fs::write(repo.join("a.txt"), "eins\nzwei Größen\ndrei\n").unwrap();
+    let ctx = ToolContext::new(&root, &root, &[]).with_scratch_root(&scratch);
+    let ran = |command: String| {
+        let ctx = &ctx;
+        async move {
+            let out = bash(&json!({ "command": command }), ctx).await;
+            assert!(!ctx.null_refusal.is_set(), "{command}: {out}");
+            out
+        }
+    };
+
+    let out = ran(format!("cd \"{}\"; git status --short", repo.display())).await;
+    assert!(out.contains(" M a.txt") && !out.contains("ERROR"), "{out}");
+
+    let out = ran("cd 'kit Größe'; git diff | Select-String zwei; Get-ChildItem -Name".into()).await;
+    assert!(out.contains("+zwei Größen") && !out.contains("eins"), "{out}");
+    assert!(out.contains("a.txt") && out.contains("[exit 0]"), "{out}");
+    let left = std::fs::read_dir(scratch.join("jan-bash")).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(left, 0, "what was handed on is gone again");
+
+    let out = ran("cd 'kit Größe'; git show HEAD:a.txt | Set-Content before.txt; Get-Content before.txt".into()).await;
+    assert!(out.contains("one") && std::fs::read_to_string(repo.join("before.txt")).unwrap().trim() == "one", "{out}");
+
+    let out = ran("$n = 41 + 1\nforeach ($i in 1..2) {\n  Write-Output \"n=$n i=$i\"\n}\ngit -C 'kit Größe' log -1 --format=%s".into()).await;
+    assert!(out.contains("n=42 i=2") && out.contains("first commit") && !out.contains("ERROR"), "{out}");
+}
+
+/// Git's refusal is one of the answers. The steps around it have run, or run.
+#[tokio::test]
+async fn a_git_step_that_fails_does_not_swallow_the_others() {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().to_path_buf();
+    if repo_with_a_commit(&root).is_none() {
+        return;
+    }
+    let ctx = ToolContext::new(&root, &root, &[]).with_scratch_root(&root);
+    let config = root.join(".git").join("config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("[filter \"x\"]\n\tclean = calc\n");
+    std::fs::write(&config, text).unwrap();
+    let mut ctx = ctx;
+    ctx.sandbox = false;
+    let out = run_split_read_only(&json!({}), &ctx, &root, split("echo before; git status; echo after")).await;
+    assert!(out.contains("before") && out.contains("ERROR: git:") && out.contains("after"), "{out}");
+}
+
 /// A file that was moved into the project keeps its old permissions. One that the
 /// command names is opened before it runs, one it comes across after it failed.
 #[cfg(windows)]

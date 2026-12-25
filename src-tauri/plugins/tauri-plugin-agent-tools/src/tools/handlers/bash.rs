@@ -16,8 +16,9 @@ fn split_git_cwd(
     crate::tools::git_tool::resolve_cwd(named.as_deref(), plan, roots)
 }
 
-/// Whether every folder the git steps name with `-C` is one this run may read.
-/// When one is not, the command keeps its approval instead of failing.
+/// Whether every folder the git steps run in is one this run may read, and what
+/// they say can be handed to the sandbox where something there reads it. When not,
+/// the command keeps its approval instead of failing.
 pub(super) fn split_folders_allowed(
     ctx: &ToolContext<'_>,
     start: &Path,
@@ -26,7 +27,8 @@ pub(super) fn split_folders_allowed(
     use super::super::nul_programs::Piece;
     let roots = crate::tools::git_tool::Roots::from_ctx(ctx);
     pieces.iter().all(|piece| match piece {
-        Piece::Git { args, dir: Some(dir) } => crate::tools::git_tool::plan("git", args)
+        Piece::Git { pipe: Some(_), .. } if ctx.scratch_root.is_none() => false,
+        Piece::Git { args, dir: Some(dir), .. } => crate::tools::git_tool::plan("git", args)
             .and_then(|plan| split_git_cwd(Some(dir), start, &plan, &roots))
             .is_ok(),
         _ => true,
@@ -36,7 +38,7 @@ pub(super) fn split_folders_allowed(
 /// Run the pieces of a read-only command in order and join what they say.
 /// Shell steps run in the sandbox as the same `bash` call; git steps run by
 /// the host's git, confined to the folders the run may use. `start` is where
-/// the shell starts, which a relative `git -C <dir>` is resolved against.
+/// the shell starts, which the folder of a git step is resolved against.
 pub(super) fn run_split_read_only<'a>(
     args: &'a serde_json::Value,
     ctx: &'a ToolContext<'_>,
@@ -49,35 +51,60 @@ pub(super) fn run_split_read_only<'a>(
         let mut out: Vec<String> = Vec::new();
         for piece in pieces {
             let text = match piece {
-                Piece::Shell(step) => {
-                    let mut a = args.clone();
-                    if let Some(obj) = a.as_object_mut() {
-                        obj.insert("command".into(), serde_json::Value::String(step));
-                    }
-                    bash(&a, ctx).await
-                }
-                Piece::Git { args: argv, dir } => {
-                    let plan = match crate::tools::git_tool::plan("git", &argv) {
-                        Ok(p) => p,
-                        Err(e) => return format!("ERROR: git: {e}"),
-                    };
-                    let cwd = match split_git_cwd(dir.as_deref(), start, &plan, &roots) {
-                        Ok(c) => c,
-                        Err(e) => return format!("ERROR: git: {e}"),
-                    };
-                    if let Err(e) = crate::tools::git_tool::check_repo_config(&cwd).await {
-                        return format!("ERROR: git: {e}");
-                    }
-                    if let Err(e) = crate::tools::git_tool::check_diff_in_work_tree(&plan, &cwd).await {
-                        return format!("ERROR: git: {e}");
-                    }
-                    crate::tools::git_tool::execute(&plan, &cwd).await
+                Piece::Shell(step) => bash(&with_command(args, step), ctx).await,
+                Piece::Git { args: argv, dir, pipe } => {
+                    host_git_step(args, ctx, start, &roots, (&argv, dir.as_deref()), pipe)
+                        .await
+                        .unwrap_or_else(|e| format!("ERROR: git: {e}"))
                 }
             };
             out.push(text);
         }
         out.join("\n")
     })
+}
+
+/// The same `bash` call with another command.
+fn with_command(args: &serde_json::Value, command: String) -> serde_json::Value {
+    let mut args = args.clone();
+    if let Some(obj) = args.as_object_mut() {
+        obj.insert("command".into(), serde_json::Value::String(command));
+    }
+    args
+}
+
+/// One git step by the host's git, and in the sandbox what reads its output. That
+/// comes by way of a file, since the two do not share a pipe.
+async fn host_git_step(
+    args: &serde_json::Value,
+    ctx: &ToolContext<'_>,
+    start: &Path,
+    roots: &crate::tools::git_tool::Roots,
+    (argv, dir): (&[String], Option<&str>),
+    pipe: Option<crate::tools::nul_programs::Pipe>,
+) -> Result<String, String> {
+    use crate::tools::git_tool;
+    let plan = git_tool::plan("git", argv)?;
+    let cwd = split_git_cwd(dir, start, &plan, roots)?;
+    git_tool::check_repo_config(&cwd).await?;
+    git_tool::check_diff_in_work_tree(&plan, &cwd).await?;
+    let Some(pipe) = pipe else {
+        return Ok(git_tool::execute(&plan, &cwd).await);
+    };
+    let said = match git_tool::output_to_hand_on(&plan, &cwd).await {
+        Ok(said) => said,
+        Err(failed) => return Ok(failed),
+    };
+    let file = write_temp_output(&said, ctx.scratch_root).ok_or("its output could not be handed on to the rest of the pipe")?;
+    let source = file.display().to_string().replace('\'', "''");
+    let rest = format!("{}Get-Content -LiteralPath '{source}' -Encoding UTF8 | {}", pipe.moves, pipe.into);
+    let mut call = with_command(args, rest);
+    if let Some(obj) = call.as_object_mut() {
+        obj.remove("background");
+    }
+    let read = bash(&call, ctx).await;
+    remove_spill_file(&file);
+    Ok(format!("$ {} | {}\n{read}", crate::secrets::redact_secrets(&plan.display()), pipe.into))
 }
 
 mod outcome;
