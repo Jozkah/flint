@@ -5,7 +5,9 @@ import { useThreads } from '@/hooks/useThreads'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { allApprovalRequests, useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
+import { emptyReplyReason } from '@/lib/rooms/emptyReply'
 import { useRoomsStore } from '@/lib/rooms/store'
+import type { RoomMessage } from '@/lib/rooms/types'
 import { getRoomPersistence } from '@/lib/rooms/persistence'
 import { pageOf, uiMessageText, type RemoteSources } from './handlers'
 import { coworkDetailOf, messageExtrasOf, roomDetailOf, toolStepsOf } from './details'
@@ -30,6 +32,13 @@ import {
   chatActivePath,
   speakerOf,
 } from './sessionViews'
+
+/** Why a room message is not a full answer: it failed, was stopped, or has no text. */
+function roomNotesOf(m: RoomMessage): Pick<RemoteMessage, 'notes'> {
+  if (m.error) return { notes: [{ kind: 'error', text: m.error.message }] }
+  const stopped = m.status === 'interrupted' ? t('rooms:transcript.interrupted') : emptyReplyReason(m, t)
+  return stopped ? { notes: [{ kind: 'stopped', text: stopped }] } : {}
+}
 
 /** Sessions: lists, what is running, and their messages. */
 export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'rooms' | 'running' | 'chatMessages' | 'chatMessagesPage' | 'coworkMessages' | 'roomMessages' | 'roomDetail' | 'coworkDetail' | 'streamSnapshot' | 'queue' | 'coworkChanges' | 'coworkActivity'> = {
@@ -115,11 +124,7 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
               ...('participantId' in r.message.author
                 ? speakerOf(room, r.message.author.participantId)
                 : {}),
-              ...(r.message.error
-                ? { notes: [{ kind: 'error' as const, text: r.message.error.message }] }
-                : r.message.status === 'interrupted'
-                  ? { notes: [{ kind: 'stopped' as const, text: t('rooms:transcript.interrupted') }] }
-                  : {}),
+              ...roomNotesOf(r.message),
             },
           ]
         : []

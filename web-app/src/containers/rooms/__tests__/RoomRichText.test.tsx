@@ -72,6 +72,12 @@ describe('a turn that wrote no answer', () => {
     expect(screen.getByTestId('empty-reply-thought')).toHaveTextContent('Let me think about mul...')
   })
 
+  it.each(['final-position', 'vote'] as const)('says so for an empty %s too', (kind) => {
+    const msg = makeMessage({ kind, text: '', finishReason: 'length', usage: { inputTokens: 10, outputTokens: 8192, estimated: false } })
+    render(<RoomTranscript room={makeRoom()} journal={asJournal([msg])} liveTurn={null} />)
+    expect(screen.getByTestId('empty-reply')).toHaveTextContent('8192 tokens')
+  })
+
   it('says a tool-only turn used tools', () => {
     const msg = makeMessage({ text: '', toolCalls: [{ name: 'read', ok: true, args: { path: 'a' } }] })
     render(<RoomTranscript room={makeRoom()} journal={asJournal([msg])} liveTurn={null} />)
