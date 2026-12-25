@@ -46,7 +46,8 @@
       "interrupted": "Interrupted: resume to continue",
       "done": "All done",
       "failed": "Stopped: something failed",
-      "cancelled": "Cancelled"
+      "cancelled": "Cancelled",
+      "gateFailed": "Final checks failed: the work is merged but not verified"
     },
     "group": {
       "needs-you": "Needs you",
@@ -65,7 +66,10 @@
       "waiting": "Waiting for {{names}}",
       "queued": "Queued",
       "merged": "Merged",
-      "skipped": "Skipped"
+      "skipped": "Skipped",
+      "verifyBlocked": "Finished, but the check could not decide",
+      "resolving": "Resolving a clash",
+      "waitingSkipped": "Waiting for {{names}}, which was skipped"
     },
     "files_one": "{{count}} file, +{{added}} -{{removed}}",
     "files_other": "{{count}} files, +{{added}} -{{removed}}",

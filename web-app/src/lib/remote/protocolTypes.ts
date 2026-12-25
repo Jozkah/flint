@@ -284,6 +284,15 @@ export type RemoteApproval = {
   origin?: string
   /** The diff a file-changing call would make, cut to a phone-sized length. */
   preview?: string
+  /** The card's own words for yes and no, when they are not the usual ones. */
+  allowLabel?: string
+  denyLabel?: string
+  /** Yes needs the computer (a folder is picked there); no works here. */
+  onComputer?: boolean
+  /** Lines of a write that look like a secret, with the value masked. */
+  found?: { where: string; rule: string; snippet: string }[]
+  /** A question answered together with yes, e.g. how campaign tasks work. */
+  choice?: { question: string; options: { id: string; label: string; description?: string }[]; defaultId: string }
 }
 export type ApprovalsListResult = { approvals: RemoteApproval[] }
 

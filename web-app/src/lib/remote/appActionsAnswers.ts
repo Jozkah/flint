@@ -2,29 +2,19 @@
 // interrupted turns.
 
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
-import {
-  allApprovalRequests,
-  canTemporarilyAllowGit,
-  useToolApprovalRequests,
-} from '@/hooks/useToolApprovalRequests'
+import { allApprovalRequests, useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { answerAsk } from '@/lib/coworkRunner'
 import { appAsks } from './appAsks'
 import { appPrompts, respondAppPrompt } from './appPrompts'
-import { describePermissionRequest } from '@/lib/permissionRequest'
+import { offeredScopes } from './details'
 import { remoteApi } from './api'
 import { waitForChatActions } from './composer'
-import type { ApprovalScopeWire, RemoteActions } from './actions'
-
-const SCOPE_WIRE = {
-  'allow-git-temporary': 'temporary',
-  'allow-once': 'once',
-  'allow-thread': 'thread',
-  'allow-always': 'always',
-} as const
+import type { RemoteActions } from './actions'
 
 export function answerActions(): Pick<
   RemoteActions,
   | 'findApproval'
+  | 'chooseApproval'
   | 'resolveApproval'
   | 'findAsk'
   | 'answerAsk'
@@ -40,15 +30,15 @@ export function answerActions(): Pick<
         (a) => a.requestId === requestId
       )
       if (!entry) return null
-      const scopes: ApprovalScopeWire[] = describePermissionRequest(entry).scopesOffered.map(
-        (s) => SCOPE_WIRE[s]
-      )
-      // The desktop card's "Allow all temporarily" (#45), when it may cover this call.
-      if (canTemporarilyAllowGit(entry.toolName, entry.input, entry.threadIsEphemeral === true)) {
-        scopes.push('temporary')
+      return {
+        toolCallId: entry.toolCallId,
+        scopes: offeredScopes(entry),
+        ...(entry.choice ? { choices: entry.choice.options.map((o) => o.id) } : {}),
       }
-      return { toolCallId: entry.toolCallId, scopes }
     },
+
+    chooseApproval: (toolCallId, requestId, optionId) =>
+      useToolApprovalRequests.getState().chooseOption(toolCallId, requestId, optionId),
 
     resolveApproval: (toolCallId, requestId, decision) =>
       useToolApprovalRequests.getState().resolveApproval(toolCallId, decision, requestId),

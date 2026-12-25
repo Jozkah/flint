@@ -1363,7 +1363,8 @@
       "interrupted": "Przerwana: wznów, aby kontynuować",
       "done": "Wszystko gotowe",
       "failed": "Zatrzymana: coś się nie powiodło",
-      "cancelled": "Anulowana"
+      "cancelled": "Anulowana",
+      "gateFailed": "Końcowe kontrole nie przeszły: praca jest scalona, ale niezweryfikowana"
     },
     "group": {
       "needs-you": "Wymaga Ciebie",
@@ -1382,7 +1383,10 @@
       "waiting": "Czeka na: {{names}}",
       "queued": "W kolejce",
       "merged": "Scalone",
-      "skipped": "Pominięte"
+      "skipped": "Pominięte",
+      "verifyBlocked": "Zakończone, ale kontrola nie mogła rozstrzygnąć",
+      "resolving": "Rozwiązywanie konfliktu",
+      "waitingSkipped": "Czeka na: {{names}} (pominięte)"
     },
     "files_one": "Plików: {{count}}, +{{added}} -{{removed}}",
     "files_other": "Plików: {{count}}, +{{added}} -{{removed}}",

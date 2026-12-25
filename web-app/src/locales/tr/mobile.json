@@ -1329,7 +1329,8 @@
       "interrupted": "Kesintiye uğradı: devam etmek için sürdürün",
       "done": "Hepsi bitti",
       "failed": "Durdu: bir şey başarısız oldu",
-      "cancelled": "İptal edildi"
+      "cancelled": "İptal edildi",
+      "gateFailed": "Son kontroller başarısız oldu: iş birleştirildi ama doğrulanmadı"
     },
     "group": {
       "needs-you": "Sizi bekliyor",
@@ -1348,7 +1349,10 @@
       "waiting": "{{names}} bekleniyor",
       "queued": "Sırada",
       "merged": "Birleştirildi",
-      "skipped": "Atlandı"
+      "skipped": "Atlandı",
+      "verifyBlocked": "Bitti, ancak kontrol karar veremedi",
+      "resolving": "Çakışma çözülüyor",
+      "waitingSkipped": "Atlanan {{names}} bekleniyor"
     },
     "files_one": "{{count}} dosya, +{{added}} -{{removed}}",
     "files_other": "{{count}} dosya, +{{added}} -{{removed}}",

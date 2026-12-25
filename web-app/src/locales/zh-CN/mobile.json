@@ -1329,7 +1329,8 @@
       "interrupted": "已中断：继续以接着运行",
       "done": "全部完成",
       "failed": "已停止：出现了故障",
-      "cancelled": "已取消"
+      "cancelled": "已取消",
+      "gateFailed": "最终检查失败：工作已合并但未通过验证"
     },
     "group": {
       "needs-you": "需要你处理",
@@ -1348,7 +1349,10 @@
       "waiting": "等待 {{names}}",
       "queued": "排队中",
       "merged": "已合并",
-      "skipped": "已跳过"
+      "skipped": "已跳过",
+      "verifyBlocked": "已完成，但检查无法给出结论",
+      "resolving": "正在解决冲突",
+      "waitingSkipped": "等待 {{names}}（已被跳过）"
     },
     "files_one": "{{count}} 个文件，+{{added}} -{{removed}}",
     "files_other": "{{count}} 个文件，+{{added}} -{{removed}}",

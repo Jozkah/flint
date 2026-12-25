@@ -1313,7 +1313,8 @@
       "interrupted": "중단됨: 재개하면 계속됩니다",
       "done": "모두 완료",
       "failed": "중지됨: 문제가 발생했습니다",
-      "cancelled": "취소됨"
+      "cancelled": "취소됨",
+      "gateFailed": "최종 검사에 실패했습니다. 작업은 병합되었지만 검증되지 않았습니다"
     },
     "group": {
       "needs-you": "확인 필요",
@@ -1332,7 +1333,10 @@
       "waiting": "{{names}}을(를) 기다리는 중",
       "queued": "대기 중",
       "merged": "병합됨",
-      "skipped": "건너뜀"
+      "skipped": "건너뜀",
+      "verifyBlocked": "작업은 끝났지만 검사에서 판단하지 못했습니다",
+      "resolving": "충돌 해결 중",
+      "waitingSkipped": "건너뛴 {{names}}을(를) 기다리는 중"
     },
     "files_one": "파일 {{count}}개, +{{added}} -{{removed}}",
     "files_other": "파일 {{count}}개, +{{added}} -{{removed}}",

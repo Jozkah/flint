@@ -403,6 +403,7 @@ svg.i{width:16px;height:16px;flex:none}
 .rm{border:.8px solid var(--border);border-radius:12px;background:var(--card);padding:10px 12px;margin-bottom:8px;font-size:13.5px;line-height:1.55}
 .rm .who{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted-foreground);margin-bottom:4px;flex-wrap:wrap}
 .rm .who b{font-weight:600}
+.rmnote{padding:0 8px;margin:0 0 8px;text-align:center;font-size:12px;color:var(--muted-foreground);white-space:pre-wrap;overflow-wrap:anywhere}
 .rm .tools{display:flex;gap:5px;margin:2px 0 6px;flex-wrap:wrap}
 .tchip{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border-radius:6px;font:11.5px/1 var(--mono);background:color-mix(in srgb,var(--tk) 12%,transparent);color:var(--tk)}
 .tchip svg.i{width:11px;height:11px}

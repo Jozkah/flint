@@ -1363,7 +1363,8 @@
       "interrupted": "Přerušeno: pokračujte obnovením",
       "done": "Vše hotovo",
       "failed": "Zastaveno: něco selhalo",
-      "cancelled": "Zrušeno"
+      "cancelled": "Zrušeno",
+      "gateFailed": "Závěrečné kontroly selhaly: práce je sloučená, ale neověřená"
     },
     "group": {
       "needs-you": "Potřebují vás",
@@ -1382,7 +1383,10 @@
       "waiting": "Čeká na {{names}}",
       "queued": "Ve frontě",
       "merged": "Sloučeno",
-      "skipped": "Přeskočeno"
+      "skipped": "Přeskočeno",
+      "verifyBlocked": "Dokončeno, ale kontrola nedokázala rozhodnout",
+      "resolving": "Řeší se kolize",
+      "waitingSkipped": "Čeká na {{names}}, což bylo přeskočeno"
     },
     "files_one": "{{count}} soubor, +{{added}} -{{removed}}",
     "files_few": "{{count}} soubory, +{{added}} -{{removed}}",

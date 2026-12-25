@@ -1329,7 +1329,8 @@
       "interrupted": "已中斷：繼續以接著執行",
       "done": "全部完成",
       "failed": "已停止：發生了錯誤",
-      "cancelled": "已取消"
+      "cancelled": "已取消",
+      "gateFailed": "最終檢查失敗：工作已合併但未通過驗證"
     },
     "group": {
       "needs-you": "需要你處理",
@@ -1348,7 +1349,10 @@
       "waiting": "等待 {{names}}",
       "queued": "排隊中",
       "merged": "已合併",
-      "skipped": "已略過"
+      "skipped": "已略過",
+      "verifyBlocked": "已完成，但檢查無法做出判斷",
+      "resolving": "正在解決衝突",
+      "waitingSkipped": "等待 {{names}}（已被略過）"
     },
     "files_one": "{{count}} 個檔案，+{{added}} -{{removed}}",
     "files_other": "{{count}} 個檔案，+{{added}} -{{removed}}",

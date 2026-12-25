@@ -1,0 +1,175 @@
+// Cowork, Rooms and approvals as the remote gives them, next to the desktop.
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const h = vi.hoisted(() => ({
+  read: vi.fn(),
+  room: { room: {}, journal: [] as unknown[] },
+}))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
+vi.mock('@janhq/tauri-plugin-agent-tools-api', async (original) => ({
+  ...(await original<object>()),
+  projectReadFile: h.read,
+  projectListDir: vi.fn(async (_d: string, root: string) => ({ entries: [{ name: root, relPath: root, isDir: false }], truncated: false })),
+  sessionWorkspacePath: async (_d: string, id: string) => `C:/data/sandbox/${id}`,
+}))
+vi.mock('@/lib/assetPath', () => ({ toAssetUrl: async (p: string) => `asset://${p}` }))
+vi.mock('@/hooks/useServiceHub', () => ({ getServiceHub: () => ({ app: () => ({ getJanDataFolder: async () => 'C:/data' }) }) }))
+vi.mock('@/lib/rooms/persistence', () => ({ getRoomPersistence: () => ({ getRoom: async () => h.room, listRooms: async () => [] }) }))
+
+import { useCoworkSessions } from '@/hooks/useCoworkSessions'
+import { useCoworkUserEdits } from '@/hooks/useCoworkUserEdits'
+import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
+import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
+import { useRoomsStore } from '@/lib/rooms/store'
+import { coworkExtras } from '../appExtrasCowork'
+import { approvalOf, todosOf } from '../details'
+import { startRemoteEventForwarding } from '../events'
+import { appSources } from '../sources'
+
+const wrote = (path: string, id = 't1') => ({
+  role: 'tool',
+  id,
+  name: 'write',
+  args: { path, content: '<h1>Hi</h1>' },
+  content: `Created ${path}`,
+  result: `Created ${path}`,
+  status: 'done',
+})
+const session = (over: Record<string, unknown>) =>
+  useCoworkSessions.setState({ sessions: [{ id: 'w1', title: 'S', folder: null, turns: [], messages: [], updated: 1, ...over }] } as never)
+const files: Record<string, string> = {}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  for (const k of Object.keys(files)) delete files[k]
+  h.read.mockImplementation(async (_d: string, root: string, rel: string) => {
+    const content = files[`${root}/${rel}`]
+    if (content === undefined) throw new Error('not found')
+    return { content, oversized: false, binary: false }
+  })
+  vi.stubGlobal('fetch', async (url: string) => {
+    const content = files[url.replace('asset://', '')]
+    return content === undefined ? new Response('', { status: 404 }) : new Response(content)
+  })
+  useCoworkWorktrees.setState({ bySession: {} } as never)
+  useCoworkUserEdits.setState({ bySession: {} } as never)
+  useRoomsStore.setState({ summaries: [], runningRoomIds: [], room: null } as never)
+})
+
+describe('the files of a Cowork session', () => {
+  it('previews a page made in a session without a folder', async () => {
+    files['C:/data/sandbox/w1/radar.html'] = '<h1>Radar</h1>'
+    session({ turns: [wrote('radar.html')] })
+    expect(await coworkExtras.coworkPreview('w1')).toMatchObject({ kind: 'html', content: '<h1>Radar</h1>' })
+  })
+
+  it('previews what a review-only session made, not the folder’s own file', async () => {
+    files['C:/data/sandbox/w1/radar.html'] = 'new'
+    files['C:/work/radar.html'] = 'old'
+    session({ folder: 'C:/work', access: 'review-only', turns: [wrote('radar.html')] })
+    expect((await coworkExtras.coworkPreview('w1'))?.content).toBe('new')
+  })
+
+  it('reads a worktree session’s files from its worktree', async () => {
+    files['C:/data/worktrees/w1/radar.html'] = 'tree'
+    files['C:/work/radar.html'] = 'old'
+    session({ folder: 'C:/work', access: 'managed-worktree', turns: [wrote('radar.html')] })
+    useCoworkWorktrees.setState({ bySession: { w1: { path: 'C:/data/worktrees/w1', branch: 'b', kind: 'worktree' } } } as never)
+    expect((await coworkExtras.coworkPreview('w1'))?.content).toBe('tree')
+    expect((await coworkExtras.coworkFile('w1', 'radar.html'))?.content).toBe('tree')
+    expect((await coworkExtras.coworkFiles('w1'))?.root).toBe('C:/data/worktrees/w1')
+  })
+
+  it('reads nothing from the sandbox that the session did not make', async () => {
+    files['C:/data/sandbox/w1/.flint/secret.txt'] = 'no'
+    session({ turns: [wrote('radar.html')] })
+    expect((await coworkExtras.coworkPreview('w1', '.flint/secret.txt'))?.content).toBeNull()
+    expect((await coworkExtras.coworkPreview('w1', '../w2/radar.html'))?.content).toBeNull()
+  })
+})
+
+describe('a Cowork session’s side panel', () => {
+  it('keeps the subagents of a finished run after a restart', () => {
+    session({ subagents: [{ runId: 'r1', name: 'scout', status: 'done', startedAt: 1, turns: [] }] })
+    expect(appSources.coworkActivity?.('w1')?.subagents.map((s) => s.name)).toEqual(['scout'])
+  })
+
+  it('lists the changes the desktop lists: saves by hand too, Flint’s own files not', async () => {
+    const written = (path: string, id: string) => ({ ...wrote(path, id), diff: '+1 a' })
+    session({ folder: 'C:/work', turns: [written('a.md', 't1'), written('C:/data/sandbox/w1/.flint/memory.md', 't2')] })
+    useCoworkUserEdits.getState().record('w1', { path: 'b.md', writtenPath: 'b.md', where: 'real', diff: '+1 b', at: 1 })
+    const changes = await appSources.coworkChanges?.('w1')
+    expect(changes?.files.map((f) => f.path)).toEqual(['a.md', 'b.md'])
+  })
+
+  it('counts a dropped to-do as finished', () => {
+    const list = { phases: [{ tasks: [{ content: 'a', status: 'completed' }, { content: 'b', status: 'abandoned' }] }] }
+    expect(todosOf(list as never).map((t) => t.status)).toEqual(['completed', 'completed'])
+  })
+})
+
+describe('approvals', () => {
+  const t = (key: string) => key
+  const ask = (over: object) => approvalOf({ requestId: 'q', threadId: 'w1', toolName: 'write', input: { path: 'a.env', content: 'KEY=abc123' }, ...over }, t)
+
+  it('warns about a secret and never sends it', () => {
+    const a = ask({ secret: [{ file: 'a.env', line: 1, rule: 'Generic key', snippet: 'KEY=***' }], shownInput: { path: 'a.env', content: 'KEY=***' } })
+    expect(a.title).toBe('permissions:secretWrite.title')
+    expect(a.allowLabel).toBe('permissions:secretWrite.writeAnyway')
+    expect(a.scopes.map((s) => s.scope)).toEqual(['once'])
+    expect(a.found).toEqual([{ where: 'a.env:1', rule: 'Generic key', snippet: 'KEY=***' }])
+    expect(JSON.stringify(a)).not.toContain('abc123')
+  })
+
+  it('offers no yes for a request whose run is gone', () => {
+    expect(ask({ held: 'room paused' })).toMatchObject({ scopes: [], denyLabel: 'rooms:approvals.dismiss', why: 'rooms:approvals.heldHint' })
+  })
+
+  it('sends the folder question to the computer, where the folder is picked', () => {
+    expect(ask({ toolName: 'attach_folder', input: {} })).toMatchObject({
+      title: 'permissions:childApprovals.attachFolder.title',
+      denyLabel: 'permissions:childApprovals.attachFolder.decline',
+      scopes: [],
+      onComputer: true,
+    })
+  })
+
+  it('passes on the choice a request asks for', () => {
+    const choice = { question: 'How?', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], defaultId: 'a' }
+    expect(ask({ choice }).choice).toEqual(choice)
+  })
+
+  it('tells the phone when a request can only be answered on its card', async () => {
+    const events: { type: string; openToAnswer?: boolean }[] = []
+    const stop = startRemoteEventForwarding((e) => void events.push(e as never))
+    void useToolApprovalRequests.getState().requestApproval('tc1', 'create_campaign', 'w1', undefined, { choice: { question: 'How?', options: [{ id: 'a', label: 'A' }], defaultId: 'a' } })
+    void useToolApprovalRequests.getState().requestApproval('tc2', 'bash', 'w1', undefined, { input: { command: 'ls' } })
+    await vi.waitFor(() => expect(events.filter((e) => e.type === 'approval.requested').map((e) => Boolean(e.openToAnswer))).toEqual([true, false]))
+    stop()
+  })
+
+  it('names the room a request came from', async () => {
+    useRoomsStore.setState({ summaries: [{ id: 'r1', title: 'R', status: 'paused', updatedAt: 1 }] } as never)
+    const events: { type: string; kind?: string }[] = []
+    const stop = startRemoteEventForwarding((e) => void events.push(e as never))
+    void useToolApprovalRequests.getState().requestApproval('tc', 'bash', 'r1', undefined, { input: { command: 'ls' }, origin: 'Ada' })
+    await vi.waitFor(() => expect(events.find((e) => e.type === 'approval.requested')).toMatchObject({ kind: 'room' }))
+    stop()
+  })
+})
+
+describe('a room’s transcript', () => {
+  it('sets notes apart from speakers and says why a turn failed', async () => {
+    const m = (id: string, over: object) => ({ type: 'message', message: { id, text: '', createdAt: 1, status: 'complete', kind: 'speech', ...over } })
+    h.room = {
+      room: { participants: [] },
+      journal: [
+        m('n', { kind: 'system', author: { kind: 'system' }, text: 'Stopped by user' }),
+        m('f', { author: { kind: 'participant', participantId: 'p', name: 'Ada' }, status: 'failed', error: { code: 'x', message: 'No key' } }),
+      ],
+    }
+    const [note, failed] = await appSources.roomMessages('r1')
+    expect(note).toMatchObject({ role: 'system', text: 'Stopped by user' })
+    expect(failed.notes).toEqual([{ kind: 'error', text: 'No key' }])
+  })
+})

@@ -82,7 +82,8 @@ export function coworkTurnsOf(id: string) {
   return {
     session,
     turns: [...(session.turns ?? []), ...live],
-    subagents: run.subagents[id] ?? [],
+    // Live ones while the app runs; a finished run's are kept on the session.
+    subagents: run.subagents[id] ?? session.subagents ?? [],
     running: Boolean(run.runs[id]),
   }
 }

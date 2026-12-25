@@ -3,7 +3,7 @@ import { TopBack } from '../shell/TopBar'
 import { I, type IconId } from '../ui/icons'
 import { Empty, Pills } from '../ui/bits'
 import { ago } from '../ui/format'
-import { respond } from '../ui/respond'
+import { needsCard, respond } from '../ui/respond'
 import { PromptCard } from '../ui/PromptCard'
 import { go, openSheet, useApp } from '../state/app'
 import { useRpc } from '../state/rpc'
@@ -102,12 +102,14 @@ export default function Notifications() {
                     {a.title}
                   </span>
                   <span style={{ display: 'flex', gap: 6, marginTop: 2 }}>
-                    <button type="button" className="btn sm dan" onClick={() => void respond(a, 'deny')}>
-                      {t('common.deny')}
+                    <button type="button" className="btn sm dan" onClick={() => void respond(a, 'deny', undefined, a.denyLabel)}>
+                      {a.denyLabel ?? t('common.deny')}
                     </button>
-                    <button type="button" className="btn sm pri" onClick={() => void respond(a, 'allow')}>
-                      {t('common.allowOnce')}
-                    </button>
+                    {!needsCard(a) && (
+                      <button type="button" className="btn sm pri" onClick={() => void respond(a, 'allow')}>
+                        {t('common.allowOnce')}
+                      </button>
+                    )}
                     <button type="button" className="btn sm" onClick={() => go(routeFor(a.threadId, sessions))}>
                       {t('common.open')}
                     </button>

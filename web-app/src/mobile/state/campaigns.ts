@@ -13,6 +13,7 @@ type Model = Parameters<typeof headlineOf>[0]
 export const modelOf = (c: CampaignWire): Model => ({
   status: c.status as Model['status'],
   tasks: c.tasks.map(taskModel),
+  gate: c.gate,
 })
 
 export const taskModel = (x: CampaignTaskWire): CampaignTask =>
@@ -38,7 +39,7 @@ export function headlineText(h: Headline): string {
 /** A campaign that needs the person right now. */
 export const needsYou = (c: CampaignWire): boolean => {
   const h = headlineOf(modelOf(c))
-  return h.key === 'attention' || h.key === 'review'
+  return h.key === 'attention' || h.key === 'review' || h.key === 'gateFailed'
 }
 
 /** Newest first, campaigns that are moving ahead of finished ones. */

@@ -1313,7 +1313,8 @@
       "interrupted": "中断されました: 再開して続行してください",
       "done": "すべて完了しました",
       "failed": "停止しました: 失敗したものがあります",
-      "cancelled": "キャンセル済み"
+      "cancelled": "キャンセル済み",
+      "gateFailed": "最終チェックに失敗しました: 作業はマージされましたが、検証されていません"
     },
     "group": {
       "needs-you": "対応が必要",
@@ -1332,7 +1333,10 @@
       "waiting": "{{names}} を待っています",
       "queued": "待機中",
       "merged": "マージ済み",
-      "skipped": "スキップ済み"
+      "skipped": "スキップ済み",
+      "verifyBlocked": "作業は終わりましたが、チェックで判断できませんでした",
+      "resolving": "競合を解決中",
+      "waitingSkipped": "{{names}} を待っていますが、スキップされました"
     },
     "files_one": "{{count}} 個のファイル、+{{added}} -{{removed}}",
     "files_other": "{{count}} 個のファイル、+{{added}} -{{removed}}",

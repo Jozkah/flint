@@ -183,8 +183,8 @@ describe('phone Campaigns', () => {
       status: { approvalsWaiting: 1, questionsWaiting: 0, promptsWaiting: 0, runs: [], modelsLoaded: 0 },
       'approvals.list': {
         approvals: [
-          { requestId: 'r1', threadId: 'coord', toolName: 'campaign_plan', title: 'Start a campaign of 4 tasks', consequences: [], kind: 'cowork', createdAt: 1 },
-          { requestId: 'r2', threadId: 'other', toolName: 'bash', title: 'Unrelated', consequences: [], kind: 'cowork', createdAt: 1 },
+          { requestId: 'r1', threadId: 'coord', toolName: 'campaign_plan', title: 'Start a campaign of 4 tasks', consequences: [], argumentsJson: '{}', scopes: [{ scope: 'once', label: 'Allow once', explanation: '', broader: false }] },
+          { requestId: 'r2', threadId: 'other', toolName: 'bash', title: 'Unrelated', consequences: [], argumentsJson: '{}', scopes: [{ scope: 'once', label: 'Allow once', explanation: '', broader: false }] },
         ],
       },
     })

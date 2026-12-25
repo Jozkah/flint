@@ -1346,7 +1346,8 @@
       "interrupted": "Bị gián đoạn: hãy tiếp tục để chạy tiếp",
       "done": "Đã xong tất cả",
       "failed": "Đã dừng: có lỗi xảy ra",
-      "cancelled": "Đã hủy"
+      "cancelled": "Đã hủy",
+      "gateFailed": "Kiểm tra cuối cùng thất bại: công việc đã hợp nhất nhưng chưa được xác minh"
     },
     "group": {
       "needs-you": "Cần bạn",
@@ -1365,7 +1366,10 @@
       "waiting": "Đang chờ {{names}}",
       "queued": "Đang chờ",
       "merged": "Đã hợp nhất",
-      "skipped": "Đã bỏ qua"
+      "skipped": "Đã bỏ qua",
+      "verifyBlocked": "Đã xong, nhưng bước kiểm tra không thể quyết định",
+      "resolving": "Đang giải quyết xung đột",
+      "waitingSkipped": "Đang chờ {{names}}, tác vụ đã bị bỏ qua"
     },
     "files_one": "{{count}} tệp, +{{added}} -{{removed}}",
     "files_other": "{{count}} tệp, +{{added}} -{{removed}}",

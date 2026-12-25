@@ -398,13 +398,14 @@ export async function respondApproval(
   a: Pick<RemoteApproval, 'requestId' | 'threadId'>,
   decision: ApprovalRespondParams['decision'],
   scope: NonNullable<ApprovalRespondParams['scope']> = 'once',
-  label?: string
+  label?: string,
+  choice?: string
 ) {
   const words = label ?? (decision === 'deny' ? t('app.denied') : t('app.allowedOnce'))
   const r = await act('approvals.respond', {
     requestId: a.requestId,
     decision,
-    ...(decision === 'allow' ? { scope } : {}),
+    ...(decision === 'allow' ? { scope, ...(choice ? { choice } : {}) } : {}),
   })
   if (!r) return undefined
   if (r.status === 'gone') {
@@ -414,7 +415,7 @@ export async function respondApproval(
     markResolved(a.requestId, { by: 'phone', label: t('app.fromPhone', { words }), threadId: a.threadId })
     toast(t('app.fromPhone', { words }))
   }
-  invalidate(['approvals.list', 'status', 'cowork.get', 'sessions.list'])
+  invalidate(['approvals.list', 'status', 'cowork.get', 'rooms.get', 'sessions.list'])
   return r
 }
 
@@ -523,13 +524,14 @@ const kindOf = (id: string): SessionKind =>
 export function handleEvent(e: RemoteEvent) {
   switch (e.type) {
     case 'approval.requested':
-      invalidate(['approvals.list', 'status', 'sessions.list', 'cowork.get'])
+      invalidate(['approvals.list', 'status', 'sessions.list', 'cowork.get', 'rooms.get'])
       addNotice({
         kind: 'approval',
         title: t('notifications.approval'),
         body: t('app.wantsToUse', { tool: e.toolName }),
         route: { name: e.kind ?? kindOf(e.threadId), id: e.threadId },
-        requestId: e.requestId,
+        // The id puts Allow and Deny on the banner itself.
+        ...(e.openToAnswer ? {} : { requestId: e.requestId }),
       })
       break
     case 'ask.requested':
@@ -611,7 +613,8 @@ export function handleEvent(e: RemoteEvent) {
       invalidate(['status', 'sessions.list', `${e.kind === 'room' ? 'rooms' : e.kind}.get`])
       break
     case 'run.finished':
-      invalidate(['status', 'sessions.list', 'thread.messages', 'cowork.get', 'rooms.get'])
+      // What it asked for can no longer be allowed.
+      invalidate(['approvals.list', 'status', 'sessions.list', 'thread.messages', 'cowork.get', 'rooms.get'])
       addNotice(
         {
           kind: e.kind === 'room' ? 'room' : 'run',

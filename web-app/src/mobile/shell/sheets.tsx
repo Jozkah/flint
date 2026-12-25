@@ -7,7 +7,7 @@ import { invalidate, useRpc } from '../state/rpc'
 import { reachLabel, useSessions } from '../state/sessions'
 import { respond } from '../ui/respond'
 import { usePhonePermissions } from '../ui/hooks'
-import { DEFAULT_NOTIFY, forkFrom, regenerateTitleOf, roomAct } from '../state/controls'
+import { DEFAULT_NOTIFY, forkFrom, regenerateTitleOf, roomAct, roomStartOf } from '../state/controls'
 import { ContextCard } from '../ui/reply'
 import { effortStops, stopLabel } from '../ui/effort'
 import { ASSISTANT_ICON } from '../ui/assistants'
@@ -120,7 +120,7 @@ function PermDetailsSheet({ props }: { props: Props }) {
   const a = props.approval as RemoteApproval | undefined
   const perms = usePhonePermissions()
   if (!a) return <Title>{t('approval.details')}</Title>
-  return <><Title sub={t('sheets.permScope')}>{t('approval.details')}</Title><div className="scopes">{a.scopes.filter((s) => s.scope !== 'always' || perms.alwaysAllow).map((s, i) => <button key={s.scope} type="button" className={`scope${i === 0 ? ' sug' : ''}`} disabled={!perms.approvals} onClick={() => { closeSheet(); void respond(a, 'allow', s.scope, s.label) }}><b>{s.label}{s.broader && <span className="broader">● {t('sheets.broader')}</span>}</b><small>{perms.approvals ? s.explanation : t('sheets.approvalsDisabled')}</small></button>)}</div><div className="ssec">{t('sheets.technical')}</div><Kv k={t('sheets.tool')} v={<span className="mono">{a.toolName}</span>} /><Kv k={t('sheets.server')} v={a.serverName ?? t('sheets.builtIn')} /><div className="cmd">{a.argumentsJson}</div></>
+  return <><Title sub={t('sheets.permScope')}>{t('approval.details')}</Title><div className="scopes">{a.scopes.filter((s) => s.scope !== 'always' || perms.alwaysAllow).map((s, i) => <button key={s.scope} type="button" className={`scope${i === 0 ? ' sug' : ''}`} disabled={!perms.approvals} onClick={() => { closeSheet(); void respond(a, 'allow', s.scope, s.label, str(props.choice)) }}><b>{s.label}{s.broader && <span className="broader">● {t('sheets.broader')}</span>}</b><small>{perms.approvals ? s.explanation : t('sheets.approvalsDisabled')}</small></button>)}</div><div className="ssec">{t('sheets.technical')}</div><Kv k={t('sheets.tool')} v={<span className="mono">{a.toolName}</span>} /><Kv k={t('sheets.server')} v={a.serverName ?? t('sheets.builtIn')} /><div className="cmd">{a.argumentsJson}</div></>
 }
 
 function RunsSheet() {
@@ -216,8 +216,10 @@ function SessionMenu({ props }: { props: Props }) {
 }
 function RoomMenu({ props }: { props: Props }) {
   const id = str(props.id)
+  const { data: room } = useRpc('rooms.get', { id: id ?? '' }, Boolean(id))
+  const start = roomStartOf(room?.roomStatus)
   return <><Title>{str(props.title) ?? t('room.crumb')}</Title>
-    <Group><Action icon="pause" label={t('rightpanel.pause')} run={() => roomAct(props, 'pause', t('rightpanel.paused'))} /><Action icon="play" label={t('rightpanel.resume')} run={() => roomAct(props, 'resume', t('rightpanel.resumed'))} /><Action icon="vote" label={t('rightpanel.callVote')} run={() => openSheet('vote', props)} /><Action icon="file" label={t('rightpanel.synthesize')} run={() => roomAct(props, 'synthesize', t('rightpanel.synthesisAsked'))} /><Action icon="sq" label={t('sheets.stopRoom')} run={() => roomAct(props, 'stop', t('rightpanel.stopped'))} /></Group>
+    <Group><Action icon="pause" label={t('rightpanel.pause')} run={() => roomAct(props, 'pause', t('rightpanel.paused'))} /><Action icon="play" label={start.label} run={() => roomAct(props, start.action, start.done)} /><Action icon="vote" label={t('rightpanel.callVote')} run={() => openSheet('vote', props)} /><Action icon="file" label={t('rightpanel.synthesize')} run={() => roomAct(props, 'synthesize', t('rightpanel.synthesisAsked'))} /><Action icon="sq" label={t('sheets.stopRoom')} run={() => roomAct(props, 'stop', t('rightpanel.stopped'))} /></Group>
     <Group><DesktopOnly title={t('sheets.splitView')} /><DesktopOnly title={t('sheets.moveToGroup')} /><Action icon="refresh" label={t('sheets.regenerateTitle')} run={() => { if (id) void regenerateTitleOf('room', id) }} /></Group>
     <Group><button type="button" className="opt" onClick={() => openSheet('clearroom', props)}><I n="erase" /><span className="tx"><b>{t('sheets.clearRoomAction')}</b></span></button><Action icon="trash" label={t('common.delete')} danger run={() => { if (id && window.confirm(t('sheets.deleteRoomConfirm'))) void mobileMutation({ mobileOp: 'room.delete', id }, t('sheets.roomDeleted')).then(() => go({ name: 'rooms' })) }} /></Group></>
 }

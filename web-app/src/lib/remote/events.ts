@@ -16,6 +16,7 @@ import { coworkLiveReply, type LiveReply } from './live'
 import { reportLiveReply, setStreamSink } from './streams'
 import { threadTopic, type RemoteEvent, type SessionKind } from './protocol'
 import { asksIn } from './appAsks'
+import { openToAnswer } from './details'
 import { appPrompts } from './appPrompts'
 import { useAccessRequests } from '@/lib/accessRequests'
 import { useBrowserAgentPrompt } from '@/hooks/useBrowserAgentPrompt'
@@ -145,9 +146,13 @@ export function roomReplyOf(roomId: string): LiveReply | null {
   }
 }
 
-/** A message queue belongs to a Cowork session or a chat. */
-const queueKind = (id: string): SessionKind =>
-  useCoworkSessions.getState().sessions.some((s) => s.id === id) ? 'cowork' : 'chat'
+/** Whether an id is a Cowork session's, a room's or a chat's. */
+export const kindOfConversation = (id: string): SessionKind =>
+  useCoworkSessions.getState().sessions.some((s) => s.id === id)
+    ? 'cowork'
+    : useRoomsStore.getState().summaries.some((r) => r.id === id)
+      ? 'room'
+      : 'chat'
 
 function watchPrompts(emit: RemoteEmit): (() => void)[] {
   let prev = new Set(appPrompts().map((p) => p.id))
@@ -209,7 +214,7 @@ export function startRemoteEventForwarding(emit: RemoteEmit): () => void {
     watchRecord(
       useMessageQueue,
       (s) => s.queues,
-      (ids) => ids.forEach((id) => updated(queueKind(id), id))
+      (ids) => ids.forEach((id) => updated(kindOfConversation(id), id))
     ),
     // A Cowork session's stored messages (a run committed, a message sent).
     watchRecord(
@@ -230,7 +235,8 @@ export function startRemoteEventForwarding(emit: RemoteEmit): () => void {
               requestId: id,
               toolName: a.toolName,
               threadId: a.threadId,
-              kind: queueKind(a.threadId),
+              kind: kindOfConversation(a.threadId),
+              ...(openToAnswer(a) ? { openToAnswer: true } : {}),
             })
           }
         }

@@ -1346,7 +1346,8 @@
       "interrupted": "Interrompuda: represa-la per continuar",
       "done": "Tot fet",
       "failed": "Aturada: alguna cosa ha fallat",
-      "cancelled": "Cancel·lada"
+      "cancelled": "Cancel·lada",
+      "gateFailed": "Les comprovacions finals han fallat: el treball està fusionat però no verificat"
     },
     "group": {
       "needs-you": "Et necessiten",
@@ -1365,7 +1366,10 @@
       "waiting": "Esperant {{names}}",
       "queued": "A la cua",
       "merged": "Fusionada",
-      "skipped": "Omesa"
+      "skipped": "Omesa",
+      "verifyBlocked": "Acabada, però la comprovació no ha pogut decidir",
+      "resolving": "Resolent un xoc",
+      "waitingSkipped": "Esperant {{names}}, que s'ha omès"
     },
     "files_one": "{{count}} fitxer, +{{added}} -{{removed}}",
     "files_other": "{{count}} fitxers, +{{added}} -{{removed}}",
