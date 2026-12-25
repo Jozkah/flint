@@ -935,7 +935,7 @@ export function ThreadConversation({
   }, [status]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Message queue: held on error, the next one sent once the chat is ready.
-  useThreadQueue({ threadId, status, threadBusy, sessionData, sendQueuedMessage })
+  useThreadQueue({ threadId, historyLoaded, status, threadBusy, sessionData, sendQueuedMessage })
 
   // A stream error lands on the turn it belongs to, or on the context banner.
   const localThreadMessages = useErrorStamping({

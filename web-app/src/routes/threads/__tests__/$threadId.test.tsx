@@ -1628,4 +1628,29 @@ describe('ThreadDetail route', () => {
     expect(composerFor('chat', 'thread-1')).not.toBeNull()
     expect(chatActionsFor('thread-1')).not.toBeNull()
   })
+
+  // Sent at once, it reached the model without the history, and the chat then
+  // counted as read because it held that one message.
+  it('sends what is queued once the history is read, not before', async () => {
+    let read = (_: unknown[]) => {}
+    const messages = hub.messages
+    const queue = h.messageQueueState
+    const { takeSteering, dequeueReady } = queue
+    hub.messages = () => ({ fetchMessages: () => new Promise((r) => (read = r)) })
+    queue.takeSteering = () => []
+    queue.dequeueReady = vi.fn().mockReturnValueOnce({ id: 'q1', text: 'a guest asks' })
+    onTestFinished(() => {
+      hub.messages = messages
+      Object.assign(queue, { takeSteering, dequeueReady })
+    })
+    renderComponent()
+    await act(async () => {})
+    expect(h.mockSendMessage).not.toHaveBeenCalled()
+    await act(async () => read([]))
+    await waitFor(() =>
+      expect(h.mockSendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ parts: [{ type: 'text', text: 'a guest asks' }] })
+      )
+    )
+  })
 })

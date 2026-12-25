@@ -12,12 +12,15 @@ import type { useChatSessions } from '@/stores/chat-session-store'
  */
 export function useThreadQueue({
   threadId,
+  historyLoaded,
   status,
   threadBusy,
   sessionData,
   sendQueuedMessage,
 }: {
   threadId: string
+  /** The transcript holds the saved history (see useThreadHistoryLoad). */
+  historyLoaded: boolean
   status: ReturnType<typeof useChat>['status']
   threadBusy: boolean
   sessionData: ReturnType<ReturnType<typeof useChatSessions.getState>['getSessionData']>
@@ -50,6 +53,7 @@ export function useThreadQueue({
   )
 
   useEffect(() => {
+    if (!historyLoaded) return
     if (status !== 'ready' && status !== 'error') return
     if (processingQueueRef.current) return
     if (threadBusy || sessionData.tools.length > 0) return
@@ -76,6 +80,7 @@ export function useThreadQueue({
         processingQueueRef.current = false
       })
   }, [
+    historyLoaded,
     status,
     threadId,
     sendQueuedMessage,
