@@ -2595,9 +2595,11 @@ mod win {
         let temp = req.scratch.clone().unwrap_or_else(|| home.to_path_buf());
         // A hook is told the event and the tools through these (docs/HOOKS.md);
         // only these names, and only when the hook runner set them, so the
-        // confined shell still sees none of the host environment.
+        // confined shell still sees none of the host environment. A long command
+        // comes the same way.
         let hook_env: Vec<(&'static str, std::ffi::OsString)> = HOOK_ENV
             .iter()
+            .chain(&crate::tools::proc::LONG_COMMAND_ENV)
             .filter_map(|name| std::env::var_os(name).map(|value| (*name, value)))
             .collect();
         let mut env = win_env::build(

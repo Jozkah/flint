@@ -854,10 +854,21 @@ fn powershell_core_prelude() -> String {
 /// - What it and the programs it starts write is UTF-8, and so are files (see
 ///   [`POWERSHELL_UTF8`] and [`POWERSHELL_FILES_UTF8`]).
 pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String {
+    located_in(flavor, command, 0, cwd)
+}
+
+/// [`located`] for a command of which `parts` are in [`LONG_COMMAND_ENV`].
+fn located_in(flavor: ShellFlavor, command: &str, parts: usize, cwd: &Path) -> String {
+    let parts = &LONG_COMMAND_ENV[..parts];
     match flavor {
         ShellFlavor::PowerShell => {
             let ws = ps_literal(&without_verbatim_prefix(&cwd.to_string_lossy()));
-            let body = ps_literal(&format!("{command}\n$global:__JanOk = $?"));
+            let body = if parts.is_empty() {
+                format!("'{}'", ps_literal(&format!("{command}\n$global:__JanOk = $?")))
+            } else {
+                let all: String = parts.iter().map(|name| format!("$env:{name} + ")).collect();
+                format!("{all}\"`n\" + '$global:__JanOk = $?'; Remove-Item Env:JAN_COMMAND_*")
+            };
             let nested = NESTED_SHELL;
             let web = POWERSHELL_WEB_DEFAULTS;
             let here = POWERSHELL_REAL_LOCATION;
@@ -875,7 +886,7 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
                  {POWERSHELL_EXIT} }}"
             );
             format!(
-                "{prelude}$__JanBody = '{body}'; $null = New-PSDrive -Name JanWorkspace -PSProvider FileSystem -Root '{ws}' -Scope Global; \
+                "{prelude}$__JanBody = {body}; $null = New-PSDrive -Name JanWorkspace -PSProvider FileSystem -Root '{ws}' -Scope Global; \
                  Set-Location JanWorkspace:\\; $env:JAN_WORKSPACE = '{ws}'; $global:__JanOk = $true\n\
                  {constrained}\n\
                  {POWERSHELL_UTF8}\n\
@@ -903,8 +914,46 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
             )
         }
         ShellFlavor::Cmd => format!("{CMD_UTF8}{command}"),
-        ShellFlavor::Posix => command.to_string(),
+        ShellFlavor::Posix if parts.is_empty() => command.to_string(),
+        ShellFlavor::Posix => {
+            format!("eval \"unset {}\n${}\"", parts.join(" "), parts.join("$"))
+        }
     }
+}
+
+/// Where a shell of Windows finds a command that is too long for its command line.
+/// The bash of Git for Windows cuts an argument after 8,191 bytes and says nothing:
+/// what was to be written ended in the middle. Windows itself takes 32,767 characters
+/// for a line, and as many for one variable.
+pub(crate) const LONG_COMMAND_ENV: [&str; 12] = [
+    "JAN_COMMAND_0",
+    "JAN_COMMAND_1",
+    "JAN_COMMAND_2",
+    "JAN_COMMAND_3",
+    "JAN_COMMAND_4",
+    "JAN_COMMAND_5",
+    "JAN_COMMAND_6",
+    "JAN_COMMAND_7",
+    "JAN_COMMAND_8",
+    "JAN_COMMAND_9",
+    "JAN_COMMAND_10",
+    "JAN_COMMAND_11",
+];
+
+/// The parts of `command` for [`LONG_COMMAND_ENV`]; none where it can go into the
+/// line, or is too long for these as well.
+fn long_command_parts(command: &str) -> Vec<&str> {
+    const LINE: usize = 8_000;
+    const PART: usize = 30_000;
+    let mut parts = Vec::new();
+    let mut rest = command;
+    while cfg!(windows) && command.len() > LINE && !rest.is_empty() {
+        let end = (0..=rest.len().min(PART)).rev().find(|i| rest.is_char_boundary(*i));
+        let (part, more) = rest.split_at(end.unwrap_or(rest.len()));
+        parts.push(part);
+        rest = more;
+    }
+    if parts.len() > LONG_COMMAND_ENV.len() { Vec::new() } else { parts }
 }
 
 /// A Windows console starts in the system's old code page, and that is what
@@ -1449,6 +1498,34 @@ mod located_tests {
         assert_eq!((job.0, job.1.trim()), (Some(5), "Größe ✓"));
     }
 
+    /// The bash of Git for Windows cut a command after 8,191 characters and said
+    /// nothing: a file written with `cat > f <<'EOF'` ended in the middle, what came
+    /// after it was not run, and all that was "exit 0". PowerShell could not be
+    /// started at all: "The filename or extension is too long".
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_long_command_is_run_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "Zeile ✓ it's \"one\" $HOME `x`\n".repeat(3_000);
+        for cfg in candidates() {
+            let command = match cfg.flavor {
+                ShellFlavor::Posix => format!("cat > t.txt <<'EOF'\n{text}EOF\necho \"end [$1$#]\"; env | grep -c JAN_COMMAND; exit 3"),
+                ShellFlavor::PowerShell => format!(
+                    "Set-Content t.txt @'\n{text}'@ -NoNewline; \"end [$args]\"; @(Get-ChildItem Env:JAN_COMMAND*).Count; exit 3"
+                ),
+                ShellFlavor::Cmd => continue,
+            };
+            let child = spawn(&cfg, &command, dir.path(), None).await.unwrap_or_else(|e| panic!("{cfg:?}: {e}"));
+            let out = child.wait_with_output().await.unwrap();
+            let (said, err) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert_eq!(said.replace("\r\n", "\n"), "end [0]\n0\n".replace("[0]", if cfg.flavor == ShellFlavor::Posix { "[0]" } else { "[]" }), "{cfg:?}: {err}");
+            assert_eq!(out.status.code(), Some(3), "{cfg:?}");
+            let written = std::fs::read_to_string(dir.path().join("t.txt")).unwrap();
+            let whole = if cfg.flavor == ShellFlavor::Posix { text.as_str() } else { text.trim_end() };
+            assert!(written == whole, "{cfg:?}: {} of {} bytes", written.len(), whole.len());
+        }
+    }
+
     /// PowerShell 5.1 reads a UTF-8 file as if it were in the old code page and
     /// writes that, UTF-16 or ASCII: `Set-Content` made question marks of Cyrillic
     /// text, and `-replace` did not find "Größe" in a file that has it.
@@ -1890,10 +1967,17 @@ pub(crate) fn shell_line(
     cwd: Option<&Path>,
     inline: bool,
 ) {
+    // `cmd` says itself that a line is too long, and takes none from a variable.
+    let parts = match (cfg.flavor, cwd) {
+        (ShellFlavor::Cmd, _) | (ShellFlavor::PowerShell, None) => Vec::new(),
+        _ if !inline => Vec::new(),
+        _ => long_command_parts(command),
+    };
+    cmd.envs(LONG_COMMAND_ENV.iter().zip(&parts));
     let line = || match cwd {
-        Some(cwd) => located(cfg.flavor, command, cwd),
+        Some(cwd) => located_in(cfg.flavor, command, parts.len(), cwd),
         None if cfg.flavor == ShellFlavor::PowerShell => format!("{POWERSHELL_UTF8}\n{command}"),
-        None => command.to_string(),
+        None => located_in(cfg.flavor, command, parts.len(), Path::new("")),
     };
     #[cfg(windows)]
     if cfg.flavor == ShellFlavor::Cmd && inline {
@@ -1929,7 +2013,6 @@ pub async fn spawn_with_stdin(
     keep_stdin: bool,
 ) -> std::io::Result<Child> {
     let mut cmd = Command::new(&cfg.program);
-    shell_line(cmd.as_std_mut(), cfg, command, Some(cwd), !cfg.via_stdin);
     // Strip every inherited variable, then re-add only the allowlist so the
     // sandboxed process holds no host secrets regardless of which backend wraps
     // it. `current_dir` on the workspace keeps relative work correct.
@@ -1956,6 +2039,7 @@ pub async fn spawn_with_stdin(
             cmd.env(key, scratch);
         }
     }
+    shell_line(cmd.as_std_mut(), cfg, command, Some(cwd), !cfg.via_stdin);
     cmd.current_dir(cwd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -317,3 +317,17 @@ async fn a_git_read_in_a_named_folder_does_not_ask_to_leave_the_sandbox() {
     let out = bash(&json!({"command": "git -C repo commit --allow-empty -m x"}), &ctx).await;
     assert!(ctx.null_refusal.is_set(), "{out}");
 }
+
+/// The sandbox gives a shell an environment of its own, and a long command comes in
+/// there: it was refused as "The filename or extension is too long".
+#[cfg(windows)]
+#[tokio::test]
+async fn a_long_command_reaches_the_shell_in_the_sandbox() {
+    let base = tempfile::tempdir().unwrap();
+    let mut ctx = ToolContext::new(base.path(), base.path(), &[]).with_scratch_root(base.path());
+    ctx.sandbox = true;
+    let text = "it''s one line of ✓\n".repeat(4_000);
+    let command = format!("Set-Content t.txt '{text}' -NoNewline; (Get-Content t.txt -Raw).Length");
+    let said = bash(&json!({ "command": command }), &ctx).await;
+    assert_eq!(said, format!("{}\n[exit 0]", 4_000 * "it's one line of ✓\n".chars().count()));
+}
