@@ -1375,6 +1375,7 @@
     "unsupported": "Flint v počítači je příliš starý na zobrazení kampaní. Aktualizujte ho a zkuste to znovu.",
     "tasksDone": "Hotovo {{done}} z {{total}}",
     "headline": {
+      "approval": "Čeká na vaše schválení",
       "planning": "Plánování: čeká se na plán",
       "working": "Pracuje se: hotovo {{done}} z {{total}} úkolů",
       "attention_one": "Vyžaduje vaši pozornost: čeká na vás {{count}} úkol",

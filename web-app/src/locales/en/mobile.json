@@ -37,6 +37,7 @@
     "unsupported": "Flint on the computer is too old to show campaigns. Update it and try again.",
     "tasksDone": "{{done}} of {{total}} done",
     "headline": {
+      "approval": "Waiting for your approval",
       "planning": "Planning: waiting for the plan",
       "working": "Working: {{done}} of {{total}} tasks done",
       "attention_one": "Needs your attention: {{count}} task is waiting for you",

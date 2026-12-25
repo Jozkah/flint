@@ -981,6 +981,7 @@
       },
       "error": "Akce selhala: {{reason}}",
       "headline": {
+        "approval": "Čeká na vaše schválení",
         "planning": "Plánuje se práce",
         "working": "Pracuje se: hotovo {{done}} z {{total}} úkolů",
         "attention_one": "Vyžaduje vaši pozornost: čeká na vás {{count}} úkol",
@@ -998,6 +999,7 @@
       },
       "progressLabel": "Hotovo {{done}} z {{total}} úkolů",
       "planning": "Plánování… čeká se na plán koordinátora.",
+      "planWaits": "Koordinátor žádá o vaše schválení ve své konverzaci. Pokud byla přerušena, stiskněte tam „{{action}}“ a zeptá se znovu.",
       "group": {
         "needsYou": "Potřebují vás",
         "working": "Pracuje se",
@@ -1034,7 +1036,7 @@
       "detailBranch": "Výsledky se sbírají ve větvi {{branch}}",
       "statusWord": {
         "draft": "Začíná",
-        "planned": "Začíná",
+        "planned": "Čeká na vaše schválení",
         "approved": "Začíná",
         "running": "Pracuje se",
         "paused": "Pozastaveno",
@@ -1076,6 +1078,7 @@
           "waiting": "Nejdřív se čeká na dokončení: {{tasks}}.",
           "notStarted": "Nepodařilo se to spustit.",
           "queued": "Začne, jakmile bude místo.",
+          "planned": "Začne, jakmile schválíte plán.",
           "needsInput": "Pozastaveno: položil vám otázku.",
           "needsApproval": "Pozastaveno: potřebuje vaše schválení, aby mohl pokračovat.",
           "skipped": "Přeskočeno.",

@@ -1343,6 +1343,7 @@
     "unsupported": "Bilgisayardaki Flint kampanyaları göstermek için çok eski. Güncelleyip yeniden deneyin.",
     "tasksDone": "{{total}} görevin {{done}} tanesi bitti",
     "headline": {
+      "approval": "Onayınızı bekliyor",
       "planning": "Planlanıyor: plan bekleniyor",
       "working": "Çalışıyor: {{total}} görevin {{done}} tanesi bitti",
       "attention_one": "Dikkatiniz gerekiyor: {{count}} görev sizi bekliyor",

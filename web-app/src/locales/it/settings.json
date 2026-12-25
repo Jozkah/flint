@@ -979,6 +979,7 @@
       },
       "error": "Azione non riuscita: {{reason}}",
       "headline": {
+        "approval": "In attesa della tua approvazione",
         "planning": "Pianificazione del lavoro",
         "working": "In corso: {{done}} di {{total}} attività completate",
         "attention_one": "Serve la tua attenzione: {{count}} attività è in attesa di te",
@@ -995,6 +996,7 @@
       },
       "progressLabel": "{{done}} di {{total}} attività completate",
       "planning": "Pianificazione… in attesa del piano del coordinatore.",
+      "planWaits": "Il coordinatore chiede la tua approvazione nella sua conversazione. Se è stata interrotta, premi «{{action}}» lì e la chiederà di nuovo.",
       "group": {
         "needsYou": "Serve te",
         "working": "In corso",
@@ -1031,7 +1033,7 @@
       "detailBranch": "I risultati sono raccolti su {{branch}}",
       "statusWord": {
         "draft": "In avvio",
-        "planned": "In avvio",
+        "planned": "In attesa della tua approvazione",
         "approved": "In avvio",
         "running": "In corso",
         "paused": "In pausa",
@@ -1070,6 +1072,7 @@
           "waiting": "In attesa che {{tasks}} finisca prima.",
           "notStarted": "Non è stato possibile avviarla.",
           "queued": "Parte appena c'è posto.",
+          "planned": "Parte quando avrai approvato il piano.",
           "needsInput": "In pausa: ti ha fatto una domanda.",
           "needsApproval": "In pausa: ha bisogno della tua approvazione per proseguire.",
           "skipped": "Saltata.",

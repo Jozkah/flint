@@ -981,6 +981,7 @@
       },
       "error": "L'acció ha fallat: {{reason}}",
       "headline": {
+        "approval": "Esperant la teva aprovació",
         "planning": "Planificant el treball",
         "working": "Treballant: {{done}} de {{total}} tasques fetes",
         "attention_one": "Necessita la teva atenció: {{count}} tasca t'està esperant",
@@ -997,6 +998,7 @@
       },
       "progressLabel": "{{done}} de {{total}} tasques fetes",
       "planning": "Planificant… esperant el pla del coordinador.",
+      "planWaits": "El coordinador et demana l'aprovació a la seva conversa. Si es va interrompre, prem «{{action}}» allà i t'ho tornarà a demanar.",
       "group": {
         "needsYou": "Et necessiten",
         "working": "Treballant",
@@ -1033,7 +1035,7 @@
       "detailBranch": "Els resultats es recullen a {{branch}}",
       "statusWord": {
         "draft": "Començant",
-        "planned": "Començant",
+        "planned": "Esperant la teva aprovació",
         "approved": "Començant",
         "running": "Treballant",
         "paused": "En pausa",
@@ -1072,6 +1074,7 @@
           "waiting": "Esperant que acabi {{tasks}} primer.",
           "notStarted": "No s'ha pogut iniciar.",
           "queued": "Comença tan aviat com hi hagi lloc.",
+          "planned": "Comença quan hagis aprovat el pla.",
           "needsInput": "En pausa: t'ha fet una pregunta.",
           "needsApproval": "En pausa: necessita la teva aprovació per continuar.",
           "skipped": "Omesa.",

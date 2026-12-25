@@ -1359,6 +1359,7 @@
     "unsupported": "Flint sur l'ordinateur est trop ancien pour afficher les campagnes. Mettez-le à jour puis réessayez.",
     "tasksDone": "{{done}} sur {{total}} terminées",
     "headline": {
+      "approval": "En attente de votre approbation",
       "planning": "Planification : en attente du plan",
       "working": "En cours : {{done}} tâches sur {{total}} terminées",
       "attention_one": "Votre attention est requise : {{count}} tâche vous attend",

@@ -121,6 +121,8 @@ export type HeadlineKind =
   | 'waiting'
   | 'notStarted'
   | 'queued'
+  /** Starts when the plan it belongs to is approved. */
+  | 'planned'
   | 'needsInput'
   | 'needsApproval'
   | 'skipped'

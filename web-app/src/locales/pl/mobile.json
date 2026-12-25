@@ -1375,6 +1375,7 @@
     "unsupported": "Flint na komputerze jest zbyt stary, aby pokazać kampanie. Zaktualizuj go i spróbuj ponownie.",
     "tasksDone": "Ukończono {{done}} z {{total}}",
     "headline": {
+      "approval": "Czeka na Twoją zgodę",
       "planning": "Planowanie: czekam na plan",
       "working": "W toku: ukończono {{done}} z {{total}} zadań",
       "attention_one": "Wymaga Twojej uwagi: zadań czekających na Ciebie: {{count}}",

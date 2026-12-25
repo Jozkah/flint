@@ -977,6 +977,7 @@
       },
       "error": "操作失败：{{reason}}",
       "headline": {
+        "approval": "等待你的批准",
         "planning": "正在规划工作",
         "working": "进行中：已完成 {{done}} / {{total}} 个任务",
         "attention_one": "需要你注意：{{count}} 个任务正在等你",
@@ -992,6 +993,7 @@
       },
       "progressLabel": "已完成 {{done}} / {{total}} 个任务",
       "planning": "规划中…正在等待协调器的计划。",
+      "planWaits": "协调器在它的对话中请求你的批准。如果对话中断了，请在那里按“{{action}}”，它会再次询问。",
       "group": {
         "needsYou": "需要你处理",
         "working": "进行中",
@@ -1028,7 +1030,7 @@
       "detailBranch": "结果汇集在 {{branch}} 上",
       "statusWord": {
         "draft": "正在启动",
-        "planned": "正在启动",
+        "planned": "等待你的批准",
         "approved": "正在启动",
         "running": "进行中",
         "paused": "已暂停",
@@ -1064,6 +1066,7 @@
           "waiting": "需要先等待 {{tasks}} 完成。",
           "notStarted": "无法开始。",
           "queued": "一有空位就会开始。",
+          "planned": "在你批准计划后开始。",
           "needsInput": "已暂停：它向你提了一个问题。",
           "needsApproval": "已暂停：需要你批准才能继续。",
           "skipped": "已跳过。",

@@ -1359,6 +1359,7 @@
     "unsupported": "O Flint no computador é antigo demais para mostrar campanhas. Atualize-o e tente de novo.",
     "tasksDone": "{{done}} de {{total}} concluídas",
     "headline": {
+      "approval": "Aguardando sua aprovação",
       "planning": "Planejando: aguardando o plano",
       "working": "Em andamento: {{done}} de {{total}} tarefas concluídas",
       "attention_one": "Requer sua atenção: {{count}} tarefa está esperando por você",

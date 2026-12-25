@@ -1359,6 +1359,7 @@
     "unsupported": "Flint a l'ordinador és massa antic per mostrar campanyes. Actualitza'l i torna-ho a provar.",
     "tasksDone": "{{done}} de {{total}} fetes",
     "headline": {
+      "approval": "Esperant la teva aprovació",
       "planning": "Planificant: esperant el pla",
       "working": "Treballant: {{done}} de {{total}} tasques fetes",
       "attention_one": "Necessita la teva atenció: {{count}} tasca t'està esperant",

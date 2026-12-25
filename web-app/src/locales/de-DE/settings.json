@@ -977,6 +977,7 @@
       },
       "error": "Aktion fehlgeschlagen: {{reason}}",
       "headline": {
+        "approval": "Wartet auf deine Genehmigung",
         "planning": "Die Arbeit wird geplant",
         "working": "In Arbeit: {{done}} von {{total}} Aufgaben erledigt",
         "attention_one": "Braucht deine Aufmerksamkeit: {{count}} Aufgabe wartet auf dich",
@@ -992,6 +993,7 @@
       },
       "progressLabel": "{{done}} von {{total}} Aufgaben erledigt",
       "planning": "Planung… Warten auf den Plan des Koordinators.",
+      "planWaits": "Der Koordinator fragt in seiner Unterhaltung nach deiner Genehmigung. Wurde sie unterbrochen, drücke dort „{{action}}“, dann fragt er erneut.",
       "group": {
         "needsYou": "Du bist gefragt",
         "working": "In Arbeit",
@@ -1028,7 +1030,7 @@
       "detailBranch": "Die Ergebnisse werden auf {{branch}} gesammelt",
       "statusWord": {
         "draft": "Startet",
-        "planned": "Startet",
+        "planned": "Wartet auf deine Genehmigung",
         "approved": "Startet",
         "running": "In Arbeit",
         "paused": "Pausiert",
@@ -1064,6 +1066,7 @@
           "waiting": "Wartet zuerst auf das Ende von {{tasks}}.",
           "notStarted": "Konnte nicht gestartet werden.",
           "queued": "Startet, sobald Platz frei ist.",
+          "planned": "Startet, sobald du den Plan genehmigt hast.",
           "needsInput": "Pausiert: Sie hat dir eine Frage gestellt.",
           "needsApproval": "Pausiert: Sie braucht deine Genehmigung, um fortzufahren.",
           "skipped": "Übersprungen.",

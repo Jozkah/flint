@@ -977,6 +977,7 @@
       },
       "error": "İşlem başarısız oldu: {{reason}}",
       "headline": {
+        "approval": "Onayınızı bekliyor",
         "planning": "İş planlanıyor",
         "working": "Çalışıyor: {{total}} görevin {{done}} tanesi bitti",
         "attention_one": "Dikkatiniz gerekiyor: {{count}} görev sizi bekliyor",
@@ -992,6 +993,7 @@
       },
       "progressLabel": "{{total}} görevin {{done}} tanesi bitti",
       "planning": "Planlanıyor… koordinatörün planı bekleniyor.",
+      "planWaits": "Koordinatör, kendi konuşmasında onayınızı istiyor. Konuşma yarıda kaldıysa orada “{{action}}” düğmesine basın, yeniden soracaktır.",
       "group": {
         "needsYou": "Sizi bekliyor",
         "working": "Çalışıyor",
@@ -1028,7 +1030,7 @@
       "detailBranch": "Sonuçlar {{branch}} üzerinde toplanıyor",
       "statusWord": {
         "draft": "Başlıyor",
-        "planned": "Başlıyor",
+        "planned": "Onayınızı bekliyor",
         "approved": "Başlıyor",
         "running": "Çalışıyor",
         "paused": "Duraklatıldı",
@@ -1064,6 +1066,7 @@
           "waiting": "Önce {{tasks}} görevinin bitmesi bekleniyor.",
           "notStarted": "Başlatılamadı.",
           "queued": "Yer açılır açılmaz başlayacak.",
+          "planned": "Planı onayladığınızda başlayacak.",
           "needsInput": "Duraklatıldı: size bir soru sordu.",
           "needsApproval": "Duraklatıldı: devam etmek için onayınız gerekiyor.",
           "skipped": "Atlandı.",

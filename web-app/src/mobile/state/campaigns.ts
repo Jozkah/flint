@@ -39,7 +39,7 @@ export function headlineText(h: Headline): string {
 /** A campaign that needs the person right now. */
 export const needsYou = (c: CampaignWire): boolean => {
   const h = headlineOf(modelOf(c))
-  return h.key === 'attention' || h.key === 'review' || h.key === 'gateFailed'
+  return h.key === 'attention' || h.key === 'approval' || h.key === 'review' || h.key === 'gateFailed'
 }
 
 /** Newest first, campaigns that are moving ahead of finished ones. */

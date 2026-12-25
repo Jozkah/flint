@@ -979,6 +979,7 @@
       },
       "error": "Thao tác thất bại: {{reason}}",
       "headline": {
+        "approval": "Đang chờ bạn phê duyệt",
         "planning": "Đang lập kế hoạch công việc",
         "working": "Đang làm: xong {{done}} trên {{total}} tác vụ",
         "attention_one": "Cần bạn chú ý: {{count}} tác vụ đang chờ bạn",
@@ -995,6 +996,7 @@
       },
       "progressLabel": "Xong {{done}} trên {{total}} tác vụ",
       "planning": "Đang lập kế hoạch… chờ kế hoạch của bộ điều phối.",
+      "planWaits": "Bộ điều phối xin bạn phê duyệt trong cuộc trò chuyện của nó. Nếu cuộc trò chuyện bị gián đoạn, hãy nhấn “{{action}}” ở đó và nó sẽ hỏi lại.",
       "group": {
         "needsYou": "Cần bạn",
         "working": "Đang làm",
@@ -1031,7 +1033,7 @@
       "detailBranch": "Kết quả được gom về {{branch}}",
       "statusWord": {
         "draft": "Đang bắt đầu",
-        "planned": "Đang bắt đầu",
+        "planned": "Đang chờ bạn phê duyệt",
         "approved": "Đang bắt đầu",
         "running": "Đang làm",
         "paused": "Đã tạm dừng",
@@ -1070,6 +1072,7 @@
           "waiting": "Đang chờ {{tasks}} hoàn tất trước.",
           "notStarted": "Không thể bắt đầu.",
           "queued": "Sẽ bắt đầu ngay khi có chỗ.",
+          "planned": "Sẽ bắt đầu khi bạn phê duyệt kế hoạch.",
           "needsInput": "Đã tạm dừng: nó đã hỏi bạn một câu.",
           "needsApproval": "Đã tạm dừng: cần bạn phê duyệt để tiếp tục.",
           "skipped": "Đã bỏ qua.",

@@ -1327,6 +1327,7 @@
     "unsupported": "コンピューター上の Flint が古いため、キャンペーンを表示できません。更新してからもう一度お試しください。",
     "tasksDone": "{{total}} 件中 {{done}} 件完了",
     "headline": {
+      "approval": "あなたの承認を待っています",
       "planning": "計画中: 計画を待っています",
       "working": "作業中: {{total}} 件中 {{done}} 件のタスクが完了",
       "attention_one": "対応が必要です: {{count}} 件のタスクがあなたを待っています",

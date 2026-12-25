@@ -1343,6 +1343,7 @@
     "unsupported": "电脑上的 Flint 版本太旧，无法显示战役。请更新后重试。",
     "tasksDone": "已完成 {{done}} / {{total}}",
     "headline": {
+      "approval": "等待你的批准",
       "planning": "规划中：等待计划",
       "working": "进行中：已完成 {{done}} / {{total}} 个任务",
       "attention_one": "需要你注意：{{count}} 个任务正在等你",

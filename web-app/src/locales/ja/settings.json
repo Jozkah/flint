@@ -977,6 +977,7 @@
       },
       "error": "操作に失敗しました: {{reason}}",
       "headline": {
+        "approval": "あなたの承認を待っています",
         "planning": "作業を計画しています",
         "working": "作業中: {{total}} 件中 {{done}} 件のタスクが完了",
         "attention_one": "対応が必要です: {{count}} 件のタスクがあなたを待っています",
@@ -992,6 +993,7 @@
       },
       "progressLabel": "{{total}} 件中 {{done}} 件のタスクが完了",
       "planning": "計画中… コーディネーターの計画を待っています。",
+      "planWaits": "コーディネーターが会話の中で承認を求めています。会話が中断された場合は、そこで「{{action}}」を押すともう一度確認されます。",
       "group": {
         "needsYou": "対応が必要",
         "working": "作業中",
@@ -1028,7 +1030,7 @@
       "detailBranch": "結果は {{branch}} に集められます",
       "statusWord": {
         "draft": "開始中",
-        "planned": "開始中",
+        "planned": "あなたの承認を待っています",
         "approved": "開始中",
         "running": "作業中",
         "paused": "一時停止中",
@@ -1064,6 +1066,7 @@
           "waiting": "先に {{tasks}} の完了を待っています。",
           "notStarted": "開始できませんでした。",
           "queued": "空きができ次第、開始します。",
+          "planned": "計画を承認すると開始します。",
           "needsInput": "一時停止中: あなたへの質問があります。",
           "needsApproval": "一時停止中: 続行にはあなたの承認が必要です。",
           "skipped": "スキップしました。",

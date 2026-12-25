@@ -977,6 +977,7 @@
       },
       "error": "Action failed: {{reason}}",
       "headline": {
+        "approval": "Waiting for your approval",
         "planning": "Planning the work",
         "working": "Working: {{done}} of {{total}} tasks done",
         "attention_one": "Needs your attention: {{count}} task is waiting for you",
@@ -992,6 +993,7 @@
       },
       "progressLabel": "{{done}} of {{total}} tasks done",
       "planning": "Planning… waiting for the coordinator's plan.",
+      "planWaits": "The coordinator asks for your approval in its conversation. If that was interrupted, press “{{action}}” there and it asks again.",
       "group": {
         "needsYou": "Needs you",
         "working": "Working",
@@ -1028,7 +1030,7 @@
       "detailBranch": "Results are collected on {{branch}}",
       "statusWord": {
         "draft": "Starting",
-        "planned": "Starting",
+        "planned": "Waiting for your approval",
         "approved": "Starting",
         "running": "Working",
         "paused": "Paused",
@@ -1064,6 +1066,7 @@
           "waiting": "Waiting for {{tasks}} to finish first.",
           "notStarted": "It could not be started.",
           "queued": "Starts as soon as there is room.",
+          "planned": "Starts once you have approved the plan.",
           "needsInput": "Paused: it asked you a question.",
           "needsApproval": "Paused: it needs your approval to go on.",
           "skipped": "Skipped.",

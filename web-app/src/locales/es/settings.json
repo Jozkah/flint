@@ -1152,6 +1152,7 @@
       },
       "error": "La acción falló: {{reason}}",
       "headline": {
+        "approval": "Esperando tu aprobación",
         "planning": "Planificando el trabajo",
         "working": "Trabajando: {{done}} de {{total}} tareas hechas",
         "attention_one": "Necesita tu atención: {{count}} tarea te está esperando",
@@ -1168,6 +1169,7 @@
       },
       "progressLabel": "{{done}} de {{total}} tareas hechas",
       "planning": "Planificando… esperando el plan del coordinador.",
+      "planWaits": "El coordinador pide tu aprobación en su conversación. Si se interrumpió, pulsa «{{action}}» allí y volverá a pedirla.",
       "group": {
         "needsYou": "Te necesitan",
         "working": "En curso",
@@ -1204,7 +1206,7 @@
       "detailBranch": "Los resultados se reúnen en {{branch}}",
       "statusWord": {
         "draft": "Empezando",
-        "planned": "Empezando",
+        "planned": "Esperando tu aprobación",
         "approved": "Empezando",
         "running": "En curso",
         "paused": "En pausa",
@@ -1243,6 +1245,7 @@
           "waiting": "Esperando a que {{tasks}} termine primero.",
           "notStarted": "No se pudo iniciar.",
           "queued": "Empieza en cuanto haya hueco.",
+          "planned": "Empieza cuando hayas aprobado el plan.",
           "needsInput": "En pausa: te hizo una pregunta.",
           "needsApproval": "En pausa: necesita tu aprobación para continuar.",
           "skipped": "Omitida.",

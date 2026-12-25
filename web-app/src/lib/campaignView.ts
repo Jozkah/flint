@@ -476,6 +476,8 @@ export function wordOf(
 
 export type HeadlineKey =
   | 'planning'
+  /** The plan is made and waits for the person. */
+  | 'approval'
   | 'working'
   | 'attention'
   | 'review'
@@ -540,6 +542,7 @@ export function headlineOf(
       break
   }
   if (total === 0) return make('planning')
+  if (c.status === 'planned' || c.status === 'draft') return make('approval')
   const needs = countIn('needs-you')
   if (needs > 0) return make('attention', needs)
   return make('working', countIn('working') + countIn('up-next'))

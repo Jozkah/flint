@@ -981,6 +981,7 @@
       },
       "error": "Akcja nie powiodła się: {{reason}}",
       "headline": {
+        "approval": "Czeka na Twoją zgodę",
         "planning": "Planowanie pracy",
         "working": "W toku: ukończono {{done}} z {{total}} zadań",
         "attention_one": "Wymaga Twojej uwagi: zadań czekających na Ciebie: {{count}}",
@@ -998,6 +999,7 @@
       },
       "progressLabel": "Ukończono {{done}} z {{total}} zadań",
       "planning": "Planowanie… czekam na plan koordynatora.",
+      "planWaits": "Koordynator prosi o Twoją zgodę w swojej rozmowie. Jeśli została przerwana, naciśnij tam „{{action}}”, a zapyta ponownie.",
       "group": {
         "needsYou": "Wymaga Ciebie",
         "working": "W toku",
@@ -1034,7 +1036,7 @@
       "detailBranch": "Wyniki są zbierane w {{branch}}",
       "statusWord": {
         "draft": "Start",
-        "planned": "Start",
+        "planned": "Czeka na Twoją zgodę",
         "approved": "Start",
         "running": "W toku",
         "paused": "Wstrzymana",
@@ -1076,6 +1078,7 @@
           "waiting": "Najpierw czeka na zakończenie: {{tasks}}.",
           "notStarted": "Nie udało się uruchomić.",
           "queued": "Wystartuje, gdy tylko będzie miejsce.",
+          "planned": "Wystartuje, gdy zatwierdzisz plan.",
           "needsInput": "Wstrzymane: zadało Ci pytanie.",
           "needsApproval": "Wstrzymane: potrzebuje Twojej zgody, aby kontynuować.",
           "skipped": "Pominięte.",
