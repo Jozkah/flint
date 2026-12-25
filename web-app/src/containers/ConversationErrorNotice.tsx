@@ -30,7 +30,7 @@ export function ConversationErrorNotice({
   contextBannerMessage: string | undefined
   compacting: boolean
   selectedProvider: string
-  handleCompact: (opts?: { thenRegenerate?: boolean }) => Promise<void>
+  handleCompact: (opts?: { thenRegenerate?: boolean }) => Promise<unknown>
   handleContextSizeIncrease: () => void | Promise<void>
   handleRegenerate: (messageId?: string) => void
 }) {

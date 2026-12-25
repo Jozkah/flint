@@ -9,6 +9,9 @@ import { appPrompts, respondAppPrompt } from './appPrompts'
 import { offeredScopes } from './details'
 import { remoteApi } from './api'
 import { waitForChatActions } from './composer'
+import { useMessages } from '@/hooks/useMessages'
+import { withDocumentsOf } from './question'
+import { sentTextOf } from './sessionViews'
 import type { RemoteActions } from './actions'
 
 export function answerActions(): Pick<
@@ -55,7 +58,11 @@ export function answerActions(): Pick<
       const entry = await waitForChatActions(id)
       if (!entry) return false
       if (action.type === 'regenerate') entry.regenerate(action.messageId)
-      else entry.edit(action.messageId, action.text)
+      else {
+        // The phone edits what it was shown, which leaves the documents out.
+        const asked = useMessages.getState().getMessages(id).find((m) => m.id === action.messageId)
+        entry.edit(action.messageId, asked?.role === 'user' ? withDocumentsOf(sentTextOf(asked), action.text) : action.text)
+      }
       return true
     },
 

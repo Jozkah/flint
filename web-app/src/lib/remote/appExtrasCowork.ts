@@ -11,7 +11,7 @@ import { MAX_PREVIEW_BYTES, previewKindFor, readTextCapped, resolveInRoot } from
 import { coworkTurnsOf } from './sessionViews'
 import { currentLivePreview } from './preview'
 import type { RemoteExtras } from './extras'
-import type { CoworkPreviewResult } from './protocol'
+import type { CoworkFileResult, CoworkPreviewResult } from './protocol'
 import { t, coworkDiffsOf, dataFolder, messageOf, sandboxOf } from './appExtrasShared'
 
 /** The tree a session works in, as the desktop's file explorer shows it: its
@@ -57,7 +57,14 @@ export const coworkExtras: Pick<RemoteExtras, 'coworkFiles' | 'coworkFile' | 'co
       changed[Number(line)] = mark.removed ? 'mod' : 'add'
     }
     const base = { path, changed, language: detectLanguage(path).label, touched }
-    if (!folder) return { ...base, status: 'missing', content: '' }
+    // Without a folder it may write to, what the session makes is in its own.
+    const made = async (): Promise<CoworkFileResult> => {
+      const text = touched.includes(path) ? await sandboxText(id, path) : undefined
+      return text === undefined
+        ? { ...base, status: 'missing', content: '' }
+        : { ...base, status: text === null ? 'oversized' : 'ready', content: text ?? '' }
+    }
+    if (!folder) return made()
     try {
       const file = await projectReadFile(await dataFolder(), folder, path, false)
       if (file.oversized) return { ...base, status: 'oversized', content: '' }
@@ -65,11 +72,9 @@ export const coworkExtras: Pick<RemoteExtras, 'coworkFiles' | 'coworkFile' | 'co
       return { ...base, status: 'ready', content: file.content }
     } catch (e) {
       const message = messageOf(e)
-      return {
-        ...base,
-        status: message.startsWith('SENSITIVE:') ? 'sensitive' : message.startsWith('DENIED') ? 'denied' : 'missing',
-        content: '',
-      }
+      if (message.startsWith('SENSITIVE:')) return { ...base, status: 'sensitive', content: '' }
+      if (message.startsWith('DENIED')) return { ...base, status: 'denied', content: '' }
+      return made()
     }
   },
 

@@ -1,4 +1,5 @@
 // What the remote says about a chat is what the desktop shows for that chat.
+import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContentType, MessageStatus, type ThreadMessage } from '@janhq/core'
 
@@ -24,11 +25,16 @@ import { useMessages } from '@/hooks/useMessages'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useThreads } from '@/hooks/useThreads'
 import { useWebSearchChoice } from '@/hooks/useWebSearchChoice'
+import { joinMentionBlocks } from '@/lib/chatMentions'
+import { injectFilesIntoPrompt } from '@/lib/fileMetadata'
+import { slashMarker } from '@/lib/slashCommands'
 import { useWebSearchConfig } from '@/hooks/useWebSearchConfig'
 import { VOICE_MODEL_ID } from '@/lib/voice/voiceModel'
 import { useChatSessions } from '@/stores/chat-session-store'
 import { useMessageErrors } from '@/stores/message-errors'
+import { answerActions } from '../appActionsAnswers'
 import { chatExtras } from '../appExtrasChat'
+import { useRemoteChatActions } from '../composer'
 import { appSources } from '../sources'
 
 const msg = (id: string, role: 'user' | 'assistant', metadata: Record<string, unknown> = {}): ThreadMessage => ({
@@ -62,6 +68,62 @@ beforeEach(() => {
   useWebSearchChoice.setState({ byScope: {} })
   useGeneralSetting.setState({ reasoningDefault: 'model' })
   chat({}, {})
+})
+
+describe('a question', () => {
+  const asked = async (text: string, metadata: Record<string, unknown> = {}) => {
+    store.messages = [
+      { ...msg('u', 'user', metadata), content: [{ type: ContentType.Text, text: { value: text, annotations: [] } }] },
+    ]
+    return (await appSources.chatMessages('t1'))[0]
+  }
+
+  it('names the documents sent with it instead of the list made for the model', async () => {
+    const text = injectFilesIntoPrompt('Where is the key?', [
+      { id: 'notes.txt', name: 'notes.txt', type: 'txt', size: 83, injectionMode: 'inline' },
+    ])
+    expect(await asked(text)).toMatchObject({
+      text: 'Where is the key?',
+      attachments: [{ name: 'notes.txt', kind: 'file' }],
+    })
+  })
+
+  it('names a mentioned conversation without printing it', async () => {
+    const block = '<conversation-mention kind="chat" id="abc" title="Berths" chars="9" messages="2">\nold words\n</conversation-mention>'
+    expect((await asked(joinMentionBlocks('Go on from there', [block]))).text).toBe('Go on from there')
+  })
+
+  it('reads a command as it was typed', async () => {
+    const text = `${slashMarker({ kind: 'command', name: 'review', args: 'the parser' })}Review the code in full`
+    expect((await asked(text)).text).toBe('/review the parser')
+  })
+
+  it('keeps what the person wrote about thinking tags', async () => {
+    expect((await asked('What does <think>a</think> do?')).text).toBe('What does <think>a</think> do?')
+  })
+})
+
+describe('editing a question from a phone', () => {
+  it('keeps the documents it was sent with', async () => {
+    const files = [{ id: 'notes.txt', name: 'notes.txt', injectionMode: 'inline' as const }]
+    const sent = injectFilesIntoPrompt('Where is the key?', files)
+    useMessages.setState({
+      messages: { t1: [{ ...msg('u', 'user'), content: [{ type: ContentType.Text, text: { value: sent, annotations: [] } }] }] },
+    } as never)
+    const edit = vi.fn()
+    const { unmount } = renderHook(() => useRemoteChatActions('t1', { edit, regenerate: vi.fn() }))
+    await answerActions().chatAct?.('t1', { type: 'edit', messageId: 'u', text: 'Who has the key?' })
+    expect(edit).toHaveBeenCalledWith('u', injectFilesIntoPrompt('Who has the key?', files))
+    unmount()
+  })
+})
+
+describe('a reply that was stopped', () => {
+  it('says so: without a word written yet there would be nothing to see', async () => {
+    store.messages = [msg('u', 'user'), msg('a', 'assistant', { stopped: true })]
+    const [, a] = await appSources.chatMessages('t1')
+    expect(a.notes).toEqual([{ kind: 'stopped', text: 'Stopped.' }])
+  })
 })
 
 describe('a reply that failed', () => {
