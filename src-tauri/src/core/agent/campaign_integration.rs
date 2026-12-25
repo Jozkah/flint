@@ -28,6 +28,7 @@ use crate::core::agent::verification::{self, RepairBudget, Verdict, Verification
 use crate::core::agent::worktree::{self, EnsureOptions, RepoIdentity, WorktreeRecord, WorktreeState};
 
 mod checks;
+mod described;
 mod packages;
 pub(in crate::core::agent) use packages::tidy as tidy_copy;
 mod ran;
@@ -694,6 +695,8 @@ pub fn verify_prepare(
     };
     let dir = Path::new(&record.path);
     let mut evidence = task_diff_evidence(&c, &t, &record);
+    let described = described::files(dir, &task_spec(&t), &evidence);
+    evidence.diffs.push_str(&described);
 
     // The objective check is evidence for the verifier and also a signal of
     // its own: a PASS cannot stand against a check that failed.
@@ -3477,6 +3480,33 @@ two
         assert_ne!(lines("✖ case 1 (1ms)"), lines("✖ case 2 (1ms)"));
         assert_ne!(lines("src/a.ts(3,5): error TS2345"), lines("src/a.ts(3,5): error TS2322"));
         assert!(lines("all is well\n✔ adds (1ms)").is_empty());
+    }
+
+    /// Seen live: three questions and answers about the project were written, and
+    /// the checker could not tell whether they were right, twice. It saw the text
+    /// and none of the files the text is about.
+    #[test]
+    fn a_document_is_checked_with_the_files_it_names() {
+        let f = fixture("doc", vec![task_with_acceptance("a", &["says what is in lib"]), plan("b", &[])]);
+        std::fs::create_dir_all(f.src.join("lib")).unwrap();
+        std::fs::write(f.src.join("lib").join("one.js"), "export const one = 11\n").unwrap();
+        git(&f.src, &["add", "-A"]);
+        git(&f.src, &["commit", "-q", "-m", "lib"]);
+        git(Path::new(&f.integration.path), &["merge", "-q", "--ff-only", "main"]);
+        start(&f);
+        let text = "Q: Where are the numbers?\nA: In `shared.txt`, not in ../outside.txt or missing.txt.\n";
+        finished(&f, "a", Some(("faq.md", text)));
+        finished(&f, "b", Some(("code.js", "// see shared.txt\n")));
+        let told = |task: &str| {
+            let req = verify_prepare(&f.data, &f.roots, &f.id, task, "m", false).unwrap();
+            req.request["messages"][1]["content"].as_str().unwrap().replace('\r', "")
+        };
+        let shown = told("a");
+        assert!(shown.contains("--- shared.txt ---\n1\n2\n3"), "{shown}");
+        assert!(shown.contains("--- lib/one.js ---\nexport const one = 11"), "{shown}");
+        assert!(!shown.contains("--- faq.md ---") && !shown.contains("outside.txt ---"), "{shown}");
+        // Code is judged by its change and its checks.
+        assert!(!told("b").contains("--- shared.txt ---"));
     }
 
     #[test]
