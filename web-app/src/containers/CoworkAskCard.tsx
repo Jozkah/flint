@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { answerFor, buildOptions } from '@/lib/askOptions'
 import { PLAN_REVIEW_QUESTION_ID } from '@/lib/coworkPrompt'
+import { pasteIsTextFirst } from '@/lib/composerIntake'
 import { pasteFilePaths } from '@/lib/fileDrop'
 import { readDroppedPaths } from '@/lib/droppedPaths'
 import { isPlatformTauri } from '@/lib/platform/utils'
@@ -327,6 +328,8 @@ export function CoworkAskCard({
                       .map((i) => i.getAsFile())
                       .filter((f): f is File => !!f)
                     const qid = question.id
+                    // Copied cells bring a picture of them; the text is meant.
+                    if (files.length > 0 && pasteIsTextFirst(e.clipboardData)) return
                     if (files.length === 0) {
                       // A copied image file in GNOME Files pastes as a URI.
                       // Only its own clipboard type is trusted; forgeable

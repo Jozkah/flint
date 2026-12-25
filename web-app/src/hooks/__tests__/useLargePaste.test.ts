@@ -13,18 +13,15 @@ import { useLargePaste, resetLargePasteAnnouncement } from '../useLargePaste'
 
 const big = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n')
 
-function pasteEvent(opts: { text?: string; types?: string[] } = {}) {
-  const items = (opts.types ?? []).map((type) => ({
-    kind: type.startsWith('image/') ? 'file' : 'string',
-    type,
-  }))
+function pasteEvent(opts: { text?: string; files?: File[] } = {}) {
   return {
     preventDefault: vi.fn(),
     clipboardData: {
-      items,
-      files: (opts.types ?? []).some((t) => t.startsWith('image/'))
-        ? [new File(['x'], 'a.png', { type: 'image/png' })]
-        : [],
+      items: [
+        { kind: 'string', type: 'text/plain', getAsFile: () => null },
+        ...(opts.files ?? []).map((f) => ({ kind: 'file', type: f.type, getAsFile: () => f })),
+      ],
+      files: opts.files ?? [],
       getData: (type: string) => (type === 'text/plain' ? (opts.text ?? '') : ''),
     } as unknown as DataTransfer,
   }
@@ -137,12 +134,23 @@ describe('useLargePaste', () => {
     expect(attach).not.toHaveBeenCalled()
   })
 
-  it('leaves image pastes alone even with large text alongside', () => {
+  it('leaves copied files alone, however many names come along as text', () => {
     const { result, attach } = setup()
-    const event = pasteEvent({ text: big, types: ['text/plain', 'image/png'] })
+    const names = Array.from({ length: 30 }, (_, i) => `${i}.png`)
+    const files = names.map((name) => new File(['x'], name, { type: 'image/png' }))
+    const event = pasteEvent({ text: names.join('\n'), files })
     expect(result.current.handlePaste(event)).toBe(false)
     expect(event.preventDefault).not.toHaveBeenCalled()
     expect(attach).not.toHaveBeenCalled()
+  })
+
+  it('takes the text of cells that come with a picture of them', async () => {
+    const { result, attach } = setup()
+    const picture = new File(['x'], 'image.png', { type: 'image/png' })
+    const event = pasteEvent({ text: big, files: [picture] })
+    expect(result.current.handlePaste(event)).toBe(true)
+    await flush()
+    expect(attach.mock.calls[0][0].type).toBe('text/plain')
   })
 
   it('pastes raw text after Ctrl+Shift+V, once', async () => {

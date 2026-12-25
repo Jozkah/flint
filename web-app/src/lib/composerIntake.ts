@@ -139,14 +139,16 @@ export function rejectionLines(
 
 /**
  * Whether a paste carries text that should be inserted as text even though an
- * image rides along with it. A copied file (`Files`) is always an attachment.
+ * image rides along with it. The browser lists that image among the files, so
+ * a copied file is told by its kind, or by its name being the text.
  */
 export function pasteIsTextFirst(
-  data: Pick<DataTransfer, 'types' | 'getData'> | null | undefined
+  data: Pick<DataTransfer, 'items' | 'getData'> | null | undefined
 ): boolean {
-  if (!data) return false
-  const types = Array.from(data.types ?? [])
-  if (types.includes('Files')) return false
-  if (!types.includes('text/plain')) return false
-  return data.getData('text/plain').trim().length > 0
+  const text = data?.getData('text/plain').trim()
+  if (!data || !text) return false
+  const lines = text.split(/\r?\n/)
+  return pastedFiles(data.items ?? []).files.every(
+    (file) => file.type.startsWith('image/') && !lines.includes(file.name)
+  )
 }

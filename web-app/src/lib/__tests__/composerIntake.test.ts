@@ -146,19 +146,27 @@ describe('rejectionLines', () => {
 })
 
 describe('pasteIsTextFirst', () => {
-  const data = (types: string[], text = '') => ({
-    types,
+  const picture = file('image.png', 'image/png')
+  const data = (text: string, ...files: File[]) => ({
+    items: [
+      item('text/plain', null),
+      ...files.map((f) => item(f.type, f)),
+    ] as unknown as DataTransferItemList,
     getData: (t: string) => (t === 'text/plain' ? text : ''),
   })
   it('keeps the text of a spreadsheet or Office selection that also carries a picture', () => {
-    expect(pasteIsTextFirst(data(['text/plain', 'text/html', 'image/png'], 'a	b'))).toBe(true)
+    expect(pasteIsTextFirst(data('a	b', picture))).toBe(true)
+    expect(pasteIsTextFirst(data('a	b'))).toBe(true)
   })
   it('attaches a pasted image when there is no text', () => {
-    expect(pasteIsTextFirst(data(['image/png']))).toBe(false)
-    expect(pasteIsTextFirst(data(['text/plain', 'image/png'], '  '))).toBe(false)
+    expect(pasteIsTextFirst(data('', picture))).toBe(false)
+    expect(pasteIsTextFirst(data('  ', picture))).toBe(false)
   })
   it('attaches a copied file even when a file name comes as text', () => {
-    expect(pasteIsTextFirst(data(['Files', 'text/plain', 'image/png'], 'x.png'))).toBe(false)
+    const photo = file('x.png', 'image/png')
+    expect(pasteIsTextFirst(data('x.png', photo))).toBe(false)
+    expect(pasteIsTextFirst(data('y.png\r\nx.png', file('y.png', 'image/png'), photo))).toBe(false)
+    expect(pasteIsTextFirst(data('something else', file('a.pdf', 'application/pdf')))).toBe(false)
   })
   it('handles a missing clipboard', () => {
     expect(pasteIsTextFirst(null)).toBe(false)

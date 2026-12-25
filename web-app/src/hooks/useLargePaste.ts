@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { showUndoToast } from '@/lib/toastUndo'
 import { readFileAsText } from '@/lib/fileSafety'
 import { DEFAULT_ATTACHMENT_LIMITS } from '@/lib/attachmentSupport'
+import { pasteIsTextFirst } from '@/lib/composerIntake'
 import {
   LARGE_PASTE_MAX_BYTES,
   LARGE_PASTE_TRIM_CHARS,
@@ -87,16 +88,9 @@ export function useLargePaste(options: Options) {
     if (raw || !o.enabled) return false
 
     const data = event.clipboardData
-    if (!data) return false
-    const items = Array.from(data.items ?? [])
-    if (
-      (data.files?.length ?? 0) > 0 ||
-      items.some((i) => i.kind === 'file' || i.type.startsWith('image/'))
-    ) {
-      return false
-    }
+    if (!data || !pasteIsTextFirst(data)) return false
     const text = data.getData('text/plain')
-    if (!text || !isLargePaste(text)) return false
+    if (!isLargePaste(text)) return false
 
     const file = new File([text], nextPastedTextName(o.attachedNames), {
       type: 'text/plain',

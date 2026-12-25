@@ -87,6 +87,34 @@ describe('files copied in a file manager and pasted', () => {
     expect(box.requestCapabilities.mock.calls[1][0]).toEqual(box.requestCapabilities.mock.calls[0][0])
   })
 
+  // The browser engine lists that picture as a file, like a copied one.
+  it('takes the cells of a spreadsheet as text, not the picture drawn of them', async () => {
+    const box = composer()
+    const cells = pasted([file('image.png', 'image/png')], 'city\tunits\nOslo\t12')
+    await box.handlePaste(cells)
+    expect(cells.preventDefault).not.toHaveBeenCalled()
+    expect(box.attachFiles).not.toHaveBeenCalled()
+  })
+
+  it('keeps a great many of them as a text file, like any long text', async () => {
+    const box = composer()
+    const rows = Array.from({ length: 3000 }, (_, i) => `Oslo ${i}\t${i}`).join('\n')
+    await box.handlePaste(pasted([file('image.png', 'image/png')], rows))
+    await vi.waitFor(() => expect(box.processImageFiles).toHaveBeenCalled())
+    const [[[kept]]] = box.processImageFiles.mock.calls as unknown as [[[File]]]
+    expect(kept.type).toBe('text/plain')
+    expect(await kept.text()).toBe(rows)
+    expect(box.attachFiles).not.toHaveBeenCalled()
+  })
+
+  it('attaches copied files whose names come along as text', async () => {
+    const box = composer()
+    await box.handlePaste(pasted([png], 'photo.png'))
+    expect(box.attachFiles).toHaveBeenCalledWith([png])
+    await box.handlePaste(pasted([png, pdf], 'photo.png\nlease.pdf'))
+    expect(box.attachDroppedDocuments).toHaveBeenCalledWith([pdf])
+  })
+
   it('leaves text and pictures to their own ways', async () => {
     const box = composer()
     const text = pasted([], 'hello')
