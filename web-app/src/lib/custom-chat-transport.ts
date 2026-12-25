@@ -513,6 +513,13 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    * here: the model would not know that it had done it, and do it again.
    */
   sumsUpItself = false
+  /**
+   * The model the last request went to. `standsIn`: one of the fallback models,
+   * because the chosen one was down. Its window is its own.
+   */
+  askedOf: { provider: string; baseUrl: string; model: string; standsIn: boolean } | null = null
+  /** The request in flight goes to a fallback model. */
+  private standsIn = false
 
   /**
    * Whether a request goes without tools where the server refuses them. Cowork
@@ -1830,6 +1837,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       ) {
         next = moved.index
         this.turnModel = chain[next - 1]
+        this.standsIn = true
         currentProvider = chain[next - 1].selectedProvider
       } else {
         primaryDown.delete(threadKey)
@@ -1918,6 +1926,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       next++
       this.carriedCompaction = this.sentCompaction ?? this.carriedCompaction
       this.turnModel = target
+      this.standsIn = true
       currentProvider = target.selectedProvider
       // Entries of threads that never send again would otherwise stay forever.
       if (primaryDown.size > 100) {
@@ -1943,6 +1952,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       // message) starts from the chosen model again. The stream built above
       // reads nothing from here, so it stays on the model that answered it.
       this.turnModel = original
+      this.standsIn = false
       this.carriedCompaction = null
       this.hasFallback = false
     }
@@ -2005,6 +2015,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     this.lastFailure = undefined
     if (!this.serviceHub || !modelId || !provider) {
       throw new Error(i18n.t('chat:transport.serviceUnavailable'))
+    }
+    this.askedOf = {
+      provider: providerId,
+      baseUrl: provider.base_url ?? '',
+      model: modelId,
+      standsIn: this.standsIn,
     }
 
     this.lastUserMessage = extractLatestUserText(options.messages)
@@ -2263,7 +2279,10 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       useLeanToolsConfig.getState().smallContextMode,
       maxContextTokens
     )
-    if (this.smallContext) this.fitSmallWindow(messagesToConvert, maxContextTokens)
+    // The tools a run keeps are for its own model.
+    if (this.smallContext && !this.standsIn) {
+      this.fitSmallWindow(messagesToConvert, maxContextTokens)
+    }
     // Memory is read once the window is known: a small window takes less of it.
     await this.refreshMemory(this.smallContext ? SMALL_CONTEXT_MEMORY_CHARS : undefined)
     const leanWindows = useLeanToolsConfig.getState().leanSmallWindows
@@ -2424,11 +2443,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       }
       // What still does not fit is trimmed from the oldest end. After a
       // compaction that end is the summary, so then only what the window has
-      // no room for at all goes, not what a long reply might need.
-      if (!this.sumsUpItself) {
+      // no room for at all goes, not what a long reply might need. A run sums
+      // up for its own model, not for one that stands in for it.
+      if (!this.sumsUpItself || this.standsIn) {
         const trimResult = trimMessages(
           effectiveMessages,
-          autoCompact && compaction.strategy === 'summarize'
+          autoCompact && compaction.strategy === 'summarize' && this.compactsAtThreshold
             ? {
                 ...contextConfig,
                 maxOutputTokens: Math.min(contextConfig.maxOutputTokens, MIN_REPLY_RESERVE),

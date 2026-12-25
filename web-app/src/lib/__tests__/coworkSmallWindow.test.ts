@@ -361,3 +361,25 @@ describe('an answer longer than the room there is for it', () => {
     expect(requests.filter((sent) => !JSON.stringify(sent.messages).includes(TASK))).toEqual([])
   })
 })
+
+// Switched off for the project alone, such a run was still taken for one that
+// sums itself up: 512 tokens were left for the reply.
+describe('a run that is not to sum itself up', () => {
+  it.each([
+    ['on a hosted server', SERVICE.base_url, 8_000],
+    ['on one of the own network', 'http://192.168.1.7:8000/v1', undefined],
+  ])('leaves out what there is no room for beside a reply, %s', async (_, base_url, cap) => {
+    const { outcome, refused, requests, window } = await run({
+      room: 14_000,
+      steps: 16,
+      result: 'found it here. '.repeat(260),
+      autoCompact: false,
+      cap,
+      base_url,
+    })
+    expect(outcome.stoppedBy).toBe('done')
+    expect(refused).toBe(0)
+    const left = requests.map((sent) => window - size(sent))
+    expect(Math.min(...left)).toBeGreaterThan(cap ?? 2_000)
+  })
+})

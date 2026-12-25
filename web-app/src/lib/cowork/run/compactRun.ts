@@ -43,7 +43,7 @@ export type CompactRunContext = {
   selectedProvider: string
   selectedModelId: string
   transport: Pick<CoworkChatTransport, 'measureContext'> &
-    Partial<Pick<CoworkChatTransport, 'toolsFor' | 'replyCap' | 'estimateRatio'>>
+    Partial<Pick<CoworkChatTransport, 'toolsFor' | 'replyCap' | 'estimateRatio' | 'askedOf'>>
   summarize: Parameters<typeof compactHistory>[1]['summarize']
   /** A window learned from a server refusal, shared with the summarizer. */
   getLearnedWindow: () => number | null
@@ -78,6 +78,13 @@ export function createCompactRun(ctx: CompactRunContext) {
         (failure as { data?: unknown } | null)?.data ?? null,
         failure instanceof Error ? failure.message : String(failure ?? '')
       )
+      const asked = ctx.transport.askedOf ?? { ...endpoint, standsIn: false }
+      // Nothing is wrong with the conversation for the run's own model. What is
+      // too much for one that stands in for it is left out of what that one gets.
+      if (limit && asked.standsIn) {
+        learnServerLimit(asked, limit)
+        return msgs
+      }
       // Learned when no window was known, and also when the server enforces a
       // smaller one than the run planned against: a provider can list 262,144
       // for a model its server runs at 200,000, and only the refusal says so.
@@ -87,7 +94,7 @@ export function createCompactRun(ctx: CompactRunContext) {
         short = Math.max(1, (limit.requestTokens ?? limit.contextTokens) / before)
         ctx.setLearnedWindow(limit.contextTokens, msgs)
         fewerTools = toolCount(ctx, msgs, limit.contextTokens) < sent
-        learnServerLimit(endpoint, limit)
+        learnServerLimit(asked, limit)
       }
     } else {
       // The last reply may have ended because the window was full.
