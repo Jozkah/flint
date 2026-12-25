@@ -565,6 +565,10 @@
     "web-app/src/hooks/cowork/useCoworkEditAuthority.ts (via probeSandboxFile)",
     "web-app/src/lib/coworkApplyAll.ts"
   ],
+  "agent_sandbox_copies": [
+    "web-app/src/hooks/cowork/useCoworkEditAuthority.ts (via useSandboxCopies)",
+    "web-app/src/hooks/useSandboxCopies.ts"
+  ],
   "agent_skill_delete": [
     "web-app/src/containers/extensions/SkillsTab.tsx (via deleteSkill)",
     "web-app/src/lib/skillStore.ts"
