@@ -134,3 +134,23 @@ export const decodeWebCiteHref = (href: string): string | null => {
     return null
   }
 }
+
+const WEB_CITE_MARKER = /\[\[cite:\s*([^\]\s]+?)\s*\]\]/g
+
+// Models sometimes drop the scheme (e.g. "example.com/x"); normalize to https.
+function normalizeCiteUrl(raw: string): string {
+  return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
+}
+
+// Convert model-emitted [[cite:URL]] markers into anchors the Anchor override
+// renders as circular favicon chips.
+export function linkifyWebCitations(text: string, show = true): string {
+  if (!text.includes('[[cite:')) return text
+  // Off: the markers are dropped; the sources still list under the answer.
+  if (!show) return text.replace(WEB_CITE_MARKER, '')
+  return text.replace(
+    WEB_CITE_MARKER,
+    (_m, url: string) =>
+      `[cite](#webcite-${encodeURIComponent(normalizeCiteUrl(url))})`
+  )
+}
