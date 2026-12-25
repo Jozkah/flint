@@ -14,6 +14,7 @@ export function moderatorInstruction(room: Room): string {
   return [
     'You are moderating this discussion. Do not take a position yourself.',
     `Choose who should speak next from: ${names}.`,
+    'The user takes part too, and comes first. If the user said something after the last participant spoke, choose who can answer it best and put it into "request" in the user\'s own words.',
     'Reply with only a JSON object, no other text:',
     '{"next": "<participant name>", "request": "<optional targeted question for that speaker or null>", "disagreements": ["<open disagreement>"], "converged": false, "stop": false, "reason": "<one sentence>"}',
     'Set "converged" to true when the participants have reached agreement or are no longer adding anything new. Set "stop" to true only if the discussion cannot usefully continue.',
