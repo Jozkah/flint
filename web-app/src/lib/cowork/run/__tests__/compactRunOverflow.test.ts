@@ -272,12 +272,12 @@ describe('a window that the fixed part nearly fills', () => {
   // Instructions and tools of 9,490 tokens in a window of 16,384.
   const boundary = (conversation: number, headroom?: number, replyCap?: number) => {
     const { run, summarize } = setup(5_490, conversation, 500, 16_384, 'vllm', replyCap)
-    const history = Array.from({ length: 14 }, (_, i) => ({
+    const many = conversation > 3_000 ? 14 : 3
+    const messages = Array.from({ length: many }, (_, i) => ({
       id: `m${i}`,
       role: i ? 'assistant' : 'user',
-      parts: [{ type: 'text', text: `${i} said `.repeat(110) }],
+      parts: [{ type: 'text', text: `${i} said `.repeat(many === 3 ? conversation / 6 : 110) }],
     })) as UIMessage[]
-    const messages = conversation > 3_000 ? history : history.slice(0, 3)
     return { summarize, out: run(messages, 'threshold', new AbortController().signal, undefined, headroom) }
   }
 

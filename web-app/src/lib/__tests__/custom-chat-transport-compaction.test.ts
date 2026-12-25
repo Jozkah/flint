@@ -135,8 +135,22 @@ describe('Chat compaction on a tool loop', () => {
     expect(sizeOf(out)).toBeLessThan(20_000 - 3_000)
     const kept = out.find((m) => m.id === 'big')!
     expect(JSON.stringify(kept)).toContain('left out to fit the context window')
-    // The request the user made is not lost with it.
+    // The request the user made is not lost with it, nor is anyone asked to sum
+    // up those two words.
     expect(JSON.stringify(out)).toContain('read it')
+    expect(h.summarizer).not.toHaveBeenCalled()
+  })
+
+  // "Summary length" may be set to as much as a small window holds.
+  it.each([512, 4_096])('sums up in a small window whose summaries may run to %i', async (longest) => {
+    const messages = Array.from({ length: 16 }, (_, i) =>
+      text(`m${i}`, i % 2 === 0 ? 'user' : 'assistant', `message ${i} `.padEnd(500, 'and so on '))
+    )
+    const small = { window: 4_096, trimReserveTokens: 1_024, systemPromptTokens: 1_000 }
+    const out = await t.run(thread, messages, { ...small, summaryMaxTokens: longest })
+    expect(h.summarizer).toHaveBeenCalled()
+    expect(isSummaryMessage(out[0])).toBe(true)
+    expect(sizeOf(out)).toBeLessThan(4_096 - 1_000 - 1_024)
   })
 
   it('compacts a request the provider refused even though the estimate fits', async () => {

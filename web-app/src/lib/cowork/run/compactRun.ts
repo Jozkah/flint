@@ -9,6 +9,7 @@ import {
   DEFAULT_COMPACT_THRESHOLD,
   DEFAULT_KEEP_RECENT,
   TRIM_HEADROOM_SHARE,
+  leastToSumUp,
 } from '@/lib/compaction'
 import {
   compactThresholdFor,
@@ -118,9 +119,9 @@ export function createCompactRun(ctx: CompactRunContext) {
     const expected = Math.min(Math.max(0, headroom ?? 0), Math.floor(room / 4))
     if (!refused && size + expected < trigger) return null
     // Where the fixed part alone passes the trigger of a small window, every
-    // step would be folded: a conversation no longer than its own summary
-    // gains nothing by it and costs a request each time.
-    if (!refused && size - fixedTokens <= compactionPolicy.summaryMaxTokens) return null
+    // step would be folded.
+    const least = refused ? 0 : leastToSumUp(compactionPolicy.summaryMaxTokens)
+    if (size - fixedTokens <= least) return null
     if (fewerTools && size * short < trigger) return msgs
     // When the fixed part (system prompt and tools) is most of the window,
     // summarizing the conversation cannot make the request fit: stop with
@@ -148,6 +149,7 @@ export function createCompactRun(ctx: CompactRunContext) {
         trigger: target,
         fixedTokens,
         summaryMaxTokens: compactionPolicy.summaryMaxTokens,
+        least,
         compact: (history, cut) =>
           compactHistory(history, {
             summarize: ctx.summarize,

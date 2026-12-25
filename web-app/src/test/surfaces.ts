@@ -62,7 +62,7 @@ import { CoworkChatTransport } from '@/lib/coworkTransport'
 import { runTurn, type PendingToolCall } from '@/lib/coworkRunner'
 import { childCompaction } from '@/lib/cowork/run/childCompaction'
 import { createCompactRun, effectiveWindow } from '@/lib/cowork/run/compactRun'
-import { DEFAULT_COMPACTION_POLICY } from '@/lib/compactionPolicy'
+import { DEFAULT_COMPACTION_POLICY, type CompactionPolicy } from '@/lib/compactionPolicy'
 import { modelSummarizer } from '@/lib/compactionSummarizer'
 import { runSubagent } from '@/lib/coworkSubagent'
 import { runRoom } from '@/lib/rooms/engine'
@@ -304,17 +304,22 @@ const quiet = {
 }
 
 /** The compaction of a run in `window`, whose summaries the run's own model writes. */
-function compactionIn(window: number, transport: Cowork, autoCompact: boolean) {
+function compactionIn(
+  window: number,
+  transport: Cowork,
+  autoCompact: boolean,
+  set: Partial<CompactionPolicy>
+) {
   const { selectedProvider, selectedModel } = useModelProvider.getState()
   const modelId = selectedModel?.id ?? ''
   let learned: number | null = null
-  const summaryMaxTokens = DEFAULT_COMPACTION_POLICY.summaryMaxTokens
+  const compactionPolicy = { ...DEFAULT_COMPACTION_POLICY, ...set }
   return createCompactRun({
     sid: 's1',
     runId: 'r1',
     autoCompact,
     runWindow: window,
-    compactionPolicy: DEFAULT_COMPACTION_POLICY,
+    compactionPolicy,
     selectedProvider,
     selectedModelId: modelId,
     transport,
@@ -322,7 +327,7 @@ function compactionIn(window: number, transport: Cowork, autoCompact: boolean) {
       provider: selectedProvider,
       modelId,
       session: 's1',
-      maxOutputTokens: summaryMaxTokens,
+      maxOutputTokens: compactionPolicy.summaryMaxTokens,
       window: () => effectiveWindow(window, learned),
       model: () => transport.model,
     }),
@@ -343,6 +348,8 @@ export async function cowork(
     /** The window the run plans for; without one nothing is ever compacted. */
     window?: number
     autoCompact?: boolean
+    /** What the user has set for compaction. */
+    policy?: Partial<CompactionPolicy>
     /** What a call comes back with. */
     result?: (call: PendingToolCall) => string
     /** Whether it comes back as failed. */
@@ -387,7 +394,7 @@ export async function cowork(
         sink: quiet,
         onStep: () => {},
         ...(opts.window
-          ? { compact: compactionIn(opts.window, transport, autoCompact) }
+          ? { compact: compactionIn(opts.window, transport, autoCompact, opts.policy ?? {}) }
           : {}),
         nextMessageId: () => `a${history.length}-${id++}`,
       },

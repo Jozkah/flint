@@ -20,6 +20,7 @@
  */
 import type { UIMessage } from 'ai'
 import { userRequests } from '@/lib/appNotes'
+import { DEFAULT_COMPACTION_POLICY } from '@/lib/compactionPolicy'
 import {
   estimateMessageTokens,
   extractSummary,
@@ -551,6 +552,14 @@ export async function compactHistory(
   }
 }
 
+/**
+ * What this much conversation is not worth: a summary takes about as much, and
+ * costs a request each time. However long the user lets one run to, it seldom
+ * takes more than usual.
+ */
+export const leastToSumUp = (summaryMaxTokens: number): number =>
+  Math.min(summaryMaxTokens, DEFAULT_COMPACTION_POLICY.summaryMaxTokens)
+
 /** How much of the recent conversation a compaction leaves as it is. */
 export type CompactionCut = { keepRecent: number; splitTurn: boolean }
 
@@ -569,6 +578,8 @@ export async function compactToFit(
     /** What every request carries beside the conversation. */
     fixedTokens: number
     summaryMaxTokens: number
+    /** No more than this is not summed up. */
+    least?: number
     compact: (history: UIMessage[], cut: CompactionCut) => Promise<CompactResult | null>
   }
 ): Promise<CompactResult | null> {
@@ -580,7 +591,7 @@ export async function compactToFit(
   let last: CompactResult | null = null
   for (const [at, cut] of opts.cuts.entries()) {
     const plan = planCompaction(current, cut)
-    if (!plan) continue
+    if (!plan || estimateHistoryTokens(plan.summarize) <= (opts.least ?? 0)) continue
     // Summarizing everything older cannot make this cut fit when what it
     // keeps is already over: cut deeper instead of paying for a summary that
     // would not help.

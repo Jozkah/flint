@@ -9,6 +9,7 @@ import {
   clipToolResultsToFit,
   TRIM_HEADROOM_SHARE,
   type CompactionRecord,
+  leastToSumUp,
 } from '@/lib/compaction'
 import { clearStaleToolResults } from '@/lib/context-manager'
 import {
@@ -136,9 +137,9 @@ export async function compactAtThreshold(
   }
 
   // Where the fixed part alone passes the trigger of a small window, every
-  // message would be folded: a conversation no longer than its own summary
-  // gains nothing by it and costs a request each time.
-  if (!forced && estimateHistoryTokens(history) <= opts.summaryMaxTokens) return history
+  // message would be folded.
+  const least = forced ? 0 : leastToSumUp(opts.summaryMaxTokens)
+  if (estimateHistoryTokens(history) <= least) return history
 
   // Old tool output is the cheapest thing to give up: clear it first and
   // summarize only if the request is still over.
@@ -167,6 +168,7 @@ export async function compactAtThreshold(
     trigger,
     fixedTokens: opts.systemPromptTokens,
     summaryMaxTokens: opts.summaryMaxTokens,
+    least,
     compact: (current, cut) =>
       runCompaction(host, threadId, current, {
         window: opts.window,

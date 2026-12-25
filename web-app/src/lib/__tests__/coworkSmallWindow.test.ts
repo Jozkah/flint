@@ -15,6 +15,7 @@ import {
 } from '@/test/scriptedServer'
 import { forgetAllServerLimits, rememberServerLimit } from '@/lib/contextLimitRecovery'
 import { SUMMARY_HEADER } from '@/lib/compaction'
+import type { CompactionPolicy } from '@/lib/compactionPolicy'
 
 const SERVICE = { provider: 'gateway', base_url: 'https://llm-host/v1', model: 'house-model' }
 
@@ -91,6 +92,7 @@ async function run({
   cap,
   autoCompact = true,
   fails = false,
+  policy,
   base_url = SERVICE.base_url,
 }: {
   room: number
@@ -105,6 +107,8 @@ async function run({
   autoCompact?: boolean
   /** Whether every call comes back as failed. */
   fails?: boolean
+  /** What the user has set for compaction. */
+  policy?: Partial<CompactionPolicy>
   base_url?: string
 }) {
   const window = Math.ceil((await fixedTokens()) * counts) + room
@@ -127,6 +131,7 @@ async function run({
     autoCompact,
     result: (call) => `${call.toolCallId}: ${result}`,
     fails,
+    policy,
   })
   const requests = server.sent.filter((sent) => !forSummary(sent))
   return {
@@ -180,6 +185,21 @@ describe('a Cowork run in a window its tools almost fill', () => {
     expect(ran).toHaveLength(16)
     expect(forgetful).toEqual([])
     // Not before every step: each of them costs a request.
+    expect(summaries).toBeGreaterThan(0)
+    expect(summaries).toBeLessThan(8)
+  })
+
+  it('sums up as well where a summary may run to more than there is room for', async () => {
+    const { outcome, ran, refused, forgetful, summaries } = await run({
+      room: 3400,
+      steps: 16,
+      result: 'a line of what it found. '.repeat(20),
+      policy: { summaryMaxTokens: 4_096 },
+    })
+    expect(outcome.stoppedBy).toBe('done')
+    expect(ran).toHaveLength(16)
+    expect(refused).toBe(0)
+    expect(forgetful).toEqual([])
     expect(summaries).toBeGreaterThan(0)
     expect(summaries).toBeLessThan(8)
   })

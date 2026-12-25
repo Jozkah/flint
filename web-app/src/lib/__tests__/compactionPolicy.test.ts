@@ -114,6 +114,20 @@ describe('a reserve the user set', () => {
     expect(effectiveReserve(50_000, dflt)).toBe(5_000)
   })
 
+  // "Headroom kept free": at a server of one's own only the reply was counted.
+  it.each([true, false])('is kept free wherever the model runs (its own server: %s)', (own) => {
+    const user = { ...DEFAULT_COMPACTION_POLICY, reserveTokens: 8_000, origins: origins('user') }
+    const project = { ...user, origins: origins('project') }
+    for (const policy of [user, project]) {
+      expect(replyReserve(65_536, undefined, policy, own)).toBe(8_000)
+      expect(replyReserve(65_536, 1_024, policy, own)).toBe(8_000)
+      // A longer reply is still allowed for.
+      expect(replyReserve(65_536, 12_000, policy, own)).toBe(12_000)
+    }
+    const dflt = { ...DEFAULT_COMPACTION_POLICY, reserveTokens: 8_000 }
+    expect(replyReserve(65_536, 1_024, dflt, own)).toBe(own ? 1_024 : 8_000)
+  })
+
   it('moves the compaction trigger', () => {
     const user = { ...DEFAULT_COMPACTION_POLICY, reserveTokens: 30_000, origins: origins('user') }
     // 128K window at a 95% share: their 30K reserve puts the trigger under 98K,
