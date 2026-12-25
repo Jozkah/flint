@@ -15,17 +15,22 @@ use super::brief::{Length, MAX_PIECES};
 use super::continuation::{ask_for_the_rest, whole_len, whole_words, Rest};
 use super::events::StreamEvent;
 use super::genai_bridge::{next_delay, request, ChatPlan};
-use super::learned_window::is_outgrown_by;
+use super::learned_window::{is_outgrown_by, parse_context_limit};
 use super::r#loop::ModelInvoker;
 use super::on_the_wire::OnTheWire;
 use super::refusals;
 use super::text_calls::Reader;
 use super::unreadable::{self, MAX_SLIPS};
+use super::upstream::CONTEXT_OVERFLOW_MARKER;
 use super::verification::strip_reasoning;
 
 /// How many times one reply is picked up again. Each time costs the tokens it
 /// had already used, so a connection that never holds has to end somewhere.
 pub(super) const MAX_DROPS: u32 = 3;
+
+/// In the completion of a reply that did not fit beside its conversation: the
+/// window, or null where the server does not say how large that is.
+pub(super) const WINDOW_FULL: &str = "window_full";
 
 /// One reply to `body` from the server at `url`, over as many requests as it
 /// takes. `plan` prepares the request for a body, in whichever format the
@@ -42,6 +47,8 @@ pub(super) async fn see_through<'a>(
     let mut drops = 0;
     let mut slips = 0;
     let mut refused = 0;
+    // An answer the server ended early, while the rest of it is asked for.
+    let mut kept = None;
     loop {
         let mut asked = reply.asked_in(body);
         length.say(&mut asked);
@@ -62,6 +69,9 @@ pub(super) async fn see_through<'a>(
             Ok(completion) => {
                 refusals::answered(url, &sent, &completion);
                 if let Some(wrote) = length.is_cut_short(&completion, plan.wire.reply_limit(), reply.is_begun(body)) {
+                    if reply.is_begun(body) {
+                        kept = Some(completion);
+                    }
                     reply.broke_off(body);
                     reply.fault = None;
                     let _ = events.send(StreamEvent::Retry {
@@ -103,6 +113,14 @@ pub(super) async fn see_through<'a>(
             reply.rest = None;
             reply.let_go(events);
             show(reply.reader.give_up(), events);
+            if let Some(completion) = kept {
+                let mut completion = reply.as_it_stands(completion);
+                length.add_up(&mut completion);
+                if ended.error.contains(CONTEXT_OVERFLOW_MARKER) {
+                    completion[WINDOW_FULL] = json!(parse_context_limit(&ended.error));
+                }
+                return Ok(completion);
+            }
             return Err(match ended.unreadable {
                 Some(fault) => format!(
                     "The model kept writing replies that its server could not read; try again or pick another model.\n\n{fault}"
@@ -309,6 +327,20 @@ impl Reply {
         }
         self.before.reasoning = both(&self.before.reasoning, &now.reasoning);
         self.rest = Some(Rest::of(&self.before.text, self.mid_word));
+    }
+
+    /// The completion of what there is of the reply, from that of a request before
+    /// the last. What that came to is counted already.
+    fn as_it_stands(self, mut completion: Value) -> Value {
+        completion["usage"] = Value::Null;
+        if let Some(message) = completion.pointer_mut("/choices/0/message") {
+            message["content"] = json!([self.before.text, self.now.text].concat());
+            let thought = both(&self.before.reasoning, &self.now.reasoning);
+            if !thought.is_empty() {
+                message["reasoning_content"] = json!(thought);
+            }
+        }
+        completion
     }
 
     /// The completion of the whole reply, from that of its last request.

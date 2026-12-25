@@ -76,6 +76,45 @@ async fn an_answer_cut_off_is_gone_on_with() {
     assert_eq!(messages[2]["content"], "One, two, three, four, five, ");
 }
 
+/// What there is of an answer is not lost because the rest of it cannot be had.
+#[tokio::test]
+async fn an_answer_is_kept_when_the_rest_of_it_is_refused() {
+    let begins = "One, two, three, ";
+    for (status, words, full) in [
+        (403, "Your credit is used up.", None),
+        (400, "This model's maximum context length is 8192 tokens. However, your messages resulted in 9000 tokens. Please reduce the length of the messages.", Some(8_192)),
+    ] {
+        let server = Fussy::giving(vec![cut(&[says(begins)], 1_024)], move |body| {
+            let goes_on = body["messages"].as_array().is_some_and(|all| all.len() > 2);
+            goes_on.then(|| (status, openai(words)))
+        })
+        .await;
+        let (completion, read, _) = overheard(&server, None).await;
+        assert_eq!(text_of(&completion), begins, "{words}");
+        assert_eq!(read, begins, "{words}");
+        assert_eq!(completion["choices"][0]["finish_reason"], "length", "{words}");
+        assert_eq!(completion["usage"]["completion_tokens"], 1_024, "{words}");
+        // For a run that can make room.
+        assert_eq!(completion["window_full"].as_u64(), full, "{words}");
+    }
+
+    // What came before the server went away for good belongs to it.
+    let pieces = ["four, ", "five, ", "six, ", "seven, "].map(|piece| dropped(&[says(piece)]));
+    let replies = std::iter::once(cut(&[says(begins)], 1_024)).chain(pieces).collect();
+    let server = Fussy::giving(replies, |_| None).await;
+    let (completion, read, _) = overheard(&server, None).await;
+    assert_eq!(text_of(&completion), "One, two, three, four, five, six, seven, ");
+    assert_eq!(text_of(&completion), &read);
+
+    // Where there is no word of it, the failure is what there is to say.
+    let server = Fussy::giving(vec![cut(&[thinks("Hm, ")], 2_048)], |body| {
+        limit(body).map(|_| (403, openai("Your credit is used up.")))
+    })
+    .await;
+    let error = server.asked(None, &step()).await.expect_err("refused");
+    assert!(error.contains("credit is used up"), "{error}");
+}
+
 #[tokio::test]
 async fn every_format_is_asked_for_more_room() {
     let begins = "The first half,";
@@ -165,6 +204,22 @@ async fn room_a_server_does_not_have_is_given_up() {
         server.answers(None, &step()).await;
         assert_eq!(limits(&server.sent()[first.len()..]), next, "{who}");
     }
+}
+
+/// A reply is not held to less than its server gives by itself.
+#[tokio::test]
+async fn a_server_that_gives_much_by_itself_is_left_to_it() {
+    let server = Fussy::giving(vec![cut(&[says("One, two, ")], 100_000)], |_| None).await;
+    server.asked(None, &step()).await.expect("answered");
+    server.answers(None, &step()).await;
+    assert_eq!(limits(&server.sent()), [None, None]);
+
+    let pieces = vec![cut(&[says("One, ")], 10_000), cut(&[says("two, ")], 10_000)];
+    let server = Fussy::giving(pieces, |body| limit(body).map(|_| (400, openai("Bad request")))).await;
+    let (completion, _, _) = overheard(&server, None).await;
+    assert_eq!(text_of(&completion), "One, two, fine");
+    server.answers(None, &step()).await;
+    assert_eq!(limits(&server.sent()), [None, Some(32_000), None, None, None]);
 }
 
 /// Whatever its reply may take, such a conversation is refused. Asked again for

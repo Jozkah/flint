@@ -21,11 +21,18 @@ const LESS_ROOM: u64 = 8_000;
 /// once.
 pub(super) const MAX_PIECES: u32 = 8;
 
-/// By address and model: what a reply may run to where the server has to be
-/// told.
-static BRIEF: Mutex<BTreeMap<(String, String), u64>> = Mutex::new(BTreeMap::new());
+/// What a reply may run to where the server has to be told, none to tell it
+/// nothing, and how much it gave by itself.
+#[derive(Clone, Copy)]
+struct Brief {
+    room: Option<u64>,
+    itself: u64,
+}
 
-fn brief() -> MutexGuard<'static, BTreeMap<(String, String), u64>> {
+/// By address and model.
+static BRIEF: Mutex<BTreeMap<(String, String), Brief>> = Mutex::new(BTreeMap::new());
+
+fn brief() -> MutexGuard<'static, BTreeMap<(String, String), Brief>> {
     BRIEF.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -71,7 +78,8 @@ impl Length {
     /// told.
     pub(super) fn say(&mut self, asked: &mut Value) {
         self.chosen = reply_limit_in(asked).is_some();
-        self.asks_for = brief().get(&self.server).copied().filter(|_| !self.chosen && !self.turned_down);
+        let told = brief().get(&self.server).and_then(|brief| brief.room);
+        self.asks_for = told.filter(|_| !self.chosen && !self.turned_down);
         if let Some(room) = self.asks_for {
             asked["max_tokens"] = json!(room);
         }
@@ -84,7 +92,9 @@ impl Length {
             return false;
         };
         if room > LESS_ROOM {
-            brief().insert(self.server.clone(), LESS_ROOM);
+            if let Some(brief) = brief().get_mut(&self.server) {
+                brief.room = Some(LESS_ROOM).filter(|room| *room > brief.itself);
+            }
         } else {
             self.turned_down = true;
         }
@@ -101,8 +111,8 @@ impl Length {
         if self.chosen || ended != "length" || !is_by_default(usage.prompt_tokens, wrote) {
             return None;
         }
-        if named.is_none() {
-            brief().entry(self.server.clone()).or_insert(ROOM);
+        if named.is_none() && wrote < ROOM {
+            brief().entry(self.server.clone()).or_insert(Brief { room: Some(ROOM), itself: wrote });
         }
         // The calls before the one that was cut off are whole, and are not made
         // a second time.

@@ -18,6 +18,7 @@ use crate::core::agent::compaction_policy::{
 };
 use crate::core::agent::brief::is_by_default;
 use crate::core::agent::genai_bridge::reply_limit_in;
+use crate::core::agent::patience::WINDOW_FULL;
 use crate::core::agent::upstream::CONTEXT_OVERFLOW_MARKER;
 use tauri_plugin_agent_tools::compaction_policy::Policy;
 
@@ -149,6 +150,12 @@ impl Room {
     pub(super) fn is_filled_by(&mut self, reply: &Value) -> bool {
         if stop_reason_of(reply) != "length" {
             return false;
+        }
+        if let Some(limit) = reply.get(WINDOW_FULL) {
+            if let Some(limit) = limit.as_u64() {
+                self.refused_at(limit);
+            }
+            return true;
         }
         let usage = Usage::from_completion(reply);
         let Some((read, wrote)) = usage.and_then(|u| u.prompt_tokens.zip(u.completion_tokens)) else {

@@ -557,6 +557,26 @@ async fn results_that_come_back_together_share_the_room_there_is() {
     }
 }
 
+/// A server ended it at a length of its own, and had no room for the rest.
+#[test]
+fn a_reply_whose_rest_did_not_fit_has_filled_the_window() {
+    let cut = json!({
+        "choices": [{ "message": { "content": "One, " }, "finish_reason": "length" }],
+        "usage": { "prompt_tokens": 5_003, "completion_tokens": 1_024 },
+    });
+    let refused = |window: Value| {
+        let mut reply = cut.clone();
+        reply["window_full"] = window;
+        reply
+    };
+    let mut room = room::Room::of(&body("m-rest", None));
+    assert!(!room.is_filled_by(&cut));
+    assert!(room.is_filled_by(&refused(Value::Null)));
+    assert_eq!(room.window(), None);
+    assert!(room.is_filled_by(&refused(json!(8_192))));
+    assert_eq!(room.window(), Some(8_192));
+}
+
 /// The control: a window with room to spare is used as before.
 #[tokio::test]
 async fn a_run_with_room_is_neither_refused_nor_summed_up() {
