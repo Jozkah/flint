@@ -41,8 +41,9 @@ export function AssistantMessageHeader({
       </span>
       {answeredBy && (
         <>
-          <span aria-hidden>·</span>
-          <span className="min-w-0 truncate" title={answeredBy}>
+          {/* On a phone the message box names the model. */}
+          <span aria-hidden className="max-sm:hidden">·</span>
+          <span className="min-w-0 truncate max-sm:hidden" title={answeredBy}>
             {answeredBy}
           </span>
         </>

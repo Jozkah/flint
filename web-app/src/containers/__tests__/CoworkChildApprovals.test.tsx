@@ -39,6 +39,36 @@ describe('CoworkChildApprovals', () => {
     expect(screen.queryByTestId('child-approval')).toBeNull()
   })
 
+  it('docks one request at a time over a phone’s message box, with a reason to send', async () => {
+    render(<CoworkChildApprovals sessionId="s1" docked />)
+    const answers: Promise<boolean>[] = []
+    act(() => {
+      const ask = useToolApprovalRequests.getState().requestApproval
+      answers.push(
+        ask('d1', 'write', 's1', undefined, { preview: '+first', origin: 'server', taskContext: 'on the server: a.py' }),
+        ask('d2', 'write', 's1', undefined, { preview: '+second', origin: 'server' })
+      )
+    })
+    const card = await screen.findByTestId('child-approval')
+    // The change and where it lands, without opening anything.
+    expect(within(card).getByTestId('approval-preview')).toHaveTextContent('first')
+    expect(card).toHaveTextContent('on the server: a.py')
+    expect(card).toHaveTextContent('1/2')
+    expect(within(card).queryByTestId('approval-details')).toBeNull()
+    await userEvent.click(within(card).getByTestId('approval-deny-reason-toggle'))
+    await userEvent.type(within(card).getByTestId('approval-deny-reason'), 'use b.py')
+    await userEvent.click(within(card).getByRole('button', { name: /^(tools:toolApproval\.)?deny$/i }))
+    expect(await answers[0]).toBe(false)
+    expect(useToolApprovalRequests.getState().takeRefusalReason('d1')).toBe('use b.py')
+    // The next one takes its place; its buttons pause before they answer.
+    const next = await screen.findByTestId('child-approval')
+    expect(within(next).getByTestId('approval-preview')).toHaveTextContent('second')
+    const allow = within(next).getByRole('button', { name: /allow ?once/i })
+    await vi.waitFor(() => expect(allow).toBeEnabled(), { timeout: 3000 })
+    await userEvent.click(allow)
+    expect(await answers[1]).toBe(true)
+  })
+
   it('shows the attach-folder question with answers, and Not now refuses it (D1)', async () => {
     render(<CoworkChildApprovals sessionId="s1" />)
     let answer!: Promise<boolean>
@@ -108,7 +138,8 @@ describe('CoworkChildApprovals', () => {
       render(<CoworkChildApprovals sessionId="s1" />)
       let first!: Promise<boolean>
       let second!: Promise<boolean>
-      act(() => {
+      // Awaited: a write is first checked for secrets, as in the app.
+      await act(async () => {
         const store = useToolApprovalRequests.getState()
         first = store.requestApproval('call_0', 'write', 's1', undefined, { preview: '+alpha', origin: 'alpha' })
         second = store.requestApproval('call_0', 'write', 's1', undefined, { preview: '+beta', origin: 'beta' })

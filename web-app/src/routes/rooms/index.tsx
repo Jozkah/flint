@@ -221,7 +221,7 @@ function RoomsList() {
         <div className="flex w-full flex-col gap-5 px-1 py-4">
           <div className="flex flex-wrap items-end gap-3 motion-safe:animate-rise-in">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <h1 className="text-[length:calc(var(--ui-font-base)*1.375)] leading-tight font-semibold tracking-[-0.01em] text-foreground">
+              <h1 className="text-[length:calc(var(--ui-font-base)*1.375)] leading-tight font-semibold tracking-[-0.01em] text-foreground max-sm:sr-only">
                 {t('rooms:title')}
               </h1>
               <p className="text-[length:calc(var(--ui-font-base)*0.8125)] text-muted-foreground">{t('rooms:subtitle')}</p>

@@ -302,6 +302,30 @@
   }
 }
 
+/* The right edge of a sideways scroller fades while there is more to see, so
+   a column cut at the edge reads as "swipe", not as broken. Nothing happens
+   where everything fits (the timeline is inactive) or in older browsers. */
+@property --fade-x {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes fade-x-away {
+  from {
+    --fade-x: 2rem;
+  }
+  to {
+    --fade-x: 0px;
+  }
+}
+@utility scroll-fade-x {
+  @supports (animation-timeline: scroll()) {
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--fade-x)), transparent);
+    animation: fade-x-away linear;
+    animation-timeline: scroll(self inline);
+  }
+}
+
 @utility hit-y {
   position: relative;
   &::after {
@@ -310,6 +334,32 @@
     inset-inline: 0;
     inset-block: -6px;
   }
+}
+
+/* The composer's icon buttons as rows of a phone's + sheet: each names itself
+   on the left and keeps its icon or current value on the right. */
+.plus-sheet-controls > *,
+.plus-sheet-controls > * > div {
+  width: 100%;
+}
+.plus-sheet-controls button[aria-label] {
+  width: 100%;
+  height: 3rem;
+  justify-content: flex-start;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  padding-inline: 0.75rem;
+}
+.plus-sheet-controls button[aria-label]::before {
+  content: attr(aria-label);
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  text-align: start;
+  font-size: calc(var(--ui-font-base) * 0.875);
+  font-weight: 400;
+  color: var(--foreground);
 }
 
 /* Menu rows cascade in after the surface opens. */

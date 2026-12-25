@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import type { RefObject } from 'react'
 import {
   ImageIcon,
@@ -6,6 +7,7 @@ import {
   Paperclip,
   PlusIcon,
   Video,
+  type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -19,6 +21,33 @@ import {
   COMPOSER_ICON_BUTTON,
 } from '@/containers/composerIconButton'
 import { useTranslation } from '@/i18n/react-i18next-compat'
+import { cn } from '@/lib/utils'
+
+export type AttachHandlers = {
+  onPickImages: () => void
+  onPickAudio: () => void
+  onPickVideo: () => void
+  onPickDocuments: () => void
+  ingestingDocs: boolean
+}
+
+/** What can be attached, shared by the + menu and a phone's + sheet. */
+export function attachChoices(
+  t: (key: string) => string,
+  h: AttachHandlers
+): { key: string; icon: LucideIcon; label: string; onPick: () => void }[] {
+  return [
+    { key: 'files', icon: ImageIcon, label: t('common:attachFiles.addFilesOrImages'), onPick: h.onPickImages },
+    { key: 'audio', icon: Music, label: t('chat:composer.addAudio'), onPick: h.onPickAudio },
+    { key: 'video', icon: Video, label: t('chat:composer.addVideo'), onPick: h.onPickVideo },
+    {
+      key: 'documents',
+      icon: h.ingestingDocs ? Loader2 : Paperclip,
+      label: h.ingestingDocs ? t('chat:composer.indexingDocs') : t('chat:composer.addDocs'),
+      onPick: h.onPickDocuments,
+    },
+  ]
+}
 
 /**
  * The composer's + menu: files or images, audio, video and documents. Not
@@ -31,22 +60,13 @@ export function ComposerAttachMenu({
   fileInputRef,
   accept,
   onFileChange,
-  onPickImages,
-  onPickAudio,
-  onPickVideo,
-  onPickDocuments,
-  ingestingDocs,
-}: {
+  ...handlers
+}: AttachHandlers & {
   disabled: boolean
   /** The hidden input behind "files or images" outside the desktop app. */
   fileInputRef: RefObject<HTMLInputElement | null>
   accept: string
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void
-  onPickImages: () => void
-  onPickAudio: () => void
-  onPickVideo: () => void
-  onPickDocuments: () => void
-  ingestingDocs: boolean
 }) {
   const { t } = useTranslation()
   return (
@@ -64,39 +84,27 @@ export function ComposerAttachMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        <DropdownMenuItem onClick={onPickImages}>
-          <ImageIcon className="size-4 text-muted-foreground" />
-          <span>{t('common:attachFiles.addFilesOrImages')}</span>
-          <input
-            type="file"
-            ref={fileInputRef}
-            className="hidden"
-            multiple
-            accept={accept}
-            onChange={onFileChange}
-          />
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={onPickAudio}>
-          <Music className="size-4 text-muted-foreground" />
-          <span>{t('chat:composer.addAudio')}</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={onPickVideo}>
-          <Video className="size-4 text-muted-foreground" />
-          <span>{t('chat:composer.addVideo')}</span>
-        </DropdownMenuItem>
-        {/* RAG document attachments - desktop-only via dialog */}
-        <DropdownMenuItem onClick={onPickDocuments}>
-          {ingestingDocs ? (
-            <Loader2 className="size-4 text-muted-foreground motion-safe:animate-spin" />
-          ) : (
-            <Paperclip className="size-4 text-muted-foreground" />
-          )}
-          <span>
-            {ingestingDocs
-              ? t('chat:composer.indexingDocs')
-              : t('chat:composer.addDocs')}
-          </span>
-        </DropdownMenuItem>
+        {attachChoices(t, handlers).map(({ key, icon: Icon, label, onPick }) => (
+          <DropdownMenuItem key={key} onClick={onPick}>
+            <Icon
+              className={cn(
+                'size-4 text-muted-foreground',
+                Icon === Loader2 && 'motion-safe:animate-spin'
+              )}
+            />
+            <span>{label}</span>
+            {key === 'files' && (
+              <input
+                type="file"
+                ref={fileInputRef}
+                className="hidden"
+                multiple
+                accept={accept}
+                onChange={onFileChange}
+              />
+            )}
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   )

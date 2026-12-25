@@ -47,7 +47,15 @@ import { acceptAttribute } from '@/lib/attachmentSupport'
 import { useAgentMode } from '@/hooks/useAgentMode'
 import { useComposerFocus } from '@/hooks/useComposerFocus'
 import { useMediaAttachments } from '@/hooks/useMediaAttachments'
-import { ComposerAttachMenu } from '@/containers/ComposerAttachMenu'
+import {
+  ComposerAttachMenu,
+  type AttachHandlers,
+} from '@/containers/ComposerAttachMenu'
+import {
+  ComposerPlusSheet,
+  PlusSheetRow,
+} from '@/containers/ComposerPlusSheet'
+import { usePhoneLayout } from '@/hooks/usePhoneLayout'
 import { ComposerToolControls } from '@/containers/ComposerToolControls'
 import { ComposerReasoningMenu } from '@/containers/ComposerReasoningMenu'
 import { REASONING_MENU_PROVIDERS } from '@/lib/reasoningMenu'
@@ -663,12 +671,37 @@ const ChatInput = memo(function ChatInput({
     reasoningDefault,
   })
 
+  const phone = usePhoneLayout()
+
   // A chat's own tool permission mode. Surfaces that bring their own run
   // controls (Cowork) keep theirs instead.
   const permissionControl =
     currentThreadId && !belowLeft && !belowLeftWithEffort ? (
       <ComposerPermissionMode threadId={currentThreadId} />
     ) : null
+
+  const attachHandlers: AttachHandlers = {
+    onPickImages: () => void openImagePicker(),
+    onPickAudio: () => {
+      if (audioSupported) void openAudioPicker()
+      else requestCapabilities(['audio'], openAudioPicker)
+    },
+    onPickVideo: () => {
+      if (videoSupported) void openVideoPicker()
+      else requestCapabilities(['video'], openVideoPicker)
+    },
+    onPickDocuments: () => {
+      // A model without tools still takes documents: they go into the prompt
+      // as text (janhq/jan#9388).
+      if (!toolsEnabled) {
+        toast.info(t('sweep:chat.docsInPrompt'), {
+          description: t('sweep:chat.docsInPromptDescription'),
+        })
+      }
+      void handleAttachDocsIngest()
+    },
+    ingestingDocs,
+  }
 
   return (
     <div className="relative" data-composer>
@@ -686,7 +719,7 @@ const ChatInput = memo(function ChatInput({
             style={{ paddingBottom: `${footerHeight}px` }}
             data-composer-box
             className={cn(
-              'relative z-20 rounded-xl border-[0.8px] border-border bg-card px-0 shadow-[0_4px_14px_rgba(0,0,0,.04)] dark:bg-secondary motion-safe:transition-[border-color,box-shadow,transform] motion-safe:duration-300 motion-safe:ease-expo',
+              'relative z-20 rounded-xl max-sm:rounded-3xl border-[0.8px] border-border bg-card px-0 shadow-[0_4px_14px_rgba(0,0,0,.04)] dark:bg-secondary motion-safe:transition-[border-color,box-shadow,transform] motion-safe:duration-300 motion-safe:ease-expo',
               // A clear focus: a stronger edge, a soft ring, and the box lifts.
               isFocused &&
                 'border-border-strong shadow-[0_0_0_3px_color-mix(in_oklab,var(--ring)_18%,transparent),0_12px_30px_-12px_rgba(0,0,0,.25)] motion-safe:-translate-y-0.5',
@@ -961,7 +994,7 @@ const ChatInput = memo(function ChatInput({
         <div
           ref={footerRef}
           data-composer-footer
-          className="absolute z-20 bg-transparent bottom-0 w-full p-2"
+          className="absolute z-20 bg-transparent bottom-0 w-full p-2 max-sm:p-2.5"
         >
           <div
             ref={controlsRowRef}
@@ -978,33 +1011,15 @@ const ChatInput = memo(function ChatInput({
                   freezing them only made the user wait. Attachments are the
                   exception: a message queued behind a run carries text only. */}
               <div className="flex items-center gap-0.5">
-                {/* Dropdown for attachments — hidden in agent mode */}
-                {!effectiveAgentMode && (
+                {/* Dropdown for attachments — hidden in agent mode. A phone
+                    has them in the one sheet behind its + button. */}
+                {!effectiveAgentMode && !phone && (
                   <ComposerAttachMenu
                     disabled={isStreaming}
                     fileInputRef={fileInputRef}
                     accept={attachmentAccept}
                     onFileChange={handleFileChange}
-                    onPickImages={() => void openImagePicker()}
-                    onPickAudio={() => {
-                      if (audioSupported) void openAudioPicker()
-                      else requestCapabilities(['audio'], openAudioPicker)
-                    }}
-                    onPickVideo={() => {
-                      if (videoSupported) void openVideoPicker()
-                      else requestCapabilities(['video'], openVideoPicker)
-                    }}
-                    onPickDocuments={() => {
-                      // A model without tools still takes documents: they
-                      // go into the prompt as text (janhq/jan#9388).
-                      if (!toolsEnabled) {
-                        toast.info(t('sweep:chat.docsInPrompt'), {
-                          description: t('sweep:chat.docsInPromptDescription'),
-                        })
-                      }
-                      void handleAttachDocsIngest()
-                    }}
-                    ingestingDocs={ingestingDocs}
+                    {...attachHandlers}
                   />
                 )}
                 {/* {model?.provider === 'llamacpp' && loadingModel ? (
@@ -1049,8 +1064,8 @@ const ChatInput = memo(function ChatInput({
                   providerId={selectedProvider}
                   modelId={selectedModel?.id}
                   draftOffThread={slashSurface !== 'cowork'}
-                  webSearch={groupOptions ? undefined : webSearchToggle}
-                  shell={groupOptions ? undefined : shellToggle}
+                  webSearch={groupOptions || phone ? undefined : webSearchToggle}
+                  shell={groupOptions || phone ? undefined : shellToggle}
                   assistantSwitcher={{
                     assistants,
                     currentThread: slashSurface === 'cowork' ? undefined : currentThread,
@@ -1104,6 +1119,43 @@ const ChatInput = memo(function ChatInput({
                   )}
                     </>
                   )
+                  if (phone)
+                    return (
+                      <ComposerPlusSheet
+                        attach={effectiveAgentMode ? undefined : attachHandlers}
+                        attachDisabled={isStreaming}
+                        fileInputRef={fileInputRef}
+                        accept={attachmentAccept}
+                        onFileChange={handleFileChange}
+                        webSearch={webSearchToggle}
+                        shell={shellToggle}
+                        rows={
+                          <>
+                            {permissionControl && (
+                              <PlusSheetRow label={t('permissions:chatMode.label')}>
+                                {permissionControl}
+                              </PlusSheetRow>
+                            )}
+                            {belowLeft && (
+                              <PlusSheetRow label={t('common:coworkRunSettings.label')}>
+                                {belowLeft}
+                              </PlusSheetRow>
+                            )}
+                            {!belowLeftWithEffort && effortControl && (
+                              <PlusSheetRow label={t('common:reasoningEffort.label')}>
+                                {effortControl}
+                              </PlusSheetRow>
+                            )}
+                          </>
+                        }
+                        controls={
+                          <>
+                            {options}
+                            {surfaceControls}
+                          </>
+                        }
+                      />
+                    )
                   if (!groupOptions) return options
                   return (
                     <ComposerOptionsMenu
@@ -1121,7 +1173,13 @@ const ChatInput = memo(function ChatInput({
                   )
                 })()}
               </div>
-              {surfaceControls && (
+              {/* A phone has no row under the box, so the model is in it. */}
+              {phone && modelControl && (
+                <div className="ml-2 flex min-w-0 flex-1 *:rounded-full *:bg-secondary *:px-3 *:shadow-[inset_0_0_0_0.8px_var(--border)] dark:*:bg-accent">
+                  {modelControl}
+                </div>
+              )}
+              {surfaceControls && !phone && (
                 // Same 2px rhythm as the buttons before it: one group.
                 <div className="flex min-w-0 flex-nowrap items-center gap-0.5">
                   <ComposerDensityProvider width={controlsWidth}>
@@ -1139,6 +1197,7 @@ const ChatInput = memo(function ChatInput({
                     source={counterSource}
                     additionalTokens={pendingTokens}
                     compact={true}
+                    onlyWhenFilling={phone}
                     onCompact={compactFromCounter}
                     onSetPrice={openPriceSettings}
                   />
@@ -1196,7 +1255,9 @@ const ChatInput = memo(function ChatInput({
       {/* Under the composer, as Claude lays it out: what the run may do on the
           left; the reasoning effort and the model on the right. Wraps, never
           clips. */}
-      {(belowLeft || belowLeftWithEffort || modelControl || effortLevels.length > 0 || permissionControl) && (
+      {(belowLeftWithEffort ||
+        (!phone &&
+          (belowLeft || modelControl || effortLevels.length > 0 || permissionControl))) && (
         <div
           data-testid="composer-model-row"
           className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-1"
@@ -1219,15 +1280,17 @@ const ChatInput = memo(function ChatInput({
           )}
           {/* Takes the room left beside the run controls and shrinks the model
               name into it, wrapping only when less than 7rem is left. */}
-          <div className="ml-auto flex min-w-0 max-w-full flex-[1_1_7rem] items-center justify-end gap-1">
-            {permissionControl}
-            {!belowLeftWithEffort && effortControl}
-            {modelControl && (
-              <div className="flex min-w-20 max-w-64 shrink justify-end">
-                {modelControl}
-              </div>
-            )}
-          </div>
+          {!phone && (
+            <div className="ml-auto flex min-w-0 max-w-full flex-[1_1_7rem] items-center justify-end gap-1">
+              {permissionControl}
+              {!belowLeftWithEffort && effortControl}
+              {modelControl && (
+                <div className="flex min-w-20 max-w-64 shrink justify-end">
+                  {modelControl}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

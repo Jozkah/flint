@@ -469,7 +469,7 @@ export function CoworkProposalReview({
 
   return (
     <section
-      className="m-3 rounded-[10px] bg-muted shadow-[inset_0_0_0_0.8px_var(--border)] px-3 py-2.5 text-[length:calc(var(--ui-font-base)*0.78125)] motion-safe:animate-rise-in"
+      className="m-3 rounded-[10px] bg-muted shadow-[inset_0_0_0_0.8px_var(--border)] px-3 py-2.5 max-sm:mx-0 max-sm:rounded-none max-sm:bg-transparent max-sm:px-0 max-sm:shadow-none text-[length:calc(var(--ui-font-base)*0.78125)] motion-safe:animate-rise-in"
       data-testid="proposal-review"
     >
       {/* Before a proposal exists this is one row: the icon carries the
@@ -481,7 +481,7 @@ export function CoworkProposalReview({
           <p className="mb-2 min-w-0 text-[length:calc(var(--ui-font-base)*0.78125)] text-foreground">
             {t('common:proposal.heading', {
               title: title ?? t('common:proposal.defaultTitle'),
-              root: worktree.sourceRoot,
+              root: withoutVerbatimPrefix(worktree.sourceRoot),
             })}
           </p>
         </>

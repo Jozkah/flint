@@ -11,8 +11,9 @@ import { cn } from "@/lib/utils"
  * Outline and surface are the quiet card-coloured buttons that lift on hover.
  * Destructive is a soft error-tinted fill, so a red-hued accent can never
  * make a primary action look destructive, nor the reverse. On a touch screen
- * every button answers in 44px around itself (touch-target), which a primary
- * one must not clip there; its text sizes grow to 44px as well.
+ * the text sizes are 44px tall, so buttons side by side match, and the smaller
+ * ones answer in 44px around themselves (touch-target), which a primary one
+ * must not clip there.
  */
 const buttonVariants = cva(
   "touch-target relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-xs font-medium transition-[transform,background-color,border-color,box-shadow,color,filter] duration-150 ease-expo active:scale-[.96] disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-3.5 shrink-0 [&_svg]:shrink-0 outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/40 aria-invalid:border-destructive cursor-pointer",
@@ -34,23 +35,16 @@ const buttonVariants = cva(
         link: "text-acc-text underline-offset-4 hover:underline active:scale-100",
       },
       size: {
-        default: "h-8 pr-2 pl-2.5 has-[>svg]:px-2",
+        default: "h-8 pr-2 pl-2.5 has-[>svg]:px-2 pointer-coarse:min-h-11 max-sm:rounded-xl max-sm:px-4 max-sm:has-[>svg]:px-3.5 max-sm:text-sm",
         xs: "h-6 gap-1 px-2 text-[length:calc(var(--ui-font-base)*0.6875)] rounded-md has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-7 gap-1.5 px-2.5 has-[>svg]:px-2",
-        lg: "h-9 px-3.5 text-[length:calc(var(--ui-font-base)*0.8125)] has-[>svg]:px-3",
+        sm: "h-7 gap-1.5 px-2.5 has-[>svg]:px-2 pointer-coarse:min-h-11 max-sm:rounded-xl max-sm:px-3.5 max-sm:has-[>svg]:px-3 max-sm:text-sm",
+        lg: "h-9 px-3.5 text-[length:calc(var(--ui-font-base)*0.8125)] has-[>svg]:px-3 pointer-coarse:min-h-11",
         icon: "size-8",
         "icon-xs": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3.5",
         "icon-sm": "size-7",
         "icon-lg": "size-9",
       },
     },
-    compoundVariants: [
-      {
-        variant: "default",
-        size: ["default", "sm", "lg"],
-        className: "pointer-coarse:min-h-11",
-      },
-    ],
     defaultVariants: {
       variant: "default",
       size: "default",

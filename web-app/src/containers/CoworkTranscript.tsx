@@ -9,6 +9,7 @@ import { CoworkAskEntry } from '@/containers/CoworkAskEntry'
 import { CoworkAskedCard } from '@/containers/CoworkAskedCard'
 import { CoworkBudgetNotice } from '@/containers/CoworkBudgetNotice'
 import { CoworkChildApprovals } from '@/containers/CoworkChildApprovals'
+import { usePhoneLayout } from '@/hooks/usePhoneLayout'
 import { CoworkEmptyState } from '@/containers/CoworkEmptyState'
 import { CoworkHeldInput } from '@/containers/CoworkHeldInput'
 import { CoworkHiddenTools } from '@/containers/CoworkHiddenTools'
@@ -194,6 +195,7 @@ export function CoworkTranscript({
   coworkPane,
 }: CoworkTranscriptProps) {
   const { t } = useTranslation()
+  const handset = usePhoneLayout() && !coworkPane
   // A reopened session keeps no pixels; the made pictures come back from the gallery.
   const uiMessages = useRestoredMadePictures(savedMessages, session?.id)
   return (
@@ -210,7 +212,7 @@ export function CoworkTranscript({
           />
         ) : (
           <Conversation className="absolute inset-0 text-start">
-            <ConversationContent className="transcript-list mx-auto w-full max-w-[756px] px-[18px] pt-4 pb-3">
+            <ConversationContent className="transcript-list mx-auto w-full max-w-[756px] px-[18px] pt-4 pb-3 max-sm:px-0 max-sm:pt-2">
               <WidgetHostContext.Provider value={widgetHost}>
               <CodeOpenProvider
         open={openToolPath}
@@ -453,7 +455,8 @@ export function CoworkTranscript({
               </WidgetHostContext.Provider>
               {/* AH-109: overlapping team tasks, before either runs. */}
               <CoworkTeamConflicts sessionId={session?.id} />
-              <CoworkChildApprovals sessionId={session?.id} />
+              {/* A phone docks these over its message box. */}
+              {!handset && <CoworkChildApprovals sessionId={session?.id} />}
               <CoworkSubagentQuestions sessionId={session?.id} />
               {/* Once the run has ended: while it goes, the header says
                   Running and Changes shows its files, and a card growing

@@ -273,6 +273,7 @@ export function CoworkInspectorFrame({
   tabs,
   onBack,
   onDismiss,
+  bare = false,
   children,
 }: {
   tabs: ReactNode
@@ -280,6 +281,8 @@ export function CoworkInspectorFrame({
   onBack?: () => void
   /** Closes the panel: the drawer's scrim and Escape. */
   onDismiss: () => void
+  /** On a phone the page header names the panel and goes back from it. */
+  bare?: boolean
   children: ReactNode
 }) {
   const { t } = useTranslation()
@@ -342,6 +345,7 @@ export function CoworkInspectorFrame({
         className={cn(
           'h-full min-h-0 overflow-visible motion-safe:animate-rise-in [animation-delay:60ms]',
           full ? 'w-full flex-1' : 'max-w-full shrink-0',
+          bare && 'bg-transparent p-0 shadow-none',
           drawer &&
             'absolute inset-y-3 right-1 z-30 shadow-pop motion-safe:animate-in motion-safe:slide-in-from-right-8',
         )}
@@ -359,7 +363,7 @@ export function CoworkInspectorFrame({
             onDoubleClick={resize.onDoubleClick}
           />
         )}
-        <FrameHeader
+        {!bare && <FrameHeader
           className="pointer-coarse:min-h-12"
           icon={
             full && onBack ? (
@@ -410,10 +414,20 @@ export function CoworkInspectorFrame({
               </span>
             )
           }
-        />
-        <FrameBody className="min-h-0 overflow-hidden">
+        />}
+        <FrameBody
+          className={cn(
+            'min-h-0 overflow-hidden',
+            bare && 'rounded-none border-0 bg-transparent'
+          )}
+        >
           {/* The panel switch: a muted well of tabs over the open panel. */}
-          <div className="shrink-0 border-b border-dashed border-border bg-muted p-1.5">
+          <div
+            className={cn(
+              'shrink-0 border-b border-dashed border-border bg-muted p-1.5',
+              bare && 'rounded-xl border-0'
+            )}
+          >
             {tabs}
           </div>
           <div className="flex min-h-0 min-w-0 flex-1">{children}</div>

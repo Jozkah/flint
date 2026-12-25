@@ -11,6 +11,8 @@ vi.mock('@/i18n/react-i18next-compat', () => ({
 
 const openPath = vi.fn()
 const revealItemInDir = vi.fn()
+const phone = vi.hoisted(() => ({ on: false }))
+vi.mock('@/hooks/usePhoneLayout', () => ({ usePhoneLayout: () => phone.on }))
 vi.mock('@/hooks/useServiceHub', () => ({
   useServiceHub: () => ({ opener: () => ({ openPath, revealItemInDir }) }),
 }))
@@ -99,6 +101,19 @@ describe('CoworkWorkspacePill', () => {
       expect(btn.className).toContain('gap-2')
       expect(btn.className).not.toContain('border-[0.8px]')
     })
+  })
+
+  it('is as wide as its words on a phone, where it spells out what it is for', () => {
+    phone.on = true
+    try {
+      render(<CoworkWorkspacePill folder={null} onAttach={vi.fn()} onDetach={vi.fn()} />)
+      const chip = screen.getByText('common:workspace.attach').closest('button')!
+      expect(chip).toHaveClass('w-auto')
+      // A square, which cut the label off at both ends.
+      expect(chip.className).not.toMatch(/(^|\s)(pointer-coarse:)?size-/)
+    } finally {
+      phone.on = false
+    }
   })
 
   it('invites attaching a folder when none is attached', async () => {

@@ -56,7 +56,13 @@ function Segmented<T extends string>({
       role="radiogroup"
       aria-label={ariaLabel}
       data-slot="segmented"
-      className={cn('relative grid w-full auto-cols-fr grid-flow-col gap-2', wrap ? 'items-stretch' : 'items-start', className)}
+      // On a phone each option is as wide as its label and the row wraps:
+      // equal columns squeezed long labels or left one half out of sight.
+      className={cn(
+        'relative grid w-full auto-cols-fr grid-flow-col gap-2 max-sm:flex max-sm:flex-wrap',
+        wrap ? 'items-stretch' : 'items-start',
+        className
+      )}
     >
       <span
         aria-hidden
@@ -66,7 +72,7 @@ function Segmented<T extends string>({
           left: `calc((100% - ${count - 1} * 0.5rem) / ${count} * ${index} + ${index} * 0.5rem)`,
         }}
         className={cn(
-          'pointer-events-none absolute top-0 rounded-lg border border-primary bg-grad transition-[left] duration-300 ease-expo',
+          'pointer-events-none absolute top-0 rounded-lg border border-primary bg-grad transition-[left] duration-300 ease-expo max-sm:hidden',
           wrap ? 'bottom-0' : size === 'sm' ? 'h-6' : 'h-7'
         )}
       />
@@ -98,8 +104,10 @@ function Segmented<T extends string>({
             className={cn(
               'hit-y relative z-10 flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border-[0.8px] px-2 text-xs leading-none font-medium transition-[color,background-color,border-color,transform] duration-200 ease-expo outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/40 active:scale-[.96] disabled:pointer-events-none disabled:opacity-45 [&_svg:not([class*="size-"])]:size-3.5',
               wrap ? 'min-h-6 py-1 text-center leading-tight' : size === 'sm' ? 'h-6' : 'h-7',
+              'max-sm:h-10 max-sm:rounded-full max-sm:px-3.5 max-sm:text-sm max-sm:leading-snug max-sm:whitespace-nowrap',
               on
-                ? 'border-transparent bg-transparent text-on-grad'
+                ? // On a phone there is no pill gliding behind it.
+                  'border-transparent bg-transparent text-on-grad max-sm:border-primary max-sm:bg-grad'
                 : 'border-border bg-card text-secondary-foreground hover:bg-hover-row'
             )}
           >

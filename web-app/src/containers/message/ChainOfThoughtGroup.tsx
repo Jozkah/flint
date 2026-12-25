@@ -148,7 +148,7 @@ const CompactTrace = ({
             aria-controls={open ? listId : undefined}
             onClick={() => setOpen((v) => !v)}
             data-testid="transcript-steps-toggle"
-            className="inline-flex min-h-6 cursor-pointer items-center gap-1 rounded-md text-xs transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring pointer-coarse:min-h-11"
+            className="inline-flex min-h-6 max-w-full cursor-pointer items-center gap-1 rounded-md text-left text-xs transition-colors max-sm:text-sm hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring pointer-coarse:min-h-11"
           >
             <ChevronRight
               aria-hidden
@@ -161,12 +161,13 @@ const CompactTrace = ({
               <>
                 <span
                   data-testid="transcript-summary"
+                  className="min-w-0 max-sm:truncate"
                   title={summaryDetails(steps.map((e) => e.part))}
                 >
                   {summaryText}
                 </span>
                 {summary && (summary.added > 0 || summary.removed > 0) && (
-                  <span className="ml-1 font-mono tabular-nums">
+                  <span className="ml-1 shrink-0 font-mono tabular-nums">
                     <span className="text-emerald-600 dark:text-emerald-400">+{summary.added}</span>{' '}
                     <span className="text-red-600 dark:text-red-400">−{summary.removed}</span>
                   </span>

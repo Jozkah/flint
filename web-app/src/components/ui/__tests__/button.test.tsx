@@ -19,12 +19,13 @@ describe('Button', () => {
       expect(screen.getByRole('button', { name })).toHaveClass('touch-target', 'pointer-coarse:overflow-visible')
   })
 
-  it('makes a primary text button itself 44px tall on touch', () => {
+  // Side by side a primary and a quiet button must match in height.
+  it('makes every text button 44px tall on touch', () => {
     render(<><Button>Save</Button><Button size="sm">Small</Button><Button size="xs">Tiny</Button><Button variant="outline">Other</Button></>)
     expect(screen.getByRole('button', { name: 'Save' })).toHaveClass('pointer-coarse:min-h-11')
     expect(screen.getByRole('button', { name: 'Small' })).toHaveClass('pointer-coarse:min-h-11')
     expect(screen.getByRole('button', { name: 'Tiny' })).not.toHaveClass('pointer-coarse:min-h-11')
-    expect(screen.getByRole('button', { name: 'Other' })).not.toHaveClass('pointer-coarse:min-h-11')
+    expect(screen.getByRole('button', { name: 'Other' })).toHaveClass('pointer-coarse:min-h-11')
   })
 
   it('renders button with children', () => {

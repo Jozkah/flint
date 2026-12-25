@@ -41,7 +41,7 @@ export function ComposerSendButton({
           <Button
             variant="outline"
             size="icon-sm"
-            className="hit-y size-7 border-destructive/40 text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive hover:shadow-none pointer-coarse:size-11"
+            className="hit-y size-7 border-destructive/40 text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive hover:shadow-none pointer-coarse:size-11 max-sm:rounded-full"
             data-test-id="stop-button"
             aria-label={t('common:a11y.stopGenerating')}
             onClick={onStop}
@@ -70,7 +70,7 @@ export function ComposerSendButton({
       aria-label={t('chat:sendMessage')}
       onClick={onSend}
       className={cn(
-        'hit-y size-7 pointer-coarse:size-11',
+        'hit-y size-7 pointer-coarse:size-11 max-sm:rounded-full',
         // Wakes up with a small pop once there is something to send.
         ready &&
           'shadow-[0_4px_14px_-4px_rgba(0,0,0,.35)] motion-safe:animate-send-ready'
