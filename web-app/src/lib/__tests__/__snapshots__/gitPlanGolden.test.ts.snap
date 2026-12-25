@@ -1906,8 +1906,17 @@ exports[`gitPlan golden > plans every corpus argv exactly as before 1`] = `
       "x",
     ],
     "result": {
-      "error": "changing Git configuration is not allowed through this tool",
-      "ok": false,
+      "ok": true,
+      "plan": {
+        "args": [
+          "config",
+          "user.name",
+          "x",
+        ],
+        "class": "local",
+        "program": "git",
+        "reachesRemote": false,
+      },
     },
   },
   {

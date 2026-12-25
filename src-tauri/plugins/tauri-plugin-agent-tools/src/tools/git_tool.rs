@@ -897,7 +897,34 @@ fn classify_stash(plan: &mut GitPlan, rest: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `git config`: reading only, never another file's scope.
+/// The settings of a repository that this tool may change: who commits, line
+/// endings and how pull and push behave. None of them names a program, a file
+/// or a host, which is what makes the others dangerous out of the sandbox.
+const SETTABLE_CONFIG: &[&str] = &[
+    "user.name",
+    "user.email",
+    "core.autocrlf",
+    "core.eol",
+    "core.longpaths",
+    "pull.rebase",
+    "pull.ff",
+    "push.default",
+    "push.autosetupremote",
+];
+
+/// Whether this sets or removes one of [`SETTABLE_CONFIG`] and nothing else.
+fn sets_harmless_config(rest: &[String]) -> bool {
+    let words: Vec<&str> = rest.iter().map(String::as_str).filter(|w| *w != "--local").collect();
+    let settable = |key: &str| SETTABLE_CONFIG.contains(&key.to_ascii_lowercase().as_str());
+    match words[..] {
+        ["--unset" | "unset", key] => settable(key),
+        ["set", key, value] | [key, value] => settable(key) && !value.starts_with('-'),
+        _ => false,
+    }
+}
+
+/// `git config`: reading, and a few harmless settings of this repository;
+/// never another file's scope.
 fn classify_config(plan: &mut GitPlan, rest: &[String]) -> Result<(), String> {
     let first = rest.first().map(String::as_str);
     if has_opt(&rest, &["--global", "--system", "--file", "-f", "--blob", "--worktree", "--includes"]) {
@@ -908,10 +935,14 @@ fn classify_config(plan: &mut GitPlan, rest: &[String]) -> Result<(), String> {
         &["--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l", "--get-color", "--get-colorbool"],
     ) || matches!(first, Some("get") | Some("list"))
         || (rest.len() == 1 && !rest[0].starts_with('-'));
-    if !reading {
-        return Err("changing Git configuration is not allowed through this tool; ask the user to run it".into());
+    if reading {
+        plan.class = GitClass::Read;
+    } else if !sets_harmless_config(rest) {
+        return Err(format!(
+            "this tool changes no Git setting but these, one a call and for this repository only: {}. Ask the user to run the command for any other",
+            SETTABLE_CONFIG.join(", ")
+        ));
     }
-    plan.class = GitClass::Read;
     Ok(())
 }
 
@@ -2965,7 +2996,6 @@ mod tests {
             &["clone", "C:/Users/x/secret"],
             &["config", "--global", "user.name", "x"],
             &["config", "core.sshCommand", "calc"],
-            &["config", "user.name", "x"],
             &["diff", "--no-index", "/etc/passwd", "x"],
             &["log", "--output=/tmp/x"],
             &["rebase", "-x", "calc", "main"],
