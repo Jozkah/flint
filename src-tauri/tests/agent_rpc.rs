@@ -531,6 +531,17 @@ fn calls_then_talks(name: &str, args: serde_json::Value) -> (String, std::sync::
     scripted_provider(Box::leak(Box::new([&*reply.leak(), PROSE])))
 }
 
+/// Waits up to `secs` for the process to end by itself.
+fn ends_within(child: &mut Child, secs: u64) -> Option<std::process::ExitStatus> {
+    let until = std::time::Instant::now() + Duration::from_secs(secs);
+    loop {
+        match child.try_wait().unwrap() {
+            None if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
+            ended => return ended,
+        }
+    }
+}
+
 /// Allows the one question the turn asks and reads on to the turn's end. A
 /// process that says nothing for 30 seconds is ended, so that reading stops.
 fn allow_and_finish(rpc: &mut Rpc) -> serde_json::Value {
@@ -570,6 +581,30 @@ fn a_question_reaches_the_client_and_its_answer_the_turn() {
     assert_eq!(std::fs::read_to_string(project.join("out.txt")).unwrap(), "hello");
     assert_eq!(seen.lock().unwrap().len(), 2, "the model heard of it");
     rpc.close();
+    let _ = std::fs::remove_dir_all(scratch);
+}
+
+/// A command the model left in the background goes with the process, which would
+/// otherwise wait for its output for as long as it runs.
+#[test]
+fn closing_stdin_ends_the_process_with_a_command_in_the_background() {
+    let sleep = if cfg!(windows) { "ping -n 985 127.0.0.1" } else { "sleep 985" };
+    let (provider_url, seen) = calls_then_talks("bash", serde_json::json!({ "command": sleep, "background": true }));
+    let scratch = scratch("background");
+    let home = scratch.join("home");
+    configure(&home, &provider_url);
+    let mut rpc = Rpc::open(&home);
+    rpc.handshake();
+    let session_id = rpc.start_session(&scratch.join("project"));
+    rpc.ask(serde_json::json!({"jsonrpc":"2.0","id":4,"method":"turn/start","params":{"sessionId":session_id,"input":"start it"}}));
+    allow_and_finish(&mut rpc);
+    let told = seen.lock().unwrap().last().unwrap()["messages"].to_string();
+    assert!(told.contains("continuing in the background"), "{told}");
+
+    rpc.close_stdin();
+    let ended = ends_within(&mut rpc.child, 30);
+    let _ = tauri_plugin_agent_tools::tools::proc::kill_tree(rpc.child.id());
+    assert!(ended.is_some_and(|status| status.success()), "the process did not end: {ended:?}");
     let _ = std::fs::remove_dir_all(scratch);
 }
 
