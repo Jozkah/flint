@@ -320,6 +320,63 @@ async fn an_effort_that_was_not_to_blame_is_asked_for_again() {
     assert_eq!(server.sent()[refused]["reasoning_effort"], "medium");
 }
 
+/// Nor is any other setting that is refused either way.
+#[tokio::test]
+async fn a_setting_that_was_not_to_blame_is_sent_again() {
+    let server = Fussy::new(|body| {
+        let loud = body["messages"][1]["content"] == "LOUD";
+        loud.then(|| (400, openai("Could not template the request (got temperature=0.7, top_p=0.9)")))
+    })
+    .await;
+    let mut loud = step();
+    loud["messages"][1]["content"] = json!("LOUD");
+    server.asked(None, &loud).await.expect_err("refused either way");
+    let refused = server.sent().len();
+    server.answers(None, &step()).await;
+    let next = &server.sent()[refused];
+    assert_eq!([&next["temperature"], &next["top_p"]], [0.7, 0.9]);
+}
+
+/// One that was to blame stays out, whatever goes wrong later.
+#[tokio::test]
+async fn a_setting_that_was_to_blame_is_not_sent_again() {
+    let server = Fussy::new(|body| {
+        if body.get("top_k").is_some() {
+            return Some((400, openai("Unknown parameter: 'top_k'.")));
+        }
+        let loud = body["messages"][1]["content"] == "LOUD";
+        loud.then(|| (400, openai("Unsupported value: messages of this kind.")))
+    })
+    .await;
+    server.answers(None, &step()).await;
+    let mut loud = step();
+    loud["messages"][1]["content"] = json!("LOUD");
+    server.asked(None, &loud).await.expect_err("refused either way");
+    server.answers(None, &step()).await;
+    let with_it = server.sent().iter().filter(|body| body.get("top_k").is_some()).count();
+    assert_eq!(with_it, 1);
+}
+
+/// vLLM prints Python's own description of an error, with the whole request in it.
+#[tokio::test]
+async fn a_setting_is_not_left_out_because_a_refusal_quotes_it() {
+    let server = Fussy::new(|body| {
+        let quoted = body.to_string().replace('"', "'");
+        let said = format!(
+            "2 validation errors: {{'type': 'value_error', 'loc': ('body',), 'msg': 'Value error', 'input': {}, \
+             'note': \"it's {{[\"}}, 'ctx': {{'error': ValueError()}}}}, {{'loc': ('body', 'top_k'), 'msg': 'must be -1'}}",
+            quoted.strip_suffix('}').expect("an object"),
+        );
+        let refusal = json!({ "object": "error", "message": said, "type": "BadRequestError", "code": 400 });
+        body.get("top_k").map(|_| (400, refusal))
+    })
+    .await;
+    server.answers(None, &step()).await;
+    let sent = server.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1], without(&sent[0], "top_k"));
+}
+
 /// Trouble with a reply is no word against what was asked for.
 #[tokio::test]
 async fn an_effort_is_not_blamed_for_a_server_that_stumbles() {
@@ -411,6 +468,30 @@ async fn a_reply_may_be_as_long_as_the_server_allows() {
     .await;
     server.answers(Some("anthropic"), &without(&step(), "reasoning_effort")).await;
     assert_eq!(server.sent().last().expect("sent")["max_tokens"], 1024);
+}
+
+/// The number beside the words is a status or a code.
+#[tokio::test]
+async fn a_limit_that_nobody_names_is_not_read_off_a_status() {
+    let words = "max_tokens is too large for this model";
+    for refusal in [
+        json!({ "error": { "message": words, "code": 400 } }),
+        json!({ "error": { "message": words, "code": "1214" }, "status": 422 }),
+        json!(format!("HTTP 400: {words}")),
+    ] {
+        let server = Fussy::new(move |body| body.get("max_tokens").map(|_| (400, refusal.clone()))).await;
+        let mut body = step();
+        body["max_tokens"] = json!(32_000);
+        server.answers(None, &body).await;
+        assert!(server.sent()[1].get("max_tokens").is_none());
+    }
+    // Claude's format has to name one.
+    let server = Fussy::new(move |body| {
+        limit(body).filter(|n| *n > 4_096).map(|_| (400, claudes(words)))
+    })
+    .await;
+    server.answers(Some("anthropic"), &without(&step(), "reasoning_effort")).await;
+    assert_eq!(server.sent()[1]["max_tokens"], 4_096);
 }
 
 /// Nobody asked for that much: the format wants a number. What the user has to

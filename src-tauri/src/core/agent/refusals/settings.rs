@@ -38,15 +38,25 @@ const SHORT_REPLY: u64 = 4_096;
 
 /// Below this a number in a refusal is not a limit on a reply.
 const LEAST_LIMIT: u64 = 256;
+/// Nor are these: written before its words, they are what it came with.
+const STATUSES: &[u64] = &[400, 404, 413, 422, 500];
 
 /// What one model at one address does not take.
 #[derive(Default)]
 pub(super) struct Settings {
+    known: Known,
+    /// What was known before the refusals of a request that is not answered yet.
+    /// Where leaving things out was no help, they were not to blame.
+    before: Option<Known>,
+    /// An effort that is left out on a guess.
+    suspect: Option<String>,
+}
+
+#[derive(Clone, Default)]
+struct Known {
     without: BTreeSet<String>,
     /// One by one: a model may take some efforts and not others.
     efforts: BTreeSet<String>,
-    /// An effort that is left out on a guess.
-    suspect: Option<String>,
     /// The longest reply it gives.
     most: Option<u64>,
     /// The provider's format named a limit nobody had asked for.
@@ -74,15 +84,16 @@ fn effort_of(body: &Value) -> Option<&str> {
 
 impl Settings {
     pub(super) fn fit(&self, body: &mut Value) {
+        let known = &self.known;
         let refused_effort = effort_of(body)
-            .is_some_and(|e| self.efforts.contains(e) || self.suspect.as_deref() == Some(e));
+            .is_some_and(|e| known.efforts.contains(e) || self.suspect.as_deref() == Some(e));
         let Some(body) = body.as_object_mut() else {
             return;
         };
         if refused_effort {
             body.remove(EFFORT);
         }
-        for key in &self.without {
+        for key in &known.without {
             // The usage a stream ends with is asked for further down.
             if key == "stream_options" {
                 body.insert(key.clone(), Value::Null);
@@ -90,17 +101,17 @@ impl Settings {
                 body.remove(key);
             }
         }
-        if let Some(most) = self.most {
+        if let Some(most) = known.most {
             let limit = [LIMIT, COMPLETION_LIMIT].into_iter().find(|key| body.contains_key(*key));
             let too_much = match limit {
                 Some(key) => body[key].as_u64().is_some_and(|limit| limit > most),
-                None => self.name_most,
+                None => known.name_most,
             };
             if too_much {
                 body.insert(limit.unwrap_or(LIMIT).to_string(), json!(most));
             }
         }
-        if self.completion_limit {
+        if known.completion_limit {
             if let Some(limit) = body.remove(LIMIT) {
                 body.insert(COMPLETION_LIMIT.to_string(), limit);
             }
@@ -108,8 +119,29 @@ impl Settings {
     }
 
     /// Whether the refusal is about one of them.
-    pub(super) fn learn(&mut self, said: &str, refused: &Refused<'_>) -> bool {
-        self.learn_limit(said, refused) || self.learn_names(said, refused.sent)
+    pub(super) fn learn(&mut self, said: &str, sentences: &str, refused: &Refused<'_>) -> bool {
+        self.on_trial(|known| {
+            known.learn_limit(said, sentences, refused) || known.learn_names(said, refused.sent)
+        })
+    }
+
+    fn on_trial(&mut self, learn: impl FnOnce(&mut Known) -> bool) -> bool {
+        let before = self.known.clone();
+        let learned = learn(&mut self.known);
+        if learned {
+            self.before.get_or_insert(before);
+        }
+        learned
+    }
+
+    pub(super) fn answered(&mut self) {
+        self.before = None;
+    }
+
+    pub(super) fn gave_up(&mut self) {
+        if let Some(before) = self.before.take() {
+            self.known = before;
+        }
     }
 
     /// Puts a refusal nothing else was understood in down to the effort, when it
@@ -129,14 +161,19 @@ impl Settings {
         let named = [LIMIT, COMPLETION_LIMIT].iter().any(|key| refused.sent.get(key).is_some());
         let longer = refused.reply_limit.is_some_and(|limit| limit > SHORT_REPLY);
         let gives_way = !named && longer && says(said, &NAMES_THE_REPLY);
-        if gives_way {
-            self.most = Some(SHORT_REPLY);
-            self.name_most = true;
-        }
-        gives_way
+        gives_way && self.on_trial(Known::shorten)
+    }
+}
+
+impl Known {
+    /// Holds a reply that nobody gave a limit to the shorter one.
+    fn shorten(&mut self) -> bool {
+        self.most = Some(SHORT_REPLY);
+        self.name_most = true;
+        true
     }
 
-    fn learn_limit(&mut self, said: &str, refused: &Refused<'_>) -> bool {
+    fn learn_limit(&mut self, said: &str, sentences: &str, refused: &Refused<'_>) -> bool {
         let sent = refused.sent;
         let asked = [LIMIT, COMPLETION_LIMIT].into_iter().find(|key| sent[*key].is_u64());
         let Some(limit) = refused.reply_limit.filter(|_| says(said, &NAMES_LIMIT)) else {
@@ -144,13 +181,13 @@ impl Settings {
         };
         if asked == Some(LIMIT) && says(said, &WANTS_COMPLETION_LIMIT) {
             self.completion_limit = true;
-        } else if let Some(most) = most_allowed(said, limit) {
+        } else if let Some(most) = most_allowed(sentences, limit) {
             self.most = Some(most);
             self.name_most = asked.is_none();
         } else if let Some(key) = asked {
             self.without.insert(key.to_string());
         } else {
-            return false;
+            return limit > SHORT_REPLY && self.shorten();
         }
         true
     }
@@ -215,7 +252,7 @@ fn most_allowed(said: &str, ours: u64) -> Option<u64> {
     let most = numbers
         .find_iter(said)
         .filter_map(|digits| digits.as_str().replace(',', "").parse::<u64>().ok())
-        .filter(|n| (LEAST_LIMIT..ours).contains(n))
+        .filter(|n| (LEAST_LIMIT..ours).contains(n) && !STATUSES.contains(n))
         .max()?;
     Some(if said.to_lowercase().contains("exclusive") { most - 1 } else { most })
 }

@@ -62,7 +62,7 @@ impl Known {
         self.signatures.fit(url, body);
     }
 
-    fn learn(&mut self, refused: &Refused<'_>, complaint: &str, words: &str) {
+    fn learn(&mut self, refused: &Refused<'_>, complaint: &str, words: &str, sentences: &str) {
         // Of a reply, but Groq reads the calls of a conversation like one.
         if unreadable::is_one(complaint, refused.status) {
             self.past_calls.learn(complaint, refused.sent);
@@ -74,7 +74,7 @@ impl Known {
         }
         // Each reads it: one refusal can name more than one thing.
         let mut understood = self.thinking.learn(complaint, refused.sent);
-        understood |= self.settings.learn(complaint, refused);
+        understood |= self.settings.learn(complaint, sentences, refused);
         understood |= self.signatures.learn(complaint, refused.sent);
         understood |= self.turns.learn(complaint, refused.sent);
         understood |= self.call_ids.learn(complaint);
@@ -130,10 +130,11 @@ pub(super) fn learn(refused: &Refused<'_>, said: &str) -> bool {
     let model = model_of(sent);
     let complaint = without_model(complaint(said), model);
     let words = without_model(words_of(&Value::from(said)), model);
+    let sentences = without_model(sentences_of(&Value::from(said)), model);
     known()
         .entry((url.to_string(), model.to_string()))
         .or_default()
-        .learn(refused, &complaint, &words);
+        .learn(refused, &complaint, &words, &sentences);
     let learned = fit(url, sent.clone()) != *sent;
     if learned {
         log::warn!("agent: {url} refused a request to {model} and is asked in another way: {said}");
@@ -162,7 +163,15 @@ pub(super) fn answered(url: &str, sent: &Value, completion: &Value) {
     let mut known = known();
     let known = known.entry((url.to_string(), model_of(sent).to_string())).or_default();
     known.beside_tools.answered(sent);
+    known.settings.answered();
     known.signatures.answered(completion);
+}
+
+/// Notes that the server did not answer `sent`, whatever was left out of it.
+pub(super) fn gave_up(url: &str, sent: &Value) {
+    if let Some(known) = known().get_mut(&(url.to_string(), model_of(sent).to_string())) {
+        known.settings.gave_up();
+    }
 }
 
 /// A refusal without what it quotes of the request: a conversation about the
@@ -173,7 +182,25 @@ fn complaint(said: &str) -> String {
             forget_quotes(&mut json);
             json.to_string()
         }
-        Err(_) => said.to_string(),
+        Err(_) => without_quotes(said),
+    }
+}
+
+/// Only its words. A number beside them is a status, a code, or a place in the
+/// request.
+fn sentences_of(said: &Value) -> String {
+    match said {
+        Value::String(text) => match serde_json::from_str::<Value>(text) {
+            Ok(json) if json.is_object() || json.is_array() => sentences_of(&json),
+            _ => without_quotes(text),
+        },
+        Value::Array(parts) => parts.iter().map(sentences_of).collect::<Vec<_>>().join(" "),
+        Value::Object(map) => {
+            let no_words = ["code", "status", "type", "id", "request_id"];
+            let said = map.iter().filter(|(key, _)| !is_quote(key) && !no_words.contains(&key.as_str()));
+            said.map(|(_, value)| sentences_of(value)).collect::<Vec<_>>().join(" ")
+        }
+        _ => String::new(),
     }
 }
 
@@ -220,6 +247,40 @@ fn is_quote(key: &str) -> bool {
     key == "input" || key == "ctx"
 }
 
+/// vLLM does so in the middle of its words.
+static QUOTED: Pattern = Pattern::new(|| pattern(r#"(?:'(?:input|ctx)'|"(?:input|ctx)")\s*:\s*"#));
+
+fn without_quotes(text: &str) -> String {
+    let mut kept = String::new();
+    let mut rest = text;
+    while let Some(quoted) = QUOTED.as_ref().and_then(|quoted| quoted.find(rest)) {
+        kept.push_str(&rest[..quoted.start()]);
+        rest = after_value(&rest[quoted.end()..]);
+    }
+    kept + rest
+}
+
+/// What follows the value `text` begins with, written in JSON's way or in
+/// Python's.
+fn after_value(text: &str) -> &str {
+    let mut depth = 0;
+    let mut quote = None;
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match (quote, c) {
+            (Some(_), '\\') => _ = chars.next(),
+            (Some(mark), c) if c == mark => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '{' | '[' | '(') => depth += 1,
+            (None, '}' | ']' | ')') if depth == 0 => return &text[at..],
+            (None, '}' | ']' | ')') => depth -= 1,
+            _ => {}
+        }
+    }
+    ""
+}
+
 fn forget_quotes(json: &mut Value) {
     match json {
         Value::Object(map) => {
@@ -227,6 +288,7 @@ fn forget_quotes(json: &mut Value) {
             map.values_mut().for_each(forget_quotes);
         }
         Value::Array(items) => items.iter_mut().for_each(forget_quotes),
+        Value::String(text) => *text = without_quotes(text),
         _ => {}
     }
 }

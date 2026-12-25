@@ -98,6 +98,7 @@ pub(super) async fn see_through<'a>(
             None => (&mut drops, ended.pick_ups),
         };
         if *tried >= most {
+            refusals::gave_up(url, &sent);
             // Held back as a possible repeat, it never showed that it was none.
             reply.rest = None;
             reply.let_go(events);
