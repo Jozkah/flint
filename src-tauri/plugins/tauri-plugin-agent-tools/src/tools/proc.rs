@@ -858,6 +858,7 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
             let body = ps_literal(&format!("{command}\n$global:__JanOk = $?"));
             let nested = NESTED_SHELL;
             let web = POWERSHELL_WEB_DEFAULTS;
+            let here = POWERSHELL_REAL_LOCATION;
             let cd = POWERSHELL_WORKSPACE_CD;
             let shims = POWERSHELL_CMD_SHIMS;
             let files = POWERSHELL_WORKSPACE_FILE_CMDS;
@@ -878,6 +879,7 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
                  {constrained}\n\
                  [Environment]::CurrentDirectory = '{ws}'; $global:__JanErrors = $Error.Count\n\
                  {web}\n\
+                 {here}\n\
                  {cd}\n\
                  {shims}\n\
                  {files}\n\
@@ -912,6 +914,36 @@ const POWERSHELL_EXIT: &str = "if ($global:__JanThrown -or -not $global:__JanOk)
      { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }; \
      if ($LASTEXITCODE -and $global:__JanStderr) { exit $LASTEXITCODE }; exit 0";
 
+/// Names the place a command is in by its real path.
+///
+/// `$PWD`, `Get-Location` and `Resolve-Path` gave the `JanWorkspace:` drive.
+/// PowerShell's own commands follow it and nothing else does, so a path joined
+/// to it failed in .NET ("The given path's format is not supported"), `node`,
+/// `git` and every other program. Text with the members a location has is what
+/// all of them take. `__JanHere` renews `$PWD`, which PowerShell sets anew
+/// whenever the location changes; `__JanFull` makes a full path of one that is
+/// relative to where the command is, or on a drive of ours.
+pub(crate) const POWERSHELL_REAL_LOCATION: &str = r#"function global:Get-Location {
+  foreach ($__l in @(Microsoft.PowerShell.Management\Get-Location @args)) {
+    if ($__l -is [System.Management.Automation.PathInfo] -and $__l.Drive -and $__l.Drive.Name -match '^Jan(Workspace|Dir\d+)$') {
+      $__p = $__l.ProviderPath; if ($__p.Length -gt 3) { $__p = $__p.TrimEnd('\') }
+      Add-Member -InputObject $__p -PassThru -NotePropertyMembers @{ Path = $__p; ProviderPath = $__p; Drive = $__l.Drive; Provider = $__l.Provider }
+    } else { $__l }
+  }
+}
+function global:__JanHere { $global:PWD = Get-Location }
+function global:__JanFull($__v) {
+  if ($__v -isnot [string] -or $__v.Length -eq 0) { return $__v }
+  if ($__v -match '^Jan(Workspace|Dir\d+):') { return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($__v) }
+  $__h = $ExecutionContext.SessionState.Path.CurrentLocation
+  if ($__v.IndexOf(':') -ge 0 -or $__v -match '^[\\/~]' -or $__h.Provider.Name -ne 'FileSystem') { return $__v }
+  $__h.ProviderPath.TrimEnd('\') + '\' + $__v.Replace('/', '\')
+}
+Update-TypeData -TypeName System.Management.Automation.PathInfo -MemberName Path -MemberType ScriptProperty -Force -Value {
+  if ($this.Drive -and $this.Drive.Name -match '^Jan(Workspace|Dir\d+)$') { $this.ProviderPath } else { $this.PSBase.Path } }
+Set-Item -Path Function:global:Pop-Location -Value { Microsoft.PowerShell.Management\Pop-Location @args; __JanHere }
+__JanHere"#;
+
 /// Sends `Set-Location`/`Push-Location` (and `cd`, `sl`, `chdir`, `pushd`) to
 /// the workspace's full path through the `JanWorkspace:` drive instead.
 ///
@@ -941,7 +973,7 @@ pub(crate) const POWERSHELL_WORKSPACE_CD: &str = "foreach ($__jc in 'Set-Locatio
      if (-not (Get-PSDrive -Name $d -ErrorAction SilentlyContinue)) { \
      $null = New-PSDrive -Name $d -PSProvider FileSystem -Root $n -Scope Global }; \
      $args[$i] = $d + '':\\'' } } }; \
-     Microsoft.PowerShell.Management\\' + $__jc + ' @args')) }";
+     Microsoft.PowerShell.Management\\' + $__jc + ' @args; __JanHere')) }";
 
 /// Makes the web commands a model reaches for behave in Windows PowerShell 5.1.
 ///
@@ -956,17 +988,16 @@ pub(crate) const POWERSHELL_WEB_DEFAULTS: &str = "if (Get-Command curl.exe -Comm
      $global:ProgressPreference = 'SilentlyContinue'; \
      $global:PSDefaultParameterValues['Invoke-WebRequest:UseBasicParsing'] = $true";
 
-/// `Rename-Item`, `Remove-Item` and `Move-Item` given a path relative to the
-/// workspace fail with "Access is denied" in the AppContainer, because the
-/// provider reaches the file through the `JanWorkspace:` drive; the same call
-/// with the full path succeeds, as do the .NET methods. The relative path is
-/// sent to the cmdlet as a full one. Only a plain relative path changes: a
+/// `Rename-Item`, `Remove-Item` and `Move-Item` given a relative path, or one
+/// on the `JanWorkspace:` drive, fail with "Access is denied" in the
+/// AppContainer, because the provider reaches the file through the drive; the
+/// same call with the full path succeeds, as do the .NET methods. The path is
+/// sent to the cmdlet as a full one, from where the command is at that moment:
+/// after `cd build` it is `build` that `Remove-Item *` empties. Any other
 /// drive-qualified, rooted or `~` path, and every other parameter, go through
 /// as given.
 pub(crate) const POWERSHELL_WORKSPACE_FILE_CMDS: &str = r#"foreach ($__jf in 'Rename-Item','Remove-Item','Move-Item') { Set-Item -Path "Function:global:$__jf" -Value ([scriptblock]::Create(@'
 $__cmd = $MyInvocation.MyCommand.Name
-$__ws = $env:JAN_WORKSPACE
-$__fix = { param($v) if ($v -is [string] -and $__ws -and $v.Length -gt 0 -and $v.IndexOf(':') -lt 0 -and -not $v.StartsWith('\') -and -not $v.StartsWith('/') -and -not $v.StartsWith('~')) { return ($__ws.TrimEnd('\') + '\' + $v.Replace('/', '\')) }; return $v }
 $__switches = @('force','recurse','whatif','confirm','passthru','usetransaction')
 $__pathNames = @('path','literalpath')
 $__named = @{}
@@ -980,11 +1011,11 @@ for ($__i = 0; $__i -lt $args.Count; $__i++) {
     else {
       $__i++
       $__v = $args[$__i]
-      if ($__pathNames -contains $__n.ToLowerInvariant()) { if ($__v -is [array]) { $__v = @($__v | ForEach-Object { & $__fix $_ }) } else { $__v = & $__fix $__v } }
+      if ($__pathNames -contains $__n.ToLowerInvariant()) { if ($__v -is [array]) { $__v = @($__v | ForEach-Object { __JanFull $_ }) } else { $__v = __JanFull $__v } }
       $__named[$__n] = $__v
     }
   } else {
-    if ($__cmd -eq 'Remove-Item' -or $__pos -eq 0 -or ($__cmd -eq 'Move-Item' -and $__pos -eq 1)) { $__a = & $__fix $__a }
+    if ($__cmd -eq 'Remove-Item' -or $__pos -eq 0 -or ($__cmd -eq 'Move-Item' -and $__pos -eq 1)) { $__a = __JanFull $__a }
     [void]$__positional.Add($__a)
     $__pos++
   }
@@ -1028,8 +1059,9 @@ pub(crate) fn without_verbatim_prefix(path: &str) -> String {
 /// and `~~~` marker. Those lines name `JanWorkspace`, `__Jan` variables and
 /// `[scriptblock]::Create`, none of which the model wrote; left in, it tried
 /// to "fix" them. The parse error's own message, which points into the
-/// command, is kept.
-pub(crate) fn strip_prologue(output: &str) -> String {
+/// command, is kept. The drive in a path is replaced by `workspace`, the
+/// folder it stands for.
+pub(crate) fn strip_prologue(output: &str, workspace: &str) -> String {
     const MARKERS: &[&str] = &["__Jan", "JanWorkspace -PSProvider", "[scriptblock]::Create("];
     let lines: Vec<&str> = output.split('\n').collect();
     let mut drop = vec![false; lines.len()];
@@ -1048,16 +1080,9 @@ pub(crate) fn strip_prologue(output: &str) -> String {
             }
         }
     }
-    if !drop.iter().any(|d| *d) {
-        return output.to_string();
-    }
-    lines
-        .iter()
-        .zip(drop)
-        .filter(|(_, d)| !d)
-        .map(|(l, _)| *l)
-        .collect::<Vec<_>>()
-        .join("\n")
+    let kept: Vec<&str> = lines.iter().zip(drop).filter(|(_, d)| !d).map(|(l, _)| *l).collect();
+    let workspace = without_verbatim_prefix(workspace);
+    kept.join("\n").replace("JanWorkspace:\\", &format!("{}\\", workspace.trim_end_matches('\\')))
 }
 
 /// Text to put between single quotes in a PowerShell command.
@@ -1267,12 +1292,12 @@ mod located_tests {
         let out = "At line:1 char:15\n+ Write-Output (1 +\n+               ~~~\nMissing expression.\n\
                    At line:2 char:1\n+ . ([scriptblock]::Create('Write-Output (1 +\n+ ~~~~~~~~~\n\
                    + $global:__JanOk = $?\n+ ~\n[exit 1]";
-        let s = strip_prologue(out);
+        let s = strip_prologue(out, "C:\\ws");
         assert!(!s.contains("__Jan") && !s.contains("scriptblock"), "{s}");
         assert!(s.contains("+ Write-Output (1 +") && s.contains("Missing expression."), "{s}");
         assert!(s.contains("At line:1 char:15") && !s.contains("At line:2"), "{s}");
         assert!(s.ends_with("[exit 1]"), "{s}");
-        assert_eq!(strip_prologue("plain\n[exit 0]"), "plain\n[exit 0]");
+        assert_eq!(strip_prologue("plain\n[exit 0]", "C:\\ws"), "plain\n[exit 0]");
     }
 
     /// Runs `command` through the real wrapper in unsandboxed Windows
@@ -1342,18 +1367,79 @@ mod located_tests {
         assert_eq!(locked("Get-Command no-such-thing-jan -ErrorAction SilentlyContinue; 'ok'").0, 0);
     }
 
+    /// A model joins a path to the place it is in and gives it to whatever
+    /// comes next: .NET, `node`, `git`. Only PowerShell's own commands know the
+    /// drive the shell works from.
+    #[cfg(windows)]
+    #[test]
+    fn the_location_is_a_path_that_every_program_understands() {
+        let (code, out, err) = run_wrapped(
+            "Set-Content a.txt one; $null = mkdir sub; Set-Content sub\\b.txt two; $read = { param($p) \"<$([IO.File]::ReadAllText($p).Trim())>\" }; \
+             & $read (Join-Path $PWD 'a.txt'); & $read (Join-Path (Get-Location) 'a.txt'); & $read \"$PWD\\a.txt\"; & $read \"$(Get-Location)\\a.txt\"; \
+             & $read ($PWD.Path + '\\a.txt'); & $read ((Get-Location).Path + '\\a.txt'); & $read ((pwd).ProviderPath + '\\a.txt'); & $read (Resolve-Path a.txt).Path; \
+             cmd /c type \"$PWD\\a.txt\"; \
+             cd sub; & $read \"$PWD\\b.txt\"; cd ..; & $read \"$PWD\\a.txt\"; Push-Location sub; & $read (Join-Path $PWD 'b.txt'); Pop-Location; & $read \"$PWD\\a.txt\"; \
+             Get-Location; $PWD; Resolve-Path sub",
+        );
+        assert_eq!(code, 0, "{out} / {err}");
+        assert_eq!((out.matches("<one>").count(), out.matches("<two>").count()), (10, 2), "{out} / {err}");
+        assert!(out.contains("one\r\n") && !out.contains("JanWorkspace") && err.is_empty(), "{out} / {err}");
+        // What the commands of the location promise otherwise is as it was.
+        let (code, out, err) = run_wrapped(
+            "cd HKCU:\\Software; \"$PWD\"; (Get-Location).Path; cd C:\\; \"$PWD\"; Resolve-Path nothere-jan; \"ok=$?\"; (Get-Location -PSProvider Registry).Path",
+        );
+        assert_eq!(out.matches("HKCU:\\Software").count(), 3, "{out} / {err}");
+        assert!(out.contains("\r\nC:\\\r\n") && out.contains("ok=False"), "{out} / {err}");
+        assert_ne!(code, 99);
+    }
+
+    /// `cd build; Remove-Item * -Recurse` empties `build`, not the workspace.
+    #[cfg(windows)]
+    #[test]
+    fn the_file_commands_act_where_the_command_has_gone_to() {
+        let (code, out, err) = run_wrapped(
+            "$all = { (Get-ChildItem -Recurse -Name | Sort-Object) -join ',' }; Set-Content a.txt top; $null = mkdir sub\\deep; 'a','b','c' | % { Set-Content sub\\$_.txt sub }; \
+             cd sub; Remove-Item a.txt; Move-Item b.txt deep; Rename-Item c.txt d.txt; Move-Item d.txt ..\\up.txt; cd ..; & $all; Get-Content a.txt; \
+             Push-Location sub; Remove-Item * -Recurse -Force; Pop-Location; & $all; Remove-Item up.txt; & $all; \
+             cd HKCU:\\; Remove-Item nothere-jan -ErrorAction SilentlyContinue; cd JanWorkspace:\\; & $all",
+        );
+        assert_eq!(code, 0, "{out} / {err}");
+        let lines: Vec<&str> = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines, ["a.txt,sub,sub\\deep,sub\\deep\\b.txt,up.txt", "top", "a.txt,sub,up.txt", "a.txt,sub", "a.txt,sub"], "{err}");
+    }
+
+    /// The same for the three commands that take a relative path as a full one:
+    /// `-WhatIf` names the path they were given.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_on_the_drive_reaches_the_file_commands_as_a_full_one() {
+        let (code, out, err) = run_wrapped(
+            "Set-Content a.txt one; Remove-Item -LiteralPath (Join-Path (Get-Location) 'a.txt') -WhatIf; Remove-Item JanWorkspace:\\a.txt -WhatIf; \
+             Move-Item 'JanWorkspace:\\a.txt' 'JanWorkspace:/b.txt'; Rename-Item -Path \"$PWD\\b.txt\" -NewName c.txt; Get-ChildItem -Name; \
+             $global:__JanSeen = @('JanWorkspace:\\x\\y.txt', 'JanWorkspace:', 'janworkspace:\\', 'x', 'C:\\z' | ForEach-Object { __JanFull $_ }); $global:__JanSeen -replace [regex]::Escape($env:JAN_WORKSPACE), '<ws>'",
+        );
+        assert_eq!(code, 0, "{out} / {err}");
+        assert!(out.contains("c.txt") && !out.contains("a.txt\r\nc.txt"), "{out} / {err}");
+        assert!(out.contains("<ws>\\x\\y.txt\r\n<ws>\\\r\n<ws>\\\r\n<ws>\\x\r\nC:\\z"), "{out} / {err}");
+        // And no message names the drive.
+        let (_, out, err) = run_wrapped("Get-Content nothere.txt; Get-Item sub\\x");
+        let shown = strip_prologue(&err, r"\\?\C:\my ws");
+        assert!(err.contains("JanWorkspace:\\nothere.txt") && !shown.contains("JanWorkspace"), "{out} / {err}");
+        assert!(shown.contains("'C:\\my ws\\nothere.txt'") && shown.contains("C:\\my ws\\sub\\x"), "{shown}");
+    }
+
     /// b6343e27/3a6cdcf3: entering the workspace by its full path goes through
     /// the `JanWorkspace:` drive, and other paths and parameters are unchanged.
     #[cfg(windows)]
     #[test]
     fn entering_the_workspace_by_its_full_path_uses_the_drive() {
         let (code, out, err) = run_wrapped(
-            "Set-Location -Path $env:JAN_WORKSPACE; (Get-Location).Path; \
+            "Set-Location -Path $env:JAN_WORKSPACE; $ExecutionContext.SessionState.Path.CurrentLocation.Drive.Name; \
              Push-Location ($env:JAN_WORKSPACE.Replace('\\', '/')); Pop-Location; \
              cd C:\\; (Get-Location).Path",
         );
         assert_eq!(code, 0, "{out} / {err}");
-        assert!(out.contains("JanWorkspace:\\"), "{out}");
+        assert!(out.contains("JanWorkspace"), "{out}");
         assert!(out.trim_end().ends_with("C:\\"), "{out}");
     }
 
@@ -1368,7 +1454,7 @@ mod located_tests {
         let ws = crate::test_temp_root().join(format!("jan-ws-outside-{}", std::process::id()));
         std::fs::create_dir_all(&ws).unwrap();
         let shown = other.display().to_string();
-        let command = format!("Set-Location '{shown}'; (Get-Location).Path; cmd /c cd");
+        let command = format!("Set-Location '{shown}'; $ExecutionContext.SessionState.Path.CurrentLocation.Drive.Name; \"<$PWD>\"; cmd /c cd");
         let run = |marker: bool| {
             let mut cmd = std::process::Command::new("powershell");
             cmd.args(["-NoProfile", "-NonInteractive", "-Command"])
@@ -1388,6 +1474,7 @@ mod located_tests {
         let _ = std::fs::remove_dir_all(&ws);
         assert_eq!(code, Some(0), "{inside}");
         assert!(inside.contains("JanDir"), "{inside}");
+        assert!(inside.to_lowercase().contains(&format!("<{}>", shown.to_lowercase())), "{inside}");
         assert!(inside.to_lowercase().contains(&shown.to_lowercase()), "native cwd: {inside}");
         assert!(!outside.contains("JanDir"), "{outside}");
     }

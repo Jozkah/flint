@@ -42,7 +42,7 @@ impl OutputNotes {
         // Classified first: a denial the shell caused (PowerShell given cmd's
         // `2>nul`) must not be reported as the sandbox's doing.
         if shell_flavor == proc::ShellFlavor::PowerShell {
-            out = proc::strip_prologue(&out);
+            out = proc::strip_prologue(&out, cwd_display);
         }
         // Before the failure notes, and whatever the exit code: a command that
         // ends in a successful statement still hit the wall.
