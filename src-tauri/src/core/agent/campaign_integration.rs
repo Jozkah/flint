@@ -1733,7 +1733,7 @@ pub struct IntegrateReport {
     /// verified.
     pub skipped: Vec<String>,
     /// A merge that could not be attempted (the integration checkout is dirty,
-    /// a worktree is not what was recorded). The task stays `verified`.
+    /// a worktree is not what was recorded). See [`not_merged`].
     pub errors: Vec<String>,
     pub campaign: Campaign,
 }
@@ -1743,6 +1743,24 @@ pub struct IntegrateReport {
 pub struct ConflictInfo {
     pub task_id: String,
     pub files: Vec<String>,
+}
+
+/// How the detail of a task begins that passed and could not be merged.
+pub const NOT_MERGED: &str = "it passed, but could not be merged: ";
+
+/// Record why a task that passed is not merged. Git may only have been busy, so it
+/// stays `verified` and is tried once more; after that it waits for a person.
+fn not_merged(data_folder: &Path, id: &str, task_id: &str, why: &str) -> Result<(), CampaignError> {
+    campaign::update(data_folder, id, |c| {
+        let t = c.task_mut(task_id)?;
+        if t.detail.starts_with(NOT_MERGED) {
+            transition_task(t, TaskStatus::Completed, None)?;
+            t.verdict = Some(TaskVerdict::Blocked);
+        }
+        t.detail = clip_text(&format!("{NOT_MERGED}{why}"), 1000);
+        Ok(((), vec![("task-merge-failed".into(), Some(task_id.to_string()), why.to_string())]))
+    })
+    .map(|_| ())
 }
 
 /// Merge every verified task that can merge, in topological order, until
@@ -1766,6 +1784,10 @@ pub fn integrate(data_folder: &Path, roots: &Path, id: &str) -> Result<Integrate
             }
             Err(e) => {
                 errors.push(format!("{task_id}: {}", e.message));
+                // Not its turn, or the campaign is paused: nothing is wrong with it.
+                if !matches!(e.kind, CampaignErrorKind::IllegalTransition | CampaignErrorKind::VerdictRequired) {
+                    not_merged(data_folder, id, &task_id, &e.message)?;
+                }
                 parked.insert(task_id);
             }
         }
@@ -2645,6 +2667,52 @@ mod tests {
         assert_eq!(c.status, CampaignStatus::Reviewing);
         // The user's own checkout is untouched.
         assert!(!f.src.join("a.txt").exists());
+    }
+
+    /// Seen live: the task passed, its worktree was not on its branch when it was to
+    /// be merged, and the campaign stood at "working" for ever without a word.
+    #[test]
+    fn a_task_that_passed_and_cannot_be_merged_waits_for_a_person() {
+        let f = fixture("unmerged", vec![plan("a", &[]), plan("b", &["a"])]);
+        start(&f);
+        let record = work(&f, "a", "a.txt", "a\n");
+        let task = || campaign::get(&f.data, &f.id).unwrap().task("a").unwrap().clone();
+        let branch = record.branch.as_str();
+        git(Path::new(&record.path), &["switch", "-q", "--detach"]);
+
+        // Git may only have been busy: it is tried again, and stays what it is.
+        let rep = integrate(&f.data, &f.roots, &f.id).unwrap();
+        assert!(rep.merged.is_empty() && rep.errors[0].contains("a: "), "{:?}", rep.errors);
+        assert_eq!(task().status, TaskStatus::Verified);
+        assert!(task().detail.starts_with(NOT_MERGED) && task().detail.contains(branch), "{}", task().detail);
+
+        let rep = integrate(&f.data, &f.roots, &f.id).unwrap();
+        assert_eq!(rep.errors.len(), 1);
+        let t = task();
+        assert_eq!((t.status, t.verdict), (TaskStatus::Completed, Some(TaskVerdict::Blocked)));
+        assert!(t.detail.starts_with(NOT_MERGED) && t.detail.contains(branch), "{}", t.detail);
+        let told = campaign::events(&f.data, &f.id).unwrap().iter().filter(|e| e["kind"] == "task-merge-failed").count();
+        assert_eq!(told, 2);
+
+        // Put right, it is checked and merged like any other.
+        git(Path::new(&record.path), &["switch", "-q", branch]);
+        mv(&f, "a", TaskStatus::Verifying, None, TaskPatch::default());
+        mv(&f, "a", TaskStatus::Verified, Some(TaskVerdict::Pass), TaskPatch::default());
+        assert_eq!(integrate(&f.data, &f.roots, &f.id).unwrap().merged, ["a"]);
+    }
+
+    /// Nothing is wrong with a task that is not to be merged now.
+    #[test]
+    fn a_task_that_waits_for_the_campaign_to_go_on_has_not_failed_to_merge() {
+        let f = fixture("unmerged-pause", vec![plan("a", &[])]);
+        start(&f);
+        work(&f, "a", "a.txt", "a\n");
+        campaign::update(&f.data, &f.id, |c| transition_campaign(c, CampaignStatus::Paused).map(|()| ((), vec![]))).unwrap();
+        for _ in 0..3 {
+            integrate(&f.data, &f.roots, &f.id).unwrap();
+        }
+        let t = campaign::get(&f.data, &f.id).unwrap().task("a").unwrap().clone();
+        assert!(t.status == TaskStatus::Verified && !t.detail.starts_with(NOT_MERGED), "{}", t.detail);
     }
 
     #[test]

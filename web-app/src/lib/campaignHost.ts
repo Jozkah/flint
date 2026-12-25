@@ -284,6 +284,13 @@ export function createRunnerHost(): RunnerHost {
     },
     isShown: isSessionInView,
     hasEnded: (sid) => !!useCoworkRun.getState().outcomes[sid],
+    // Mail is not meant: that may wait for the person.
+    goesOn: (sid) =>
+      useCoworkRun.getState().outcomes[sid]?.stoppedBy === 'done' &&
+      useMessageQueue
+        .getState()
+        .getQueue(sid)
+        .some((m) => !m.held && !m.from),
     forgetEnding: (sid) =>
       useCoworkRun.setState((s) => ({ outcomes: omitKey(s.outcomes, sid) })),
     desktopNotify: (title, body) => notifyInBackground(title, body),

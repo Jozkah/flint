@@ -586,6 +586,31 @@ describe('campaign runner: run end', () => {
     expect(f.current().tasks[2].status).toBe('running')
   })
 
+  // Seen live: an old message in the session of a task that was tried again went
+  // first. "Nothing to do", it said, and that was the end of the task.
+  it('does not end the task with a run that something of it still waits behind', async () => {
+    let waits = true
+    let now = 0
+    const f = fixture([task('a')], {}, { goesOn: () => waits, now: () => now })
+    f.host.hasEnded = (sid) => f.endings.has(sid)
+    await f.runner.kick('c1')
+    f.endings.set('sess-1', { stoppedBy: 'done', lastReply: 'Nothing to do.', tokens: 1 })
+    await f.runner.onRunEnded('sess-1')
+    now = 60_000
+    await f.runner.sweep('c1')
+    await f.runner.sweep('c1')
+    expect(f.current().tasks[0].status).toBe('running')
+    expect(f.notices).toEqual([])
+
+    // What waited did not begin after all. The task is not left "running".
+    waits = false
+    await f.runner.sweep('c1')
+    expect(f.current().tasks[0].status).toBe('running')
+    now += 20_000
+    await f.runner.sweep('c1')
+    await vi.waitFor(() => expect(f.current().tasks[0].status).toBe('completed'))
+  })
+
   it('settles once, and ignores sessions that are not campaign tasks', async () => {
     const f = fixture([task('a')])
     await f.runner.kick('c1')
@@ -831,6 +856,73 @@ describe('campaign runner: verify and merge', () => {
     const said = vi.mocked(f.api.verifyFinish).mock.calls[0]
     expect(said.at(-1)).toBe(inPart)
     expect(said).toHaveLength(6)
+  })
+
+  // The check read the work while the session was still changing it, passed what was
+  // gone a moment later, and the merge failed.
+  it('checks a task when its session is done with it', async () => {
+    const f = fixture([task('a')])
+    const { askVerifier } = withIntegration(f, 'VERDICT: PASS\nEVIDENCE: ok')
+    await f.runner.kick('c1')
+    f.live.add('sess-1')
+    await settleA(f)
+    expect(await f.runner.verifyTask('c1', 'a')).toMatchObject({ skipped: expect.any(String) })
+    expect(f.api.verifyPrepare).not.toHaveBeenCalled()
+    f.live.delete('sess-1')
+    await f.runner.onRunEnded('sess-1')
+    await vi.waitFor(() => expect(f.current().tasks[0].status).toBe('merged'))
+    expect(askVerifier).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['is over by then', 'is still going on'])(
+    'does not count a check that its session worked past, whose run %s',
+    async (how) => {
+      const f = fixture([task('a')])
+      const { askVerifier } = withIntegration(f, 'VERDICT: PASS\nEVIDENCE: ok')
+      askVerifier.mockImplementationOnce((async () => {
+        f.live.add('sess-1')
+        if (how === 'is over by then') {
+          f.live.delete('sess-1')
+          await f.runner.onRunEnded('sess-1')
+        }
+        return { text: 'VERDICT: PASS\nEVIDENCE: of what was there before', tokens: 5, inPart: false }
+      }) as never)
+      await f.runner.kick('c1')
+      await settleA(f)
+      if (how === 'is still going on') {
+        await vi.waitFor(() => expect(f.current().tasks[0].status).toBe('completed'))
+        await new Promise((r) => setTimeout(r, 5))
+        expect(askVerifier).toHaveBeenCalledTimes(1)
+        f.live.delete('sess-1')
+        await f.runner.onRunEnded('sess-1')
+      }
+      await vi.waitFor(() => expect(f.current().tasks[0].status).toBe('merged'))
+      expect(askVerifier).toHaveBeenCalledTimes(2)
+      expect(f.api.verifyFinish).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('tries once more to merge what passed, and says when it cannot be', async () => {
+    const f = fixture([task('a', 'verified', [], { verdict: 'PASS', detail: 'verified' })])
+    withIntegration(f, '')
+    let tries = 0
+    const why = 'it passed, but could not be merged: not on its branch'
+    ;(f.api as unknown as { integrate: unknown }).integrate = vi.fn(async () => {
+      const blocked = ++tries > 1
+      await f.api.transition('c1', { task: { id: 'a', to: blocked ? 'completed' : 'verified', patch: { detail: why } } })
+      if (blocked) Object.assign(f.current().tasks[0], { verdict: 'BLOCKED' })
+      return { merged: [], conflicts: [], skipped: [], errors: ['a: not on its branch'], campaign: f.current() }
+    })
+    await f.runner.integrate('c1')
+    expect(f.notices).toEqual([])
+    await f.runner.sweep('c1')
+    await vi.waitFor(() => expect(f.notices).toHaveLength(1))
+    expect(f.notices[0].text).toContain("'a'")
+    expect(f.notices[0].text).toContain('not on its branch')
+    // That is the end of it.
+    await f.runner.sweep('c1')
+    await f.runner.kick('c1')
+    expect(tries).toBe(2)
   })
 
   it('after a restart, a completed task with no verdict is verified again (bounded)', async () => {

@@ -40,10 +40,12 @@ export type VerifyMergeContext = {
   kick: (id: string) => Promise<RunnerResult>
   /** When this process started each task, for the pane-closed check. */
   startedAt: Map<string, number>
+  /** Sessions that ended a run while their task was being checked. */
+  wentOn: Set<string>
 }
 
 export function createVerifyMerge(ctx: VerifyMergeContext) {
-  const { host, api, now, serialize, tellCoordinator, tick, kick, startedAt } =
+  const { host, api, now, serialize, tellCoordinator, tick, kick, startedAt, wentOn } =
     ctx
   const verifying = new Set<string>()
 
@@ -204,6 +206,19 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
       if (report.merged.length > 0 && c.status === 'reviewing') {
         await reviewingNotice(c)
       }
+      const left = c.tasks.filter(
+        (t) =>
+          t.verdict === 'BLOCKED' && report.errors.some((e) => e.startsWith(`${t.id}: `))
+      )
+      if (left.length > 0) {
+        await tellCoordinator(
+          c,
+          `Campaign "${c.title}": ` +
+            left.map((t) => `task '${t.id}': ${clip(t.detail, 300)}`).join('; ') +
+            '. It waits for the user, who can check it again, accept it or skip it from the board.',
+          undefined
+        )
+      }
       return report
     })
 
@@ -233,6 +248,7 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
     const key = `${id}/${taskId}`
     if (verifying.has(key)) return { skipped: 'already being verified' }
     verifying.add(key)
+    let again = false
     try {
       const c = await api.get(id)
       if (isServerDriven(c)) return { skipped: 'the server verifies this campaign' }
@@ -241,6 +257,10 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
       if (task.status !== 'completed') {
         return { skipped: `task is ${task.status}, not completed` }
       }
+      // The end of its run asks for the check (`onRunEnded`).
+      const sid = task.sessionId ?? ''
+      if (host.liveSessions().has(sid)) return { skipped: 'its session is still at work' }
+      wentOn.delete(sid)
       if (!host.askVerifier)
         return { skipped: 'no model is available to verify' }
       const modelId = parseModel(c.model)?.id ?? ''
@@ -283,6 +303,13 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
         }
       } catch (e) {
         error = errorText(e) || 'the verifier could not run'
+      }
+      // What was checked is not what is there any more.
+      const working = host.liveSessions().has(sid)
+      if (working || wentOn.has(sid)) {
+        await api.transition(id, { task: { id: taskId, to: 'completed' } })
+        again = !working
+        return { skipped: 'its session went on working meanwhile' }
       }
       const out = await api.verifyFinish(
         id,
@@ -331,6 +358,7 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
       return out
     } finally {
       verifying.delete(key)
+      if (again) void verifyTask(id, taskId).catch(() => undefined)
     }
   }
 

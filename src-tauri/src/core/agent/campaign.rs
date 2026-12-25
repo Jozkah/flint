@@ -834,7 +834,8 @@ fn task_edge(from: TaskStatus, to: TaskStatus) -> bool {
             | (Completed, Verifying | Failed)
             // Back to the claim: the verifier was interrupted.
             | (Verifying, Completed | Verified | Failed | Queued)
-            | (Verified, Merged | Conflict)
+            // Back to the claim as well: it could not be merged.
+            | (Verified, Merged | Conflict | Completed)
             | (Conflict, Verified | Queued | Failed | Resolving)
             | (Resolving, Running | Failed | Conflict | Interrupted)
             | (Failed, Queued)

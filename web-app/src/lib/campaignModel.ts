@@ -248,6 +248,9 @@ export type PlanTask = {
   kind?: 'check'
 }
 
+/** How the detail of a task begins that passed and was not merged (`campaign_integration.rs`). */
+export const NOT_MERGED = 'it passed, but could not be merged: '
+
 /** Occupies a pane: the worker is running or waiting on a person. */
 export const isLiveTask = (s: CampaignTaskStatus): boolean =>
   s === 'running' || s === 'awaiting_input' || s === 'awaiting_approval'

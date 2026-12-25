@@ -148,6 +148,8 @@ export type RunnerHost = {
   isShown?: (sessionId: string) => boolean
   /** The session's last run ended and nobody has settled it yet. */
   hasEnded?: (sessionId: string) => boolean
+  /** Its last run finished, and something that waits in the session goes next. */
+  goesOn?: (sessionId: string) => boolean
   /** Forget how the session's last run ended: it is about to go on. */
   forgetEnding?: (sessionId: string) => void
   /**
@@ -204,6 +206,8 @@ export function createCampaignRunner(
   /** Automatic re-verifications after a restart, per task, in this process. */
   const reverified = new Map<string, number>()
   const warned = new Set<string>()
+  /** Sessions that ended a run while their task was being checked. */
+  const wentOn = new Set<string>()
   /**
    * Panes spoken for by the tasks that are being started. All campaigns share
    * the panes, and making a task's copy takes a while: without this two of them
@@ -528,6 +532,9 @@ export function createCampaignRunner(
   const onRunEnded = (sessionId: string): Promise<void> => {
     const link = host.linkOf(sessionId)
     if (!link || link.role !== 'task' || !link.taskId) return Promise.resolve()
+    // What waits there goes next, the task's own first message for one. The end of
+    // that is the end of the task.
+    if (host.goesOn?.(sessionId)) return Promise.resolve()
     const { id, taskId } = link
     return serialize(id, async () => {
       let c: Campaign
@@ -544,6 +551,9 @@ export function createCampaignRunner(
         task.status !== 'awaiting_input' &&
         task.status !== 'awaiting_approval'
       ) {
+        // It was over, and its session has worked on: that is checked (again).
+        if (task.status === 'verifying') wentOn.add(sessionId)
+        if (task.status === 'completed') void verifyTask(id, taskId).catch(() => undefined)
         return
       }
 
@@ -654,6 +664,7 @@ export function createCampaignRunner(
     tick: (id) => tick(id),
     kick: (id) => kick(id),
     startedAt,
+    wentOn,
   })
 
 
@@ -672,6 +683,8 @@ export function createCampaignRunner(
     announce,
     limitReasons,
     startedAt,
+    onRunEnded,
+    integrate,
   })
 
   /**
