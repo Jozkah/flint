@@ -542,6 +542,44 @@ async fn ending_a_run_stopping_it_going_idle_and_closing_all_tear_the_browser_do
     wait_until("every profile directory this test made to be gone", 15, || profiles().is_subset(&before)).await;
 }
 
+/// After a crash or a forced end nothing of Flint runs that could end its
+/// browser. This test starts itself a second time to be the Flint that goes.
+#[tokio::test]
+async fn the_browser_ends_with_a_flint_that_is_ended_by_force() {
+    const PART: &str = "FLINT_TEST_TO_BE_ENDED";
+    if !browser_or_skip("ended-by-force") {
+        return;
+    }
+    if std::env::var_os(PART).is_some() {
+        let app = serve();
+        let opened = act(&caller("forced"), json!({ "action": "open", "url": app.url("/") })).await;
+        println!("OPENED {}", opened.lines().next().unwrap_or_default());
+        return std::future::pending().await;
+    }
+    let _g = GATE.lock().await;
+    let mut flint = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+        .env(PART, "1")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let said = std::io::BufRead::lines(std::io::BufReader::new(flint.stdout.take().unwrap()))
+        .map_while(Result::ok)
+        .find(|line| line.starts_with("OPENED "));
+    let marker = format!("flint-browser-t{}-", flint.id());
+    let ran = browser_processes_using(&marker);
+    flint.kill().unwrap();
+    flint.wait().unwrap();
+    assert!(ran > 0, "the browser ran: {said:?}");
+
+    wait_until("the browser to go with its Flint", 15, || browser_processes_using(&marker) == 0).await;
+    for left in std::fs::read_dir(std::env::temp_dir()).unwrap().filter_map(Result::ok) {
+        if left.file_name().to_string_lossy().starts_with(&marker) {
+            let _ = std::fs::remove_dir_all(left.path());
+        }
+    }
+}
+
 /// The same sequence, through the tool dispatcher a run really uses
 /// (`execute_builtin`: hooks, deadline, cancellation token, image parts), and
 /// then a cancellation of the run while the browser is open.
