@@ -9,6 +9,7 @@
 //! stored proposal at apply time -- never a path the renderer supplies with the
 //! approval.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 
@@ -91,6 +92,29 @@ fn exists_at(repo: &Path, commit: &str, path: &str) -> Result<bool, String> {
     Ok(!nul_paths(&listed).is_empty())
 }
 
+/// Those of `paths` whose CRLF Git turns into LF when it stores them: by
+/// `core.autocrlf`, which Git for Windows sets, or by `.gitattributes`.
+fn stored_with_lf(repo: &Path, paths: &[String]) -> Result<HashSet<String>, String> {
+    let auto = git_bytes(repo, &["config", "--get", "core.autocrlf"]).unwrap_or_default();
+    let auto = matches!(String::from_utf8_lossy(&auto).trim(), "true" | "input");
+    let mut out = HashSet::new();
+    // A few at a time: Windows bounds the length of a command line.
+    for some in paths.chunks(100) {
+        let mut args = vec!["ls-files", "--eol", "-z", "--"];
+        args.extend(some.iter().map(String::as_str));
+        for entry in git_bytes(repo, &args)?.split(|b| *b == 0) {
+            // `i/lf    w/crlf  attr/text=auto      <TAB>path`
+            let entry = String::from_utf8_lossy(entry);
+            let Some((facts, path)) = entry.split_once('\t') else { continue };
+            let attr = facts.split_once("attr/").map_or("", |(_, a)| a.trim());
+            if attr != "-text" && (auto || !attr.is_empty()) {
+                out.insert(path.replace('\\', "/"));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Everything the worktree changed relative to the commit it was created from:
 /// commits made on its branch, uncommitted edits and untracked files alike.
 /// The base of each file is read from that commit, the proposal from disk.
@@ -123,6 +147,7 @@ pub fn changes_in_worktree(record: &WorktreeRecord) -> Result<Vec<FileInput>, Ch
     paths.sort();
     paths.dedup();
 
+    let with_lf = stored_with_lf(wt, &paths)?;
     let mut inputs = Vec::with_capacity(paths.len());
     for path in paths.into_iter().filter(|p| !is_jan_state(p)) {
         if tauri_plugin_agent_tools::proposal::passes_through_link(wt, &path) {
@@ -149,6 +174,14 @@ pub fn changes_in_worktree(record: &WorktreeRecord) -> Result<Vec<FileInput>, Ch
                     "could not read {path} in the worktree: {e}"
                 )))
             }
+        };
+        // Next to a base from Git, the file as Git would store it: with the CRLF
+        // of a checkout every line of it would count as changed.
+        let proposed = match (&base_bytes, proposed) {
+            (Some(base), Some(text)) if with_lf.contains(&path) && !base.contains(&0) && !text.contains(&0) => {
+                Some(tauri_plugin_agent_tools::proposal::with_lf(&text))
+            }
+            (_, proposed) => proposed,
         };
         inputs.push(FileInput {
             path,
@@ -231,6 +264,44 @@ pub(crate) mod tests {
             std::fs::read_to_string(src.join("keep.txt")).unwrap(),
             "one\ntwo\n"
         );
+    }
+
+    /// Git for Windows checks text out with CRLF. Every line of an edited file
+    /// was in the proposal then, and none of it could be applied.
+    #[test]
+    fn a_file_git_checks_out_with_crlf_proposes_only_what_was_edited() {
+        for (name, set_up) in [
+            ("autocrlf", &(|src: &Path| git(src, &["config", "core.autocrlf", "true"])) as &dyn Fn(&Path)),
+            ("attributes", &|src: &Path| {
+                std::fs::write(src.join(".gitattributes"), "* text eol=crlf\n").unwrap();
+                git(src, &["add", "."]);
+                git(src, &["commit", "-q", "-m", "attributes"]);
+            }),
+        ] {
+            let (src, roots) = repo(name);
+            git(&src, &["config", "core.autocrlf", "false"]);
+            set_up(&src);
+            let record = worktree::ensure(&src, &roots, name).unwrap();
+            let wt = Path::new(&record.path);
+            assert_eq!(std::fs::read_to_string(wt.join("keep.txt")).unwrap(), "one\r\ntwo\r\n", "{name}");
+            // Part of the file in the other endings, as an edit may leave it.
+            std::fs::write(wt.join("keep.txt"), "one\r\nTWO\n").unwrap();
+            let found = changes_in_worktree(&record).unwrap();
+            assert_eq!(found.len(), 1, "{name}");
+            assert_eq!(found[0].base.as_deref(), Some(&b"one\ntwo\n"[..]), "{name}");
+            assert_eq!(found[0].proposed.as_deref(), Some(&b"one\nTWO\n"[..]), "{name}");
+        }
+    }
+
+    /// Where Git leaves the endings alone, a change of them is a change.
+    #[test]
+    fn endings_changed_on_purpose_are_proposed() {
+        let (src, roots) = repo("endings");
+        git(&src, &["config", "core.autocrlf", "false"]);
+        let record = worktree::ensure(&src, &roots, "sess-eol").unwrap();
+        std::fs::write(Path::new(&record.path).join("keep.txt"), "one\r\ntwo\r\n").unwrap();
+        let found = changes_in_worktree(&record).unwrap();
+        assert_eq!(found[0].proposed.as_deref(), Some(&b"one\r\ntwo\r\n"[..]));
     }
 
     #[test]
