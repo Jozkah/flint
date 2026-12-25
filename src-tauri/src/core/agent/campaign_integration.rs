@@ -3593,7 +3593,9 @@ two
     /// It changes nothing, so the checker had nothing to see that by.
     #[test]
     fn a_task_that_only_looks_is_judged_by_what_the_campaign_has_merged() {
-        let f = fixture("looks", vec![plan("a", &[]), plan("b", &["a"]), plan("c", &[])]);
+        let mut b = plan("b", &["a"]);
+        b.brief = "See that `helper.js` exports pick.".into();
+        let f = fixture("looks", vec![plan("a", &[]), b, plan("c", &[])]);
         start(&f);
         work(&f, "a", "helper.js", "export const pick = 1\n");
         assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
@@ -3605,6 +3607,8 @@ two
         };
         let looks = shown("b");
         assert!(looks.contains("has merged so far") && looks.contains("+export const pick = 1"), "{looks}");
+        // The file that its text names is there as well: its work may be done already.
+        assert!(looks.contains("--- helper.js ---\nexport const pick = 1"), "{looks}");
         // It counts as one without a change all the same.
         let t = campaign::get(&f.data, &f.id).unwrap().task("b").unwrap().clone();
         assert!(t.evidence.unwrap().empty);

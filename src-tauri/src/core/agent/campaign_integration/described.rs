@@ -14,11 +14,12 @@ const MAX_EACH: usize = 4_000;
 const MAX_FILES: usize = 24;
 
 /// The files of the project that `spec` or the change names, as they are, where all
-/// that changed are documents. Empty for a change of code: its diff and its checks
-/// speak for that. The project is the folder `own` of the copy at `dir`.
+/// that changed are documents, or nothing did: a task that found its work done is
+/// judged by what is there. Empty for a change of code: its diff and its checks speak
+/// for that. The project is the folder `own` of the copy at `dir`.
 pub(super) fn files(dir: &Path, own: &str, spec: &str, evidence: &DiffEvidence) -> String {
     let changed: BTreeSet<&str> = evidence.changed.lines().chain(evidence.fresh.lines()).filter(|p| safe_rel(p)).collect();
-    if changed.is_empty() || !changed.iter().all(|p| is_document(p)) {
+    if !changed.iter().all(|p| is_document(p)) {
         return String::new();
     }
     let mut seen = BTreeSet::new();
