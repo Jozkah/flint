@@ -31,7 +31,7 @@ export interface Found {
   rest: string
 }
 
-/** Optional JSON-schema `type` per argument, to coerce XML-style string values. */
+/** The tools on offer, with the JSON-schema `type` of their arguments, to coerce XML-style string values. */
 export type ArgTypes = Record<string, Record<string, string | undefined>>
 
 /** Strings that begin a tool-call block in any supported family. */
@@ -88,14 +88,46 @@ export function partialMarkerLength(text: string): number {
   return longest
 }
 
-/** Index of the first marker in `text`, or -1. */
-export function findMarker(text: string): number {
+/** Index of the first marker in `text` from `from` on, or -1. */
+export function findMarker(text: string, from = 0): number {
   let best = -1
   for (const marker of TOOL_CALL_MARKERS) {
-    const i = text.indexOf(marker)
+    const i = text.indexOf(marker, from)
     if (i !== -1 && (best === -1 || i < best)) best = i
   }
   return best
+}
+
+/** Whether `text` ends inside of code, a block or a piece in a line. */
+function endsInCode(text: string): boolean {
+  if (text.split('```').length % 2 === 0) return true
+  const line = text.slice(text.lastIndexOf('\n') + 1)
+  return line.replace(/```/g, '').split('`').length % 2 === 0
+}
+
+/** How a reply begins that is nothing but code. */
+const CODE_OPENS = /^\s*`{1,3}[\w-]*\s*/
+
+/**
+ * Where the first call in `text` may begin, from `from` on, and whether it is
+ * in code; null for none. One in code after other words is shown, not made: an
+ * answer says what a call looks like.
+ */
+export function findCall(text: string, from = 0): { at: number; inCode: boolean } | null {
+  for (let at = findMarker(text, from); at !== -1; at = findMarker(text, at + 1)) {
+    const before = text.slice(0, at)
+    const inCode = endsInCode(before)
+    if (!inCode || CODE_OPENS.exec(before)?.[0] === before) return { at, inCode }
+  }
+  return null
+}
+
+/** Whether a reply has but opened code so far, and a call may follow. */
+export function onlyOpensCode(text: string): boolean {
+  const opening = CODE_OPENS.exec(text)
+  if (!opening) return false
+  const inside = text.slice(opening[0].length)
+  return partialMarkerLength(inside) === inside.length
 }
 
 const FENCES = ['', '```', '```json']
@@ -238,6 +270,8 @@ function parseArgKeyValue(text: string, types: ArgTypes): Found | null {
   const body = text.split('</tool_call>')[0]
   const name = body.split('<arg_key>')[0].trim()
   if (!/^[A-Za-z_][\w.-]*$/.test(name)) return null
+  // An answer may end with a word about the tag.
+  if (body === text && name === body.trim() && !(name in types)) return null
   const args: Record<string, unknown> = {}
   const whole = body.split('<arg_key>').length === body.split('</arg_value>').length
   const re =

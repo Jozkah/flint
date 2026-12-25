@@ -516,6 +516,30 @@
           }
         }
       ]
+    },
+    {
+      "name": "nothing but a call in a fence",
+      "text": "```xml\n<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"x\"}}\n</tool_call>\n```",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "nothing but a call in a fence that is left open",
+      "text": "```\n[TOOL_CALLS]look[ARGS]{\"q\": \"x\"}",
+      "calls": [
+        {
+          "name": "look",
+          "args": {
+            "q": "x"
+          }
+        }
+      ]
     }
   ],
   "refuse": [
@@ -642,6 +666,30 @@
     {
       "name": "code in a fence of Gemma",
       "text": "```tool_code\nx = 3\n```"
+    },
+    {
+      "name": "a call in a fence, with words before it",
+      "text": "To look something up I would write:\n```xml\n<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"x\"}}\n</tool_call>\n```"
+    },
+    {
+      "name": "a call in a fence, with words after it",
+      "text": "```\n<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"x\"}}\n</tool_call>\n```\nThat is what a call looks like."
+    },
+    {
+      "name": "a call in a fence further down",
+      "text": "First some code:\n```js\nlook()\n```\nThen the call:\n```\n<function=look>\n<parameter=q>\nx\n</parameter>\n</function>\n```"
+    },
+    {
+      "name": "a call in inline code",
+      "text": "Write `<tool_call>{\"name\": \"look\", \"arguments\": {\"q\": \"x\"}}</tool_call>`"
+    },
+    {
+      "name": "inline code to begin with",
+      "text": "`[TOOL_CALLS]look[ARGS]{\"q\": \"x\"}` is how Mistral writes it."
+    },
+    {
+      "name": "a tag of Hermes named in passing",
+      "text": "Each call goes into <tool_call> tags."
     }
   ]
 }

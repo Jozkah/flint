@@ -88,8 +88,43 @@ static TOKENS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     tokens.into_iter().filter_map(|(token, plain)| Some((pattern(token)?, plain))).collect()
 });
 
-fn find_marker(text: &str) -> Option<usize> {
-    MARKERS.iter().filter_map(|marker| text.find(marker)).min()
+/// The first marker in `text` from `from` on.
+fn find_marker(text: &str, from: usize) -> Option<usize> {
+    let rest = text.get(from..)?;
+    MARKERS.iter().filter_map(|marker| rest.find(marker)).min().map(|at| from + at)
+}
+
+/// Whether `text` ends inside of code, a block or a piece in a line.
+fn ends_in_code(text: &str) -> bool {
+    let is_open = |text: &str, mark: &str| text.matches(mark).count() % 2 == 1;
+    let line = text.rsplit('\n').next().unwrap_or_default();
+    is_open(text, "```") || is_open(&line.replace("```", ""), "`")
+}
+
+/// What opens the code a reply begins with.
+fn opening(text: &str) -> Option<&str> {
+    static CODE: Pattern = Pattern::new(|| pattern(r"^\s*`{1,3}[\w-]*\s*"));
+    captures(&CODE, text)?.get(0).map(|code| code.as_str())
+}
+
+/// Where the first call in `text` may begin, from `from` on, and whether it is
+/// in code. One in code after other words is shown, not made: an answer says
+/// what a call looks like.
+fn find_call(text: &str, from: usize) -> Option<(usize, bool)> {
+    let mut at = find_marker(text, from)?;
+    loop {
+        let before = &text[..at];
+        let in_code = ends_in_code(before);
+        if !in_code || opening(before) == Some(before) {
+            return Some((at, in_code));
+        }
+        at = find_marker(text, at + 1)?;
+    }
+}
+
+/// Whether a reply has but opened code so far, and a call may follow.
+fn only_opens_code(text: &str) -> bool {
+    opening(text).is_some_and(|code| half_marker(&text[code.len()..]) == text.len() - code.len())
 }
 
 /// How much of the end of `text` may be the start of a marker.
@@ -257,6 +292,10 @@ fn keyed_call(text: &str, tools: &Tools) -> Option<Found> {
     let name = before(body, "<arg_key>").trim();
     captures(&NAME, name)?;
     let types = tools.get(name);
+    // An answer may end with a word about the tag.
+    if body == text && name == body.trim() && types.is_none() {
+        return None;
+    }
     let pairs = PAIR.as_ref()?.captures_iter(body).map(|pair| {
         let key = pair[1].trim();
         let kind = types.and_then(|types| types.get(key)).map(String::as_str);
@@ -423,11 +462,15 @@ fn convert(text: &str, tools: &Tools) -> Option<(String, Found)> {
     if begins_as_call(text, tools) == Some(true) {
         return bare_calls(text).map(|found| (String::new(), found));
     }
-    let at = find_marker(text)?;
-    let found = read(&text[at..], tools)?;
+    let (at, in_code) = find_call(text, 0)?;
+    let mut found = read(&text[at..], tools)?;
+    if in_code {
+        found.rest = found.rest.trim_start_matches('`').trim_start().to_string();
+    }
     // An answer that shows what a call looks like goes on after it.
-    let shows = !found.rest.is_empty() && !found.calls.iter().all(|call| call.runs(tools));
-    (!found.calls.is_empty() && !shows).then(|| (text[..at].to_string(), found))
+    let shows = !found.rest.is_empty() && (in_code || !found.calls.iter().all(|call| call.runs(tools)));
+    let words = if in_code { "" } else { &text[..at] };
+    (!found.calls.is_empty() && !shows).then(|| (words.to_string(), found))
 }
 
 /// OpenAI, Anthropic and Google make sense of every call of their models: what
@@ -452,6 +495,7 @@ fn end_of_thoughts(text: &str) -> usize {
 #[derive(Default)]
 pub(super) struct Reader {
     tools: Tools,
+    shown: String,
     held: String,
     /// There was text that is no call.
     begun: bool,
@@ -482,22 +526,32 @@ impl Reader {
         self.held.push_str(text);
         if !self.begun && !self.caught {
             let is_call = begins_as_call(&self.held, &self.tools);
-            self.begun = is_call == Some(false);
+            self.begun = is_call == Some(false) && !only_opens_code(&self.held);
             self.caught = is_call == Some(true);
         }
         if self.caught || !self.begun {
             return String::new();
         }
-        let at = find_marker(&self.held);
-        self.caught = at.is_some();
-        let held = self.held.split_off(at.unwrap_or(self.held.len() - half_marker(&self.held)));
-        std::mem::replace(&mut self.held, held)
+        let call = find_marker(&self.held, 0)
+            .and_then(|_| find_call(&[self.shown.as_str(), &self.held].concat(), self.shown.len()));
+        self.caught = call.is_some();
+        let held = self.held.split_off(match call {
+            // What is around it goes with a call in code.
+            Some((_, true)) => 0,
+            Some((at, false)) => at - self.shown.len(),
+            None => self.held.len() - half_marker(&self.held),
+        });
+        let shown = std::mem::replace(&mut self.held, held);
+        self.shown.push_str(&shown);
+        shown
     }
 
     /// What was held back: it is no call after all, or it does not matter any more.
     pub(super) fn give_up(&mut self) -> String {
         (self.begun, self.caught) = (true, false);
-        std::mem::take(&mut self.held)
+        let held = std::mem::take(&mut self.held);
+        self.shown.push_str(&held);
+        held
     }
 
     /// Makes the calls in the text of a whole reply. Returns what is left to show of it.

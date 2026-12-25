@@ -7,7 +7,9 @@ import type {
 } from '@ai-sdk/provider'
 import {
   beginsAsCall,
+  findCall,
   findMarker,
+  onlyOpensCode,
   parseBareCalls,
   parseTextToolCalls,
   partialMarkerLength,
@@ -38,10 +40,10 @@ function contextFor(params: LanguageModelV3CallOptions): Context | null {
   for (const tool of params.tools ?? []) {
     if (tool.type !== 'function') continue
     names.add(tool.name)
+    types[tool.name] = {}
     const properties = (tool.inputSchema as { properties?: Record<string, unknown> })
       ?.properties
     if (!properties) continue
-    types[tool.name] = {}
     for (const [key, schema] of Object.entries(properties)) {
       const type = (schema as { type?: unknown } | null)?.type
       if (typeof type === 'string') types[tool.name][key] = type
@@ -74,12 +76,15 @@ function convert(text: string, context: Context): (Found & { before: string }) |
     const bare = parseBareCalls(text)
     return bare && { before: '', ...bare }
   }
-  const at = findMarker(text)
-  if (at === -1) return null
+  const call = findCall(text)
+  if (!call) return null
+  const { at, inCode } = call
   const parsed = parseTextToolCalls(text.slice(at), context.types)
+  if (!parsed) return null
+  const rest = inCode ? parsed.rest.replace(/^`+\s*/, '') : parsed.rest
   // An answer that shows what a call looks like goes on after it.
-  if (!parsed || (parsed.rest && !parsed.calls.every((call) => runs(call, context)))) return null
-  return { before: text.slice(0, at), calls: parsed.calls, rest: parsed.rest }
+  if (rest && (inCode || !parsed.calls.every((call) => runs(call, context)))) return null
+  return { before: inCode ? '' : text.slice(0, at), calls: parsed.calls, rest }
 }
 
 /** The calls a reply without words ends its thoughts with. Some servers take them for a part of these. */
@@ -95,6 +100,8 @@ function asToolCalls(reason: LanguageModelV3FinishReason): LanguageModelV3Finish
 interface BlockState {
   /** Nothing was passed on yet. */
   fresh: boolean
+  /** The text passed on so far. */
+  shown: string
   /** Text held back because it may be the start of a marker. */
   pending: string
   /** Everything from the marker onward, once one was seen. */
@@ -181,7 +188,7 @@ export function textToolCallMiddleware(): LanguageModelV3Middleware {
 
             switch (part.type) {
               case 'text-start':
-                blocks.set(part.id, { fresh: true, pending: '', captured: null })
+                blocks.set(part.id, { fresh: true, shown: '', pending: '', captured: null })
                 controller.enqueue(part)
                 return
 
@@ -203,17 +210,23 @@ export function textToolCallMiddleware(): LanguageModelV3Middleware {
                   block.captured = isCall ? text : null
                   return
                 }
-                block.fresh = false
-                const at = findMarker(text)
-                if (at !== -1) {
-                  emitText(controller, part.id, text.slice(0, at))
-                  block.pending = ''
-                  block.captured = text.slice(at)
+                if (block.fresh && onlyOpensCode(text)) {
+                  block.pending = text
                   return
                 }
-                const keep = partialMarkerLength(text)
-                emitText(controller, part.id, text.slice(0, text.length - keep))
-                block.pending = text.slice(text.length - keep)
+                block.fresh = false
+                const { length } = block.shown
+                const call = findMarker(text) === -1 ? null : findCall(block.shown + text, length)
+                // What is around it goes with a call in code.
+                const from = call
+                  ? call.inCode
+                    ? 0
+                    : call.at - length
+                  : text.length - partialMarkerLength(text)
+                emitText(controller, part.id, text.slice(0, from))
+                block.shown += text.slice(0, from)
+                block.pending = call ? '' : text.slice(from)
+                block.captured = call ? text.slice(from) : null
                 return
               }
 

@@ -104,17 +104,21 @@ async fn an_answer_that_shows_a_call_is_left_as_it_is() {
     }
 }
 
-/// JSON holds an answer back only where it begins with it.
+/// JSON holds an answer back only where it begins with it, and a call in code not at all.
 #[tokio::test]
 async fn an_answer_is_shown_as_it_comes() {
-    let answer = r#"So it is {"name": "look", "arguments": {"q": "x"}}"#;
-    let (_, mut events) = heard(vec![letter_by_letter(answer)], None, &offers("look")).await;
-    let pieces: Vec<String> = std::iter::from_fn(|| events.try_recv().ok())
-        .filter_map(|event| if let StreamEvent::Token { text } = event { Some(text) } else { None })
-        .collect();
-    assert_eq!(pieces.concat(), answer);
-    // Word by word, to the very end.
-    assert_eq!(pieces.last().map(String::as_str), Some("}"), "{pieces:?}");
+    for answer in [
+        r#"So it is {"name": "look", "arguments": {"q": "x"}}"#,
+        r#"Write `<tool_call>{"name": "look", "arguments": {"q": "x"}}</tool_call>`!"#,
+    ] {
+        let (_, mut events) = heard(vec![letter_by_letter(answer)], None, &offers("look")).await;
+        let pieces: Vec<String> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|event| if let StreamEvent::Token { text } = event { Some(text) } else { None })
+            .collect();
+        assert_eq!(pieces.concat(), answer);
+        // Word by word, to the very end.
+        assert!(pieces.last().is_some_and(|last| last.len() < 3), "{pieces:?}");
+    }
 }
 
 #[tokio::test]
