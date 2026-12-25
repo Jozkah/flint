@@ -436,6 +436,33 @@ async fn a_server_that_was_answering_is_waited_for() {
     after.await.expect("server");
 }
 
+/// Google calls a minute's limit a spent quota, and names the wait in the body
+/// alone. With one key the run was over at once.
+#[tokio::test]
+async fn a_limit_that_names_its_wait_in_words_is_waited_out() {
+    for native in [false, true] {
+        let (listener, addr) = listen("127.0.0.1:0").await;
+        let said = "You exceeded your current quota, please check your plan and billing details. Please retry in 0.2s.";
+        let busy = refuses("429 Too Many Requests", &json!({ "error": { "code": 429, "message": said, "status": "RESOURCE_EXHAUSTED" } }));
+        let fine = if native {
+            stream(&lines(&[json!({ "candidates": [{ "content": { "role": "model", "parts": [{ "text": "one" }] }, "finishReason": "STOP" }] })]), 0)
+        } else {
+            whole(&[says("one"), stops("stop")])
+        };
+        let server = tokio::spawn(answer(listener, vec![busy, fine]));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let completion = if native {
+            let converter = converter_for(Some("google")).expect("converter");
+            let http = reqwest::Client::builder().no_proxy().build().expect("client");
+            stream_converted_chat_completions(&http, &url(addr), &[], converter.as_ref(), &request(), &tx, Sending::default()).await
+        } else {
+            ask(&url(addr), &tx).await
+        };
+        assert_eq!(text_of(&completion.expect("waited out")), "one", "native: {native}");
+        server.await.expect("server");
+    }
+}
+
 /// With a fallback configured, waiting is worse than asking someone else.
 #[tokio::test]
 async fn a_provider_with_a_stand_in_is_not_waited_for() {
@@ -519,7 +546,7 @@ async fn a_local_native_server_that_never_says_done_keeps_its_text() {
 #[tokio::test]
 async fn a_native_provider_that_refuses_is_not_asked_again() {
     for (status, message) in [
-        ("400 Bad Request", "max_tokens: too large"),
+        ("400 Bad Request", "messages: at least one message is required"),
         ("404 Not Found", "model: nope"),
         ("401 Unauthorized", "invalid x-api-key"),
     ] {

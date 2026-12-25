@@ -356,6 +356,9 @@ function waitInText(text: string): string | null {
   return seconds > 0 ? String(Math.round(seconds * 1000) / 1000) : null
 }
 
+/** Google names a wait for a day's quota as well, which only tomorrow refills. */
+const SPENT_FOR_TODAY = /"quotaId"\s*:\s*"[^"]*PerDay/
+
 function retryAfterOf(failure: unknown, depth = 0): string | null {
   const record = recordOf(failure)
   if (!record) return null
@@ -380,15 +383,15 @@ function retryAfterOf(failure: unknown, depth = 0): string | null {
 export function failureFacts(failure: unknown, aborted = false): FailureFacts {
   const inner = unwrapped(failure)
   const message = messageOf(inner)
-  const body = recordOf(inner)?.responseBody
+  const responseBody = recordOf(inner)?.responseBody
+  const body = typeof responseBody === 'string' ? responseBody : ''
   const status = statusOf(inner) ?? statusInText(message)
   const said = `${message} ${codesOf(inner)} ${codesOf(body)}`
   return {
     status,
-    retryAfter:
-      retryAfterOf(inner) ??
-      waitInText(message) ??
-      (typeof body === 'string' ? waitInText(body) : null),
+    retryAfter: SPENT_FOR_TODAY.test(body)
+      ? null
+      : (retryAfterOf(inner) ?? waitInText(message) ?? waitInText(body)),
     message,
     ...(isUnreadableReply(said, status) && !OUTAGE.test(message) ? { unreadable: true } : {}),
     ...(aborted ? { aborted } : {}),

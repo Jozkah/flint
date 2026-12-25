@@ -17,6 +17,7 @@
 //! through typed structs would corrupt that passthrough.
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use genai::adapter::AdapterKind;
@@ -26,6 +27,7 @@ use genai::chat::{
 };
 use genai::resolver::{AuthData, Endpoint, ServiceTargetResolver};
 use genai::{Client, ClientBuilder, ModelIden, ServiceTarget};
+use regex::Regex;
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 
@@ -1028,7 +1030,7 @@ impl Failure {
         const LEAST: u64 = 512;
         /// Tried first where no figure is named.
         const GUESS: u64 = 8_192;
-        if self.cause != Cause::Status(402) || self.retry_after.is_some() {
+        if self.cause != Cause::Status(402) || self.wait().is_some() {
             return None;
         }
         let limit = limit.unwrap_or(u64::MAX);
@@ -1045,17 +1047,22 @@ impl Failure {
         (most >= LEAST && most < limit).then_some(most)
     }
 
+    /// How long the provider asks to wait, in a header or in its words.
+    fn wait(&self) -> Option<Duration> {
+        self.retry_after.or_else(|| wait_in_words(&self.said))
+    }
+
     fn disposition(&self) -> Disposition {
         match self.cause {
             // Held for requests that are still running.
-            Cause::Status(402) if self.retry_after.is_some() => Disposition::Retry,
+            Cause::Status(402) if self.wait().is_some() => Disposition::Retry,
             Cause::Status(401..=403) => Disposition::NextKey,
             Cause::Status(_) | Cause::Reported if missing_model::is_one(self.words()) => {
                 Disposition::Fatal
             }
             // A quota that is used up reads as a rate limit, but no wait
             // refills it: like a 402, another key may still have some.
-            Cause::Status(429) if self.retry_after.is_none() && is_out_of_credit(&self.said) => {
+            Cause::Status(429) if self.wait().is_none() && is_out_of_credit(&self.said) => {
                 Disposition::NextKey
             }
             Cause::Status(status) => disposition_for_status(status),
@@ -1076,6 +1083,38 @@ impl Failure {
             Cause::Silence | Cause::CutShort => false,
         }
     }
+}
+
+/// "try again in 1m2.5s" and `"retryDelay": "43s"`, as `waitInText` in
+/// `web-app/src/lib/runRetry.ts`.
+fn wait_in_words(said: &str) -> Option<Duration> {
+    static ASKED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        let amounts = r"(?:\d+(?:\.\d+)?\s*[a-z]+\s*)+";
+        Regex::new(&format!(
+            r#"(?i)(?:(?:try again|retry|wait)(?:ing)? (?:in|after|for) (?:about )?|retry_?delay"?\s*[:=]\s*"?)({amounts})"#
+        ))
+        .ok()
+    });
+    static AMOUNT: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"(?i)(\d+(?:\.\d+)?)\s*([a-z]+)").ok());
+    /// Google names a wait for a day's quota as well, which only tomorrow refills.
+    static SPENT_FOR_TODAY: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r#""quotaId"\s*:\s*"[^"]*PerDay"#).ok());
+    if SPENT_FOR_TODAY.as_ref()?.is_match(said) {
+        return None;
+    }
+    let mut seconds = 0.0;
+    for amount in AMOUNT.as_ref()?.captures_iter(&ASKED.as_ref()?.captures(said)?[1]) {
+        let unit = match amount[2].to_ascii_lowercase().as_str() {
+            "ms" | "millisecond" | "milliseconds" => 0.001,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1.0,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60.0,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600.0,
+            _ => continue,
+        };
+        seconds += amount[1].parse::<f64>().ok()? * unit;
+    }
+    Duration::try_from_secs_f64(seconds).ok().filter(|wait| !wait.is_zero())
 }
 
 /// Words for an account with nothing left to spend, as `OUT_OF_CREDIT` in
@@ -1639,7 +1678,7 @@ async fn back_off(
     // Independent clients failing against the same
     // provider at the same moment would otherwise
     // wake together and retry in lockstep.
-    let provider = failure.retry_after;
+    let provider = failure.wait();
     let delay = next_delay(tried.attempts - 1, provider, rand::random::<f64>());
     // A wait the provider asked for is not cut down to fit:
     // retrying early only earns another 429.
@@ -3176,6 +3215,46 @@ mod tests {
         assert!(matches!(timed.disposition(), Disposition::Retry));
         let busy = failure(Cause::Status(429), "Rate limit reached for requests per minute");
         assert!(matches!(busy.disposition(), Disposition::Retry));
+    }
+
+    /// Google says the same of a minute's requests and of a day's, and names a
+    /// wait for both, in the body alone. After a day's no wait helps.
+    fn googles(quota: &str, wait: &str) -> String {
+        json!({ "error": {
+            "code": 429,
+            "message": format!("You exceeded your current quota, please check your plan and billing details. Please retry in {wait}."),
+            "status": "RESOURCE_EXHAUSTED",
+            "details": [
+                { "@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{
+                    "quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests",
+                    "quotaId": format!("GenerateRequestsPer{quota}PerProjectPerModel-FreeTier"),
+                }] },
+                { "@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "17s" },
+            ],
+        } })
+        .to_string()
+    }
+
+    #[test]
+    fn a_wait_is_read_from_the_words_of_a_refusal() {
+        for (said, wait) in [
+            (googles("Minute", "17.5963543s"), Some(17_596)),
+            (googles("Day", "1s"), None),
+            (r#"{"error":{"message":"Resource exhausted","details":[{"retryDelay": "43s"}]}}"#.into(), Some(43_000)),
+            ("Rate limit reached. Please try again in 1m2.5s.".into(), Some(62_500)),
+            ("Rate limit reached for tokens per day (TPD). Please try again in 820ms.".into(), Some(820)),
+            ("retry after 20 seconds, then go on".into(), Some(20_000)),
+            ("You can retry in 5 different ways".into(), None),
+            ("Please try again later.".into(), None),
+        ] {
+            let failure = failure(Cause::Status(429), &said);
+            assert_eq!(failure.wait().map(|wait| wait.as_millis() as u64), wait, "{said}");
+            let spent = matches!(failure.disposition(), Disposition::NextKey);
+            assert_eq!(spent, said.contains("PerDay"), "{said}");
+        }
+        // A header is more precise.
+        let both = Failure { retry_after: Some(Duration::from_secs(3)), ..failure(Cause::Status(429), "try again in 9s") };
+        assert_eq!(both.wait(), Some(Duration::from_secs(3)));
     }
 
     #[test]

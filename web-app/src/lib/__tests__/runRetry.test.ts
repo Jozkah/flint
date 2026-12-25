@@ -129,6 +129,31 @@ describe('reading a failure', () => {
     ).toBe(43_000)
     expect(wait(new Error('Please try again later.'))).toBe(null)
   })
+
+  // Google says the same of a minute's requests and of a day's, and names a wait
+  // for both. After a day's no wait helps.
+  it.each([
+    ['Minute', 'rate-limited', 17.596],
+    ['Day', 'auth', null],
+  ])("reads Google's word on a %s's quota", (quota, kind, wait) => {
+    const message =
+      'You exceeded your current quota, please check your plan and billing details. Please retry in 17.596s.'
+    const details = [
+      {
+        '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+        violations: [{ quotaId: `GenerateRequestsPer${quota}PerProjectPerModel-FreeTier` }],
+      },
+      { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '17s' },
+    ]
+    const facts = failureFacts(
+      Object.assign(new Error(message), {
+        statusCode: 429,
+        responseBody: JSON.stringify({ error: { code: 429, message, status: 'RESOURCE_EXHAUSTED', details } }),
+      })
+    )
+    expect(classifyFailure(facts)).toBe(kind)
+    expect(parseRetryAfter(facts.retryAfter, 0)).toBe(wait && wait * 1000)
+  })
 })
 
 describe('a server that refuses a connection is not a person refusing a call', () => {
