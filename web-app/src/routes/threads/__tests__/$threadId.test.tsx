@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
 import { render, screen, act, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import React from 'react'
@@ -462,6 +462,7 @@ vi.mock('@/utils/error', async (importOriginal) => ({
 // -----------------------------------------------------------------------------
 import { Route } from '../$threadId'
 import { getServiceHub } from '@/hooks/useServiceHub'
+import { chatActionsFor, composerFor } from '@/lib/remote/composer'
 import { useToolCallRuntime } from '@/hooks/useToolCallRuntime'
 import { __testing as chatLoopGuard } from '@/lib/chatLoopGuard'
 
@@ -1611,5 +1612,20 @@ describe('ThreadDetail route', () => {
       )
       useMessageErrors.getState().clearError('a1')
     })
+  })
+
+  it('takes a phone’s message once the history is read, not before', async () => {
+    let read = (_: unknown[]) => {}
+    const messages = hub.messages
+    hub.messages = () => ({ fetchMessages: () => new Promise((r) => (read = r)) })
+    onTestFinished(() => {
+      hub.messages = messages
+    })
+    renderComponent()
+    expect(composerFor('chat', 'thread-1')).toBeNull()
+    expect(chatActionsFor('thread-1')).toBeNull()
+    await act(async () => read([]))
+    expect(composerFor('chat', 'thread-1')).not.toBeNull()
+    expect(chatActionsFor('thread-1')).not.toBeNull()
   })
 })

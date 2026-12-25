@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import type { UIMessage, UseChatHelpers } from '@ai-sdk/react'
 import type { ServiceHub } from '@/services'
@@ -28,6 +28,9 @@ export type HistoryReadError = { threadId: string; message: string }
  * transcript the first time it is shown (and again on each retry), repairing
  * the damage older builds left in it. Lifted out of ThreadConversation.tsx
  * unchanged; the state it reports into stays with the conversation.
+ *
+ * Returns whether the transcript holds the history: until then a message sent
+ * from outside the view would reach the model without it.
  */
 export function useThreadHistoryLoad({
   threadId,
@@ -52,7 +55,8 @@ export function useThreadHistoryLoad({
   updateMessage: MessagesState['updateMessage']
   deleteMessage: MessagesState['deleteMessage']
   setChatMessages: UseChatHelpers<UIMessage>['setMessages']
-}): void {
+}): boolean {
+  const [loaded, setLoaded] = useState<string | null>(null)
   // Load messages on first mount
   useEffect(() => {
     // Skip if chat already has messages (e.g., returning to a streaming conversation)
@@ -62,6 +66,7 @@ export function useThreadHistoryLoad({
       existingSession?.isStreaming ||
       currentThread.current === threadId
     ) {
+      setLoaded(threadId)
       return
     }
 
@@ -173,6 +178,7 @@ export function useThreadHistoryLoad({
           setChatMessages(uiMessages)
           currentThread.current = threadId
         }
+        setLoaded(threadId)
       })
       .catch((error) => {
         if (cancelled) return
@@ -193,4 +199,5 @@ export function useThreadHistoryLoad({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId, serviceHub, historyReadAttempt])
+  return loaded === threadId
 }
