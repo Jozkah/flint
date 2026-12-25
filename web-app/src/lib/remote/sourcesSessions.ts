@@ -8,7 +8,8 @@ import { allApprovalRequests, useToolApprovalRequests } from '@/hooks/useToolApp
 import { useRoomsStore } from '@/lib/rooms/store'
 import { getRoomPersistence } from '@/lib/rooms/persistence'
 import { pageOf, uiMessageText, type RemoteSources } from './handlers'
-import { shownQuestion } from './question'
+import { shownTask } from './question'
+import { coworkTurnsToUIMessages, segmentAssistantMessage } from '@/lib/coworkTurns'
 import { coworkDetailOf, messageExtrasOf, roomDetailOf, toolStepsOf } from './details'
 import { toMs } from '@/lib/messageTime'
 import type { CoworkActivity, CoworkChanges, RemoteMessage } from './protocol'
@@ -86,10 +87,13 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
         .filter((a) => a.threadId === id)
         .map((a) => a.toolCallId)
     )
-    return session.messages.map((m): RemoteMessage => {
+    // The transcript the computer draws. `messages` is what the model gets:
+    // summed up, cut down and with Flint's own notes in it.
+    const shown = coworkTurnsToUIMessages(session.turns, id, { omitHiddenTurns: true }).flatMap(segmentAssistantMessage)
+    return shown.map((m): RemoteMessage => {
       const tools = m.role === 'assistant' ? toolStepsOf(m, awaiting) : []
       const extras = messageExtrasOf(m)
-      const question = m.role === 'user' ? shownQuestion(uiMessageText(m), m.metadata) : null
+      const question = m.role === 'user' ? shownTask(uiMessageText(m), m.metadata) : null
       const attachments = [...(question?.attachments ?? []), ...(extras.attachments ?? [])]
       return {
         id: m.id,

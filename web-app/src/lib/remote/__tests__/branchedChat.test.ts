@@ -156,15 +156,10 @@ describe('chat and Cowork messages on the phone', () => {
         {
           id: 'w1',
           updated: 999,
-          messages: [
-            { id: 'a', role: 'user', parts: [{ type: 'text', text: 'hi' }], metadata: { createdAt: 100 } },
-            {
-              id: 'b',
-              role: 'assistant',
-              parts: [{ type: 'text', text: 'yo' }],
-              metadata: { createdAt: '1970-01-01T00:00:00.200Z' },
-            },
-            { id: 'c', role: 'assistant', parts: [{ type: 'text', text: 'old' }] },
+          turns: [
+            { role: 'user', content: 'hi', at: 100 },
+            { role: 'assistant', content: 'yo', at: 200 },
+            { role: 'user', content: 'old' },
           ],
         } as never,
       ],
