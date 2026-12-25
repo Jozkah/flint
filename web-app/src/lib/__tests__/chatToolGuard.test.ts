@@ -65,6 +65,8 @@ describe('chatToolGuard', () => {
       await chatDestructiveReason(`rm -rf ${WS}/../x`, [WS])
     ).not.toBeNull()
     expect(await chatDestructiveReason(`rm -rf ${WS}/build`, [])).not.toBeNull()
+    // As the desktop does: the sandbox keeps the shell in the workspace.
+    expect(await chatDestructiveReason('node -e "1"', [WS])).toBeNull()
   })
 
   it('an absolute path inside the workspace is not asked about', async () => {

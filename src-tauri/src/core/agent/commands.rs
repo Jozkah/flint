@@ -1256,7 +1256,8 @@ pub fn discard_for_purge(
 pub async fn agent_destructive_reason(command: String, roots: Vec<String>) -> Option<String> {
     // Canonicalises every root and target: disk work, so not on the main thread.
     blocking(move || {
-        let scope = crate::core::agent::destructive::Scope::new(roots.iter());
+        // Chat's shell runs in the sandbox or not at all.
+        let scope = crate::core::agent::destructive::Scope::new(roots.iter()).confined(true);
         crate::core::agent::destructive::forced_prompt_reason(&command, &scope)
     })
     .await

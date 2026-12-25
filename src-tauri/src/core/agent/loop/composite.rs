@@ -609,10 +609,7 @@ impl CompositeToolInvoker {
             if self.auto_approve_limit == 0 || streak <= self.auto_approve_limit {
                 return Ok(());
             }
-            forced_reason = Some(format!(
-                "Auto-approval paused: {} tool calls ran without asking. Allow this one to continue.",
-                self.auto_approve_limit
-            ));
+            forced_reason = Some(streak_pause(self.auto_approve_limit));
         }
         self.auto_approved_streak.store(0, StreakOrdering::Relaxed);
         let request_id = next_permission_id();
@@ -3132,7 +3129,10 @@ impl CompositeToolInvoker {
                     &crate::core::agent::destructive::Scope::new([
                         &self.project_root,
                         &self.scratch_root,
-                    ]),
+                    ])
+                    .confined(
+                        self.sandbox && tauri_plugin_agent_tools::tools::jail::backend().enforces(),
+                    ),
                 )
             }));
         // `[auto_mode] judge`: a second model looks at a call that is about
@@ -3206,25 +3206,18 @@ impl CompositeToolInvoker {
                     .fetch_add(1, StreakOrdering::Relaxed)
                     + 1;
                 if self.auto_approve_limit > 0 && streak > self.auto_approve_limit {
-                    forced_reason = Some(format!(
-                        "Auto-approval paused: {} tool calls ran without asking. Allow this one to continue.",
-                        self.auto_approve_limit
-                    ));
+                    forced_reason = Some(streak_pause(self.auto_approve_limit));
                     Decision::Prompt(PromptKind::Exec)
                 } else {
                     Decision::Allow
                 }
             }
             Decision::Prompt(kind) if destructive.is_some() => {
-                forced_reason = destructive
-                    .as_ref()
-                    .map(|d| format!("Destructive command: {d}."));
+                forced_reason = destructive.as_ref().map(|d| format!("{DESTRUCTIVE}{d}."));
                 Decision::Prompt(kind)
             }
             Decision::Allow if destructive.is_some() => {
-                forced_reason = destructive
-                    .as_ref()
-                    .map(|d| format!("Destructive command: {d}."));
+                forced_reason = destructive.as_ref().map(|d| format!("{DESTRUCTIVE}{d}."));
                 Decision::Prompt(PromptKind::Exec)
             }
             // Changes the computer or reads something private: asked every
@@ -3581,7 +3574,10 @@ impl CompositeToolInvoker {
                         None if kind == PromptKind::Secret => {
                             (secret_denied_message(name, &request_id, &secret_findings), None, None)
                         }
-                        None => (denied_by_user_message(name, &request_id), None, None),
+                        None => {
+                            let why = forced_reason.as_deref();
+                            (denied_command_message(name, &request_id, why), None, None)
+                        }
                     }
                 }
             }

@@ -240,6 +240,58 @@ fn take_unattended_denial(request_id: &str) -> bool {
         .is_some_and(|set| set.remove(request_id))
 }
 
+/// How the check-in after many unasked calls in a row begins.
+const STREAK_PAUSE: &str = "Auto-approval paused";
+
+/// Why the call after `limit` unasked ones is put to the person.
+pub(super) fn streak_pause(limit: u32) -> String {
+    format!("{STREAK_PAUSE}: {limit} tool calls ran without asking. Allow this one to continue.")
+}
+
+/// Whether a prompt only asks if the run should go on. Nobody attached means
+/// it goes on, exactly as it would with no pause set.
+pub(crate) fn is_check_in(reason: Option<&str>) -> bool {
+    reason.is_some_and(|r| r.starts_with(STREAK_PAUSE))
+}
+
+/// The answer to a prompt with nobody attached to give one.
+#[cfg_attr(not(feature = "cli"), allow(dead_code))]
+pub(crate) fn answer_unattended(request_id: &str, reason: Option<&str>) -> PermissionDecision {
+    if is_check_in(reason) {
+        return PermissionDecision::AllowOnce;
+    }
+    mark_unattended_denial(request_id);
+    PermissionDecision::Deny
+}
+
+/// How the reason begins when a command, not its tool, needs a person.
+pub(super) const DESTRUCTIVE: &str = "Destructive command: ";
+
+/// [`denied_by_user_message`] for a call that was asked about for `why`. Where
+/// nobody could be asked about one command, the tool is still there for the
+/// others, and what nobody could check can often be put so that it can be.
+pub(super) fn denied_command_message(name: &str, request_id: &str, why: Option<&str>) -> String {
+    let Some(why) = why.filter(|why| why.starts_with(DESTRUCTIVE)) else {
+        return denied_by_user_message(name, request_id);
+    };
+    if !take_unattended_denial(request_id) {
+        return denied_by_user_message(name, request_id);
+    }
+    let _ = take_deny_reason(request_id);
+    let way = if why.contains("cannot be") {
+        "Do it in a way that shows what runs: write the code to a file in the project and run that \
+         file, or use plain commands."
+    } else {
+        "If the task needs exactly this, tell the user it needs approval (run interactively, or \
+         allow it beforehand)."
+    };
+    format!(
+        "ERROR: this `{name}` call was not approved: {why} A person has to allow that and nobody \
+         could be asked (non-interactive mode), so it was not run. The user did not refuse it. Do \
+         not send it again; other `{name}` calls still run. {way}"
+    )
+}
+
 /// The tool result for a prompt the user refused, with their reason when they
 /// gave one. Consumes the recorded reason. A prompt nobody could answer is
 /// worded as such, not as the user's refusal.
@@ -290,5 +342,37 @@ mod deny_reason_tests {
         let reason = msg.split("Their reason: ").nth(1).unwrap();
         assert_eq!(reason.chars().count(), DENY_REASON_MAX_CHARS);
         assert!(reason.starts_with("a b"), "control characters become spaces: {reason}");
+    }
+
+    /// One command that needs a person is not the end of the tool: the model
+    /// gave up on the shell, and the task with it.
+    #[test]
+    fn a_command_nobody_could_allow_leaves_the_tool_usable() {
+        let ask = |why: &str| {
+            mark_unattended_denial("perm-test-command");
+            denied_command_message("bash", "perm-test-command", Some(why))
+        };
+        let msg = ask("Destructive command: runs code given on the command line, which cannot be checked.");
+        assert!(msg.starts_with("ERROR: ") && msg.contains("which cannot be checked"), "{msg}");
+        assert!(msg.contains("other `bash` calls still run") && msg.contains("run that file"), "{msg}");
+        // What destroys something is not to be tried by another way.
+        let msg = ask("Destructive command: `rm -rf ~` deletes `~`, outside the workspace.");
+        assert!(msg.contains("outside the workspace") && msg.contains("tell the user"), "{msg}");
+        assert!(!msg.contains("run that file"), "{msg}");
+        // The tool itself is asked about every time, or a person said no.
+        assert!(ask("Asked every time: it changes this computer.").contains("Do not call it again"));
+        let refused = denied_command_message("bash", "perm-test-no", Some("Destructive command: x."));
+        assert_eq!(refused, "ERROR: tool 'bash' denied by user");
+    }
+
+    #[test]
+    fn with_nobody_attached_a_check_in_is_passed_and_all_else_denied() {
+        let pause = streak_pause(50);
+        assert_eq!(answer_unattended("perm-test-pause", Some(&pause)), PermissionDecision::AllowOnce);
+        assert!(!take_unattended_denial("perm-test-pause"));
+        for reason in [None, Some("Destructive command: `rm -rf ~` deletes `~`.")] {
+            assert_eq!(answer_unattended("perm-test-gone", reason), PermissionDecision::Deny);
+            assert!(take_unattended_denial("perm-test-gone"));
+        }
     }
 }

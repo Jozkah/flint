@@ -1168,13 +1168,17 @@ pub async fn run_durable_subagent(
             if let StreamEvent::PermissionRequest {
                 request_id,
                 tool_name,
+                reason,
                 ..
             } = ev
             {
-                eprintln!("(durable subagent: {tool_name} needs approval and nobody is attached to give it; denied)");
                 if let Some(sender) = registry.lock().await.remove(&request_id) {
-                    crate::core::agent::r#loop::mark_unattended_denial(&request_id);
-                    let _ = sender.send(PermissionDecision::Deny);
+                    let decision =
+                        crate::core::agent::r#loop::answer_unattended(&request_id, reason.as_deref());
+                    if decision == PermissionDecision::Deny {
+                        eprintln!("(durable subagent: {tool_name} needs approval and nobody is attached to give it; denied)");
+                    }
+                    let _ = sender.send(decision);
                 }
             }
         }

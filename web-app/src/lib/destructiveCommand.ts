@@ -26,6 +26,10 @@ type Rules = {
   inlineInterpreters: Record<string, string[]>
   uncertainCommands: Record<string, string>
   alwaysAskCommands: Record<string, string>
+  /** Shell words a command may stand behind: `then rm x`, `do rm x`. */
+  keywords: string[]
+  /** What deletes files in code given on the command line. */
+  inlineDeletes: string[]
   deleteCommands: string[]
   sqlPhrases: string[]
 }
@@ -34,20 +38,183 @@ const RULES = rules as unknown as Rules
 
 /** How deep `bash -c`, `cmd /c` and `$(...)` may nest before we give up. */
 const MAX_DEPTH = 4
+/** How deep `{...}` and `(...)` may nest. */
+const MAX_BLOCKS = 50
+const TOO_DEEP = 'nests shells too deeply to check'
 
 const isDrive = (a: string) => /^[a-zA-Z]:$/.test(a)
 
 /** One simple command; `piped` when a single `|` fed it. */
 type Seg = { words: string[]; piped: boolean }
-type Parsed = { segments: Seg[]; substitutions: string[] }
+type Parsed = {
+  segments: Seg[]
+  substitutions: string[]
+  /** What stands in `{...}` and `(...)`, and the segment it stands in. */
+  groups: { body: string; at: number }[]
+}
+
+/**
+ * What a line does not say about itself: whether a backslash (POSIX) or a
+ * backtick (PowerShell) takes the meaning from the character behind it.
+ */
+type Reading = 'plain' | 'posix' | 'powershell'
+const ESCAPE: Record<Reading, string> = {
+  plain: '',
+  posix: '\\',
+  powershell: '`',
+}
+
+/** Whether a word can begin at `at`, so that a `#` there begins a comment. */
+const startsWord = (command: string, at: number) =>
+  at === 0 || /[\s;|&(){}]/.test(command[at - 1])
+
+/** The end of the line `at` is in: its newline, or the end of the text. */
+function lineEnd(command: string, at: number): number {
+  const nl = command.indexOf('\n', at)
+  return nl === -1 ? command.length : nl
+}
+
+type Heredoc = { end: string; literal: boolean; tabs: boolean }
+const HEREDOC =
+  /<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|(\\?)([A-Za-z_][\w.-]*))/y
+
+/** The here-document announced at `at` (`<<EOF`, `<<-'EOF'`), if one is. */
+function heredocAt(
+  command: string,
+  at: number
+): (Heredoc & { length: number }) | null {
+  if (command[at] !== '<' || command[at - 1] === '<') return null
+  HEREDOC.lastIndex = at
+  const m = HEREDOC.exec(command)
+  if (!m) return null
+  return {
+    end: m[2] ?? m[3] ?? m[5],
+    literal: !m[5] || !!m[4],
+    tabs: !!m[1],
+    length: m[0].length,
+  }
+}
+
+/**
+ * The bodies of `docs`, which begin behind the newline at `at`, and the end of
+ * the line that closes the last one. One without an end is no here-document.
+ */
+function heredocBodies(
+  command: string,
+  at: number,
+  docs: Heredoc[]
+): { run: string[]; end: number } {
+  const run: string[] = []
+  let end = at
+  for (const doc of docs) {
+    for (let line = end + 1; ; ) {
+      if (line > command.length) return { run, end }
+      const stop = lineEnd(command, line)
+      const text = command.slice(line, stop).replace(/\r$/, '')
+      if ((doc.tabs ? text.replace(/^\t+/, '') : text) === doc.end) {
+        if (!doc.literal) run.push(command.slice(end + 1, line))
+        end = stop
+        break
+      }
+      line = stop + 1
+    }
+  }
+  return { run, end }
+}
+
+/** A PowerShell here-string at `at` (`@'` and a newline ... `'@`), if one is. */
+function hereStringAt(
+  command: string,
+  at: number
+): { body: string; literal: boolean; end: number } | null {
+  const q = command[at + 1]
+  if (command[at] !== '@' || (q !== "'" && q !== '"')) return null
+  const first = lineEnd(command, at)
+  if (command.slice(at + 2, first).trim()) return null
+  const end = command.indexOf(`\n${q}@`, first)
+  if (end === -1) return null
+  return { body: command.slice(first + 1, end), literal: q === "'", end: end + 3 }
+}
+
+/**
+ * Where the bracket before `from` is closed, or -1. Quotes, comments,
+ * here-documents and here-strings hold text, not brackets.
+ */
+function groupEnd(command: string, from: number, reading: Reading): number {
+  const open = command[from - 1]
+  const close = open === '(' ? ')' : '}'
+  let depth = 1
+  let quote: string | null = null
+  let docs: Heredoc[] = []
+  for (let j = from; j < command.length; j++) {
+    const c = command[j]
+    if (c === ESCAPE[reading] && quote !== "'") j++
+    else if (quote) {
+      if (c === quote) quote = null
+    } else if (c === '#' && startsWord(command, j)) j = lineEnd(command, j) - 1
+    else if (c === '\n' && docs.length) {
+      j = Math.max(j, heredocBodies(command, j, docs).end - 1)
+      docs = []
+    } else if (c === '<' && heredocAt(command, j)) {
+      const doc = heredocAt(command, j)!
+      docs.push(doc)
+      j += doc.length - 1
+    } else if (c === '@' && hereStringAt(command, j)) {
+      j = hereStringAt(command, j)!.end - 1
+    } else if (c === '"' || c === "'") quote = c
+    else if (c === open) depth++
+    else if (c === close && --depth === 0) return j
+  }
+  return -1
+}
+
+/** Where a `$(` opened before `from` ends: by its brackets alone if need be. */
+function substitutionEnd(
+  command: string,
+  from: number,
+  reading: Reading
+): number {
+  const end = groupEnd(command, from, reading)
+  if (end !== -1) return end
+  let depth = 1
+  for (let j = from; j < command.length; j++) {
+    if (command[j] === '(') depth++
+    else if (command[j] === ')' && --depth === 0) return j
+  }
+  return -1
+}
+
+/** The `$(...)` and `` `...` `` in text the shell fills in before use. */
+function substitutionsIn(text: string): string[] {
+  const out: string[] = []
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\\') i++
+    else if (text[i] === '$' && text[i + 1] === '(') {
+      const end = substitutionEnd(text, i + 2, 'plain')
+      if (end === -1) break
+      out.push(text.slice(i + 2, end))
+      i = end
+    } else if (text[i] === '`') {
+      const end = text.indexOf('`', i + 1)
+      if (end === -1) break
+      out.push(text.slice(i + 1, end))
+      i = end
+    }
+  }
+  return out
+}
 
 /**
  * Split into simple commands on `;`, `&`, `&&`, `||`, `|`, newlines (POSIX
  * shells, PowerShell, cmd.exe), then words; collect `$(...)`, `` `...` `` and
- * `<(...)` bodies. Throws on an unclosed quote or substitution.
+ * `<(...)` bodies, and what stands in brackets. Comments and here-documents
+ * are text, not commands. Throws on an unclosed quote or substitution.
  */
-function parse(command: string, posixEscapes: boolean): Parsed {
-  const out: Parsed = { segments: [], substitutions: [] }
+function parse(command: string, reading: Reading): Parsed {
+  const out: Parsed = { segments: [], substitutions: [], groups: [] }
+  let docs: Heredoc[] = []
+  /** The end of the group being read: brackets inside it are its own. */
+  let inGroup = 0
   let pendingPipe = false
   let words: string[] = []
   let cur = ''
@@ -61,12 +228,19 @@ function parse(command: string, posixEscapes: boolean): Parsed {
   let i = 0
   while (i < command.length) {
     const c = command[i]
-    // POSIX reading: `\x` makes `x` literal, so `\"` neither opens a quote nor
-    // hides what follows. Backslashes before anything else stay literal (a
-    // Windows path). Both readings are checked; see `reasonAtDepth`.
+    // `\x` (POSIX) or `` `x `` (PowerShell) makes `x` literal, so `\"` neither
+    // opens a quote nor hides what follows, and carries a line on behind its
+    // end. Before anything else the character stays literal (a Windows path).
+    // See `reasonAtDepth`.
+    if (c === ESCAPE[reading] && quote !== "'") {
+      const nl = /^\r?\n/.exec(command.slice(i + 1, i + 3))
+      if (nl) {
+        i += 1 + nl[0].length
+        continue
+      }
+    }
     if (
-      posixEscapes &&
-      c === '\\' &&
+      c === ESCAPE[reading] &&
       quote !== "'" &&
       i + 1 < command.length &&
       '"\'; |&`$\\'.includes(command[i + 1])
@@ -80,20 +254,14 @@ function parse(command: string, posixEscapes: boolean): Parsed {
         (c === '$' || (quote === null && (c === '<' || c === '>'))) &&
         command[i + 1] === '('
       if (opensParen) {
-        let depth = 1
-        let j = i + 2
-        while (j < command.length && depth > 0) {
-          if (command[j] === '(') depth++
-          else if (command[j] === ')') depth--
-          j++
-        }
-        if (depth > 0) throw new Error('unclosed `$(`')
-        out.substitutions.push(command.slice(i + 2, j - 1))
-        cur += command.slice(i, j)
-        i = j
+        const end = substitutionEnd(command, i + 2, reading)
+        if (end === -1) throw new Error('unclosed `$(`')
+        out.substitutions.push(command.slice(i + 2, end))
+        cur += command.slice(i, end + 1)
+        i = end + 1
         continue
       }
-      if (c === '`') {
+      if (c === '`' && reading !== 'powershell') {
         const end = command.indexOf('`', i + 1)
         if (end !== -1) {
           out.substitutions.push(command.slice(i + 1, end))
@@ -104,12 +272,57 @@ function parse(command: string, posixEscapes: boolean): Parsed {
         // A lone backtick: PowerShell's escape character. Literal.
       }
     }
+    if (quote === null) {
+      if (c === '#' && startsWord(command, i)) {
+        i = lineEnd(command, i)
+        continue
+      }
+      if (c === '<' && command[i + 1] === '#') {
+        const end = command.indexOf('#>', i + 2)
+        if (end !== -1) {
+          i = end + 2
+          continue
+        }
+      }
+      const doc = heredocAt(command, i)
+      if (doc) {
+        docs.push(doc)
+        cur += `<<${doc.end}`
+        i += doc.length
+        continue
+      }
+      const text = hereStringAt(command, i)
+      if (text) {
+        if (!text.literal) out.substitutions.push(...substitutionsIn(text.body))
+        cur += text.body
+        i = text.end
+        continue
+      }
+      if (c === '\n' && docs.length) {
+        const { run, end } = heredocBodies(command, i, docs)
+        out.substitutions.push(...run.flatMap(substitutionsIn))
+        docs = []
+        i = end
+      }
+      if ((c === '{' || c === '(') && i >= inGroup && command[i - 1] !== '$') {
+        const end = groupEnd(command, i + 1, reading)
+        if (end !== -1) {
+          const body = command.slice(i + 1, end)
+          out.groups.push({ body, at: out.segments.length })
+          inGroup = end
+        }
+      }
+    }
     if (quote) {
       if (c === quote) quote = null
       else cur += c
     } else if (c === '"' || c === "'") quote = c
     else if (c === ' ' || c === '\t' || c === '\r') flush()
-    else if (c === ';' || c === '\n' || c === '|' || c === '&') {
+    else if (
+      c === ';' || c === '\n' || c === '|' || c === '&' ||
+      // Closes nothing: the pattern of a `case` arm, and its command follows.
+      (c === ')' && i > inGroup)
+    ) {
       flush()
       const isPipe = c === '|' && command[i + 1] !== '|'
       if ((c === '|' || c === '&') && command[i + 1] === c) i++
@@ -133,7 +346,7 @@ function stripPrefixes(words: string[]): string[] {
     const w = words[i]
     const assignment =
       w.includes('=') && !w.startsWith('-') && !w.startsWith('=')
-    if (assignment) {
+    if (assignment || RULES.keywords.includes(w)) {
       i++
       continue
     }
@@ -154,15 +367,17 @@ function stripPrefixes(words: string[]): string[] {
 const INLINE_CODE = 'runs code given on the command line, which cannot be checked'
 
 /**
- * Whether an interpreter's options (those before the script name) include one
- * that runs code from the command line, as `-c` or `--eval=...`.
+ * The code an interpreter is given on the command line, as `-c` or
+ * `--eval=...` among its options (those before the script name), or null.
  */
-function runsInlineCode(args: string[], flags: readonly string[]): boolean {
-  for (const arg of args) {
-    if (!arg.startsWith('-')) return false
-    if (flags.some((f) => arg === f || arg.startsWith(`${f}=`))) return true
+function inlineCode(args: string[], flags: readonly string[]): string | null {
+  for (const [at, arg] of args.entries()) {
+    if (!arg.startsWith('-')) return null
+    if (flags.some((f) => arg === f || arg.startsWith(`${f}=`))) {
+      return args.slice(at).join(' ')
+    }
   }
-  return false
+  return null
 }
 
 function commandName(word: string): string {
@@ -329,10 +544,15 @@ function outsideReason(words: string[], target: string, verb: string): string {
   return `\`${words.join(' ')}\` ${verb} \`${target}\`, outside the workspace`
 }
 
-/** The approved roots, and whether a `cd` has left them. */
-type Scope = { roots: DeletionScope; cwdUnknown: boolean }
+/**
+ * The approved roots, whether a `cd` has left them, and whether a sandbox
+ * keeps the shell inside them whatever it runs.
+ */
+type Scope = { roots: DeletionScope; cwdUnknown: boolean; confined: boolean }
 
 const outside = (target: string, scope: Scope) =>
+  // Where a name only the shell can fill in leads is the sandbox's to guard.
+  !(scope.confined && /^[^~]*[$%`{]/.test(target)) &&
   outsideWorkspace(target, scope.roots, scope.cwdUnknown)
 
 function firstOutside(targets: string[], scope: Scope): string | undefined {
@@ -412,7 +632,13 @@ function checkSegment(
     return RULES.alwaysAskCommands[cmd]
   }
   if (Object.prototype.hasOwnProperty.call(RULES.inlineInterpreters, cmd)) {
-    if (runsInlineCode(args, RULES.inlineInterpreters[cmd])) return INLINE_CODE
+    const code = inlineCode(args, RULES.inlineInterpreters[cmd])?.toLowerCase()
+    if (code !== undefined) {
+      if (!workspace.confined) return INLINE_CODE
+      return RULES.inlineDeletes.some((d) => code.includes(d))
+        ? 'deletes files from code given on the command line'
+        : null
+    }
   }
   if (RULES.inlineShells.includes(cmd)) {
     const at = lower.findIndex(
@@ -638,51 +864,67 @@ function checkSegment(
   }
 }
 
+/** Throws where no reading makes sense of `command`. */
 function reasonAtDepth(
   command: string,
   workspace: Scope,
   depth: number
 ): string | null {
-  if (depth > MAX_DEPTH) return 'nests shells too deeply to check'
-  // A backslash is an escape in POSIX shells and a path separator on Windows,
-  // and the command line does not say which. Read it both ways; either one
-  // finding something is enough.
-  const readings = command.includes('\\') ? [false, true] : [false]
-  for (const posix of readings) {
-    const reason = reasonForReading(command, workspace, depth, posix)
-    if (reason) return reason
+  if (depth > MAX_DEPTH) return TOO_DEEP
+  // A backslash is an escape in POSIX shells and a path separator on Windows, a
+  // backtick an escape in PowerShell and a substitution elsewhere, and the
+  // command line does not say which. Read it every way; one finding something
+  // is enough, and one that makes no sense of it was not the right one.
+  const readings: Reading[] = ['plain']
+  if (command.includes('\\')) readings.push('posix')
+  if (command.includes('`')) readings.push('powershell')
+  let unread: unknown
+  let read = false
+  for (const reading of readings) {
+    try {
+      const reason = reasonForReading(command, workspace, depth, reading, 0)
+      if (reason) return reason
+      read = true
+    } catch (error) {
+      unread ??= error
+    }
   }
+  if (!read) throw unread
   return null
 }
 
+/** Throws where `command` makes no sense read as `reading`. */
 function reasonForReading(
   command: string,
   workspace: Scope,
   depth: number,
-  posixEscapes: boolean
+  reading: Reading,
+  blocks: number
 ): string | null {
-  let parsed: Parsed
-  try {
-    parsed = parse(command, posixEscapes)
-  } catch (error) {
-    // The plain reading already parsed this, so a failure only here means a
-    // Windows path ending in `\` inside quotes: not a reason to ask.
-    if (posixEscapes) return null
-    return `could not be parsed (${(error as Error).message}), so it cannot be checked; resend it in plain shell syntax (balanced quotes, no inline code or eval)`
-  }
+  if (blocks > MAX_BLOCKS) return TOO_DEEP
+  const parsed = parse(command, reading)
   for (const body of parsed.substitutions) {
     const reason = reasonAtDepth(body, workspace, depth + 1)
     if (reason) return reason
   }
   const scope = { ...workspace }
-  for (const segment of parsed.segments) {
-    const words = stripPrefixes(segment.words)
+  // One turn more than segments: a group may stand behind the last of them.
+  for (let at = 0; at <= parsed.segments.length; at++) {
+    for (const group of parsed.groups.filter((g) => g.at === at)) {
+      const reason = reasonForReading(group.body, scope, depth, reading, blocks + 1)
+      if (reason) return reason
+    }
+    const segment = parsed.segments[at]
+    const words = segment ? stripPrefixes(segment.words) : []
     if (!words.length) continue
     const reason = checkSegment(words, scope, depth, segment.piped)
     if (reason) return reason
     if (changesToUnknownDir(words, scope)) scope.cwdUnknown = true
   }
   const lowerCommand = command.toLowerCase()
+  if (lowerCommand.includes(']::delete(')) {
+    return 'deletes through .NET, which cannot be checked'
+  }
   const phrase = RULES.sqlPhrases.find((p) => lowerCommand.includes(p))
   return phrase ? `runs \`${phrase.toUpperCase()}\`` : null
 }
@@ -692,17 +934,24 @@ function reasonForReading(
  * `workspace` is the approved scope: one root or several (a project and its
  * scratch folder, a chat's workspace). Deleting inside any of them is
  * ordinary work; with none, every absolute path counts as outside.
+ *
+ * `confined`: a sandbox keeps the shell inside the scope, so what the text
+ * cannot tell (code on the command line, a path in a variable) is not asked
+ * about for that alone.
  */
 export function destructiveCommandReason(
   command: string,
-  workspace: string | DeletionScope
+  workspace: string | DeletionScope,
+  { confined = false }: { confined?: boolean } = {}
 ): string | null {
-  return reasonAtDepth(
-    command,
-    {
-      roots: typeof workspace === 'string' ? [workspace] : workspace,
-      cwdUnknown: false,
-    },
-    0
-  )
+  const scope: Scope = {
+    roots: typeof workspace === 'string' ? [workspace] : workspace,
+    cwdUnknown: false,
+    confined,
+  }
+  try {
+    return reasonAtDepth(command, scope, 0)
+  } catch (error) {
+    return `could not be parsed (${(error as Error).message}), so it cannot be checked; resend it in plain shell syntax (balanced quotes, no inline code or eval)`
+  }
 }

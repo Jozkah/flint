@@ -8385,6 +8385,39 @@ async fn auto_approval_still_asks_before_a_destructive_command() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Auto-approval in a shell the sandbox confines asks only about what destroys
+/// something; in any other shell also about what nobody can check.
+#[tokio::test]
+async fn auto_approval_asks_less_about_a_confined_shell() {
+    use super::composite::Gated;
+    use tauri_plugin_agent_tools::tools::gate::Decision;
+    let root = unique_project_root();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut invoker = build_prompting_invoker(root.clone(), tx, PermissionRegistry::default());
+    invoker.auto_approve = true;
+    let bash = tauri_plugin_agent_tools::tools::lookup("bash").unwrap();
+    let confines = tauri_plugin_agent_tools::tools::jail::backend().enforces();
+    for (sandbox, command, asked) in [
+        (true, "node -e \"console.log(1)\"", !confines),
+        (true, "rm -rf ~", true),
+        (false, "node -e \"console.log(1)\"", true),
+        (false, "sudo ls", true),
+        (false, "node x.js > out.txt", false),
+        (false, "cat > a.md <<'EOF'\nIt's `sudo ls`\nEOF", false),
+    ] {
+        invoker.sandbox = sandbox;
+        let args = serde_json::json!({ "command": command });
+        match invoker.gate_builtin(bash, "bash", &args, None).await {
+            Gated::Decided { decision, forced_reason, .. } => {
+                let asks = matches!(decision, Decision::Prompt(_));
+                assert_eq!(asks, asked, "{sandbox} {command}: {decision:?} {forced_reason:?}");
+            }
+            Gated::Refused(why) => panic!("{command}: {why}"),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// After `auto_approve_limit` auto-approved calls in a row, the next one is
 /// put to the user; answering resets the streak.
 #[tokio::test]

@@ -1467,6 +1467,25 @@ describe('dispatchCoworkTool: destructive commands and auto-approve limit', () =
     })
   })
 
+  // The shell runs in the sandbox or not at all, so code on the command line
+  // cannot leave the project: a quarter of the shell commands of an autonomous
+  // run stood waiting for a person for that reason alone.
+  it.each([
+    ['node -e "console.log(require(\'./a.json\').x)"', false],
+    ["cat > a.md <<'EOF'\nit's fine\nEOF", false],
+    ['for f in *.tmp; do rm "$f"; done', false],
+    ['python -c "import shutil; shutil.rmtree(\'src\')"', true],
+    ['if true; then git push --force; fi', true],
+  ])('in autonomous mode %s is asked about: %s', async (command, asked) => {
+    const onApprove = vi.fn(async () => true)
+    await dispatchCoworkTool(
+      call('bash', { command }),
+      ctx({ sessionId: 'inline', mode: 'auto', onApprove })
+    )
+    expect(onApprove).toHaveBeenCalledTimes(asked ? 1 : 0)
+    expect(executeAgentTool).toHaveBeenCalledTimes(1)
+  })
+
   it('does not ask for an ordinary command in autonomous mode', async () => {
     const onApprove = vi.fn(async () => true)
     await dispatchCoworkTool(
