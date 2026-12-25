@@ -974,6 +974,12 @@ fn task_check_evidence(
                         if run.timed_out { " (timed out)" } else { "" },
                         tail(&run.output, MAX_CHECK_OUTPUT)
                     );
+                    if !failed(&run) && !run.timed_out {
+                        text.push_str(
+                            "\n[Flint ran this itself, on the work as it is and with the packages installed in the \
+                             user's checkout. It counts over any run of the worker that ended otherwise.]",
+                        );
+                    }
                     if let Some(why) = &undecided {
                         text.push_str(&format!("\n[This result says nothing about the work: {why}]"));
                     }
@@ -3620,6 +3626,23 @@ two
         assert_eq!(std::fs::read_to_string(Path::new(&b.path).join("shared.txt")).unwrap().replace('\r', ""), "theirs\n");
         let out = verify_finish(&f.data, &f.id, "b", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
         assert_eq!(out.verdict, "FAIL");
+    }
+
+    /// Seen live: the worker had no packages in its copy, so its own `npm test`
+    /// failed, and it said so. Flint's run passed with 13 of 13, and the checker
+    /// failed the task over the "conflicting output".
+    #[test]
+    fn a_check_that_passed_says_that_it_counts_over_the_workers_runs() {
+        let f = fixture("counts", vec![plan("a", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("a.txt", "a\n")));
+        set_check(&f, "git hash-object a.txt");
+        let shown = tests_shown(&f, "a", true);
+        assert!(shown.contains("counts over any run of the worker"), "{shown}");
+        verify_finish(&f.data, &f.id, "a", Some("VERDICT: BLOCKED\nEVIDENCE: x"), None, 0, false).unwrap();
+        set_check(&f, "exit 3");
+        let shown = tests_shown(&f, "a", true);
+        assert!(!shown.contains("counts over any run"), "{shown}");
     }
 
     /// In a project whose tests are red already no task could ever pass.
