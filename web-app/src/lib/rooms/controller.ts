@@ -45,7 +45,7 @@ import {
 import { roomError } from './participants'
 import type { CoworkMode } from '@/lib/coworkMode'
 import {
-  canResumeOnMessage,
+  recordUserMessages,
   editorCommands,
   roomCommands,
   runCommands,
@@ -328,11 +328,11 @@ export function createRoomController(deps: ControllerDeps = {}): RoomControllerA
           const stopsSeen = run.intent === 'stop' ? -1 : s.stops
           let resume = false
           void enqueue(roomId, async () => {
-            const { room } = await persistence().getRoom(roomId)
-            for (const m of leftovers) {
-              await appendMessage(roomId, userMessage(roomId, room.round, m.text, m.to))
-            }
-            resume = canResumeOnMessage(room, now())
+            resume = await recordUserMessages(
+              { persistence, now, saveRoom, appendMessage, userMessage },
+              roomId,
+              leftovers
+            )
           })
             .then(() => {
               if (resume && s.stops === stopsSeen) {

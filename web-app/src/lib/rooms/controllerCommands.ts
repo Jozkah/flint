@@ -8,7 +8,7 @@ import { clearRoomScratch, clearsKnowledge, clearsScratch } from './clearRoom'
 import { forgetRoomTodos } from './fullTools'
 import type { AbortIntent, RunCommand } from './engine'
 import { clearSuspensions } from './availability'
-import { parseAddress } from './addressing'
+import { speaksNext, userAddress } from './addressing'
 import { checkLimits, clampLimits, emptyUsage, extendedLimits } from './limits'
 import { activeParticipants } from './policy'
 import type { RoomPersistence } from './persistence'
@@ -105,11 +105,28 @@ export function canResumeOnMessage(room: Room, now: number): boolean {
   )
 }
 
-/** Where the user picks who speaks next, a message naming a participant is that pick. */
-function speaksNext(room: Room, to: Address): Partial<Room> {
-  return room.mode === 'user-selected' && to.kind === 'participant'
-    ? { nextSpeakerId: to.participantId }
-    : {}
+/**
+ * Put messages of the user's on record in a room at rest. Answers whether the
+ * room should pick them up. One that waits for the user to pick who speaks next
+ * takes a message that names a participant as that pick; one to everyone or to
+ * the moderator leaves it waiting.
+ */
+export async function recordUserMessages(
+  ctx: Pick<ControllerContext, 'persistence' | 'now' | 'saveRoom' | 'appendMessage' | 'userMessage'>,
+  roomId: string,
+  messages: Array<{ text: string; to: Address }>
+): Promise<boolean> {
+  const { room } = await ctx.persistence().getRoom(roomId)
+  let next: Pick<Partial<Room>, 'nextSpeakerId'> = {}
+  for (const { text, to } of messages) {
+    const address = userAddress(room, text, to)
+    next = { ...next, ...speaksNext(room, address) }
+    await ctx.appendMessage(roomId, ctx.userMessage(roomId, room.round, text, address))
+  }
+  if (next.nextSpeakerId) await ctx.saveRoom({ ...room, ...next })
+  return room.mode === 'user-selected' && room.status === 'awaiting-user'
+    ? !!next.nextSpeakerId
+    : canResumeOnMessage(room, ctx.now())
 }
 
 /** Run control: start, pause, stop, messages and engine commands. */
@@ -134,7 +151,6 @@ export function runCommands(
 > {
   const {
     persistence,
-    now,
     slot,
     enqueue,
     saveRoom,
@@ -242,28 +258,7 @@ export function runCommands(
         // would only re-trip the same limit, so the UI offers to extend instead.
         let resume = false
         await enqueue(roomId, async () => {
-          const { room } = await persistence().getRoom(roomId)
-          const address =
-            to.kind === 'room'
-              ? parseAddress(
-                  body,
-                  room.participants,
-                  room.moderator.enabled ? room.moderator.name : null
-                )
-              : to
-          await appendMessage(
-            roomId,
-            userMessage(roomId, room.round, body, address)
-          )
-          // In user-selected mode the room waits for the user to pick who speaks
-          // next, so a message only resumes when it names a participant (that one
-          // answers); a message to everyone/moderator leaves the room waiting.
-          const next = speaksNext(room, address)
-          if (next.nextSpeakerId) await saveRoom({ ...room, ...next })
-          resume =
-            room.mode === 'user-selected' && room.status === 'awaiting-user'
-              ? !!next.nextSpeakerId
-              : canResumeOnMessage(room, now())
+          resume = await recordUserMessages(ctx, roomId, [{ text: body, to }])
         })
         if (resume)
           void launch(
@@ -282,14 +277,7 @@ export function runCommands(
           // the token/time/cost limits or on whatever limit is next.
           const limits = extendedLimits(room, addRounds)
           const body = text?.trim()
-          const address =
-            body && to?.kind === 'room'
-              ? parseAddress(
-                  body,
-                  room.participants,
-                  room.moderator.enabled ? room.moderator.name : null
-                )
-              : to
+          const address = body && to ? userAddress(room, body, to) : to
           await saveRoom({
             ...room,
             ...(body && address ? speaksNext(room, address) : {}),

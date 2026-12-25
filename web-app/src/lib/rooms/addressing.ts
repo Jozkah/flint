@@ -57,6 +57,28 @@ export function parseAddress(
   return best ? best.address : { kind: 'room' }
 }
 
+/** Whom a message of the user's is for: whoever the sender chose, else whoever its text names. */
+export function userAddress(
+  room: Pick<Room, 'participants' | 'moderator'>,
+  text: string,
+  to: Address
+): Address {
+  return to.kind === 'room'
+    ? parseAddress(text, room.participants, room.moderator.enabled ? room.moderator.name : null)
+    : to
+}
+
+/**
+ * Whoever a message of the user's names is the next to speak. Left to the usual
+ * order, somebody else answered, settled the matter, and the one asked never
+ * said a word. A compare room asks whom the question is for by itself.
+ */
+export function speaksNext(room: Pick<Room, 'mode'>, to: Address): Pick<Partial<Room>, 'nextSpeakerId'> {
+  return room.mode !== 'compare' && to.kind === 'participant'
+    ? { nextSpeakerId: to.participantId }
+    : {}
+}
+
 /** Display label for an address, used in transcript prefixes. */
 export function addressLabel(
   address: Address,

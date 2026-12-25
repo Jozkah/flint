@@ -21,6 +21,7 @@ import {
 import { checkLimits, clampLimits, breachNote, type LimitBreach } from './limits'
 import { toRoomPersistenceError } from './persistence'
 import { activeParticipants } from './policy'
+import { speaksNext, userAddress } from './addressing'
 import { messagesFromJournal, repairJournal } from './recovery'
 import { compareHistory } from './compareGrid'
 import {
@@ -384,8 +385,10 @@ export class RoomRunBase {
   async drainUserMessages() {
     const pending = this.opts.drainUserMessages?.() ?? []
     for (const m of pending) {
+      const to = userAddress(this.room, m.text, m.to)
+      this.room = { ...this.room, ...speaksNext(this.room, to) }
       await this.appendMessage(
-        this.message({ author: { kind: 'user' }, kind: 'user', text: m.text, to: m.to })
+        this.message({ author: { kind: 'user' }, kind: 'user', text: m.text, to })
       )
     }
   }

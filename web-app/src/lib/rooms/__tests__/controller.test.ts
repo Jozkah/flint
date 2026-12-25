@@ -458,6 +458,68 @@ describe('room controller', () => {
     }
   )
 
+  // The first in order answered, declared the matter settled, and the one asked
+  // never said a word.
+  it.each(['round-robin', 'moderator-selected'] as const)(
+    'whoever a message names speaks first in a %s room',
+    async (mode) => {
+      const { fn, calls } = scriptedStream(() => ({ text: uniqueText() }))
+      const { ctl } = setup(fn)
+      const room = await createDefault(ctl, {
+        mode,
+        moderator: { enabled: mode === 'moderator-selected', name: 'Mod', model: models.a },
+        limits: { maxTurns: 1 },
+      })
+      await ctl.sendUserMessage(room.id, '@bob what is the risk?', { kind: 'room' })
+      await ctl.whenIdle(room.id)
+      expect(calls.map(speakerOf)).toEqual(['Bob'])
+    }
+  )
+
+  it.each([
+    ['round-robin', ['Alice', 'Carol', 'Bob']],
+    ['user-selected', ['Alice', 'Carol']],
+  ] as const)('so does whoever a message names that comes while another speaks (%s)', async (mode, order) => {
+    const h: { ctl?: ReturnType<typeof setup>['ctl']; id?: string } = {}
+    const { fn, calls } = scriptedStream(async (_input, index) => {
+      if (index === 0) await h.ctl!.sendUserMessage(h.id!, '@carol and what do you say?', { kind: 'room' })
+      return { text: uniqueText() }
+    })
+    const { ctl, persistence } = setup(fn)
+    const room = await createDefault(ctl, {
+      mode,
+      participants: [
+        { name: 'Alice', model: models.a },
+        { name: 'Bob', model: models.b },
+        { name: 'Carol', model: models.a },
+      ],
+      limits: { maxTurns: 3 },
+    })
+    Object.assign(h, { ctl, id: room.id })
+    await ctl.sendUserMessage(room.id, '@alice what is the risk?', { kind: 'room' })
+    await vi.waitFor(() => expect(calls.length).toBe(order.length))
+    await ctl.whenIdle(room.id)
+    expect(calls.map(speakerOf)).toEqual([...order])
+    const carol = persistence.rooms.get(room.id)!.participants.find((p) => p.name === 'Carol')!
+    expect(messagesOf(persistence, room.id).find((m) => m.text.startsWith('@carol'))!.to).toEqual({
+      kind: 'participant',
+      participantId: carol.id,
+    })
+  })
+
+  // One turn in a row is the limit rooms start with: the second question to the
+  // same participant went to somebody else.
+  it('whoever is asked twice answers twice', async () => {
+    const { fn, calls } = scriptedStream(() => ({ text: uniqueText() }))
+    const { ctl } = setup(fn)
+    const room = await createDefault(ctl, { mode: 'user-selected', limits: { maxTurns: 5 } })
+    for (const text of ['@bob what is the risk?', '@bob and the cost?']) {
+      await ctl.sendUserMessage(room.id, text, { kind: 'room' })
+      await ctl.whenIdle(room.id)
+    }
+    expect(calls.map(speakerOf)).toEqual(['Bob', 'Bob'])
+  })
+
   it('so does whoever the message that extends a limit names', async () => {
     const { fn, calls } = scriptedStream(() => ({ text: uniqueText() }))
     const { ctl } = setup(fn)
