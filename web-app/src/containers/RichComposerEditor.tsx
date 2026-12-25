@@ -135,7 +135,9 @@ export const RichComposerEditor = forwardRef<RichComposerHandle, Props>(
     // re-serialization below can be skipped.
     const emitted = useRef<string | null>(null)
     const editor = useEditor({
-      extensions: [ComposerKit, ComposerShortcuts, pills],
+      // Later ones see a key first: Shift+Enter is a line break before it is
+      // the end of a typed "```js".
+      extensions: [ComposerShortcuts, ComposerKit, pills],
       enableInputRules: [ComposerShortcuts.name, ...PLAIN_SHORTCUTS],
       enablePasteRules: false,
       content: composerDoc(value),

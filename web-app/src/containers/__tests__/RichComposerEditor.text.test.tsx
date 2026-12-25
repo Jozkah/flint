@@ -121,10 +121,29 @@ describe('the text of a message', () => {
     'one\ntwo\n\nthree',
     '2 *a* 3 **b** `c` ~~d~~ e',
     '--- a/file',
+    '```js\nconst x = 1\nconst y = 2\n```\nand then?',
+    '- a\n- b',
+    '* a\n+ b',
+    '> a\nb',
   ])('is what was typed: %j', async (text) => {
     const { type, sent } = await box()
     await type(text)
     expect(sent()).toBe(text)
+  })
+
+  it('goes on in a code block where Enter adds a line', async () => {
+    render(
+      <RichComposerEditor value="" onChange={(text) => (draft = text)} onSend={onSend} onPaste={vi.fn()} placeholder="" enterInsertsNewline />
+    )
+    const input = await screen.findByRole('textbox', { name: 'common:composer.messageLabel' })
+    const { editor } = input as unknown as { editor: Editor }
+    await act(async () => {
+      editor.commands.focus('end')
+      editor.commands.insertContent('```js')
+      fireEvent.keyDown(input, { key: 'Enter' })
+      editor.commands.insertContent('x = 1')
+    })
+    expect(draft).toBe('```js\nx = 1\n```')
   })
 
   it('is formatted while it is typed', async () => {
