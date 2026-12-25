@@ -1566,7 +1566,7 @@ pub async fn plan_with_model<H: Host>(
             let tasks: Vec<PlanTask> = serde_json::from_value(v.get("tasks").cloned().unwrap_or(Value::Null))
                 .map_err(|e| format!("tasks are not valid: {e}"))?;
             let title = v.get("title").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-            campaign::validate_plan(&tasks).map_err(|issues| issues.join("; "))?;
+            campaign::validate_plan_in(&tasks, folder).map_err(|issues| issues.join("; "))?;
             Ok((title, tasks))
         });
         match parsed {
@@ -1719,7 +1719,7 @@ pub async fn record_coordinator_plan<H: Host>(
     token_budget: Option<u64>,
     session: &str,
 ) -> Result<Campaign, Fail> {
-    campaign::validate_plan(&tasks).map_err(|issues| fail(422, issues.join("; ")))?;
+    campaign::validate_plan_in(&tasks, folder).map_err(|issues| fail(422, issues.join("; ")))?;
     let facts = facts_in_roots(host, folder).await?;
     let limits = campaign::CampaignLimits {
         max_parallel: campaign::DEFAULT_MAX_PARALLEL
@@ -1751,7 +1751,7 @@ pub async fn start_server<H: Host>(
     let model = Some(options.model.trim().to_string()).filter(|m| !m.is_empty());
     let (title, tasks, tokens) = match options.plan.clone() {
         Some(tasks) => {
-            campaign::validate_plan(&tasks).map_err(|issues| fail(422, issues.join("; ")))?;
+            campaign::validate_plan_in(&tasks, folder).map_err(|issues| fail(422, issues.join("; ")))?;
             (options.title.clone(), tasks, 0)
         }
         None => {

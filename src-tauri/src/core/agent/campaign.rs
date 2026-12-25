@@ -664,6 +664,60 @@ pub fn validate_plan(tasks: &[PlanTask]) -> Result<(), Vec<String>> {
     }
 }
 
+/// [`validate_plan`] with what the project at `root` shows: a task that names a
+/// file which only another task makes has to wait for it. Tasks of one plan start
+/// from the same state, so it would work, and be checked, without that file.
+pub fn validate_plan_in(tasks: &[PlanTask], root: &Path) -> Result<(), Vec<String>> {
+    validate_plan(tasks)?;
+    let mut issues = Vec::new();
+    for t in tasks {
+        let told: Vec<&str> = [&t.title, &t.brief].into_iter().chain(&t.acceptance).map(String::as_str).collect();
+        let told = told.join("\n").to_lowercase().replace('\\', "/");
+        let own = effective_paths(t);
+        for maker in tasks.iter().filter(|m| m.id != t.id) {
+            let new = maker.paths.iter().find(|p| {
+                normalize_path(p).is_some_and(|name| {
+                    // A bare word such as `docs` is no proof that the folder is meant.
+                    name.contains(['/', '.'])
+                        && names_path(&told, &name)
+                        && !own.iter().any(|o| !o.is_empty() && covers(o, &name))
+                }) && !root.join(p.trim()).exists()
+            });
+            let Some(new) = new else { continue };
+            if !ancestors(tasks, &t.id).contains(&maker.id) && !ancestors(tasks, &maker.id).contains(&t.id) {
+                issues.push(format!(
+                    "task {} names {}, which does not exist until task {} is merged; add {} to its depends_on, or leave the \
+                     file out of its brief",
+                    t.id, new, maker.id, maker.id
+                ));
+            }
+        }
+    }
+    if issues.is_empty() { Ok(()) } else { Err(issues) }
+}
+
+/// Whether a text names `path`, and not only one that begins or ends alike.
+fn names_path(text: &str, path: &str) -> bool {
+    let of_a_name = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    text.match_indices(path).any(|(at, _)| {
+        !text[..at].chars().next_back().is_some_and(of_a_name) && !text[at + path.len()..].chars().next().is_some_and(of_a_name)
+    })
+}
+
+/// Every task that `id` waits for, directly or by way of another.
+fn ancestors(tasks: &[PlanTask], id: &str) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![id.to_string()];
+    while let Some(cur) = todo.pop() {
+        for d in tasks.iter().filter(|t| t.id == cur).flat_map(|t| &t.depends_on) {
+            if seen.insert(d.clone()) {
+                todo.push(d.clone());
+            }
+        }
+    }
+    seen
+}
+
 fn find_cycle(tasks: &[PlanTask]) -> Option<Vec<String>> {
     let deps: BTreeMap<&str, Vec<&str>> = tasks
         .iter()
@@ -725,27 +779,14 @@ fn effective_paths(t: &PlanTask) -> Vec<String> {
 /// Tasks that neither depends (transitively) on the other can run at the same
 /// time; declared paths of such a pair must not overlap.
 fn parallel_overlaps(tasks: &[PlanTask]) -> Vec<String> {
-    let deps: BTreeMap<&str, &Vec<String>> = tasks.iter().map(|t| (t.id.as_str(), &t.depends_on)).collect();
-    let ancestors = |id: &str| -> BTreeSet<String> {
-        let mut seen = BTreeSet::new();
-        let mut todo = vec![id.to_string()];
-        while let Some(cur) = todo.pop() {
-            for d in deps.get(cur.as_str()).into_iter().flat_map(|v| v.iter()) {
-                if seen.insert(d.clone()) {
-                    todo.push(d.clone());
-                }
-            }
-        }
-        seen
-    };
     let mut out = Vec::new();
     for (i, a) in tasks.iter().enumerate() {
-        let a_anc = ancestors(&a.id);
+        let a_anc = ancestors(tasks, &a.id);
         for b in &tasks[i + 1..] {
             if a.kind == KIND_CHECK || b.kind == KIND_CHECK {
                 continue;
             }
-            if a_anc.contains(&b.id) || ancestors(&b.id).contains(&a.id) {
+            if a_anc.contains(&b.id) || ancestors(tasks, &b.id).contains(&a.id) {
                 continue;
             }
             'pair: for pa in effective_paths(a) {
@@ -1246,7 +1287,7 @@ pub fn create(data_folder: &Path, input: CreateInput) -> Result<Campaign, Campai
             "a campaign's mode ceiling must be set and cannot be bypass",
         ));
     }
-    validate_plan(&input.tasks).map_err(|issues| {
+    validate_plan_in(&input.tasks, Path::new(&input.source_root)).map_err(|issues| {
         CampaignError::new(CampaignErrorKind::InvalidPlan, issues.join("; "))
     })?;
     let mut limits = input.limits.unwrap_or_default();
@@ -2591,6 +2632,37 @@ pub(crate) mod tests {
         assert!(err_of(&[plan("a", &[], &["../escape"])]).contains("not a relative path"));
         assert!(err_of(&[plan("a", &[], &["/abs"])]).contains("not a relative path"));
         assert!(err_of(&[plan("a", &[], &["C:/x"])]).contains("not a relative path"));
+    }
+
+    /// Seen live: the tests of a helper were planned beside the helper, not after
+    /// it. They ran in a copy without it, failed twice, and the campaign stood still.
+    #[test]
+    fn a_task_that_needs_what_another_makes_must_depend_on_it() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("README.md"), "x").unwrap();
+        let make = plan("make", &[], &["src/countBy.js"]);
+        let mut test = plan("test", &[], &["test/countBy.test.js"]);
+        test.brief = "Import countBy from `../src/countBy.js` and cover an empty list.".into();
+        let e = validate_plan_in(&[make.clone(), test.clone()], root.path()).unwrap_err().join("|");
+        assert!(e.contains("task test names src/countBy.js") && e.contains("task make") && e.contains("depends_on"), "{e}");
+        // A criterion counts like the brief, and a task that only checks as well.
+        let mut check = PlanTask { kind: KIND_CHECK.into(), paths: vec![], ..plan("check", &[], &[]) };
+        check.acceptance = vec!["src/countBy.js exports countBy".into()];
+        assert!(validate_plan_in(&[make.clone(), check], root.path()).is_err());
+        // In order, by way of another task too, it is fine.
+        let between = plan("between", &["make"], &["src/index.js"]);
+        test.depends_on = vec!["between".into()];
+        assert!(validate_plan_in(&[make.clone(), between, test.clone()], root.path()).is_ok());
+        test.depends_on = vec![];
+        // A name that only begins alike is another file.
+        assert!(validate_plan_in(&[plan("make", &[], &["src/count"]), test.clone()], root.path()).is_ok());
+        let mut words = plan("words", &[], &["notes.md"]);
+        words.brief = "Say in the docs how it is used.".into();
+        assert!(validate_plan_in(&[plan("make", &[], &["docs"]), words], root.path()).is_ok());
+        // What is there already can be named by anybody.
+        std::fs::create_dir(root.path().join("src")).unwrap();
+        std::fs::write(root.path().join("src/countBy.js"), "x").unwrap();
+        assert!(validate_plan_in(&[make, test], root.path()).is_ok());
     }
 
     #[test]
