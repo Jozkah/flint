@@ -777,11 +777,20 @@ fn task_diff_evidence(c: &Campaign, t: &CampaignTask, record: &WorktreeRecord) -
     let base = task_base(c, t, record);
     let git = |args: &[&str]| worktree::run(dir, args).unwrap_or_default();
     let changed = git(&["-c", "core.quotepath=false", "diff", "--name-only", "--no-renames", &base, "--"]);
+    let fresh = git(&["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"]);
+    let cache = |p: &str| safe_rel(p) && worktree::is_unwanted_cache(p, &declared);
+    let mut merged = merged_already(c, dir, &base, changed.lines().chain(fresh.lines()));
+    // One that did nothing else is shown with what it did.
+    if changed.lines().chain(fresh.lines()).all(|p| cache(p) || merged.contains(p)) {
+        merged.clear();
+    }
+    let without_merged = |names: &str| names.lines().filter(|p| !merged.contains(*p)).collect::<Vec<_>>().join("\n");
     let excluded: Vec<String> = changed
         .lines()
-        .filter(|p| safe_rel(p) && worktree::is_unwanted_cache(p, &declared))
+        .filter(|p| cache(p) || merged.contains(*p))
         .map(|p| format!(":(exclude,literal){p}"))
         .collect();
+    let (changed, fresh) = (without_merged(&changed), without_merged(&fresh));
     let mut stat_args: Vec<&str> = vec!["diff", "--no-color", "--stat", &base, "--"];
     let mut diff_args: Vec<&str> = vec!["diff", "--no-color", &base, "--"];
     if !excluded.is_empty() {
@@ -798,9 +807,18 @@ fn task_diff_evidence(c: &Campaign, t: &CampaignTask, record: &WorktreeRecord) -
         diffs.push_str("\n[diff cut]");
     }
     // New files git has not seen yet are part of the work; show what they hold.
-    let fresh = git(&["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"]);
     let fresh_chars = append_untracked_files(&mut diffs, dir, &fresh, &declared);
-    let leftover: Vec<&String> = pending.iter().filter(|p| !worktree::is_unwanted_cache(p, &declared)).collect();
+    if !merged.is_empty() {
+        diffs.push_str(&format!(
+            "\n[not shown, and no change of this task any more, since the campaign has them already, with the same \
+             content: {}]",
+            merged.iter().map(String::as_str).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    let leftover: Vec<&String> = pending
+        .iter()
+        .filter(|p| !worktree::is_unwanted_cache(p, &declared) && !merged.contains(*p))
+        .collect();
     if !leftover.is_empty() {
         diffs.push_str(&format!(
             "\n[uncommitted in the worktree: {}]",
@@ -815,6 +833,31 @@ fn task_diff_evidence(c: &Campaign, t: &CampaignTask, record: &WorktreeRecord) -
     }
     let has_leftover = !leftover.is_empty();
     DiffEvidence { stat, diff, diffs, changed, fresh, fresh_chars, has_leftover }
+}
+
+/// Which of the `paths` a task changed the campaign's branch has by now with the
+/// same content. In a project with a broken test every task repairs it in its own
+/// copy, and only the first of them changes anything by it.
+fn merged_already<'a>(
+    c: &Campaign,
+    dir: &Path,
+    base: &str,
+    paths: impl Iterator<Item = &'a str>,
+) -> BTreeSet<String> {
+    let tip = format!("refs/heads/{}", c.integration_branch);
+    let git = |args: &[&str]| worktree::run(dir, args).ok();
+    let since = git(&["-c", "core.quotepath=false", "diff", "--name-only", "--no-renames", base, &tip, "--"]);
+    let since: BTreeSet<&str> = since.as_deref().unwrap_or_default().lines().collect();
+    paths
+        // Git quotes a name with special characters, which is no name to look up.
+        .filter(|p| since.contains(p) && safe_rel(p) && !p.starts_with('"'))
+        .filter(|p| match git(&["rev-parse", "--verify", "--quiet", &format!("{tip}:{p}")]) {
+            Some(there) => git(&["hash-object", "--", p]).is_some_and(|here| here == there),
+            // Deleted by both.
+            None => std::fs::symlink_metadata(dir.join(p)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 /// Append the readable text of each wanted untracked file to `diffs`, within
@@ -3422,6 +3465,37 @@ two
         assert_eq!((out.verdict.as_str(), out.next), ("PASS", VerifyNext::Verified));
         assert!(merge_task(&f.data, &f.roots, &f.id, "b").unwrap().merged);
         assert_eq!(integration_file(&f, "late.txt").as_deref(), Some("late\n"));
+    }
+
+    /// Seen live: every task of a project with a broken test repairs it in its own
+    /// copy, or its own check fails. One was merged with the repair. The next was
+    /// failed for it, twice, as a change of a file that was none of its own.
+    #[test]
+    fn what_the_campaign_has_merged_already_is_not_held_against_a_task() {
+        let f = fixture("same", ["a", "b", "c", "d", "e"].map(|id| plan(id, &[])).to_vec());
+        start(&f);
+        // One committed, the others not yet.
+        let b = finished(&f, "b", Some(("repair.txt", "repaired\n")));
+        for (file, body) in [("b.txt", "b\n"), ("both.txt", "b\n"), ("late.txt", "late\n")] {
+            std::fs::write(Path::new(&b.path).join(file), body).unwrap();
+        }
+        finished(&f, "c", Some(("repair.txt", "repaired\n")));
+        for (task, file, body) in [("a", "repair.txt", "repaired\n"), ("d", "both.txt", "d\n"), ("e", "late.txt", "late\n")] {
+            work(&f, task, file, body);
+            assert!(merge_task(&f.data, &f.roots, &f.id, task).unwrap().merged);
+        }
+
+        let shown = |id: &str| {
+            let req = verify_prepare(&f.data, &f.roots, &f.id, id, "m", false).unwrap();
+            req.request["messages"][1]["content"].as_str().unwrap().to_string()
+        };
+        let seen = shown("b");
+        assert!(seen.contains("b.txt") && seen.contains("both.txt"), "{seen}");
+        assert!(!seen.contains("+repaired") && !seen.contains("late.txt]\nlate"), "{seen}");
+        assert!(seen.contains("the campaign has them already, with the same content: late.txt, repair.txt"), "{seen}");
+        // A task with nothing else is shown with what it did.
+        let seen = shown("c");
+        assert!(seen.contains("repaired") && !seen.contains("has them already"), "{seen}");
     }
 
     /// Work that does not go together with what was merged is left as it is: the
