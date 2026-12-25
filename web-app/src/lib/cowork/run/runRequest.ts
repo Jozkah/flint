@@ -783,6 +783,7 @@ export async function runCoworkRequest(
   // Bypass is the person's word that nothing needs protecting from a first
   // message, so an opening remark runs as typed instead of read-only.
   const inspecting = opening === 'inspect-and-propose' && storedMode !== 'bypass'
+  const judging = opening === 'let-the-model-judge' && storedMode !== 'bypass'
   /**
    * Review for an inspecting turn, whatever the session is set to.
    *
@@ -934,6 +935,7 @@ export async function runCoworkRequest(
     compatInstructions: compatInstructionBlocks(runCompat),
     projectTooling: rs.runTooling,
     openingInspection: inspecting,
+    openingJudged: judging,
     // What the shell can and cannot do, stated up front. Without it the
     // model learned by failing: probing the disk for runtimes, trying POSIX
     // syntax, and hunting for MCP servers by hand. The MCP line is stated by

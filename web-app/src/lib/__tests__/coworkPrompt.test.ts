@@ -415,6 +415,12 @@ describe('the opening turn', () => {
   it('says nothing about it on an ordinary turn', () => {
     // The posture is one turn's, not a mode: it must not leak into the next
     // request once the user has answered.
+    const judged = buildCoworkSystemPrompt({ ...base, openingJudged: true })
+    expect(judged).toContain('FIRST MESSAGE')
+    expect(judged).toContain('continue_proposal')
+    expect(judged).not.toContain('OPENING TURN')
+    // A mode that changes nothing keeps its own contract alone.
+    expect(buildCoworkSystemPrompt({ ...base, planMode: true, openingJudged: true })).not.toContain('FIRST MESSAGE')
     const prompt = buildCoworkSystemPrompt({ ...base, openingInspection: false })
 
     expect(prompt).not.toContain('OPENING TURN')

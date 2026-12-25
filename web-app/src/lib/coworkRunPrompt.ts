@@ -72,6 +72,7 @@ export function coworkRunPrompt(input: CoworkRunPromptInput): string {
     planMode: config.planMode,
     userRequest: lastUserText(messages),
     openingInspection: config.openingInspection,
+    openingJudged: config.openingJudged,
     bashAvailable: sandboxEnforces(),
     subagentNames: config.allowSubagents ? config.subagentNames : [],
     webSearch: config.webSearch,

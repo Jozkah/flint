@@ -8,7 +8,7 @@
  */
 
 import { sameFolder } from '@/lib/coworkFolders'
-import { INSPECT_AND_PROPOSE_ADDENDUM } from '@/lib/coworkContinuity'
+import { FIRST_MESSAGE_ADDENDUM, INSPECT_AND_PROPOSE_ADDENDUM } from '@/lib/coworkContinuity'
 import {
   DELEGATE_WHEN,
   DO_NOT_DELEGATE,
@@ -206,6 +206,8 @@ export type CoworkPromptOptions = {
    * this is one turn's posture, decided per request and gone once they answer.
    */
   openingInspection?: boolean
+  /** The first message on a repository, left to the model to place. */
+  openingJudged?: boolean
   /** False when no OS sandbox enforces, in which case `bash` is not offered. */
   bashAvailable: boolean
   subagentNames: string[]
@@ -664,6 +666,7 @@ export function buildCoworkSystemPrompt(opts: CoworkPromptOptions): string {
   // the opening turn's, the narrower of the two, is sent.
   if (opts.openingInspection) blocks.push(INSPECT_AND_PROPOSE_ADDENDUM)
   else if (opts.planMode) blocks.push(PLAN_ADDENDUM)
+  else if (opts.openingJudged) blocks.push(FIRST_MESSAGE_ADDENDUM)
   // Last, so the project's own instructions are the final word the model
   // reads before the conversation starts.
   const compat = (opts.compatInstructions ?? []).filter((one) =>

@@ -12,13 +12,13 @@
  * then act once the user says which. The proposal is the product of the first
  * turn, and it is a stopping point rather than a preamble.
  *
- * **The classifier can only widen, never narrow.** A first turn on a bound
- * repository inspects unless the request is *explicitly* directive, so a
- * request this module fails to understand is treated as ambiguous and stops —
- * which costs a round trip. Reversing the default would make a
- * misunderstanding cost an unwanted edit instead, and those are not comparable.
- * This mirrors how the rest of Cowork reads a missing value: silence is not
- * consent.
+ * **Only a remark that leaves the choice of work open is stopped here.** Every
+ * request that was not an English order with a known verb used to be, and that
+ * was nearly all of them: "Can you fix the login bug?", "Make the button blue"
+ * and every other language ran without write tools and ended in "Shall I?". What
+ * this module cannot place is left to the model, which reads the language it is
+ * written in and is told to change nothing when the work is left open to it.
+ * The session's mode still stands: in Ask every change waits for the user.
  *
  * **The classifier is not the enforcement.** It decides what to ask for, and
  * the mode gate decides what may run — the same doubling plan mode already
@@ -92,26 +92,17 @@ const DIRECTIVE_VERBS = [
 ]
 
 /**
- * Words that ask to be shown something.
- *
- * Present so the intent is documented and testable, not because a match here
- * grants anything: inspection is already the default, so these change nothing.
- * They exist to make the asymmetry explicit — this list is decorative, and the
- * directive list is load-bearing.
+ * An imperative at the start of a sentence, or after `and`/`then` inside it.
+ * `please` is allowed in front.
  */
-export const INSPECTION_WORDS = [
-  'read',
-  'learn',
-  'look',
-  'explore',
-  'understand',
-  'review',
-  'check',
-  'inspect',
-  'summarise',
-  'summarize',
-  'explain',
-]
+const DIRECTIVE = new RegExp(
+  `(?:^|\\band\\b|\\bthen\\b)\\s*(?:please\\s+)?(?:${DIRECTIVE_VERBS.join('|')})\\b`
+)
+const DIRECTIVE_ANYWHERE = new RegExp(`\\bto (?:${DIRECTIVE_VERBS.join('|')})\\b`)
+const REPORTING = /\b(says?|according to|suggests?|recommends?)\b/
+
+/** A dot inside a file name or a number is no end of a sentence. */
+const sentences = (text: string): string[] => text.split(/[.;!?]+(?:\s|$)|\n+/)
 
 /** Strips code spans and fenced blocks, so a verb quoted from a file is not read as an instruction. */
 function withoutCode(text: string): string {
@@ -136,28 +127,50 @@ export function isExplicitDirective(text: string): boolean {
   if (/\b(probably|maybe|perhaps|i think|not sure|might|could you maybe)\b/.test(clean)) {
     return false
   }
-  const verbs = DIRECTIVE_VERBS.join('|')
-  // Start of a sentence, or after `and`/`then` inside it. `please` is
-  // allowed in front.
-  const anchored = new RegExp(
-    `(?:^|\\band\\b|\\bthen\\b)\\s*(?:please\\s+)?(?:${verbs})\\b`
-  )
-  const reporting = /\b(says?|according to|suggests?|recommends?)\b/
   // Judged sentence by sentence: "Customers say 100.00 gets no discount. Fix
   // it." reports a symptom and then instructs, and the report in the first
   // sentence must not disqualify the instruction in the second (the s01
   // smoke prompt, #296). Within one sentence, a reporting word before the
   // verb still means the verb is being quoted: "the plan says to implement X".
-  return clean.split(/[.;!?]+(?:\s|$)|\n+/).some((sentence) => {
-    const match = anchored.exec(sentence)
+  return sentences(clean).some((sentence) => {
+    const match = DIRECTIVE.exec(sentence)
     if (!match) return false
-    return !reporting.test(sentence.slice(0, match.index + match[0].length))
+    return !REPORTING.test(sentence.slice(0, match.index + match[0].length))
   })
+}
+
+/** Going on with work, without a word on which: "pick up where we left off". */
+const CARRY_ON =
+  /\b(?:continue|resume|pick (?:it |this )?up|carry on|keep going|go on)\b.*\bwhere\b.*\b(?:left|stopped|ended|paused)\b|^(?:please )?(?:continue|resume|carry on|keep going|go on|proceed)(?: please| here| now)?$|^(?:so )?what(?:'s|’s| is) next$/
+
+/** Only getting to know the repository: "read this project", "learn it". */
+const GET_TO_KNOW = /^(?:please )?(?:read|learn|explore|understand|look at|look around in|get to know)(?: \S+){0,4}$/
+
+/**
+ * Does this remark leave the choice of work to the agent?
+ *
+ * Only what is certain: these start read-only and end in a proposal. A remark
+ * it does not know, or one in another language, is the model's to read.
+ */
+export function leavesWorkOpen(text: string): boolean {
+  const said = sentences(withoutCode(text).toLowerCase()).map((one) => one.trim()).filter(Boolean)
+  if (said.length === 0) return true
+  if (said.length > 1) return false
+  const [remark] = said
+  const quoted = DIRECTIVE_ANYWHERE.exec(remark)
+  return (
+    CARRY_ON.test(remark) ||
+    GET_TO_KNOW.test(remark) ||
+    // "The plan says to implement task 2" tells of an order and gives none.
+    (!!quoted && REPORTING.test(remark.slice(0, quoted.index)))
+  )
 }
 
 export type OpeningDecision =
   /** Read first, then put a next step to the user. */
   | 'inspect-and-propose'
+  /** The model reads whether it is told to do something, with all its tools. */
+  | 'let-the-model-judge'
   /** The request said what to do; the mode gate decides whether it may. */
   | 'follow-the-request'
 
@@ -191,9 +204,8 @@ export function decideOpening(input: {
     return 'follow-the-request'
   }
   if (input.priorTurns > 0) return 'follow-the-request'
-  return isExplicitDirective(input.text)
-    ? 'follow-the-request'
-    : 'inspect-and-propose'
+  if (isExplicitDirective(input.text)) return 'follow-the-request'
+  return leavesWorkOpen(input.text) ? 'inspect-and-propose' : 'let-the-model-judge'
 }
 
 /**
@@ -247,6 +259,22 @@ export const INSPECT_AND_PROPOSE_ADDENDUM = [
   'If the evidence is ambiguous, say so and propose the step you would take',
   'anyway. Do not present a guess as a finding: every claim about what is',
   'already done needs something behind it.',
+].join('\n')
+
+/** The prompt addendum for a first message the model has to place itself. */
+export const FIRST_MESSAGE_ADDENDUM = [
+  'FIRST MESSAGE: This is the first thing the user has said about this',
+  'repository. Read what it asks for, in whatever language it is written:',
+  '- It says what should be done or be different, as an order, a wish, a',
+  '  question ("can you ...?") or a statement ("we open at 6 now"): do it now,',
+  '  without asking first whether you should.',
+  '- It asks for information, an explanation or a review: answer from the',
+  '  files, change nothing, and do not ask whether to go on.',
+  '- It leaves to you what to work on, such as going on with earlier work',
+  '  without naming it, or the user is unsure: change nothing. Say what is done',
+  '  and what is not, citing the files, then propose exactly one next step using',
+  '  `ask` with a single question whose id is "continue_proposal" and whose',
+  '  options are that step and an alternative.',
 ].join('\n')
 
 /** The reserved question id the opening turn ends on. */
