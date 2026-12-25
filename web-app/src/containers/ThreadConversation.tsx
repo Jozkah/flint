@@ -579,7 +579,7 @@ export function ThreadConversation({
   }, [threadId, isActive])
 
   // Load messages on first mount
-  useThreadHistoryLoad({
+  const historyLoaded = useThreadHistoryLoad({
     threadId,
     serviceHub,
     historyReadAttempt,
@@ -838,7 +838,7 @@ export function ThreadConversation({
   )
 
   // A paired phone's message goes through this same submit.
-  useRemoteComposer('chat', threadId, handleSubmit, stop)
+  useRemoteComposer('chat', historyLoaded ? threadId : null, handleSubmit, stop)
 
   // Versioning: switching, regenerating, continuing, editing, deleting, forking.
   const {
@@ -852,6 +852,7 @@ export function ThreadConversation({
     handleDeleteMessage,
   } = useThreadVersioning({
     threadId,
+    historyLoaded,
     updateMessage,
     addMessage,
     deleteMessage,
@@ -934,7 +935,7 @@ export function ThreadConversation({
   }, [status]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Message queue: held on error, the next one sent once the chat is ready.
-  useThreadQueue({ threadId, status, threadBusy, sessionData, sendQueuedMessage })
+  useThreadQueue({ threadId, historyLoaded, status, threadBusy, sessionData, sendQueuedMessage })
 
   // A stream error lands on the turn it belongs to, or on the context banner.
   const localThreadMessages = useErrorStamping({

@@ -40,6 +40,7 @@ import type { useTranslation } from '@/i18n/react-i18next-compat'
  */
 export function useThreadVersioning({
   threadId,
+  historyLoaded,
   updateMessage,
   addMessage,
   deleteMessage,
@@ -58,6 +59,8 @@ export function useThreadVersioning({
   t,
 }: {
   threadId: string
+  /** The transcript holds the saved history (see useThreadHistoryLoad). */
+  historyLoaded: boolean
   updateMessage: ReturnType<typeof useMessages.getState>['updateMessage']
   addMessage: ReturnType<typeof useMessages.getState>['addMessage']
   deleteMessage: ReturnType<typeof useMessages.getState>['deleteMessage']
@@ -281,7 +284,7 @@ export function useThreadVersioning({
 
   // Handle delete message
   // A paired phone regenerates and edits through these same handlers.
-  useRemoteChatActions(threadId, { regenerate: handleRegenerate, edit: handleEditMessage })
+  useRemoteChatActions(historyLoaded ? threadId : null, { regenerate: handleRegenerate, edit: handleEditMessage })
 
   const handleDeleteMessage = useCallback(
     (messageId: string) => {
