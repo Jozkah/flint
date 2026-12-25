@@ -91,6 +91,7 @@ import {
   recoveryHidden,
   } from '@/lib/coworkWorktrees'
 import { useSkills } from '@/hooks/useSkills'
+import { useWaitAtMost } from '@/hooks/useWaitAtMost'
 import {
   accessOf,
   effectiveAccess,
@@ -152,6 +153,9 @@ function CoworkRoute() {
 }
 
 /** Same shape the other Cowork surfaces use; kept local, as they do. */
+
+/** A folder that cannot be read in this time does not hold a message up. */
+const FOLDER_READ_LIMIT_MS = 5_000
 
 /** Stable empty lane, so a session with no run does not re-render per write. */
 const NO_LIVE_TURNS: CoworkTurn[] = []
@@ -372,7 +376,11 @@ export function CoworkPage() {
   const [instructionFiles, setInstructionFiles] = useState<InstructionFile[]>(
     []
   )
-  const { skills: availableSkills, enabled: enabledSkills } = useSkills(folder)
+  const {
+    skills: availableSkills,
+    enabled: enabledSkills,
+    awaitsList: awaitsSkills,
+  } = useSkills(folder)
   const composerPrompt = usePrompt((s) => s.prompt)
   /**
    * How many tools the last run advertised.
@@ -912,11 +920,15 @@ export function CoworkPage() {
     )
   }
   // What sends itself the moment the session opens waits for what a run needs: the
-  // right to edit, and what the folder and the saved agents say. The task of a
-  // campaign began without the project's own instructions otherwise.
+  // right to edit, and what the folder, its skills and the saved agents say. The
+  // task of a campaign began without the project's own instructions otherwise.
+  const reading = useWaitAtMost(
+    awaitsFolder || awaitsScan || awaitsSkills,
+    FOLDER_READ_LIMIT_MS,
+    `${session?.id} ${folder}`
+  )
   const opening =
-    awaitsFolder ||
-    awaitsScan ||
+    reading ||
     awaitsGrant ||
     (access === 'managed-worktree' && effective.destination !== 'managed')
   // A run ended to take the folder picked for it: carry on in a new one with it,

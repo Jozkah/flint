@@ -96,6 +96,7 @@ export function useSkills(folder: string | null) {
   // Enabled-skill whitelist from `[skills].enabled`; empty = all skills enabled.
   const [enabled, setEnabledState] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
+  const [listedFor, setListedFor] = useState<string | null>(null)
   const version = useSkillsVersion((s) => s.v)
   const bump = useSkillsVersion((s) => s.bump)
   // Mirrors `enabled` so `setEnabled` can roll back to the last known value after
@@ -130,6 +131,7 @@ export function useSkills(folder: string | null) {
       toast.error(String(e))
     } finally {
       setLoading(false)
+      setListedFor(folder)
     }
   }, [folder, scope])
 
@@ -211,6 +213,8 @@ export function useSkills(folder: string | null) {
     enabled,
     setEnabled,
     loading,
+    /** The first list of this folder's skills is not there yet. */
+    awaitsList: !!folder && !isServerTransport() && listedFor !== folder,
     refresh,
     read,
     write,

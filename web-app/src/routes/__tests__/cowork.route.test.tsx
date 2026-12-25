@@ -44,6 +44,7 @@ const h = vi.hoisted(() => ({
   directEditRevokeSession: vi.fn(async () => true),
   projectListDir: vi.fn(async () => []),
   projectReadFile: vi.fn(async () => ''),
+  awaitsSkills: false,
   bashJobsList: vi.fn(async () => []),
   executeAgentTool: vi.fn(async () => ({ content: 'ok' })),
   loadGitStatus: vi.fn(async () => ({
@@ -141,7 +142,7 @@ vi.mock('@/lib/claudeCompatDiscovery', () => ({
 
 vi.mock('@/hooks/useSkills', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  useSkills: () => ({ skills: [], enabled: [], loading: false }),
+  useSkills: () => ({ skills: [], enabled: [], loading: false, awaitsList: h.awaitsSkills }),
 }))
 
 vi.mock('@/lib/coworkSubagentRegistry', () => ({
@@ -825,6 +826,18 @@ describe('what a run carries, decided by the route', () => {
     expect(h.transports.at(-1)?.config.projectInstructions).toBe('Always answer in rhyme.')
     h.projectReadFile.mockReset()
     h.runTurn.mockReset()
+  })
+
+  it('waits with a queued message until the skills it may name are listed', async () => {
+    h.awaitsSkills = true
+    seedSession()
+    useMessageQueue.getState().enqueue(SESSION, { id: 'm1', text: '/deploy it', createdAt: 1 })
+    await renderRoute()
+    await act(() => new Promise((r) => setTimeout(r, 200)))
+    h.awaitsSkills = false
+    expect(h.runTurn).not.toHaveBeenCalled()
+    expect(useMessageQueue.getState().getQueue(SESSION)).toHaveLength(1)
+    useMessageQueue.setState({ queues: {} })
   })
 
   it.each([

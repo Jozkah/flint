@@ -19,9 +19,6 @@ import {
 } from '@/lib/claudeCompatDiscovery'
 import { bindingKey, type Binding } from '@/lib/coworkReadiness'
 
-/** A scan that takes longer does not hold a message up. */
-const SCAN_LIMIT_MS = 5_000
-
 /**
  * The repository's Claude configuration, resolved for the binding on screen.
  *
@@ -163,7 +160,6 @@ export function useCompatManifest(input: {
     }
     const startedFor = bindingKey(binding)
     let alive = true
-    const late = setTimeout(() => setScanned(startedFor), SCAN_LIMIT_MS)
 
     void (async () => {
       let probes
@@ -227,7 +223,6 @@ export function useCompatManifest(input: {
 
     return () => {
       alive = false
-      clearTimeout(late)
     }
     // `binding` is compared by key inside, and the rest is read through the
     // ref: depending on those identities would rescan on every render.

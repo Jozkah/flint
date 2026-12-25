@@ -23,9 +23,6 @@ import type { SetStateAction } from 'react'
 import type { RefObject } from 'react'
 import type { ServiceHub } from '@/services'
 
-/** A folder that cannot be read, or not in time, does not hold a message up. */
-const FOLDER_READ_LIMIT_MS = 5_000
-
 export type CoworkFolderScansArgs = {
   setSubagentDefs: Dispatch<SetStateAction<SubagentDefinition[]>>
   folder: string | null
@@ -128,7 +125,6 @@ export function useCoworkFolderScans({
     // not land on the current one, so it is compared before anything is set.
     const startedFor = bindingKey({ sessionId: sessionIdRef.current, folder })
     let alive = true
-    const late = setTimeout(() => setReadFolder(folder), FOLDER_READ_LIMIT_MS)
     void (async () => {
       const probe = async (
         name: string,
@@ -193,7 +189,6 @@ export function useCoworkFolderScans({
     })
     return () => {
       alive = false
-      clearTimeout(late)
     }
   }, [folder, serviceHub, instructionsVersion, sessionIdRef, setInstructionFiles, setProjectInstructions])
   return { awaitsFolder: !agentsListed || (!!folder && readFolder !== folder) }
