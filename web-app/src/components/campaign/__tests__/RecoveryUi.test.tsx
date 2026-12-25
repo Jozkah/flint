@@ -124,6 +124,16 @@ describe('a failed final check', () => {
     expect(onReview).toHaveBeenCalled()
   })
 
+  it('begins with the line that names the error, not in the middle of its trace', () => {
+    const calls = Array.from({ length: 19 }, (_, i) => `    at step${i} (node:internal:${i})`)
+    const node = ['> npm test', '', "Error: Cannot find module 'tiny-check'", 'Require stack:', '- /w/tests/run.js', ...calls]
+    expect(lastLines(node.join('\n')).split('\n')[0]).toBe("Error: Cannot find module 'tiny-check'")
+    // Nothing named within reach: the last lines as they are.
+    expect(lastLines(['start', ...calls, ...calls, ...calls].join('\n')).split('\n')).toHaveLength(20)
+    const plain = Array.from({ length: 30 }, (_, i) => (i === 5 ? 'Error: long before' : `test ${i} ok`))
+    expect(lastLines(plain.join('\n')).split('\n')[0]).toBe('test 10 ok')
+  })
+
   it('keeps the last lines only', () => {
     expect(lastLines('a\nb\nc\n\n', 2)).toBe('b\nc')
   })
