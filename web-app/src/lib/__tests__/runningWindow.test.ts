@@ -204,6 +204,38 @@ describe('after a request was refused for its length', () => {
   })
 })
 
+describe('a window that was learned before the server was ever asked', () => {
+  const states = (n: number) => server({ '/props': { default_generation_settings: { n_ctx: n } } })
+  const learn = (model: string) =>
+    learnServerLimit(
+      { provider: 'mine', baseUrl: 'http://127.0.0.1:8080/v1', model },
+      { contextTokens: 4096, requestTokens: null, via: 'full-window' }
+    )
+
+  // Seen live: a chat had just filled its 4,096 tokens and was shown as empty.
+  it('holds while the server says the same', async () => {
+    states(1_048_576)
+    learn('first-word')
+    expect(await runningWindow('mine', 'first-word')).toBe(4096)
+    expect(await runningWindow('mine', 'first-word')).toBe(4096)
+  })
+
+  it('is given up once the server says something else', async () => {
+    states(4096)
+    learn('restarted')
+    expect(await runningWindow('mine', 'restarted')).toBe(4096)
+    states(32768)
+    resetServerWindowCache()
+    expect(await runningWindow('mine', 'restarted')).toBe(32768)
+  })
+
+  it('does not wait for a server that is down', async () => {
+    h.fetch.mockRejectedValue(new Error('refused'))
+    learn('down')
+    expect(await runningWindow('mine', 'down')).toBeNull()
+  })
+})
+
 describe('what a run is planned with', () => {
   const caps = (contextTokens: number | null, source: string) =>
     ({ contextTokens, trainingMaxTokens: null, source }) as never

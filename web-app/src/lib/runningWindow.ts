@@ -31,6 +31,21 @@ type ServerLike = Parameters<typeof resolveServerWindowHeaders>[0] & {
 
 /** What each server last said, to notice one that was restarted with another window. */
 const stated = new Map<string, number>()
+const statedKey = (baseUrl: string, modelId: string) => `${baseUrl}|${modelId}`
+/** Servers that are asked for the first time because they just refused. */
+const firstAsked = new Map<string, Promise<void>>()
+
+async function saysNow(
+  provider: ServerLike,
+  modelId: string,
+  signal?: AbortSignal
+): Promise<number | null> {
+  const baseUrl = provider.base_url ?? ''
+  const headers = await resolveServerWindowHeaders(provider)
+  return isOllamaProvider(provider)
+    ? loadOllamaWindow(baseUrl, modelId, headers, signal)
+    : fetchServerWindow(baseUrl, modelId, headers)
+}
 
 /** The window a server of the user's own says it runs `modelId` in, or null. */
 export async function serverRunningWindow(
@@ -39,10 +54,9 @@ export async function serverRunningWindow(
   signal?: AbortSignal
 ): Promise<number | null> {
   if (!provider?.base_url) return null
-  const headers = await resolveServerWindowHeaders(provider)
-  const now = isOllamaProvider(provider)
-    ? await loadOllamaWindow(provider.base_url, modelId, headers, signal)
-    : await fetchServerWindow(provider.base_url, modelId, headers)
+  const key = statedKey(provider.base_url, modelId)
+  await firstAsked.get(key)
+  const now = await saysNow(provider, modelId, signal)
   if (now == null) return null
   const binding = {
     provider: provider.provider ?? '',
@@ -52,7 +66,6 @@ export async function serverRunningWindow(
   // A refusal stands while the server says what it said before it: some list
   // more than they accept. One that says something else is not the one that
   // refused.
-  const key = `${binding.baseUrl}|${modelId}`
   if (stated.get(key) !== now) forgetServerLimit(binding)
   stated.set(key, now)
   const refusedAt = serverReportedLimit(binding)?.contextTokens
@@ -88,7 +101,23 @@ export function learnServerLimit(
   binding: EndpointBinding,
   limit: Parameters<typeof rememberServerLimit>[1]
 ): void {
-  if (rememberServerLimit(binding, limit)) forgetServerWindow(binding.baseUrl)
+  if (!rememberServerLimit(binding, limit)) return
+  forgetServerWindow(binding.baseUrl)
+  // A server that was never asked is asked now: what it says while it refuses
+  // is what a later answer is held against. Its first word would otherwise pass
+  // for a change, and the window it has just shown would be forgotten.
+  const key = statedKey(binding.baseUrl, binding.model)
+  const provider = useModelProvider.getState().getProviderByName(binding.provider)
+  if (stated.has(key) || firstAsked.has(key) || !provider?.base_url) return
+  firstAsked.set(
+    key,
+    saysNow(provider, binding.model)
+      .then((now) => {
+        if (now != null) stated.set(key, now)
+      })
+      .catch(() => undefined)
+      .finally(() => firstAsked.delete(key))
+  )
 }
 
 /**
