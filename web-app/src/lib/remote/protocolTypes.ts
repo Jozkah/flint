@@ -6,6 +6,9 @@ import type { ReasoningMode, NotificationPrefs } from './protocolActing'
 
 export const REMOTE_API_PREFIX = '/remote/v1'
 export const REMOTE_WS_PROTOCOL = 'flint-remote.v1'
+/** Most characters of one message, and most bytes of the request with it. */
+export const MAX_MESSAGE_CHARS = 100_000
+export const MAX_REQUEST_BYTES = 256 * 1024
 /** A WebSocket may authenticate with the subprotocol `flint-auth.<token>`. */
 export const REMOTE_WS_AUTH_PREFIX = 'flint-auth.'
 
