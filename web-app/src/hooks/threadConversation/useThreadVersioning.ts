@@ -5,7 +5,6 @@ import { forkThread } from '@/lib/forkThread'
 import { useMessages } from '@/hooks/useMessages'
 import { hasPartial, partialOf } from '@/lib/chat/chatFinishHandler'
 import {
-  BRANCH_CHANGED_EVENT,
   repairActiveRoot,
   setActiveBranch as setActiveBranchFor,
 } from '@/lib/branchSelect'
@@ -106,16 +105,6 @@ export function useThreadVersioning({
       convertThreadMessagesToUIMessages(computeActivePath(msgs, activeRootId))
     )
   }, [threadId, setChatMessages])
-
-  // A version switched from the phone: show (and send from) the new path.
-  useEffect(() => {
-    const onChanged = (e: Event) => {
-      if ((e as CustomEvent<{ threadId?: string }>).detail?.threadId === threadId)
-        syncActivePath()
-    }
-    window.addEventListener(BRANCH_CHANGED_EVENT, onChanged)
-    return () => window.removeEventListener(BRANCH_CHANGED_EVENT, onChanged)
-  }, [threadId, syncActivePath])
 
   // Switch the visible version of a message (the `< n/m >` control).
   const handleSwitchVersion = useCallback(

@@ -41,7 +41,7 @@ import { janProjectIdOf, memoryLocation, type ScopedMemoryRetrieved } from '@/li
 import { classifyModelLocation } from '@/lib/modelLocation'
 import { getModelDisplayName, getProviderTitle, isLocalProvider } from '@/lib/utils'
 import { forkThread } from '@/lib/forkThread'
-import { BRANCH_CHANGED_EVENT, selectVersion as selectBranchVersion } from '@/lib/branchSelect'
+import { showActivePath, selectVersion as selectBranchVersion } from '@/lib/branchSelect'
 import { regenerateTitle } from '@/lib/regenerateTitle'
 import { regenerateCoworkTitle, regenerateRoomTitle } from '@/lib/regenerateSessionTitle'
 import { canCompactChat, requestChatCompaction } from '@/lib/chatCompaction'
@@ -340,9 +340,7 @@ export const chatExtras: Pick<RemoteExtras, 'chatDetails' | 'setChatEffort' | 's
     // attach the reply to the wrong version.
     if (chatRunning(id) || useAppState.getState().currentStreamThreadId === id) return false
     if (!selectBranchVersion(id, messageId, dir)) return false
-    window.dispatchEvent(
-      new CustomEvent(BRANCH_CHANGED_EVENT, { detail: { threadId: id } })
-    )
+    showActivePath(id)
     return true
   },
   // The window says how it ended; a phone cannot see that.
