@@ -3441,7 +3441,10 @@ async fn a_text_that_is_not_utf_8_is_read_and_edited_in_its_own_encoding() {
         let store = root.join("store");
         let ctx = ToolContext::new(&root, &store, &[]);
         assert!(super::preview_diff(tool, &shown, &ctx).await.unwrap().contains("Stadt: Köln"));
-        assert!(stage_change(tool, &shown, &ctx).await.is_some());
+        // An approval is for the file as it is on the disk, and that is no UTF-8.
+        let (target, patch) = stage_change(tool, &shown, &ctx).await.unwrap();
+        let now = crate::patch::BaseStamp::read(&target).await;
+        assert!(patch.check_base(now).is_ok(), "{}", target.display());
         let done = edit(&args("Bonn\nLand: €"), &root, None, false, &[]).await;
         assert!(done.starts_with("Applied 1 edit"), "{done}");
         let now = "Straße: Hauptweg\r\nStadt: Bonn\r\nLand: €\r\n";

@@ -777,11 +777,15 @@ pub async fn stage_change(
 ) -> Option<(PathBuf, crate::patch::StagedPatch)> {
     let path = arg_str(args, "path")?;
     let target = resolve_path(ctx.project_root, ctx.scratch_root, path);
-    let prior = match tokio::fs::read(&target).await {
-        // Text only. A binary file has no lines to review, and refusing to
-        // stage it is not refusing the write -- the prompt still shows it.
-        Ok(bytes) => Some(super::text_encoding::decode(bytes)?.text),
-        Err(_) => None,
+    // The approval is checked against the bytes on the disk, whatever text they are.
+    let (prior, stamp) = match tokio::fs::read(&target).await {
+        Ok(bytes) => {
+            let stamp = crate::patch::BaseStamp::of(Some(&bytes));
+            // Text only. A binary file has no lines to review, and refusing to
+            // stage it is not refusing the write -- the prompt still shows it.
+            (Some(super::text_encoding::decode(bytes)?.text), stamp)
+        }
+        Err(_) => (None, crate::patch::BaseStamp::of(None)),
     };
     let proposed = match tool.name {
         "write" => arg_str(args, "content")?.to_string(),
@@ -791,7 +795,7 @@ pub async fn stage_change(
         }
         _ => return None,
     };
-    let patch = crate::patch::StagedPatch::stage(prior.as_deref(), &proposed);
+    let patch = crate::patch::StagedPatch::stage(prior.as_deref(), &proposed).for_file(stamp);
     (!patch.is_empty()).then_some((target, patch))
 }
 

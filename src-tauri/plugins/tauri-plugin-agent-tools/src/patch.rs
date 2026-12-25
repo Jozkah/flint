@@ -263,6 +263,13 @@ impl StagedPatch {
         }
     }
 
+    /// The file the base text was read from, where its bytes are not that text's:
+    /// one in UTF-16 or an older encoding.
+    pub fn for_file(mut self, stamp: BaseStamp) -> Self {
+        self.stamp = stamp;
+        self
+    }
+
     pub fn hunks(&self) -> &[Hunk] {
         &self.hunks
     }
