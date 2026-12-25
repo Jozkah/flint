@@ -1631,6 +1631,8 @@ pub fn transition(data_folder: &Path, id: &str, input: TransitionInput) -> Resul
             apply_patch(t, mv.patch);
             let reviewing = advance_to_review(&mut c);
             c.updated_at = now();
+            // Whoever moves its tasks runs it, whoever last put the record in order.
+            c.process_epoch = epoch();
             save(data_folder, &c)?;
             append_event(data_folder, id, "task-status", Some(&mv.id), &format!("{from:?} -> {:?}", mv.to));
             if let Some(o) = accepted {
@@ -3240,8 +3242,8 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
-    #[test]
-    fn work_driven_by_another_live_process_is_left_running() {
+    /// Another process that is alive, and what it writes into a record.
+    fn another_process() -> (std::process::Child, String) {
         let mut child = if cfg!(windows) {
             let mut c = std::process::Command::new("ping");
             c.args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null());
@@ -3251,9 +3253,45 @@ pub(crate) mod tests {
             c.arg("30");
             c
         };
-        let mut child = child.spawn().unwrap();
+        let child = child.spawn().unwrap();
         let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
         let theirs = format!("{ms:x}-{:x}", child.id());
+        (child, theirs)
+    }
+
+    /// `flint serve` in the same folder may be the last that put a record in
+    /// order. The app went on with it, and a task that waited for an answer when
+    /// its window was reloaded waited for good: the record was another's.
+    #[test]
+    fn who_moves_the_tasks_of_a_campaign_runs_it() {
+        let (mut child, theirs) = another_process();
+        let d = data_dir("owner");
+        create(&d, input(Some("c"), vec![plan("a", &[], &[])])).unwrap();
+        let mut c = read_raw(&d, "c").unwrap();
+        c.status = CampaignStatus::Running;
+        c.tasks[0].status = TaskStatus::Queued;
+        c.process_epoch = theirs.clone();
+        save(&d, &c).unwrap();
+        // A pause may come from one that only shows the campaign.
+        for to in [CampaignStatus::Paused, CampaignStatus::Running] {
+            let mv = TransitionInput { campaign: Some(to), task: None, integration: None };
+            assert_eq!(transition(&d, "c", mv).unwrap().process_epoch, theirs);
+        }
+        for to in [TaskStatus::Running, TaskStatus::AwaitingApproval] {
+            let task = TaskMove { id: "a".into(), to, verdict: None, patch: TaskPatch::default() };
+            transition(&d, "c", TransitionInput { campaign: None, task: Some(task), integration: None }).unwrap();
+        }
+        assert_eq!(read_raw(&d, "c").unwrap().process_epoch, epoch());
+        window_loaded(&d);
+        assert_eq!(read_raw(&d, "c").unwrap().tasks[0].status, TaskStatus::Interrupted);
+        let _ = child.kill();
+        let _ = child.wait();
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn work_driven_by_another_live_process_is_left_running() {
+        let (mut child, theirs) = another_process();
         assert!(epoch_alive(&theirs));
         // The same pid with an epoch from before it started is a reused pid.
         assert!(!epoch_alive(&format!("0-{:x}", child.id())));
