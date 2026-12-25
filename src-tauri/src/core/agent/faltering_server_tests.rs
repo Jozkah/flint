@@ -193,6 +193,94 @@ fn text_of(completion: &Value) -> &Value {
     &completion["choices"][0]["message"]["content"]
 }
 
+// -- A model that goes round in circles while it thinks.
+
+fn circling(at: u64) -> String {
+    format!("No, reading {} is not it, the line says uga, so I put out {}. ", at * 7 % 31, at * at % 29)
+}
+
+/// Says `before`, and then thinks in circles until it is hung up on.
+async fn think_in_circles(listener: &TcpListener, before: &[Value]) -> Value {
+    let (mut socket, _) = listener.accept().await.expect("accept");
+    let (_, body) = read_request(&mut socket).await;
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+    socket.write_all(format!("{head}{}", lines(before)).as_bytes()).await.expect("reply");
+    for at in 0u64.. {
+        if socket.write_all(lines(&[thinks(&circling(at))]).as_bytes()).await.is_err() {
+            break;
+        }
+    }
+    body
+}
+
+fn last_word(body: &Value) -> &str {
+    body["messages"].as_array().and_then(|m| m.last()).and_then(|m| m["content"].as_str()).expect("a message")
+}
+
+/// One went on for an hour and 43 minutes.
+#[tokio::test]
+async fn a_model_that_thinks_in_circles_is_stopped_and_asked_again() {
+    let (listener, addr) = listen("127.0.0.1:0").await;
+    let server = tokio::spawn(async move {
+        // The next request is only taken once the one before was hung up on.
+        let first = think_in_circles(&listener, &[]).await;
+        // What it said to itself before does not count against it now.
+        let brief: String = (0..20).map(circling).collect();
+        let (mut socket, _) = listener.accept().await.expect("accept");
+        let (_, second) = read_request(&mut socket).await;
+        let reply = whole(&[thinks(&brief), says("uga"), stops("stop")]);
+        // The thought is there before the rest: a reply that is over stands.
+        let (thought, rest) = reply.split_at(reply.find("\"uga\"").expect("the answer"));
+        socket.write_all(thought.as_bytes()).await.expect("thought");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        socket.write_all(rest.as_bytes()).await.expect("rest");
+        [first, second]
+    });
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let completion = ask(&url(addr), &tx).await.expect("an answer");
+    assert_eq!(text_of(&completion), "uga");
+    let thought = completion["choices"][0]["message"]["reasoning_content"].as_str().unwrap_or_default();
+    assert_eq!(thought.matches("uga").count(), 20, "{thought}");
+    let sent = server.await.expect("server");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(last_word(&sent[0]), "hi");
+    assert!(last_word(&sent[1]).starts_with("hi\n\nYou went round in circles"), "{}", last_word(&sent[1]));
+    let told_why = std::iter::from_fn(|| rx.try_recv().ok())
+        .any(|e| matches!(e, StreamEvent::Retry { reason, .. } if reason.contains("round in circles")));
+    assert!(told_why);
+}
+
+#[tokio::test]
+async fn a_model_that_never_stops_thinking_in_circles_is_given_up_on() {
+    let (listener, addr) = listen("127.0.0.1:0").await;
+    let server = tokio::spawn(async move {
+        for _ in 0..3 {
+            think_in_circles(&listener, &[]).await;
+        }
+    });
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let error = ask(&url(addr), &tx).await.expect_err("no answer");
+    assert!(error.contains("repeating the same text"), "{error}");
+    server.await.expect("asked three times, and no more");
+}
+
+#[tokio::test]
+async fn what_was_said_before_the_circles_stays_and_the_circles_do_not() {
+    let (listener, addr) = listen("127.0.0.1:0").await;
+    let server = tokio::spawn(async move {
+        let first = think_in_circles(&listener, &[says("I will look. ")]).await;
+        [vec![first], answer(listener, vec![whole(&[says("It is uga."), stops("stop")])]).await].concat()
+    });
+    let (tx, rx) = mpsc::unbounded_channel();
+    let completion = ask(&url(addr), &tx).await.expect("an answer");
+    assert_eq!(text_of(&completion), "I will look. It is uga.");
+    assert_eq!(told(rx), "I will look. It is uga.");
+    assert!(completion["choices"][0]["message"].get("reasoning_content").is_none(), "{completion}");
+    let sent = server.await.expect("server");
+    assert_eq!(sent[1]["messages"][1]["content"], "I will look. ");
+    assert!(last_word(&sent[1]).contains("round in circles"));
+}
+
 // -- A reply that breaks off.
 
 #[tokio::test]

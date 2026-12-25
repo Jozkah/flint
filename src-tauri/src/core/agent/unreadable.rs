@@ -111,7 +111,11 @@ pub(super) fn tell(body: &mut Value, fault: &str, goes_on: bool) {
     } else {
         "Answer in words, without calling a tool."
     };
-    let words = first + then;
+    say(body, &(first + then));
+}
+
+/// Adds `words` to what the user of `body` said last.
+pub(super) fn say(body: &mut Value, words: &str) {
     let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
         return;
     };

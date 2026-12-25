@@ -219,7 +219,7 @@ async fn a_call_goes_by_its_own_name_and_id() {
     let (completion, _) = read(in_one_piece(&twice), None, &body).await;
     let calls = extract_tool_calls(&completion);
     let named: Vec<_> = calls.iter().map(|call| (&call["function"]["name"], &call["id"])).collect();
-    assert_eq!(named, [(&json!("files.look"), &json!("call_1")), (&json!("files.look"), &json!("call_2"))]);
+    assert_eq!(named, [(&json!("files.look"), &json!("call_text_1_0")), (&json!("files.look"), &json!("call_text_1_1"))]);
 }
 
 /// A server that reads the calls of its model has read them all.

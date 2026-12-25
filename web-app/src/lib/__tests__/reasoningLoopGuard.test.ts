@@ -63,6 +63,11 @@ describe('ReasoningLoopGuard', () => {
     }
     expect(stopped).toBe(true)
     expect(words).toBeLessThan(9_000)
+
+    // Written without spaces, too.
+    const chinese = new ReasoningLoopGuard()
+    const lines = Array.from({ length: 2_000 }, () => next() % 30)
+    expect(lines.some((i) => chinese.add(`不对，第${i}行说的是这个词，所以我要输出第${i}个答案。\n`))).toBe(true)
   })
 
   it('lets a long thought come back to what it said, and check it line by line', () => {

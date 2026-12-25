@@ -25,6 +25,7 @@ pub mod cc_links;
 pub mod child_reaper;
 pub(crate) mod safe_name;
 pub mod checkpoint;
+mod circles;
 #[cfg(not(feature = "cli"))]
 pub mod commands;
 // Only the TUI asks a side question; the desktop build would see it as dead code.

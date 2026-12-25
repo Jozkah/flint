@@ -3,8 +3,9 @@
 //! A long reply is a long time to hold a connection open. One that breaks off
 //! part-way is gone on with from where it stopped, so a Wi-Fi hiccup or a
 //! provider that restarts costs a pause, not the run and everything it had
-//! written. So is one that the server ends early (see [`super::brief`]). The
-//! app does the same for its own runs
+//! written. So is one that the server ends early (see [`super::brief`]). One in
+//! which the model thinks in circles is stopped here and asked for again (see
+//! [`super::circles`]). The app does the same for its own runs
 //! (`web-app/src/lib/model/patientModel.ts`).
 
 use serde_json::{json, Value};
@@ -12,9 +13,10 @@ use tauri_plugin_agent_tools::harness_error::HarnessError;
 use tokio::sync::mpsc;
 
 use super::brief::{Length, MAX_PIECES};
+use super::circles::{self, MAX_ROUNDS};
 use super::continuation::{ask_for_the_rest, whole_len, whole_words, Rest};
 use super::events::StreamEvent;
-use super::genai_bridge::{next_delay, request, ChatPlan};
+use super::genai_bridge::{next_delay, request, ChatPlan, Ended};
 use super::learned_window::{is_outgrown_by, parse_context_limit};
 use super::r#loop::ModelInvoker;
 use super::on_the_wire::OnTheWire;
@@ -41,11 +43,12 @@ pub(super) async fn see_through<'a>(
     events: &mpsc::UnboundedSender<StreamEvent>,
     plan: impl Fn(&Value) -> Result<ChatPlan<'a>, String>,
 ) -> Result<Value, String> {
-    let mut reply = Reply::default();
+    let mut reply = Reply { guard: Some(circles::Guard::default()), ..Default::default() };
     let mut wire = OnTheWire::of(body);
     let mut length = Length::of(url, body);
     let mut drops = 0;
     let mut slips = 0;
+    let mut rounds = 0;
     let mut refused = 0;
     // An answer the server ended early, while the rest of it is asked for.
     let mut kept = None;
@@ -63,8 +66,24 @@ pub(super) async fn see_through<'a>(
             drop(sink);
             ended
         };
-        // In this one task, so a run that is stopped takes both with it.
-        let (ended, ()) = tokio::join!(asking, reply.pass_on(heard, events, &mut wire));
+        // In this one task, so a run that is stopped takes both with it. The
+        // passing on is over when the request is, or before that where nothing
+        // will come of it: the request is dropped then, which hangs up.
+        let (ended, in_circles) = {
+            let passing = reply.pass_on(heard, events, &mut wire);
+            tokio::pin!(asking, passing);
+            tokio::select! {
+                biased;
+                in_circles = &mut passing => match in_circles {
+                    true => (Err(Ended::for_good(circles::GIVEN_UP.into())), true),
+                    false => (asking.await, false),
+                },
+                ended = &mut asking => {
+                    passing.await;
+                    (ended, false)
+                }
+            }
+        };
         let ended = match ended {
             Ok(completion) => {
                 refusals::answered(url, &sent, &completion);
@@ -104,6 +123,7 @@ pub(super) async fn see_through<'a>(
             continue;
         }
         let (tried, most) = match ended.unreadable {
+            _ if in_circles => (&mut rounds, MAX_ROUNDS),
             Some(_) => (&mut slips, MAX_SLIPS),
             None => (&mut drops, ended.pick_ups),
         };
@@ -128,22 +148,29 @@ pub(super) async fn see_through<'a>(
                 None => ended.error,
             });
         }
-        let wait = if ended.unreadable.is_some() { 0 } else { *tried };
+        let wait = if ended.unreadable.is_some() || in_circles { 0 } else { *tried };
         let delay = next_delay(wait, None, rand::random::<f64>());
         *tried += 1;
         let tried = *tried;
+        if in_circles {
+            reply.now.reasoning.clear();
+        }
         reply.broke_off(body);
         log::warn!(
             "agent: a reply broke off ({}) -- picking it up in {}ms ({tried}/{most})",
             unreadable::for_the_log(&ended.error),
             delay.as_millis()
         );
-        reply.fault = ended.unreadable;
+        reply.fault = match ended.unreadable {
+            _ if in_circles => Some(Fault::InCircles),
+            fault => fault.map(Fault::Unreadable),
+        };
+        let reason = if in_circles { "the model was going round in circles while it was thinking" } else { &ended.error };
         let _ = events.send(StreamEvent::Retry {
             attempt: tried + 1,
             max_attempts: most + 1,
             delay_ms: delay.as_millis() as u64,
-            reason: ended.error.split_whitespace().collect::<Vec<_>>().join(" "),
+            reason: reason.split_whitespace().collect::<Vec<_>>().join(" "),
         });
         if let Some(reason) =
             tauri_plugin_agent_tools::lifecycle::sleep_unless_stopped(delay).await
@@ -178,7 +205,7 @@ pub(super) async fn go_on(
         drop(sink);
         answer
     };
-    let (answer, ()) = tokio::join!(asking, reply.pass_on(heard, events, &mut wire));
+    let (answer, _) = tokio::join!(asking, reply.pass_on(heard, events, &mut wire));
     reply.let_go(events);
     answer.map(|completion| reply.complete(completion))
 }
@@ -198,6 +225,13 @@ struct Written {
     reasoning: String,
 }
 
+/// What was wrong with a reply that is asked for again.
+enum Fault {
+    /// The server could not read it, for this reason.
+    Unreadable(String),
+    InCircles,
+}
+
 /// A reply and the requests it takes.
 #[derive(Default)]
 struct Reply {
@@ -215,8 +249,11 @@ struct Reply {
     mid_word: bool,
     /// What of its text is new, when it goes on with an answer.
     rest: Option<Rest>,
-    /// Why the server could not read the one before.
-    fault: Option<String>,
+    /// What was wrong with the one before.
+    fault: Option<Fault>,
+    /// Sees when the model thinks in circles. None where the model it is asked
+    /// of sees to that itself.
+    guard: Option<circles::Guard>,
     /// The longest it may be for the credit there is.
     most: Option<u64>,
     /// Whether it goes without thinking for the same reason.
@@ -237,8 +274,14 @@ impl Reply {
             let ask = ask_for_the_rest(&strip_reasoning(written));
             messages.push(json!({ "role": "user", "content": ask }));
         }
-        if let Some(fault) = &self.fault {
-            unreadable::tell(&mut body, fault, goes_on);
+        match &self.fault {
+            Some(Fault::Unreadable(fault)) => unreadable::tell(&mut body, fault, goes_on),
+            Some(Fault::InCircles) => {
+                let offers = body["tools"].as_array().is_some_and(|tools| !tools.is_empty());
+                let words = circles::words_for(offers && body["tool_choice"] != "none");
+                unreadable::say(&mut body, &words);
+            }
+            None => {}
         }
         if let (true, Some(body)) = (self.unthinking, body.as_object_mut()) {
             body.remove("reasoning_effort");
@@ -261,13 +304,14 @@ impl Reply {
         true
     }
 
-    /// Hand the request's events on, and keep what they said.
+    /// Hand the request's events on, and keep what they said. True, and at once,
+    /// when the model thinks in circles.
     async fn pass_on(
         &mut self,
         mut heard: mpsc::UnboundedReceiver<StreamEvent>,
         events: &mpsc::UnboundedSender<StreamEvent>,
         wire: &mut OnTheWire,
-    ) {
+    ) -> bool {
         while let Some(mut event) = heard.recv().await {
             match &mut event {
                 StreamEvent::Token { text } => {
@@ -283,7 +327,12 @@ impl Reply {
                         continue;
                     }
                 }
-                StreamEvent::Reasoning { text } => self.now.reasoning.push_str(text),
+                StreamEvent::Reasoning { text } => {
+                    if self.guard.as_mut().is_some_and(|guard| guard.add(text)) {
+                        return true;
+                    }
+                    self.now.reasoning.push_str(text);
+                }
                 StreamEvent::ToolCallStarted { id, name } => {
                     self.let_go(events);
                     // The server reads the calls itself: what looks like one is text.
@@ -299,6 +348,7 @@ impl Reply {
             }
             let _ = events.send(event);
         }
+        false
     }
 
     /// Hand on the text that was held back: it is over, or something follows.
@@ -316,6 +366,7 @@ impl Reply {
 
     /// The request under way broke off.
     fn broke_off(&mut self, body: &Value) {
+        self.guard = self.guard.take().map(|_| circles::Guard::default());
         let now = std::mem::take(&mut self.now);
         self.mid_word = !std::mem::take(&mut self.loose).is_empty();
         self.before.text.push_str(&now.text);

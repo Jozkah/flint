@@ -1288,7 +1288,7 @@ pub(super) struct Ended {
 }
 
 impl Ended {
-    fn for_good(error: String) -> Self {
+    pub(super) fn for_good(error: String) -> Self {
         Self { error, pick_ups: 0, learned: false, unreadable: None, affordable: None, refused: false }
     }
 }

@@ -19,7 +19,7 @@ const PHRASE = 5
 const WORN = 10
 /** Of so many words on end, so many have to be worn phrases to call it a circle. */
 const STRETCH = 1000
-const WORN_WORDS = 800
+const WORN_WORDS = 700
 /** The phrases remembered; then it begins anew. */
 const MAX_PHRASES = 100_000
 /** Scripts written without spaces: each character counts as a word. */
