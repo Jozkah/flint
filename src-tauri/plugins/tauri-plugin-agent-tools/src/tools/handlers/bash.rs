@@ -88,6 +88,8 @@ async fn host_git_step(
     let cwd = split_git_cwd(dir, start, &plan, roots)?;
     git_tool::check_repo_config(&cwd).await?;
     git_tool::check_diff_in_work_tree(&plan, &cwd).await?;
+    let readable = [&roots.granted[..], &roots.workspace, &roots.read].concat();
+    crate::tools::git_read::check_work_tree(&cwd, &readable).await?;
     let Some(pipe) = pipe else {
         return Ok(git_tool::execute(&plan, &cwd).await);
     };

@@ -652,6 +652,7 @@ fn shell_cwd_alias_rest(token: &str) -> Option<String> {
 /// The token scan behind [`command_touches_hidden_jan_path`]; `None` when
 /// `deadline` passed before it finished.
 fn scan_hidden(project_root: &Path, command: &str, deadline: Option<std::time::Instant>) -> Option<bool> {
+    let command = &without_patterns(command);
     let late = || deadline.is_some_and(|d| std::time::Instant::now() >= d);
     let names = |t: &str| {
         is_hidden_jan_path(project_root, t)
@@ -669,7 +670,7 @@ fn scan_hidden(project_root: &Path, command: &str, deadline: Option<std::time::I
             if late() {
                 return None;
             }
-            if names(t) && !piece_of_a_pattern(text, t) {
+            if names(t) {
                 return Some(true);
             }
         }
@@ -689,14 +690,32 @@ fn scan_hidden(project_root: &Path, command: &str, deadline: Option<std::time::I
     Some(substitutes && (could_spell_jan(&dequoted) || builds_agent_dir(&dequoted)))
 }
 
-/// Whether `t`, a part of `text`, is the `.*?` of `<h2>.*?</h2>` or of `(.*?)`: only
-/// signs, with brackets right at both ends, where no shell takes it for a file.
-fn piece_of_a_pattern(text: &str, t: &str) -> bool {
-    let start = t.as_ptr() as usize - text.as_ptr() as usize;
-    let before = text[..start].chars().next_back();
-    let after = text[start + t.len()..].chars().next();
-    t.strip_prefix('.').is_some_and(|rest| rest.chars().all(|c| matches!(c, '*' | '?')))
-        && matches!((before, after), (Some('>'), Some('<')) | (Some('('), Some(')')))
+/// `command` without the `.*?` of quoted patterns such as `<h2>.*?</h2>` and
+/// `(.*?)`: only signs, with brackets right at both ends. Nothing takes that for a
+/// file in there but a loop of cmd, `for %d in (.*)`.
+fn without_patterns(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    let (mut rest, mut quote) = (command, None);
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        let looped = c == '(' && out.trim_end().to_ascii_lowercase().ends_with(" in");
+        out.push(c);
+        match quote {
+            Some(q) if q == c => quote = None,
+            None if matches!(c, '\'' | '"') => quote = Some(c),
+            _ => {}
+        }
+        let close = match c {
+            '>' => '<',
+            '(' if !looped => ')',
+            _ => continue,
+        };
+        let signs = rest.strip_prefix('.').map_or(0, |r| 1 + r.len() - r.trim_start_matches(['*', '?']).len());
+        if quote.is_some() && signs > 1 && rest[signs..].starts_with(close) {
+            rest = &rest[signs..];
+        }
+    }
+    out
 }
 
 /// True iff a shell command references a hidden path.
@@ -1317,6 +1336,10 @@ mod tests {
             assert!(!command_touches_hidden_jan_path(&root, harmless), "{harmless}");
         }
         for reaching in [
+            // Not quoted, it is what the shell looks up; `for ... in (.*)` is cmd's.
+            r#"a=(.*); cat "${a[3]}/agent/x""#,
+            "ls (.*)",
+            r#"cmd /c "for /d %d in (.*) do type %d\\x""#,
             "ls .*",
             "Get-ChildItem '.*'",
             "(ls .*)",
