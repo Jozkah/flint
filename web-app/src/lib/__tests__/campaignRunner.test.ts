@@ -316,13 +316,12 @@ describe('campaign runner: starting tasks', () => {
         },
       },
     ],
-    ['its pane', { openPane: () => 'full' as const }],
-  ])('leaves no copy behind of a start that failed for want of %s', async (what, broken) => {
+  ])('leaves no copy behind of a start that failed for want of %s', async (_what, broken) => {
     const gone: string[] = []
     const dropWorktree = async (sid: string, folder: string) => void gone.push(`${sid} ${folder}`)
     const f = fixture([task('a')], {}, { ...broken, dropWorktree })
     await f.runner.kick('c1')
-    expect(f.current().tasks[0].status).toBe(what === 'its pane' ? 'queued' : 'blocked')
+    expect(f.current().tasks[0].status).toBe('blocked')
     expect(gone).toEqual(['sess-1 /data'])
     expect(f.sessions.size).toBe(0)
   })
@@ -386,21 +385,45 @@ describe('campaign runner: starting tasks', () => {
     expect(f.endings.has('old')).toBe(false)
   })
 
+  // Every pane showed another conversation, and the campaign stood at "0 of 5
+  // done, working" for as long as they stayed open. `CampaignRunHost` gives the
+  // session of a task without a pane a page of its own.
+  it.each([0, 1])('runs one task without a pane when none is to be had (%i said to be free)', async (free) => {
+    const gone: string[] = []
+    const f = fixture([task('a'), task('b'), task('c')], {}, {
+      freePanes: () => free,
+      openPane: () => 'full',
+      dropWorktree: async (sid: string) => void gone.push(sid),
+    })
+    expect((await f.runner.kick('c1')).started).toEqual(['a'])
+    expect(f.current().tasks.map((t) => t.status)).toEqual(['running', 'pending', 'pending'])
+    expect(f.seeds.has(f.current().tasks[0].sessionId!)).toBe(true)
+    // While it runs the others wait for a pane.
+    expect((await f.runner.kick('c1')).started).toEqual([])
+    expect(f.current().tasks.filter((t) => t.status === 'running')).toHaveLength(1)
+    // Nobody else had a copy left behind.
+    expect(f.sessions.size).toBe(1)
+    expect(gone).toHaveLength(free * 1)
+  })
+
   // The last pane was free when the task was chosen, and something else had
   // taken it by the time its copy was made.
   it('leaves a task queued when its pane was taken meanwhile, and starts it later', async () => {
-    let taken = true
-    const f = fixture([task('a'), task('b')], {}, {
+    let taken = false
+    const f = fixture([task('a'), task('b'), task('c')], {}, {
       openPane: () => (taken ? 'full' : 'added'),
+      freePanes: () => 1,
     })
+    expect((await f.runner.kick('c1')).started).toEqual(['a'])
+    taken = true
     expect((await f.runner.kick('c1')).started).toEqual([])
-    expect(f.current().tasks.map((t) => t.status)).toEqual(['queued', 'pending'])
-    expect(f.sessions.size).toBe(0)
+    expect(f.current().tasks.map((t) => t.status)).toEqual(['running', 'queued', 'pending'])
+    expect(f.sessions.size).toBe(1)
     // The task after it did not have a copy made for nothing.
-    expect(f.host.ensureWorktree).toHaveBeenCalledTimes(1)
+    expect(f.host.ensureWorktree).toHaveBeenCalledTimes(2)
     expect(f.notices).toEqual([])
     taken = false
-    expect((await f.runner.kick('c1')).started).toEqual(['a', 'b'])
+    expect((await f.runner.kick('c1')).started).toEqual(['b'])
   })
 
   it('two campaigns do not count on the same free pane', async () => {
@@ -413,8 +436,8 @@ describe('campaign runner: starting tasks', () => {
         return 'added' as const
       },
     }
-    const one = fixture([task('a')], { id: 'c1' }, host)
-    const two = fixture([task('b')], { id: 'c2' }, host)
+    const one = fixture([task('a'), task('b')], { id: 'c1' }, host)
+    const two = fixture([task('c'), task('d')], { id: 'c2' }, host)
     const of = (id: string) => (id === 'c1' ? one : two).api
     const runner = createCampaignRunner(one.host, {
       ...one.api,
@@ -422,13 +445,14 @@ describe('campaign runner: starting tasks', () => {
       transition: (id, input) => of(id).transition(id, input),
     })
     await Promise.all([runner.kick('c1'), runner.kick('c2')])
-    const statuses = () => [one.current().tasks[0].status, two.current().tasks[0].status]
-    expect(statuses()).toEqual(['running', 'pending'])
-    expect(one.host.ensureWorktree).toHaveBeenCalledTimes(1)
-    // The other one starts as soon as there is room again.
+    const statuses = () => [...one.current().tasks, ...two.current().tasks].map((t) => t.status)
+    // Each has the one task that runs in any case, and no copy was made for more.
+    expect(statuses()).toEqual(['running', 'pending', 'running', 'pending'])
+    expect(one.host.ensureWorktree).toHaveBeenCalledTimes(2)
+    // The next one starts as soon as there is room again.
     pane.free = 1
     await runner.kick('c2')
-    expect(statuses()).toEqual(['running', 'running'])
+    expect(statuses()).toEqual(['running', 'pending', 'running', 'running'])
   })
 
   it('a copy that takes for ever does not hold up another campaign', async () => {

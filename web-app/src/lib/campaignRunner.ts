@@ -389,7 +389,9 @@ export function createCampaignRunner(
       resolverBrief ? lead + resolverBrief : lead + seed
     )
 
-    if (host.openPane(sessionId) === 'full') {
+    // A task without a pane runs in a page of `CampaignRunHost`. Only one of a
+    // campaign does, so that it goes on whatever the panes show.
+    if (host.openPane(sessionId) === 'full' && c.tasks.some((t) => isLiveTask(t.status))) {
       // Another conversation took the pane while the copy was made. That is no
       // fault of the task: it stays queued and starts once there is room.
       await drop()
@@ -475,9 +477,10 @@ export function createCampaignRunner(
       const info = t.sessionId ? host.runInfo?.(t.sessionId) : undefined
       if (info) liveTokens[t.id] = info.tokens
     }
+    const room = claim(Math.max(0, host.freePanes(busy) - spokenFor))
     const liveState = {
       liveTasks,
-      freePanes: claim(Math.max(0, host.freePanes(busy) - spokenFor)),
+      freePanes: liveTasks.length + busy.size === 0 ? Math.max(1, room) : room,
       liveTokens,
     }
     // The Rust scheduler decides; the TS port is the fallback for when the
