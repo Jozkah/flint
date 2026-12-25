@@ -44,6 +44,20 @@ type Props = {
   mentions?: MentionPreview[]
 }
 
+// The library writes every empty line after the first as a literal `&nbsp;`,
+// which would be part of the message. The line breaks alone say it.
+const Kit = StarterKit.extend({
+  addExtensions() {
+    return (this.parent?.() ?? []).map((extension) =>
+      extension.name === 'paragraph'
+        ? extension.extend({
+            renderMarkdown: (node, h) => (node?.content?.length ? h.renderChildren(node.content) : ''),
+          })
+        : extension
+    )
+  },
+})
+
 /** Inline formatting with Markdown as the saved and sent message format. */
 export const RichComposerEditor = forwardRef<RichComposerHandle, Props>(
   function RichComposerEditor({ value, onChange, onSend, onPaste, onKeyDownCapture, enterInsertsNewline, placeholder, className, domAttributes, mentions }, ref) {
@@ -86,7 +100,7 @@ export const RichComposerEditor = forwardRef<RichComposerHandle, Props>(
     // re-serialization below can be skipped.
     const emitted = useRef<string | null>(null)
     const editor = useEditor({
-      extensions: [StarterKit, Markdown, pills],
+      extensions: [Kit, Markdown, pills],
       content: value,
       contentType: 'markdown',
       immediatelyRender: false,
