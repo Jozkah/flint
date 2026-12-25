@@ -20,6 +20,7 @@ import {
   getParentId,
   hasBranching,
   planContinuation,
+  showingReply,
   withActiveChild,
 } from '@/lib/message-branching'
 import { OUT_OF_CONTEXT_SIZE } from '@/utils/error'
@@ -357,6 +358,9 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
               }
             : assistantMessage
         )
+        // Saved in part while it streamed, it is not the version shown yet.
+        const question = showingReply(existingMessages, existingMessage)
+        if (question) updateMessage(question)
       } else {
         addMessage(assistantMessage)
         // New generation becomes the active branch under its parent so
@@ -376,8 +380,10 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
         useMessageErrors.getState().clearError(continuation.deletePartialId)
       }
 
-      for (const m of existingMessages) {
+      for (const m of useMessages.getState().getMessages(threadId)) {
         const meta = m.metadata as Record<string, unknown> | undefined
+        // Read again, not taken from before: a copy from before would undo what
+        // was saved above.
         if (meta?.error) {
           const rest = { ...meta }
           delete rest.error

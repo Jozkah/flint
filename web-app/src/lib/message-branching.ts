@@ -142,6 +142,20 @@ export const withActiveChild = (
 })
 
 /**
+ * The message `reply` answers, made to show it, when it still shows an earlier
+ * version. One that names no version shows the newest, so nothing is to do.
+ */
+export const showingReply = (
+  messages: ThreadMessage[],
+  reply: ThreadMessage
+): ThreadMessage | undefined => {
+  const parentId = getParentId(reply)
+  const parent = messages.find((m) => m.id === parentId)
+  const shown = parent && getActiveChildId(parent)
+  return shown && shown !== reply.id ? withActiveChild(parent, reply.id) : undefined
+}
+
+/**
  * Link a new user turn into the branch on screen, and say which message its
  * reply hangs off of. Every way of sending goes through this: a turn added
  * without the link in a branched thread is on no path, so it and its reply
