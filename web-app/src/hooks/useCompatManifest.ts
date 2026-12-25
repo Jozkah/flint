@@ -19,6 +19,9 @@ import {
 } from '@/lib/claudeCompatDiscovery'
 import { bindingKey, type Binding } from '@/lib/coworkReadiness'
 
+/** A scan that takes longer does not hold a message up. */
+const SCAN_LIMIT_MS = 5_000
+
 /**
  * The repository's Claude configuration, resolved for the binding on screen.
  *
@@ -55,6 +58,8 @@ export function useCompatManifest(input: {
   rescan: () => void
   /** The MCP definitions as found on disk, for consent to bind against. */
   mcpProbes: readonly McpProbe[]
+  /** The first scan of a folder whose configuration is switched on is not over. */
+  awaitsScan: boolean
 } {
   const { binding, enabledSkills, availableTools, savedAgentNames } = input
   const approvedUserSkillRoots = input.approvedUserSkillRoots ?? []
@@ -73,6 +78,7 @@ export function useCompatManifest(input: {
   const [manifest, setManifest] = useState<CompatibilityManifest>(() =>
     emptyManifest(binding)
   )
+  const [scanned, setScanned] = useState<string | null>(null)
   const [nonce, setNonce] = useState(0)
   const lastProbes = useRef<readonly McpProbe[]>([])
   const rescan = useCallback(() => setNonce((n) => n + 1), [])
@@ -157,6 +163,7 @@ export function useCompatManifest(input: {
     }
     const startedFor = bindingKey(binding)
     let alive = true
+    const late = setTimeout(() => setScanned(startedFor), SCAN_LIMIT_MS)
 
     void (async () => {
       let probes
@@ -214,15 +221,19 @@ export function useCompatManifest(input: {
       lastScan.current = { key: startedFor, probes }
 
       setManifest(resolveFrom(probes))
-    })()
+    })().finally(() => {
+      if (alive) setScanned(startedFor)
+    })
 
     return () => {
       alive = false
+      clearTimeout(late)
     }
     // `binding` is compared by key inside, and the rest is read through the
     // ref: depending on those identities would rescan on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folder, binding.sessionId, enabled, consent, runtime, nonce])
 
-  return { manifest, rescan, mcpProbes: lastProbes.current }
+  const awaitsScan = !!folder && enabled && scanned !== bindingKey(binding)
+  return { manifest, rescan, mcpProbes: lastProbes.current, awaitsScan }
 }

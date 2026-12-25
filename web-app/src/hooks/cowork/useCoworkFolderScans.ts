@@ -1,6 +1,6 @@
 import { errorText } from '@/lib/errorText'
 import { invokeCommand } from '@/lib/backend'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { projectReadFile } from '@janhq/tauri-plugin-agent-tools-api'
 import {
   COMPATIBILITY_INSTRUCTION_FILES,
@@ -22,6 +22,9 @@ import type { Dispatch } from 'react'
 import type { SetStateAction } from 'react'
 import type { RefObject } from 'react'
 import type { ServiceHub } from '@/services'
+
+/** A folder that cannot be read, or not in time, does not hold a message up. */
+const FOLDER_READ_LIMIT_MS = 5_000
 
 export type CoworkFolderScansArgs = {
   setSubagentDefs: Dispatch<SetStateAction<SubagentDefinition[]>>
@@ -45,15 +48,25 @@ export function useCoworkFolderScans({
   sessionIdRef,
   serviceHub,
   instructionsVersion,
-}: CoworkFolderScansArgs) {
+}: CoworkFolderScansArgs): {
+  /** What a run is told of the folder and of the saved agents is still being read. */
+  awaitsFolder: boolean
+} {
+  const [agentsListed, setAgentsListed] = useState(false)
+  const [readFolder, setReadFolder] = useState<string | null>(null)
 
   // Saved definitions name the `task` tool's options. Loaded once: the list is
   // only advertised, so a definition added mid-session applies at the next run.
   useEffect(() => {
     let alive = true
-    void listSubagents().then((defs) => {
-      if (alive) setSubagentDefs(defs)
-    })
+    void listSubagents()
+      .then((defs) => {
+        if (alive) setSubagentDefs(defs)
+      })
+      .catch((e) => console.warn('the saved subagents could not be listed:', e))
+      .then(() => {
+        if (alive) setAgentsListed(true)
+      })
     return () => {
       alive = false
     }
@@ -115,6 +128,7 @@ export function useCoworkFolderScans({
     // not land on the current one, so it is compared before anything is set.
     const startedFor = bindingKey({ sessionId: sessionIdRef.current, folder })
     let alive = true
+    const late = setTimeout(() => setReadFolder(folder), FOLDER_READ_LIMIT_MS)
     void (async () => {
       const probe = async (
         name: string,
@@ -174,12 +188,13 @@ export function useCoworkFolderScans({
       // list, so the two cannot describe different runs.
       const native = files.find((file) => file.role === 'native' && file.active)
       setProjectInstructions(native ? (nativeProbe.content ?? null) : null)
-    })()
+    })().finally(() => {
+      if (alive) setReadFolder(folder)
+    })
     return () => {
       alive = false
+      clearTimeout(late)
     }
   }, [folder, serviceHub, instructionsVersion, sessionIdRef, setInstructionFiles, setProjectInstructions])
-  return {
-
-  }
+  return { awaitsFolder: !agentsListed || (!!folder && readFolder !== folder) }
 }

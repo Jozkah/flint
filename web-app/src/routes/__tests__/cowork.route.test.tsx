@@ -810,6 +810,23 @@ describe('what a run carries, decided by the route', () => {
     h.runTurn.mockReset()
   })
 
+  // The task of a campaign, a phone's message and mail are sent the moment the
+  // session's page opens, which is also when the project's files are read.
+  it('waits with a queued message until the folder has been read', async () => {
+    seedSession()
+    h.projectReadFile.mockImplementation((async (_data: string, _folder: string, name: string) => {
+      await new Promise((r) => setTimeout(r, 40))
+      if (name !== 'FLINT.md') throw new Error('file not found')
+      return { content: 'Always answer in rhyme.', binary: false, oversized: false }
+    }) as never)
+    useMessageQueue.getState().enqueue(SESSION, { id: 'm1', text: 'fix it', createdAt: 1 })
+    await renderRoute()
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    expect(h.transports.at(-1)?.config.projectInstructions).toBe('Always answer in rhyme.')
+    h.projectReadFile.mockReset()
+    h.runTurn.mockReset()
+  })
+
   it.each([
     ['cannot be granted', () => h.directEditAuthorize.mockRejectedValueOnce(new Error('gone'))],
     ['this platform cannot protect', () => h.directEditCapability.mockResolvedValue(false)],
@@ -1388,6 +1405,21 @@ describe('a repository that brings its own configuration', () => {
     mcp: [],
     inert: [],
   }
+
+  it('has its instructions in a run that starts as the page opens', async () => {
+    h.discoverCompatibility.mockImplementation((async () => {
+      await new Promise((r) => setTimeout(r, 40))
+      const file = { name: 'CLAUDE.md', path: `${FOLDER}/CLAUDE.md`, content: 'Use tabs.', canonicalInside: true }
+      return { ...withAgent, instructions: [file] }
+    }) as never)
+    useClaudeCompat.setState({ folders: { [FOLDER]: { enabled: true } }, skillRoots: [] } as never)
+    seedSession()
+    useMessageQueue.getState().enqueue(SESSION, { id: 'm1', text: 'fix it', createdAt: 1 })
+    await renderRoute()
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    expect(h.transports.at(-1)?.config.compatInstructions).toEqual([{ name: 'CLAUDE.md', content: 'Use tabs.' }])
+    h.runTurn.mockReset()
+  })
 
   it('dispatches an imported agent, with the tools it was granted', async () => {
     h.discoverCompatibility.mockResolvedValue(withAgent as any)
