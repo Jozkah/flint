@@ -20,7 +20,10 @@ type Props = {
   onCloseTab: () => void
   onAttach: () => void
   onChooseAgain: () => void
-  onOpenExternally: () => void
+  /** Absent where there is no desktop to open the file on (a server session). */
+  onOpenExternally?: () => void
+  /** The refusal can be overridden here; a server never opens such a file. */
+  canOpenSensitive?: boolean
 }
 
 /** Why the active tab shows no content, and what can be done about it. */
@@ -32,6 +35,7 @@ export function CodeFileNotice({
   onAttach,
   onChooseAgain,
   onOpenExternally,
+  canOpenSensitive = true,
 }: Props): React.ReactElement {
   const { t } = useTranslation()
   const closeButton = (
@@ -51,20 +55,24 @@ export function CodeFileNotice({
               size: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
             })}
           </span>
-          <span className="mt-1 block text-muted-foreground">
-            {file.preview
-              ? t('common:codePanel.openExternallyPreview')
-              : t('common:codePanel.openExternally')}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            className="mt-2"
-            data-testid="code-open-external"
-            onClick={onOpenExternally}
-          >
-            {t('common:codePanel.openExternallyAction')}
-          </Button>
+          {onOpenExternally && (
+            <>
+              <span className="mt-1 block text-muted-foreground">
+                {file.preview
+                  ? t('common:codePanel.openExternallyPreview')
+                  : t('common:codePanel.openExternally')}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                data-testid="code-open-external"
+                onClick={onOpenExternally}
+              >
+                {t('common:codePanel.openExternallyAction')}
+              </Button>
+            </>
+          )}
           {file.preview ? (
             <pre
               data-testid="code-oversized-preview"
@@ -82,14 +90,16 @@ export function CodeFileNotice({
             {t('common:codePanel.binary')}
           </span>
           <span className="mt-2 flex justify-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              data-testid="code-open-external"
-              onClick={onOpenExternally}
-            >
-              {t('common:codePanel.openExternallyAction')}
-            </Button>
+            {onOpenExternally && (
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="code-open-external"
+                onClick={onOpenExternally}
+              >
+                {t('common:codePanel.openExternallyAction')}
+              </Button>
+            )}
             {closeButton}
           </span>
         </Notice>
@@ -147,14 +157,16 @@ export function CodeFileNotice({
       return (
         <Notice>
           <span className="block">{t('common:codePanel.sensitive')}</span>
-          <Button
-            size="sm"
-            variant="outline"
-            className="mt-2"
-            onClick={() => onReload(true)}
-          >
-            {t('common:codePanel.openAnyway')}
-          </Button>
+          {canOpenSensitive && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="mt-2"
+              onClick={() => onReload(true)}
+            >
+              {t('common:codePanel.openAnyway')}
+            </Button>
+          )}
         </Notice>
       )
     default:

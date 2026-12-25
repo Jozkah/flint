@@ -8,7 +8,7 @@ import { useMcpElicitation } from '@/hooks/useMcpElicitation'
 import { useMailboxPresence } from '@/hooks/useMailboxPresence'
 import { useMailboxDelivery } from '@/hooks/useMailboxDelivery'
 import { useSessionStopRequests } from '@/hooks/useSessionStopRequests'
-import { isPlatformTauri } from '@/lib/platform/utils'
+import { isPlatformTauri, isServedByFlint } from '@/lib/platform/utils'
 import { openClickedLinksOnLinux } from '@/services/opener/linuxLinks'
 
 /**
@@ -38,8 +38,9 @@ export function GlobalEventHandler() {
   // Probe hardware on mount so Hub fit-status renders before the user
   // visits Settings → Hardware. Linux re-detects after visibility returns
   // because its GPU driver may not be ready after sleep (#6447).
+  // A page `flint serve` serves reports the server's machine the same way.
   useEffect(() => {
-    if (!isPlatformTauri()) return
+    if (!isPlatformTauri() && !isServedByFlint()) return
 
     const probe = async () => {
       try {
@@ -64,8 +65,9 @@ export function GlobalEventHandler() {
     }
 
     // Alt-Tab can fire visibilitychange on Windows. Re-detecting GPUs for
-    // every focus switch needlessly calls native graphics drivers.
-    if (!IS_LINUX) return
+    // every focus switch needlessly calls native graphics drivers. A browser
+    // tab shown again says nothing about the server having slept.
+    if (!IS_LINUX || !isPlatformTauri()) return
     document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
   }, [serviceHub, setHardwareData])

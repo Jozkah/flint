@@ -9,6 +9,12 @@ vi.mock('@janhq/tauri-plugin-agent-tools-api', () => ({
   projectReadFile: vi.fn(),
 }))
 
+const invoke = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/backend', async (original) => ({
+  ...(await original<typeof import('@/lib/backend')>()),
+  invokeCommand: invoke,
+}))
+
 import {
   projectListDir,
   projectReadFile,
@@ -40,6 +46,29 @@ beforeEach(() => {
 })
 
 describe('useCodePanelFiles', () => {
+  it('reads a server session by its id, never by a folder', async () => {
+    invoke.mockImplementation(async (command: string) =>
+      command === 'agent_run_list_dir'
+        ? { entries: [], truncated: false }
+        : { relPath: 'a.ts', size: 1, content: 'x', oversized: false, binary: false }
+    )
+    const tab = projectTab('a.ts', projectKeyOf('/root') as string)
+    const { result } = renderHook(() =>
+      useCodePanelFiles(base({ serverSession: true, active: tab }))
+    )
+    await waitFor(() =>
+      expect(result.current.files.get(tabId(tab))).toEqual({ status: 'ready', content: 'x' })
+    )
+    expect(invoke.mock.calls).toEqual(
+      expect.arrayContaining([
+        ['agent_run_list_dir', { id: 's1', rel: '' }],
+        ['agent_run_read_file', { id: 's1', rel: 'a.ts' }],
+      ])
+    )
+    expect(listDir).not.toHaveBeenCalled()
+    expect(readFile).not.toHaveBeenCalled()
+  })
+
   it('lists the root once the data folder resolves', async () => {
     const { result } = renderHook(() => useCodePanelFiles(base()))
     await waitFor(() =>

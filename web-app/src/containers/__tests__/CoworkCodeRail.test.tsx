@@ -1,11 +1,19 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 
 const m = vi.hoisted(() => ({
   panel: null as null | Record<string, any>, // eslint-disable-line @typescript-eslint/no-explicit-any
   copyOf: vi.fn(),
   hunk: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
+  served: false,
+}))
+vi.mock('@/lib/platform/utils', async (original) => ({
+  ...(await original<typeof import('@/lib/platform/utils')>()),
+  isServedByFlint: () => m.served,
+}))
+vi.mock('@/containers/CoworkSidePanel', () => ({
+  CoworkSidePanel: ({ children }: { children: React.ReactNode }) => <section>{children}</section>,
 }))
 
 vi.mock('@/containers/CoworkCodePanel', () => ({
@@ -54,6 +62,27 @@ describe('CoworkCodeRail', () => {
     m.copyOf.mockReset()
     m.hunk.mockReset()
     git.refresh.mockClear()
+    m.served = false
+  })
+
+  it('reads a server session through the server, and offers no editing there', () => {
+    m.served = true
+    render(<CoworkCodeRail {...props({ sessionRemote: true })} />)
+    expect(m.panel?.serverSession).toBe(true)
+    expect(m.panel?.editAccess).toBeNull()
+  })
+
+  it('says so when a page the server serves shows a session of its own', () => {
+    m.served = true
+    render(<CoworkCodeRail {...props()} />)
+    expect(m.panel).toBeNull()
+    expect(screen.getByText('Available in the Flint desktop app only.')).toBeInTheDocument()
+  })
+
+  it('still offers to pick a folder there when none is attached', () => {
+    m.served = true
+    render(<CoworkCodeRail {...props({ folder: null, treeRoot: null })} />)
+    expect(m.panel?.folder).toBeNull()
   })
 
   it('reads the run tree and saves edits under the live grant', () => {
