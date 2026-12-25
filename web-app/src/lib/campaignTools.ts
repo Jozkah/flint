@@ -287,10 +287,18 @@ async function campaignFor(
     : { ok: false, error: 'this session has no campaign' }
 }
 
+/** The plans whose approval is being asked for right now. */
+const beingAsked = new Set<string>()
+
 const digest = (c: Campaign) => ({
   campaign_id: c.id,
   title: c.title,
   status: c.status,
+  // The question for the approval ends with the run that asked it.
+  needs_decision:
+    c.status === 'planned' && !beingAsked.has(c.id)
+      ? 'the user has not approved this plan and is not being asked: call campaign_plan again with this campaign_id and the tasks, which asks'
+      : null,
   max_parallel: c.limits.maxParallel,
   integration_branch: c.integrationBranch || null,
   tasks: c.tasks.map((t) => ({
@@ -503,9 +511,6 @@ async function mergeTool(
         : undefined,
   })
 }
-
-/** The plans whose approval is being asked for right now. */
-const beingAsked = new Set<string>()
 
 /**
  * Close the plans that the coordinator of `made` recorded before it and that

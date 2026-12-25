@@ -764,6 +764,30 @@ describe('campaign_plan: revision and estimate', () => {
     expect(JSON.parse(out.output).estimate.expected).toBe(120000)
   })
 
+  // Seen live after a restart: the plan was still there, its question was not, and
+  // the coordinator only described it. Nobody could approve it any more.
+  it('says how to ask again for a plan that nobody is asked about', async () => {
+    const { d, raw, records } = deps()
+    records.push(campaign({ id: 'p1', status: 'planned' }))
+    const planUpdate = async () => campaign({ id: 'p1', status: 'planned' })
+    ;(raw.api as unknown as { planUpdate: unknown }).planUpdate = planUpdate
+    const decision = async () => {
+      const out = await executeCampaignTool(call('campaign_status', { campaign_id: 'p1' }), ctx(), d)
+      return JSON.parse(out.output).needs_decision
+    }
+    expect(await decision()).toMatch(/campaign_plan .*campaign_id/)
+
+    let whileAsked: unknown = 'not asked'
+    const onApprove = async () => {
+      whileAsked = await decision()
+      return false
+    }
+    await executeCampaignTool(call('campaign_plan', { ...PLAN, campaign_id: 'p1' }), ctx({ onApprove }), d)
+    expect(whileAsked).toBeNull()
+    records.find((r) => r.id === 'p1')!.status = 'running'
+    expect(await decision()).toBeNull()
+  })
+
   it('revises a plan that is still planned instead of making a new one', async () => {
     const { d, raw, records } = deps()
     records.push(campaign({ id: 'p1', status: 'planned' }))
