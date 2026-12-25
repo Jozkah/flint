@@ -58,7 +58,7 @@ beforeEach(() => {
       case 'agent_review_parse':
         return [{ severity: 'high', file: 'a.ts', line: 1, problem: args.reply, fix: '' }]
       case 'agent_review_verify_prompt':
-        return { system: 'You refute.', user: 'The finding.' }
+        return { system: 'You refute.', user: `The finding.\n${h.diff}` }
       case 'agent_review_verdict':
         return args.reply === 'CONFIRMED'
       case 'agent_review_rank':
@@ -113,9 +113,9 @@ it.each([
 
   expect(findings).toHaveLength(1)
   expect(truncated).toBe(true)
-  // One for the review and one for its finding.
-  if (known) expect(server.sent).toHaveLength(2)
-  else expect(server.sent.length).toBeGreaterThan(2)
+  // One for the review and one for its finding; the first is refused where the
+  // window is not known, which says how large it is.
+  expect(server.sent).toHaveLength(known ? 2 : 3)
 })
 
 it('does not say that nothing was found when the answer could not be read', async () => {

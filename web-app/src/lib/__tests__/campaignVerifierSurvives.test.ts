@@ -12,6 +12,7 @@ import {
   httpError,
   repeat,
   serverOf,
+  sizeOf,
   settled,
   slowly,
   unreachable,
@@ -115,14 +116,24 @@ describe('checking a finished campaign task', () => {
 
   it.each([4_096, 8_192, 16_384])('shows a model with a window of %i what it can read', async (tokens) => {
     const change = `BEGIN the task\n${'+ a line of the change\n'.repeat(3_000)}the claims END`
-    const { server, verdict } = checkOf(change, within(tokens - 3_000, completes(VERDICT)))
+    // Like most servers: the reply asked for counts too, and the window is named.
+    const { server, verdict } = checkOf(change, (sent) => {
+      const wanted = sizeOf(sent) + (sent.limit ?? 0)
+      if (wanted <= tokens) return completes(VERDICT)(sent)
+      return httpError(
+        400,
+        `This model's maximum context length is ${tokens} tokens. However, you requested ${wanted} tokens.`
+      )(sent)
+    })
     expect((await verdict)?.text).toBe(VERDICT)
+    expect(server.sent).toHaveLength(2)
     const read = String(server.sent.at(-1)!.messages.at(-1)!.content)
     expect(read).toMatch(/^BEGIN the task\n/)
     expect(read).toMatch(/\nthe claims END$/)
     expect(read).toMatch(/[\d,]+ characters .*left out/)
-    // About half of what fits, or more.
-    expect(read.length).toBeGreaterThan((tokens - 3_000) * 3.5 * 0.45)
+    // More than half of what fits beside an answer.
+    const fits = tokens - Math.min(3_000, tokens / 2)
+    expect(read.length).toBeGreaterThan(fits * 3.5 * 0.6)
   })
 
   it('is not refused first where the window is known', async () => {

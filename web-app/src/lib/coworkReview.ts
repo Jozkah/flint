@@ -64,23 +64,27 @@ export async function runDiffReview(
   if (!provider || !modelId) throw new Error('no model is selected')
   const model = await createPatientModel(modelId, provider)
 
-  const window = statedContextWindow(
+  let window = statedContextWindow(
     provider.models?.find((m) => m.id === modelId),
     provider
   )
   const ask = (prompt: ReviewPrompt, maxOutputTokens: number) =>
-    runUtilityAgentWithin(window, {
-      kind: 'classify',
-      session: opts.sessionId,
-      model,
-      modelId,
-      system: prompt.system,
-      messages: [{ role: 'user', content: prompt.user }],
-      maxOutputTokens,
-      abortSignal: opts.signal,
-      // The patient model is the one that tries again.
-      maxRetries: 0,
-    })
+    runUtilityAgentWithin(
+      window,
+      {
+        kind: 'classify',
+        session: opts.sessionId,
+        model,
+        modelId,
+        system: prompt.system,
+        messages: [{ role: 'user', content: prompt.user }],
+        maxOutputTokens,
+        abortSignal: opts.signal,
+        // The patient model is the one that tries again.
+        maxRetries: 0,
+      },
+      (named) => (window = named)
+    )
 
   const prepared = await invoke<ReviewPrepared>('agent_review_prepare', {
     project: opts.folder,

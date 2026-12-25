@@ -110,6 +110,53 @@ describe('a helper request with something to read', () => {
     }
   })
 
+  /** One that has room for `room` tokens, and says that it has `named`. */
+  const says = (named: number, room = named) =>
+    runUtilityAgent.mockImplementation(async (asked: UtilityRequest) => {
+      if (size(asked) > room) {
+        throw new Error(
+          `This model's maximum context length is ${named} tokens. However, your messages resulted in ${Math.max(size(asked), named + 1)} tokens.`
+        )
+      }
+      return 'yes'
+    })
+
+  // Seen live: five tries, and a third of what there was room for.
+  it('fills the window a refusal names, at the second try', async () => {
+    for (const window of [null, 1_048_576]) {
+      runUtilityAgent.mockReset()
+      says(8_192)
+      const learned = vi.fn()
+      const asked = request([{ role: 'user', content: material(80_000) }], 6_000)
+      expect(await runUtilityAgentWithin(window, asked, learned)).toEqual({ text: 'yes', shortened: true })
+      expect(sent()).toHaveLength(2)
+      expect(sent()[1].maxOutputTokens).toBe(4_096)
+      expect(size(sent()[1])).toBeGreaterThan(6_500)
+      expect(learned.mock.calls).toEqual([[8_192]])
+    }
+  })
+
+  it('still gets through where the server counts more than we do', async () => {
+    says(8_192, 5_000)
+    const asked = request([{ role: 'user', content: material(80_000) }])
+    expect(await runUtilityAgentWithin(null, asked)).toEqual({ text: 'yes', shortened: true })
+    expect(sent().length).toBeLessThan(5)
+    // What fits by our count is refused all the same: not asked twice.
+    runUtilityAgent.mockReset()
+    says(8_192, 3_000)
+    const small = request([{ role: 'user', content: material(20_000) }])
+    await runUtilityAgentWithin(null, small)
+    const sizes = sent().map(size)
+    expect(new Set(sizes).size).toBe(sizes.length)
+  })
+
+  it('does not take a larger window than the one that is known', async () => {
+    says(8_192, 3_000)
+    const learned = vi.fn()
+    await runUtilityAgentWithin(4_096, request([{ role: 'user', content: material(80_000) }]), learned)
+    expect(learned).not.toHaveBeenCalled()
+  })
+
   it('ends when what is left is not the reason', async () => {
     hasRoomFor(500)
     const asked = request([{ role: 'user', content: material(5_000) }])
