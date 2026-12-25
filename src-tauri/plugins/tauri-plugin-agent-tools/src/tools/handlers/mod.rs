@@ -626,7 +626,10 @@ pub(crate) async fn execute_text(
         }
         "host_ssh" => crate::tools::host_ssh::run(args).await,
         "notify_user" => crate::tools::notify_user::notify_user(args).await,
-        "local_http" => crate::tools::local_http::local_http(args).await,
+        "local_http" => {
+            use crate::tools::local_http::{local_http, out_of_reach, walled_in};
+            out_of_reach(local_http(args).await, walled_in(ctx))
+        }
         "docker" => crate::tools::docker_tool::docker(args, project_root).await,
         "git_clone" => crate::tools::git_native::git_clone(args, ctx).await,
         "git" => crate::tools::git_tool::run(args, ctx).await,

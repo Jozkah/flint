@@ -968,8 +968,9 @@ async fn open(caller: &Caller, args: &Value) -> Reply {
     for o in &requested {
         if !launch::port_open(o).await {
             return err(format!(
-                "Nothing is answering at {}. Start the app first (a dev server run in the background with bash, say), wait until it is up, then call open again.",
-                o.serialize()
+                "Nothing is answering at {}.{}",
+                o.serialize(),
+                crate::tools::local_http::START_IT
             ));
         }
     }
