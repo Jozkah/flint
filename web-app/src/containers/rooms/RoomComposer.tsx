@@ -30,6 +30,7 @@ import {
   dropFilePaths,
 } from '@/lib/fileDrop'
 import { baseName, readDroppedPaths } from '@/lib/droppedPaths'
+import { pastedFiles, pasteIsTextFirst } from '@/lib/composerIntake'
 import { isPlatformTauri } from '@/lib/platform/utils'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { insertMention, mentionAt, mentionOptions, mentionedTarget } from '@/lib/rooms/mentions'
@@ -481,6 +482,12 @@ export function RoomComposer({ room }: { room: Room }) {
             trackMention(box.value, box.selectionStart ?? box.value.length)
           }}
           onPaste={(e) => {
+            const { files } = pastedFiles(e.clipboardData?.items ?? [])
+            if (files.length > 0 && !pasteIsTextFirst(e.clipboardData)) {
+              e.preventDefault()
+              void dropFiles(files)
+              return
+            }
             // Files copied in GNOME Files paste as URIs, not files. Only its
             // own clipboard type is trusted; forgeable text stays text here.
             const named = isPlatformTauri() ? pasteFilePaths(e.clipboardData) : null
