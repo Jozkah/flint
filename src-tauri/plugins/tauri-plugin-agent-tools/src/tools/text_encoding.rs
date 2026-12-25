@@ -26,7 +26,7 @@ pub fn decode(bytes: Vec<u8>) -> Option<Decoded> {
         Some(encoding) => (encoding, &bytes[2..]),
         None => {
             let is_control = |b: &u8| *b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0C | 0x1B);
-            if bytes.iter().any(is_control) {
+            if bytes.iter().any(is_control) || mostly_utf8(&bytes) {
                 return None;
             }
             let mut detector = EncodingDetector::new();
@@ -37,6 +37,17 @@ pub fn decode(bytes: Vec<u8>) -> Option<Decoded> {
     let text = encoding.decode_without_bom_handling_and_without_replacement(body)?.into_owned();
     // What would not come back as it was is not touched.
     (encode(&text, encoding).ok()? == bytes).then_some(Decoded { text, encoding })
+}
+
+/// Whether this is a UTF-8 file with a broken byte in it, or one that was cut off,
+/// and no older encoding: those seldom form a character of UTF-8 by chance.
+fn mostly_utf8(bytes: &[u8]) -> bool {
+    let (mut whole, mut broken) = (0, 0);
+    for chunk in bytes.utf8_chunks() {
+        whole += chunk.valid().chars().filter(|c| !c.is_ascii()).count();
+        broken += usize::from(!chunk.invalid().is_empty());
+    }
+    whole >= broken
 }
 
 /// `text` as a file in `encoding`, or the character that it does not have.
@@ -91,5 +102,14 @@ mod tests {
             assert!(decode(bytes.to_vec()).is_none(), "{bytes:?}");
         }
         assert_eq!(decode(Vec::new()).unwrap().text, "");
+    }
+
+    /// As windows-1252 it would read "GrÃ¶ÃŸe", and what is put in would be written so.
+    #[test]
+    fn a_damaged_utf_8_file_is_not_taken_for_an_old_one() {
+        let good = "Größe und Köln\nдве строки\n".as_bytes();
+        for damaged in [[good, b"it\x92s\n"].concat(), good[..5].to_vec(), [good, &[0xE2, 0x82]].concat()] {
+            assert!(decode(damaged.clone()).is_none(), "{}", String::from_utf8_lossy(&damaged));
+        }
     }
 }
