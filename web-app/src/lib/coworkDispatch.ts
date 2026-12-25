@@ -115,7 +115,8 @@ export type DispatchContext = {
   /**
    * The conversation this call's approval prompts belong to, when it is not
    * `sessionId` (a room participant runs under `roomId--participantId`; its
-   * prompts belong to the room).
+   * prompts belong to the room. A subagent in its own checkout runs under its
+   * own id; its prompts belong to the session).
    */
   approvalThreadId?: string
   /**
@@ -684,8 +685,6 @@ export async function dispatchCoworkTool(
 }
 
 const READ_ONLY_TIMEOUT_MS = 45_000
-/** How long a read may sit on a question to the user before it is given up. */
-const APPROVAL_WAIT_MAX_MS = 10 * 60_000
 const BOUNDED_READ_TOOLS = new Set([
   'read', 'ls', 'find', 'grep', 'web_search', 'web_fetch', 'image_search',
   'chat_read',
@@ -725,9 +724,7 @@ function boundedToolCall(
     const finish = (outcome: ToolOutcome) => {
       if (settled) return
       settled = true
-      if (timer) clearTimeout(timer)
-      unregisterStop()
-      signal?.removeEventListener('abort', stop)
+      release()
       resolve(outcome)
     }
     const stop = () => finish({ output: 'Tool stopped before it returned.', isError: true })
@@ -739,7 +736,7 @@ function boundedToolCall(
       })
       dropQuestions()
     }
-    // A call that ended without its answer takes its question with it. Left
+    // A call stopped before its answer takes its question with it. Left
     // open, the question held the clock of every later call, was counted as
     // waiting with no card to answer it on, and answering it still ran the
     // call after the model was told it did not run.
@@ -755,48 +752,51 @@ function boundedToolCall(
       }
     }
     const unregisterStop = registerToolCallStop(call.toolCallId, stoppedByUser)
-    // Time spent waiting for the user is not the tool being slow: while a
-    // question of this session is open the clock is held, and only a question
-    // left unanswered for a long time ends the call, saying so.
-    const waitingOn = () => {
-      const open = allApprovalRequests(useToolApprovalRequests.getState()).filter(
-        (a) => a.threadId === ctx.sessionId
-      )
-      return open.find((a) => a.toolCallId === call.toolCallId) ?? open[0]
-    }
-    const startedAt = Date.now()
     const limit = limitFor(call.toolName)
     const arm = (ms: number): ReturnType<typeof setTimeout> =>
       setTimeout(() => {
-        const asked = waitingOn()
-        if (asked && Date.now() - startedAt < APPROVAL_WAIT_MAX_MS) {
-          timer = arm(limit ?? READ_ONLY_TIMEOUT_MS)
-          return
-        }
-        if (!asked && isShellTool(call.toolName)) {
+        if (isShellTool(call.toolName)) {
           // The backend never answered: stop whatever it is still running.
           void stopBackendCall(ctx.sessionId, call.toolCallId)
         }
-        const seconds = Math.round((limit ?? READ_ONLY_TIMEOUT_MS) / 1000)
+        const seconds = Math.round(ms / 1000)
         finish({
-          output: asked
-            ? `ERROR: ${call.toolName} did not run: it was waiting for the user's approval (${asked.toolName}) and the approval was never answered.`
-            : isShellTool(call.toolName)
-              ? `ERROR: ${call.toolName} timed out after ${seconds} seconds with no answer and was stopped; any process it started was killed. No result is available.`
-              : `ERROR: ${call.toolName} timed out after ${seconds} seconds`,
+          output: isShellTool(call.toolName)
+            ? `ERROR: ${call.toolName} timed out after ${seconds} seconds with no answer and was stopped; any process it started was killed. No result is available.`
+            : `ERROR: ${call.toolName} timed out after ${seconds} seconds`,
           isError: true,
         })
-        dropQuestions()
       }, ms)
-    let timer: ReturnType<typeof setTimeout> | undefined =
-      limit !== undefined ? arm(limit) : undefined
+    // Time spent waiting for the user is not the tool being slow. The clock
+    // stops while a question of this session or of this call is open, however
+    // long that is, and starts afresh with the answer. Giving up instead told
+    // the model the call had failed; it asked again, and a run whose user was
+    // away ended as a loop.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let held: boolean | undefined
+    const holdWhileAsking = () => {
+      if (limit === undefined) return
+      const asking = allApprovalRequests(useToolApprovalRequests.getState()).some(
+        (a) => a.threadId === ctx.sessionId || a.toolCallId === call.toolCallId
+      )
+      if (asking === held) return
+      held = asking
+      clearTimeout(timer)
+      timer = asking ? undefined : arm(limit)
+    }
+    const unsubscribe = useToolApprovalRequests.subscribe(holdWhileAsking)
+    const release = () => {
+      clearTimeout(timer)
+      unsubscribe()
+      unregisterStop()
+      signal?.removeEventListener('abort', stop)
+    }
+    holdWhileAsking()
     signal?.addEventListener('abort', stop, { once: true })
     void routeCoworkTool(call, ctx, signal).then(finish, (error) => {
       if (settled) return
       settled = true
-      if (timer) clearTimeout(timer)
-      unregisterStop()
-      signal?.removeEventListener('abort', stop)
+      release()
       reject(error)
     })
   })

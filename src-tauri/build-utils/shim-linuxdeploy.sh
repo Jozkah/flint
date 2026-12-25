@@ -21,7 +21,10 @@ export XDG_CACHE_HOME=${PWD}/.cache
 
 LINUXDEPLOY_VER="1-alpha-20251107-1"
 LINUXDEPLOY="$XDG_CACHE_HOME/tauri/linuxdeploy-$LINUXDEPLOY_VER-${ARCH}.AppImage"
-SYMLINK="$XDG_CACHE_HOME/tauri/linuxdeploy-${ARCH}.AppImage"
+# The name the bundler of the pinned @tauri-apps/cli looks for: the commit is
+# LINUXDEPLOY_COMMIT_HASH in tauri-bundler's appimage/linuxdeploy.rs. Under any
+# other name it downloads and runs a linuxdeploy of its own (checked below).
+SYMLINK="$XDG_CACHE_HOME/tauri/linuxdeploy-07333c6-${ARCH}.AppImage"
 
 mkdir -p "$XDG_CACHE_HOME/tauri"
 
@@ -87,3 +90,15 @@ fi
 export LINUXDEPLOY_EXCLUDED_LIBRARIES="${LINUXDEPLOY_EXCLUDED_LIBRARIES:+$LINUXDEPLOY_EXCLUDED_LIBRARIES;}$EXCLUDED_LIBRARIES"
 
 "$@"
+
+# A linuxdeploy that is neither the pinned one nor the link to it was fetched by
+# the bundler, so the pin and the exclusions above did not apply to this build.
+for found in "$XDG_CACHE_HOME"/tauri/linuxdeploy-*"${ARCH}.AppImage"; do
+  case "$found" in
+    "$LINUXDEPLOY"|*/linuxdeploy-plugin-*) continue ;;
+  esac
+  if [ -f "$found" ] && [ ! -L "$found" ]; then
+    echo "The bundler used its own linuxdeploy ($found) instead of the pinned one. Update SYMLINK in $0 to that name." >&2
+    exit 1
+  fi
+done

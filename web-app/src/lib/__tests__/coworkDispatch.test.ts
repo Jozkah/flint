@@ -110,7 +110,7 @@ describe('dispatchCoworkTool', () => {
     expect(controller.signal.aborted).toBe(false)
   })
 
-  it('does not report an unanswered approval as the read timing out', async () => {
+  it('holds the clock of a read for as long as a question is open', async () => {
     vi.useFakeTimers()
     const { useToolApprovalRequests } = await import('@/hooks/useToolApprovalRequests')
     const waiting = useToolApprovalRequests
@@ -121,12 +121,12 @@ describe('dispatchCoworkTool', () => {
       const pending = dispatchCoworkTool(call('ls', { path: 'C:\\Users\\NotMe' }), ctx())
       let done = false
       void pending.then(() => { done = true })
-      await vi.advanceTimersByTimeAsync(120_000)
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
       expect(done).toBe(false)
-      await vi.advanceTimersByTimeAsync(10 * 60_000)
-      const out = await pending
-      expect(out.output).toMatch(/waiting for the user's approval \(attach_folder\).*never answered/)
-      expect(out.output).not.toMatch(/timed out/)
+      // Answered, and the backend still says nothing: now it is the read's time.
+      useToolApprovalRequests.setState({ pending: {}, queued: {} })
+      await vi.advanceTimersByTimeAsync(45_000)
+      expect((await pending).output).toBe('ERROR: ls timed out after 45 seconds')
     } finally {
       vi.useRealTimers()
       useToolApprovalRequests.setState({ pending: {}, queued: {} })
@@ -134,7 +134,7 @@ describe('dispatchCoworkTool', () => {
     }
   })
 
-  describe('a question nobody answered', () => {
+  describe('a question the user has not answered yet', () => {
     // As the run's own hook asks: under the call's id, in the session.
     const asking = async () => {
       const { useToolApprovalRequests, allApprovalRequests } = await import(
@@ -155,37 +155,68 @@ describe('dispatchCoworkTool', () => {
       }
     }
 
-    it('goes away with the call that gave up on it, and can no longer run it', async () => {
+    // The run this came from: away for ten minutes, the user came back to a
+    // call reported as failed, the model asked again, and the third unanswered
+    // question ended the run for "failing the same way".
+    it('is still there an hour later, and the call runs once it is allowed', async () => {
       vi.useFakeTimers()
       try {
         const ask = await asking()
-        const pending = dispatchCoworkTool(call('bash', { command: 'git restore .' }), ask.ctx)
-        await vi.advanceTimersByTimeAsync(1000)
+        const pending = dispatchCoworkTool(call('bash', { command: 'git push' }), ask.ctx)
+        let done = false
+        void pending.then(() => { done = true })
+        await vi.advanceTimersByTimeAsync(60 * 60_000)
+        expect(done).toBe(false)
         expect(ask.open()).toHaveLength(1)
-        await vi.advanceTimersByTimeAsync(10 * 60_000)
-        expect((await pending).output).toMatch(/approval \(bash\) and the approval was never answered/)
-        expect(ask.open()).toHaveLength(0)
+        expect(executeAgentTool).not.toHaveBeenCalled()
         ask.allow('c1')
         await vi.advanceTimersByTimeAsync(1000)
-        expect(executeAgentTool).not.toHaveBeenCalled()
+        await expect(pending).resolves.toMatchObject({ output: 'ok' })
+        expect(executeAgentTool).toHaveBeenCalledTimes(1)
       } finally {
         vi.useRealTimers()
       }
     })
 
-    it('does not hold the calls that come after it', async () => {
+    it('leaves the call its full time once it is answered', async () => {
       vi.useFakeTimers()
       try {
         const ask = await asking()
-        const first = dispatchCoworkTool(call('bash', { command: 'x' }), ask.ctx)
-        await vi.advanceTimersByTimeAsync(10 * 60_000 + 1000)
-        await first
         executeAgentTool.mockImplementationOnce(() => new Promise(() => {}))
-        const read = dispatchCoworkTool({ ...call('read', { path: 'a' }), toolCallId: 'c2' }, ask.ctx)
-        await vi.advanceTimersByTimeAsync(45_000)
-        await expect(read).resolves.toMatchObject({
-          output: 'ERROR: read timed out after 45 seconds',
+        const pending = dispatchCoworkTool(call('bash', { command: 'x' }), ask.ctx)
+        let done = false
+        void pending.then(() => { done = true })
+        await vi.advanceTimersByTimeAsync(9 * 60_000)
+        ask.allow('c1')
+        await vi.advanceTimersByTimeAsync(9 * 60_000)
+        expect(executeAgentTool).toHaveBeenCalledTimes(1)
+        expect(done).toBe(false)
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect((await pending).output).toMatch(/bash timed out after 600 seconds/)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    // A helper in its own checkout and a room participant run under an id of
+    // their own; the question is filed under the chat that shows it.
+    it('holds the clock when it is filed under the chat the call belongs to', async () => {
+      vi.useFakeTimers()
+      try {
+        const ask = await asking()
+        const pending = dispatchCoworkTool(call('bash', { command: 'git push' }), {
+          ...ask.ctx,
+          sessionId: 's1--helper',
+          approvalThreadId: 's1',
         })
+        let done = false
+        void pending.then(() => { done = true })
+        await vi.advanceTimersByTimeAsync(60 * 60_000)
+        expect(done).toBe(false)
+        expect(ask.open()).toHaveLength(1)
+        ask.allow('c1')
+        await vi.advanceTimersByTimeAsync(1000)
+        await expect(pending).resolves.toMatchObject({ output: 'ok' })
       } finally {
         vi.useRealTimers()
       }
@@ -202,24 +233,20 @@ describe('dispatchCoworkTool', () => {
       expect(executeAgentTool).not.toHaveBeenCalled()
     })
 
-    it('leaves the question of another call open, and names its own', async () => {
-      vi.useFakeTimers()
-      try {
-        const ask = await asking()
-        const other = dispatchCoworkTool(
-          { ...call('write', { path: 'a', content: 'x' }), toolCallId: 'c0' },
-          ask.ctx
-        )
-        await vi.advanceTimersByTimeAsync(1000)
-        const pending = dispatchCoworkTool(call('bash', { command: 'x' }), ask.ctx)
-        await vi.advanceTimersByTimeAsync(10 * 60_000)
-        expect((await pending).output).toMatch(/approval \(bash\)/)
-        expect(ask.open().map((a) => a.toolCallId)).toEqual(['c0'])
-        ask.allow('c0')
-        await expect(other).resolves.toMatchObject({ output: 'ok' })
-      } finally {
-        vi.useRealTimers()
-      }
+    it('stays open when another waiting call is stopped', async () => {
+      const ask = await asking()
+      const other = dispatchCoworkTool(
+        { ...call('write', { path: 'a', content: 'x' }), toolCallId: 'c0' },
+        ask.ctx
+      )
+      const pending = dispatchCoworkTool(call('bash', { command: 'x' }), ask.ctx)
+      await vi.waitFor(() => expect(ask.open()).toHaveLength(2))
+      const { stopToolCall } = await import('@/lib/toolCallStop')
+      stopToolCall('s1', 'c1')
+      await pending
+      expect(ask.open().map((a) => a.toolCallId)).toEqual(['c0'])
+      ask.allow('c0')
+      await expect(other).resolves.toMatchObject({ output: 'ok' })
     })
   })
 

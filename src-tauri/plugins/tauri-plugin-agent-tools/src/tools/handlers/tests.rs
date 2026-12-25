@@ -5132,8 +5132,7 @@ async fn memory_propose_needs_content() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The same fact twice confirms rather than multiplying: the id is derived
-/// from the content.
+/// The same fact twice confirms rather than multiplying.
 #[tokio::test]
 async fn memory_propose_does_not_multiply_a_repeated_fact() {
     let root = unique_root();
@@ -5144,6 +5143,144 @@ async fn memory_propose_does_not_multiply_a_repeated_fact() {
     let _ = execute_text(lookup("memory_propose").unwrap(), &args, &ctx).await;
     let _ = execute_text(lookup("memory_propose").unwrap(), &args, &ctx).await;
     assert_eq!(stored(&store).len(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A fact saved in `session` at an earlier second, through the same gate the
+/// tool uses, so its id differs from the one a proposal made now would get.
+fn saved_earlier(store: &Path, session: &str, content: &str) -> crate::memory::record::MemoryId {
+    use crate::memory::inferred::{decide, Context, Decision};
+    let decision = decide(
+        crate::memory::record::MemoryId::new(format!("mem-1000-{session}")),
+        content,
+        &[],
+        &Context {
+            scope: crate::memory::record::Scope::Session,
+            project_id: None,
+            session_id: Some(session),
+            temporary: false,
+            now: 1_000,
+            automatically_save: true,
+        },
+    );
+    let Decision::Save(proposal) = decision else {
+        panic!("expected a save, got {decision:?}");
+    };
+    crate::memory::create::commit(store, &proposal).expect("commit")
+}
+
+/// The id embeds the clock, so a repeat in a later second gets a new one. It
+/// must still confirm the memory that is there, not add a copy.
+#[tokio::test]
+async fn memory_propose_confirms_a_fact_saved_in_an_earlier_second() {
+    let root = unique_root();
+    let store = root.join("store");
+    allow_automatic(&store);
+    let content = "The user prefers tabs over spaces.";
+    let first = saved_earlier(&store, "chat-a", content);
+    let ctx = propose_ctx(&root, &store, false);
+    let out = execute_text(
+        lookup("memory_propose").unwrap(),
+        &json!({ "content": content }),
+        &ctx,
+    )
+    .await;
+    assert_eq!(stored(&store), [content], "a repeat must confirm, not add a row");
+    let record = &crate::memory::store::load(&store, crate::memory::record::Scope::Session).records[0];
+    assert_eq!(record.id, first);
+    assert_eq!(record.created_at, 1_000);
+    assert!(record.updated_at > 1_000);
+    assert_eq!(record.last_confirmed_at, Some(record.updated_at));
+    assert!(out.starts_with("Remembered"), "{out}");
+    assert!(out.ends_with(first.as_str()), "the reply must name the memory that exists: {out}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Another chat's memory is not this chat's to confirm, even word for word.
+#[tokio::test]
+async fn memory_propose_never_confirms_another_chats_memory() {
+    let root = unique_root();
+    let store = root.join("store");
+    allow_automatic(&store);
+    let content = "The user prefers tabs over spaces.";
+    let theirs = saved_earlier(&store, "chat-b", content);
+    let ctx = propose_ctx(&root, &store, false);
+    let _ = execute_text(
+        lookup("memory_propose").unwrap(),
+        &json!({ "content": content }),
+        &ctx,
+    )
+    .await;
+    let records = crate::memory::store::load(&store, crate::memory::record::Scope::Session).records;
+    assert_eq!(records.len(), 2, "each chat keeps its own");
+    let other = records.iter().find(|r| r.id == theirs).expect("chat-b's memory");
+    assert_eq!((other.updated_at, other.last_confirmed_at), (1_000, None));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An expired memory reaches no prompt, so confirming it would lose the fact.
+#[tokio::test]
+async fn memory_propose_saves_a_fact_again_once_the_old_one_expired() {
+    let root = unique_root();
+    let store = root.join("store");
+    allow_automatic(&store);
+    let content = "The user prefers tabs over spaces.";
+    saved_earlier(&store, "chat-a", content);
+    crate::memory::store::update(&store, crate::memory::record::Scope::Session, |records| {
+        records[0].expires_at = Some(2_000);
+        Ok((true, ()))
+    })
+    .expect("expire");
+    let ctx = propose_ctx(&root, &store, false);
+    let _ = execute_text(
+        lookup("memory_propose").unwrap(),
+        &json!({ "content": content }),
+        &ctx,
+    )
+    .await;
+    let records = crate::memory::store::load(&store, crate::memory::record::Scope::Session).records;
+    let now = records.iter().map(|r| r.updated_at).max().unwrap();
+    assert_eq!(records.iter().filter(|r| r.is_usable(now)).count(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Asked twice, one question waits.
+#[tokio::test]
+async fn memory_propose_asks_once_about_a_repeated_proposal() {
+    let root = unique_root();
+    let store = root.join("store");
+    let ctx = propose_ctx(&root, &store, false);
+    let args = json!({"content": "The user prefers tabs over spaces."});
+    let _ = execute_text(lookup("memory_propose").unwrap(), &args, &ctx).await;
+    // Move the waiting question to an earlier second, id included.
+    crate::memory::store::update(&store, crate::memory::record::Scope::Session, |records| {
+        records[0].id = crate::memory::record::MemoryId::new("mem-1000-earlier");
+        Ok((true, ()))
+    })
+    .expect("backdate");
+    let _ = execute_text(lookup("memory_propose").unwrap(), &args, &ctx).await;
+    assert_eq!(stored(&store).len(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// With automatic saving off a repeat of a fact already saved is not a
+/// question: approving it would leave two identical memories.
+#[tokio::test]
+async fn memory_propose_does_not_ask_about_a_fact_already_saved() {
+    let root = unique_root();
+    let store = root.join("store");
+    let content = "The user prefers tabs over spaces.";
+    let first = saved_earlier(&store, "chat-a", content);
+    let ctx = propose_ctx(&root, &store, false);
+    let out = execute_text(
+        lookup("memory_propose").unwrap(),
+        &json!({ "content": content }),
+        &ctx,
+    )
+    .await;
+    assert_eq!(stored(&store), [content], "nothing new may be stored: {out}");
+    assert!(out.starts_with("Remembered"), "{out}");
+    assert!(out.ends_with(first.as_str()), "{out}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
