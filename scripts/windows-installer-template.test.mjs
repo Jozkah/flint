@@ -45,6 +45,26 @@ test('Windows installer ships the phone app the way the MSI does', async () => {
   )
 })
 
+// The bundler writes its own utils.nsh and English.nsh next to this template, so
+// a CLI update can ask for something only its own template has. Without these,
+// makensis stops ("RestartManager_StartSession" not found) or shows no text.
+test('Windows installer matches what the bundler\'s utils.nsh needs', async () => {
+  for (const path of [
+    '../src-tauri/tauri.bundle.windows.nsis.base.template',
+    '../src-tauri/tauri.bundle.windows.nsis.template',
+  ]) {
+    const template = await readFile(new URL(path, import.meta.url), 'utf8')
+    assert.match(template, /!include "Win\\RestartManager\.nsh"/, path)
+    assert.doesNotMatch(template, /choowHowToInstall/, path)
+    // A path, not a name: a bare name closes nothing.
+    const checks = [...template.matchAll(/!insertmacro CheckIfAppIsRunning "([^"]*)"/g)]
+    assert.equal(checks.length, 3, path)
+    for (const [, target] of checks) {
+      assert.match(target, /^\$(INSTDIR|4)\\\$\{MAINBINARYNAME\}\.exe$/, path)
+    }
+  }
+})
+
 test('Windows installer does not invoke a missing signing script', async () => {
   for (const path of [
     '../src-tauri/tauri.bundle.windows.nsis.base.template',

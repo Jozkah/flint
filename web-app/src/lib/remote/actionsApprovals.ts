@@ -34,6 +34,12 @@ export function approvalHandlers(ctx: ActionContext): Pick<RemoteHandlers, 'appr
       if (p.decision === 'allow' && !pending.scopes.includes(scope)) {
         throw new RemoteRpcError('bad_params', 'That permission is not offered for this request')
       }
+      if (p.decision === 'allow' && p.choice !== undefined) {
+        if (!pending.choices?.includes(p.choice)) {
+          throw new RemoteRpcError('bad_params', 'That option is not offered for this request')
+        }
+        a.chooseApproval(pending.toolCallId, requestId, p.choice)
+      }
       a.resolveApproval(
         pending.toolCallId,
         requestId,

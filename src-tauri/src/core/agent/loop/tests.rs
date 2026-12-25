@@ -6526,6 +6526,105 @@ fn advertised_names(allowed: Option<&std::collections::HashSet<String>>) -> Vec<
         .collect()
 }
 
+/// `git_read` is for a role whose allowlist names it. A run with no allowlist
+/// holds `git`, which does the same and more, so it is not offered both.
+#[test]
+fn git_read_is_offered_only_to_a_run_whose_allowlist_names_it() {
+    let set = |names: &[&str]| -> std::collections::HashSet<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    };
+    assert!(!advertised_names(None).contains(&"git_read".to_string()));
+    assert_eq!(advertised_names(Some(&set(&["read", "git_read"]))), ["read", "git_read"]);
+    assert_eq!(advertised_names(Some(&set(&["read"]))), ["read"]);
+}
+
+/// A run whose own allowlist holds no Git tool cannot hand one to a child.
+/// The allowlist is not a rule, so it is turned into one for the child.
+#[test]
+fn a_run_without_git_denies_git_read_to_its_children() {
+    let set = |names: &[&str]| -> std::collections::HashSet<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    };
+    let child = tauri_plugin_agent_tools::subject::Subject::NamedAgent("reviewer".to_string());
+    let lends = |allowed: Option<&std::collections::HashSet<String>>| {
+        !child_permissions(&ToolPermissions::allow_all(), allowed).is_denied("git_read", &child)
+    };
+    assert!(lends(None));
+    assert!(lends(Some(&set(&["read", "git", "task"]))));
+    assert!(lends(Some(&set(&["read", "git_read", "task"]))));
+    assert!(!lends(Some(&set(&["read", "bash", "task"]))));
+    // The run's own rules reach the child as they did.
+    let own = ToolPermissions::new(PermissionDefault::Allow, &[], &["bash".to_string()], &[]);
+    assert!(child_permissions(&own, Some(&set(&["read"]))).is_denied("bash", &child));
+}
+
+/// A read-only role, on the surface that approves everything: it sees the
+/// diff, and neither `git_read` nor a forged `git` call changes anything.
+#[tokio::test]
+async fn a_read_only_role_reads_git_and_cannot_change_it_under_auto_approval() {
+    let Some(bin) = tauri_plugin_agent_tools::tools::git_native::discover_git() else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("jan_loop_role_git_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("create root");
+    let git = |args: &[&str]| -> String {
+        let out = std::process::Command::new(&bin)
+            .current_dir(&root)
+            .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(root.join("a.txt"), "one\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "first"]);
+    std::fs::write(root.join("a.txt"), "one\nuncommitted\n").unwrap();
+    let state = || (git(&["rev-parse", "HEAD"]), git(&["for-each-ref"]), git(&["status", "--porcelain"]));
+    let before = state();
+
+    for role in crate::core::agent::roles::ROLES.iter().filter(|r| r.read_only) {
+        let (tx, _rx) = mpsc::unbounded_channel::<StreamEvent>();
+        let registry: PermissionRegistry = Arc::new(Mutex::new(HashMap::new()));
+        let mut invoker = build_invoker_for(
+            root.clone(),
+            tx,
+            registry,
+            ToolPermissions::allow_all(),
+            tauri_plugin_agent_tools::subject::Subject::NamedAgent(role.name.to_string()),
+        );
+        invoker.auto_approve = true;
+        invoker.allowed_tools = Some(role.tools.iter().map(|t| t.to_string()).collect());
+        let call = |id: &str, name: &str, args: serde_json::Value| {
+            serde_json::json!({ "id": id, "type": "function",
+                "function": { "name": name, "arguments": serde_json::json!({ "args": args }).to_string() } })
+        };
+        let calls = [
+            call("diff", "git_read", json!(["diff"])),
+            call("commit", "git_read", json!(["commit", "-am", "x"])),
+            call("restore", "git_read", json!(["restore", "a.txt"])),
+            call("push", "git_read", json!(["push", "origin", "main"])),
+            call("smuggle", "git_read", json!(["branch", "--color", "x"])),
+            call("git", "git", json!(["restore", "a.txt"])),
+        ];
+        let out = tokio::time::timeout(std::time::Duration::from_secs(60), invoker.invoke(&calls))
+            .await
+            .expect("neither a read nor a refusal waits on a prompt")
+            .expect("dispatch");
+        let of = |id: &str| out.iter().find(|o| o.id == id).unwrap();
+        assert!(of("diff").content.contains("+uncommitted"), "{}: {}", role.name, of("diff").content);
+        for id in ["commit", "restore", "push", "smuggle"] {
+            assert!(of(id).content.contains("ERROR: git_read: "), "{} {id}: {}", role.name, of(id).content);
+        }
+        assert_eq!(of("git").refusal, Some(HarnessRefusal::ToolNotOffered), "{}", role.name);
+        assert_eq!(state(), before, "{} changed the repository", role.name);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// `profile = "full"`, or no section at all, advertises exactly what a run
 /// without the feature did; `minimal` advertises exactly the coding set
 /// and `ask`, and never anything the full list lacked.

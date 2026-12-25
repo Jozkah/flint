@@ -2,15 +2,37 @@
 // and preview panels read them.
 
 import { projectListDir, projectReadFile } from '@janhq/tauri-plugin-agent-tools-api'
-import { collectCodeFileDiffs, changedLines } from '@/lib/coworkDiffs'
+import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
+import { toAssetUrl } from '@/lib/assetPath'
+import { changedLines } from '@/lib/coworkDiffs'
 import { detectLanguage, relativeToRoot } from '@/lib/coworkCode'
 import { artifactsFromTurns } from '@/lib/coworkArtifacts'
-import { MAX_PREVIEW_BYTES, previewKindFor } from '@/lib/coworkPreview'
+import { MAX_PREVIEW_BYTES, previewKindFor, readTextCapped, resolveInRoot } from '@/lib/coworkPreview'
 import { coworkTurnsOf } from './sessionViews'
 import { currentLivePreview } from './preview'
 import type { RemoteExtras } from './extras'
 import type { CoworkPreviewResult } from './protocol'
-import { t, dataFolder, messageOf } from './appExtrasShared'
+import { t, coworkDiffsOf, dataFolder, messageOf, sandboxOf } from './appExtrasShared'
+
+/** The tree a session works in, as the desktop's file explorer shows it: its
+ * worktree when it has one, else the attached folder. */
+const treeOf = (session: { id: string; folder: string | null; access?: string }): string | null =>
+  (session.access === 'managed-worktree' ? useCoworkWorktrees.getState().bySession[session.id]?.path : undefined) ??
+  session.folder
+
+/** A file the session made in its own folder, read as the desktop's preview
+ * reads it; undefined when it is not there, null when it is too large. */
+async function sandboxText(sessionId: string, path: string): Promise<string | null | undefined> {
+  const root = await sandboxOf(sessionId)
+  const abs = root ? resolveInRoot(root, path) : null
+  if (!abs) return undefined
+  try {
+    const res = await fetch(await toAssetUrl(abs))
+    return res.ok ? await readTextCapped(res, MAX_PREVIEW_BYTES) : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** Cowork: the session's files and previews. */
 export const coworkExtras: Pick<RemoteExtras, 'coworkFiles' | 'coworkFile' | 'coworkPreview'> = {
@@ -18,7 +40,7 @@ export const coworkExtras: Pick<RemoteExtras, 'coworkFiles' | 'coworkFile' | 'co
   coworkFiles: async (id, path) => {
     const found = coworkTurnsOf(id)
     if (!found) return null
-    const folder = found.session.folder
+    const folder = treeOf(found.session)
     if (!folder) return { root: null, entries: [], truncated: false }
     const listing = await projectListDir(await dataFolder(), folder, path)
     return { root: folder, entries: listing.entries, truncated: listing.truncated }
@@ -26,8 +48,8 @@ export const coworkExtras: Pick<RemoteExtras, 'coworkFiles' | 'coworkFile' | 'co
   coworkFile: async (id, path) => {
     const found = coworkTurnsOf(id)
     if (!found) return null
-    const folder = found.session.folder
-    const diffs = collectCodeFileDiffs(found.turns, found.subagents)
+    const folder = treeOf(found.session)
+    const diffs = await coworkDiffsOf(found)
     const touched = diffs.map((d) => relativeToRoot(folder, d.path))
     const diff = diffs.find((d) => relativeToRoot(folder, d.path) === path)
     const changed: Record<number, 'add' | 'mod'> = {}
@@ -55,7 +77,7 @@ export const coworkExtras: Pick<RemoteExtras, 'coworkFiles' | 'coworkFile' | 'co
   coworkPreview: async (id, path) => {
     const found = coworkTurnsOf(id)
     if (!found) return null
-    const folder = found.session.folder
+    const folder = treeOf(found.session)
     const artifacts = artifactsFromTurns(found.turns, folder)
       .map((a) => relativeToRoot(folder, a.path))
       .filter((p) => ['html', 'svg', 'markdown', 'text'].includes(previewKindFor(p)))
@@ -66,9 +88,14 @@ export const coworkExtras: Pick<RemoteExtras, 'coworkFiles' | 'coworkFile' | 'co
     if (!chosen) return empty
     const raw = previewKindFor(chosen)
     const kind: CoworkPreviewResult['kind'] = raw === 'html' || raw === 'svg' || raw === 'markdown' || raw === 'text' || raw === 'image' ? raw : 'other'
-    if (!folder) return { ...empty, kind, note: t('remote:phone.previewNoFolder') }
     if (kind === 'image' || kind === 'other') return { ...empty, kind, note: t('remote:phone.previewOnComputer') }
     try {
+      // What the session made is in its own folder unless it may write to the
+      // project. Only files it made are read from there.
+      const made = artifacts.includes(chosen) ? await sandboxText(id, chosen) : undefined
+      if (made === null) return { ...empty, kind, note: t('remote:phone.previewTooLarge') }
+      if (made !== undefined) return { ...empty, kind, content: made }
+      if (!folder) return { ...empty, kind, note: t('remote:phone.previewNoFolder') }
       const file = await projectReadFile(await dataFolder(), folder, chosen, false)
       if (file.oversized || file.binary || file.content.length > MAX_PREVIEW_BYTES) {
         return { ...empty, kind, note: t('remote:phone.previewTooLarge') }

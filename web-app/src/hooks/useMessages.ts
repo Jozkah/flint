@@ -6,6 +6,7 @@ import { i18n } from '@/i18n/react-i18next-compat'
 import {
   cancelPendingMessageWrites,
   schedulePersist,
+  trackMessageWrite,
 } from '@/lib/messageWriteQueue'
 
 type MessageState = {
@@ -57,7 +58,7 @@ export const useMessages = create<MessageState>()((set, get) => ({
     // it is still the object added above: an updateMessage (error metadata,
     // branch relinking) made while the write was in flight is newer than the
     // echo and must not be reverted by it.
-    return getServiceHub().messages().createMessage(newMessage).then((createdMessage) => {
+    const write = getServiceHub().messages().createMessage(newMessage).then((createdMessage) => {
       set((state) => ({
         messages: {
           ...state.messages,
@@ -71,6 +72,7 @@ export const useMessages = create<MessageState>()((set, get) => ({
       console.error('Failed to persist message:', error)
       toast.error(i18n.t('common:messageSaveFailed'))
     })
+    return trackMessageWrite(message.thread_id, write)
   },
   updateMessage: (message) => {
     const updatedMessage = {

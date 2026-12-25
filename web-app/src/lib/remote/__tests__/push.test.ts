@@ -42,8 +42,15 @@ describe('push notices', () => {
     expect(n).toMatchObject({ category: 'approval', requestId: 'r1', url: '/m/#/cowork/s1', tag: 'approval-r1', body: 'Fix CI: Run shell' })
   })
 
+  it('offers no answer on the notification when the card says more', () => {
+    const n = approvalNotice({ requestId: 'r1', toolName: 'write', threadId: 's1', secret: [{}] }, { kind: 'cowork' })
+    expect(n.requestId).toBeUndefined()
+    expect(n.tag).toBe('approval-r1')
+  })
+
   it('run endings pick their category', () => {
     expect(runEndNotice('cowork', 's', 'T', undefined).category).toBe('runFinished')
+    expect(runEndNotice('cowork', 's', 'T', { stoppedBy: 'done' })).toMatchObject({ category: 'runFinished', title: 'Run finished' })
     expect(runEndNotice('chat', 'c', 'T', undefined).category).toBe('chatReply')
     expect(runEndNotice('cowork', 's', 'T', { errorText: 'boom' })).toMatchObject({ category: 'runFailed', title: 'Run failed' })
     expect(runEndNotice('cowork', 's', 'T', { stoppedBy: 'user' }).title).toBe('Run stopped')

@@ -62,13 +62,21 @@ export function toolLabel(s: RemoteToolStep): string {
   return t('format.used', { name: s.name })
 }
 
-/** A readable default name for this phone. */
-export function guessDeviceName(ua: string = globalThis.navigator?.userAgent ?? ''): string {
+/** A readable default name for this device. */
+export function guessDeviceName(
+  ua: string = globalThis.navigator?.userAgent ?? '',
+  touchPoints: number = globalThis.navigator?.maxTouchPoints ?? 0
+): string {
   if (/iPhone/.test(ua)) return 'iPhone'
-  if (/iPad/.test(ua)) return 'iPad'
+  // An iPad's browser says it is a Mac, but no Mac has a touch screen.
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && touchPoints > 1)) return 'iPad'
   const android = ua.match(/Android [\d.]+; ([^;)]+?)(?: Build|\))/)
   if (android?.[1] && !/^K$/.test(android[1].trim())) return android[1].trim()
   if (/Android/.test(ua)) return t('format.androidPhone')
+  // Edge and Opera name Chrome too, and Chrome names Safari.
+  const browser = [['Edg/', 'Edge'], ['OPR/', 'Opera'], ['Firefox/', 'Firefox'], ['Chrome/', 'Chrome'], ['Safari/', 'Safari']].find(([mark]) => ua.includes(mark))?.[1]
+  const system = [['Windows', 'Windows'], ['Macintosh', 'Mac'], ['CrOS', 'ChromeOS'], ['Linux', 'Linux']].find(([mark]) => ua.includes(mark))?.[1]
+  if (browser && system) return `${browser} (${system})`
   return t('format.phone')
 }
 

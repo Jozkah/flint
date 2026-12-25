@@ -19,6 +19,7 @@ import {
   TODO_TOOL_NAME,
   WORKFLOW_TOOL_NAME,
 } from '@/lib/coworkTools'
+import { GIT_READ_TOOL_NAME } from '@/lib/gitRead'
 import { SPAWN_SESSION_TOOL_NAME } from '@/lib/spawnSession'
 import { ENTER_WORKTREE_TOOL_NAME, EXIT_WORKTREE_TOOL_NAME } from '@/lib/worktreeToolNames'
 import { MAX_SUBAGENT_STEPS } from '@/lib/coworkBudget'
@@ -347,8 +348,9 @@ export function resolveSubagent(
       // The denylist applies last, to whatever the allowlist and the parent
       // left, so it removes a tool however it got there. It needs an explicit
       // list to subtract from, so an inheriting definition starts from the
-      // parent's set.
-      allowedTools = (allowedTools ?? parentTools).filter((t) => !denied.includes(t))
+      // parent's set, which `git_read` is not part of.
+      const inherited = parentTools.filter((t) => t !== GIT_READ_TOOL_NAME)
+      allowedTools = (allowedTools ?? inherited).filter((t) => !denied.includes(t))
       if (allowedTools.every((t) => SUBAGENT_SKILL_TOOLS.includes(t))) {
         return {
           error:
@@ -467,7 +469,9 @@ export function subagentTools(
   const out: Record<string, Tool> = {}
   for (const [name, tool] of Object.entries(parentTools)) {
     if (WITHHELD_FROM_SUBAGENTS.has(name) && !(name === TASK_TOOL_NAME && canSpawn(limits))) continue
-    if (allowedTools && !allowedTools.includes(name)) continue
+    // `git_read` is lent, not held by the parent: a child that inherits the
+    // parent's set does not get it, only one whose allowlist names it.
+    if (allowedTools ? !allowedTools.includes(name) : name === GIT_READ_TOOL_NAME) continue
     out[name] = tool
   }
   return out

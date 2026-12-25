@@ -265,7 +265,7 @@ pub(super) async fn memory_write(args: &serde_json::Value, store: &Path) -> Stri
 
 pub(super) async fn memory_propose(args: &serde_json::Value, ctx: &ToolContext<'_>) -> String {
     use crate::memory::inferred::{self, Decision};
-    use crate::memory::record::{MemoryId, Scope};
+    use crate::memory::record::{MemoryId, MemoryRecord, Scope};
 
     let Some(content) = arg_str(args, "content") else {
         return "ERROR: memory_propose needs `content`.".to_string();
@@ -300,6 +300,9 @@ pub(super) async fn memory_propose(args: &serde_json::Value, ctx: &ToolContext<'
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
 
+    // Read-only here; `create::commit` writes the id down only if the memory is
+    // actually saved (#312).
+    let project_id = crate::memory::identity::project_id_read_only(ctx.project_root);
     let existing = inferred::existing_records(&store_root, scope);
     let decision = inferred::decide(
         MemoryId::new(format!("mem-{now}-{:016x}", fnv1a(content))),
@@ -307,16 +310,22 @@ pub(super) async fn memory_propose(args: &serde_json::Value, ctx: &ToolContext<'
         &existing,
         &inferred::Context {
             scope,
-            // Read-only here; `create::commit` writes the id down only if the
-            // memory is actually saved (#312).
-            project_id: Some(crate::memory::identity::project_id_read_only(ctx.project_root))
-                .as_deref(),
+            project_id: Some(&project_id),
             session_id: ctx.session_id,
             temporary: ctx.temporary,
             now,
             automatically_save: inferred::automatic_saving_enabled(ctx.store_root),
         },
     );
+
+    // A repeat confirms what is already there rather than adding, or asking
+    // about, a second copy of it.
+    let visible = |r: &MemoryRecord| r.applies_to(ctx.session_id, Some(&project_id));
+    match inferred::confirm_repeated(&store_root, &decision, visible, now) {
+        Ok(Some(id)) => return remembered(scope, &id),
+        Ok(None) => {}
+        Err(e) => return format!("ERROR: could not save that memory: {e}"),
+    }
 
     // The web app files a proposal card under `provenance.session_id`
     // (`memory_proposals_list`), which `create::propose` leaves empty: without
@@ -336,11 +345,7 @@ pub(super) async fn memory_propose(args: &serde_json::Value, ctx: &ToolContext<'
 
     match decision {
         Decision::Save(proposal) => match crate::memory::create::commit(&store_root, &proposal) {
-            Ok(id) => format!(
-                "Remembered ({}). id: {}",
-                scope_name(scope),
-                id.as_str()
-            ),
+            Ok(id) => remembered(scope, &id),
             Err(e) => format!("ERROR: could not save that memory: {e}"),
         },
         Decision::Pending { proposal, reason } => {
@@ -364,6 +369,10 @@ pub(super) async fn memory_propose(args: &serde_json::Value, ctx: &ToolContext<'
     }
 }
 
+fn remembered(scope: crate::memory::record::Scope, id: &crate::memory::record::MemoryId) -> String {
+    format!("Remembered ({}). id: {}", scope_name(scope), id.as_str())
+}
+
 pub(super) fn scope_name(scope: crate::memory::record::Scope) -> &'static str {
     use crate::memory::record::Scope;
     match scope {
@@ -373,8 +382,7 @@ pub(super) fn scope_name(scope: crate::memory::record::Scope) -> &'static str {
     }
 }
 
-/// FNV-1a over the content, so the same fact proposed twice lands on the same
-/// id and confirms rather than multiplying.
+/// FNV-1a over the content, the part of a memory's id that is not the clock.
 pub(super) fn fnv1a(bytes: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in bytes.as_bytes() {

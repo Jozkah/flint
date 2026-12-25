@@ -12,6 +12,7 @@ function mockActions(over: Partial<RemoteActions> = {}): RemoteActions {
     chatBusy: vi.fn(() => false),
     createChat: vi.fn(async () => 'c-new'),
     setWebSearch: vi.fn(),
+    setSessionWebSearch: vi.fn(),
     setChatReasoning: vi.fn(),
     setChatModel: vi.fn(),
     coworkExists: vi.fn((id: string) => id === 'w1'),
@@ -31,6 +32,7 @@ function mockActions(over: Partial<RemoteActions> = {}): RemoteActions {
       rid === 'ap1' ? { toolCallId: 'tc1', scopes: ['once', 'thread', 'always'] as ('once' | 'thread' | 'always')[] } : null
     ),
     resolveApproval: vi.fn(),
+    chooseApproval: vi.fn(),
     permissions: vi.fn(async () => ({ approvals: true, alwaysAllow: false })),
     roomExists: vi.fn(async (id: string) => id === 'r1'),
     room: {
@@ -73,13 +75,26 @@ describe('chat.send', () => {
       reasoning: 'on',
     })
     expect(r).toEqual({ result: { kind: 'chat', id: 'c-new', delivery: 'sent' } })
-    expect(a.setWebSearch).toHaveBeenCalledWith(false)
+    expect(a.setWebSearch).not.toHaveBeenCalled()
     expect(a.setChatReasoning).not.toHaveBeenCalled()
     expect(a.createChat).toHaveBeenCalledWith({
       text: 'Hello',
       model: { id: 'qwen', provider: 'llamacpp' },
+      webSearch: false,
       reasoning: 'on',
     })
+  })
+
+  it('switches web search for one conversation, never for the whole computer', async () => {
+    await call('chat.send', { clientId: 'm-000091', id: 'c1', text: 'Next', webSearch: true })
+    expect(a.setSessionWebSearch).toHaveBeenCalledWith('chat', 'c1', true)
+    await call('settings.set', { scope: 'chat', id: 'c1', webSearch: false })
+    expect(a.setSessionWebSearch).toHaveBeenLastCalledWith('chat', 'c1', false)
+    await call('settings.set', { scope: 'cowork', id: 'w1', webSearch: true })
+    expect(a.setSessionWebSearch).toHaveBeenLastCalledWith('cowork', 'w1', true)
+    await call('cowork.send', { clientId: 'm-000092', new: true, text: 'Go', webSearch: false })
+    expect(a.setSessionWebSearch).toHaveBeenLastCalledWith('cowork', 'w-new', false)
+    expect(a.setWebSearch).not.toHaveBeenCalled()
   })
 
   it('sends into an idle chat through its own composer, after opening it', async () => {
@@ -184,6 +199,13 @@ describe('approvals.respond', () => {
 
   it('says gone when it was answered elsewhere', async () => {
     expect(await call('approvals.respond', { requestId: 'old', decision: 'allow' })).toEqual({ result: { status: 'gone' } })
+    setup({ findApproval: vi.fn(() => ({ toolCallId: 'tc1', scopes: ['once' as const], choices: ['worktree', 'ask'] })) })
+    await call('approvals.respond', { requestId: 'ap1', decision: 'allow', choice: 'ask' })
+    expect(a.chooseApproval).toHaveBeenCalledWith('tc1', 'ap1', 'ask')
+    expect(await call('approvals.respond', { requestId: 'ap1', decision: 'allow', choice: 'root' })).toMatchObject({ error: { code: 'bad_params' } })
+    setup({ findApproval: vi.fn(() => ({ toolCallId: 'tc1', scopes: [] })) })
+    expect(await call('approvals.respond', { requestId: 'ap1', decision: 'allow' })).toMatchObject({ error: { code: 'bad_params' } })
+    expect(a.resolveApproval).not.toHaveBeenCalled()
     expect(a.resolveApproval).not.toHaveBeenCalled()
   })
 

@@ -128,6 +128,24 @@ describe('approvalOf', () => {
   })
 })
 
+describe('a room with a request waiting', () => {
+  it('reads as waiting in the list and on its own page', async () => {
+    const room = { id: 'r1', status: 'running', roomStatus: 'running' } as unknown as RoomDetail
+    const src = {
+      running: () => ({ chat: new Set(), cowork: new Set(), room: new Set(['r1']) }),
+      approvals: () => [{ requestId: 'q', threadId: 'r1' }],
+      chats: () => [],
+      coworkSessions: () => [],
+      rooms: async () => [{ id: 'r1', title: 'R', status: 'running', updatedAt: 1 }],
+      roomDetail: async () => room,
+    } as unknown as RemoteSources
+    const h = createRemoteHandlers(src)
+    expect(await call(h, 'sessions.list', { kind: 'room' })).toMatchObject({ result: { sessions: [{ id: 'r1', status: 'waiting' }] } })
+    expect(await call(h, 'rooms.get', { id: 'r1' })).toMatchObject({ result: { status: 'waiting' } })
+    expect(await call(h, 'rooms.summaries', { ids: ['r1'] })).toMatchObject({ result: { rooms: [{ status: 'waiting' }] } })
+  })
+})
+
 describe('new read handlers', () => {
   const room = { id: 'r1', status: 'idle' } as unknown as RoomDetail
   const cowork = { id: 'w1', status: 'idle' } as unknown as CoworkDetail

@@ -5,7 +5,8 @@
 import { pt } from './text'
 import type { UIMessage } from 'ai'
 import { toolKind } from '@/lib/toolKind'
-import { canTemporarilyAllowGit } from '@/hooks/useToolApprovalRequests'
+import { canTemporarilyAllowGit, type ApprovalChoice } from '@/hooks/useToolApprovalRequests'
+import type { SecretWriteFinding } from '@/lib/secretWrite'
 import { mainArgOf, toolCallFailed } from '@/lib/activityDetail'
 import {
   describePermissionRequest,
@@ -181,7 +182,8 @@ export function todosOf(list: TodoList | undefined): CoworkTodo[] {
   if (!list) return []
   return list.phases.flatMap((phase) => phase.tasks.map((task) => ({
     text: task.content,
-    status: task.status === 'completed' || task.status === 'in_progress' ? task.status : 'pending',
+    // A dropped task is behind you, as in the desktop's count.
+    status: task.status === 'abandoned' ? 'completed' : task.status === 'completed' || task.status === 'in_progress' ? task.status : 'pending',
   })))
 }
 
@@ -268,6 +270,37 @@ const SCOPE_WIRE: Record<ApprovalScope, RemoteApproval['scopes'][number]['scope'
   'allow-always': 'always',
 }
 
+/** The run's own question for a project folder. Its yes is a folder picked in
+ * a dialog on the computer, so a phone can only say no. */
+const ATTACH_FOLDER_TOOL = 'attach_folder'
+
+/** The scopes a prompt's card offers; none when nothing can be allowed. */
+export function offeredScopes(
+  pending: Parameters<typeof describePermissionRequest>[0] & {
+    held?: string
+    secret?: readonly unknown[]
+  }
+): RemoteApproval['scopes'][number]['scope'][] {
+  if (pending.held || pending.toolName === ATTACH_FOLDER_TOOL) return []
+  if (pending.secret?.length) return ['once']
+  const scopes = describePermissionRequest(pending).scopesOffered.map((s) => SCOPE_WIRE[s])
+  // The desktop card's "Allow all temporarily" (#45), offered for routine
+  // Git remote operations only.
+  return canTemporarilyAllowGit(pending.toolName, pending.input, pending.threadIsEphemeral === true)
+    ? [...scopes, 'temporary']
+    : scopes
+}
+
+/** Whether a prompt must be answered on its card: a yes or no without it
+ * would miss a choice, a warning, or that nothing can be allowed. */
+export const openToAnswer = (pending: {
+  toolName: string
+  held?: string
+  secret?: readonly unknown[]
+  choice?: unknown
+}): boolean =>
+  Boolean(pending.held || pending.choice || pending.secret?.length) || pending.toolName === ATTACH_FOLDER_TOOL
+
 /** A pending prompt in the words of the desktop's approval card. */
 export function approvalOf(
   pending: {
@@ -284,28 +317,44 @@ export function approvalOf(
     requestedAt?: number
     origin?: string
     preview?: string
+    held?: string
+    secret?: SecretWriteFinding[]
+    shownInput?: unknown
+    choice?: ApprovalChoice
+    chosenId?: string
   },
   t: Translate
 ): RemoteApproval {
-  const req = describePermissionRequest(pending)
+  // The masked arguments, when the desktop's card shows those: a secret in a
+  // flagged write never leaves the computer.
+  const input = pending.secret?.length ? pending.shownInput : pending.input
+  const req = describePermissionRequest({ ...pending, input })
   const say = (m: PermissionMessage) => t(m.key, m.values)
-  const subject = requestSubject(pending.input, req.resources, pending.toolName)
+  const subject = requestSubject(input, req.resources, pending.toolName)
+  const offered = offeredScopes(pending)
+  const folder = pending.toolName === ATTACH_FOLDER_TOOL
+  const secret = pending.secret?.length ? pending.secret : null
+  const why = pending.held ? t('rooms:approvals.heldHint') : folder ? t('permissions:childApprovals.attachFolder.body') : req.reason
   return {
     requestId: pending.requestId,
     threadId: pending.threadId,
     toolName: pending.toolName,
     ...(pending.serverName ? { serverName: pending.serverName } : {}),
-    title: say(req.action),
-    ...(subject ? { subject } : {}),
-    ...(req.reason ? { why: req.reason } : {}),
-    consequences: req.consequences.map(say),
+    title: folder
+      ? t('permissions:childApprovals.attachFolder.title')
+      : secret
+        ? t('permissions:secretWrite.title')
+        : say(req.action),
+    ...(subject && !folder ? { subject } : {}),
+    ...(why ? { why } : {}),
+    consequences: pending.held || folder ? [] : secret ? [t('permissions:secretWrite.hint')] : req.consequences.map(say),
     scopes: req.scopesOffered.flatMap((scope) => {
       const e = req.scopeExplanations[scope]
-      return e ? [{ scope: SCOPE_WIRE[scope], label: say(e.label), explanation: say(e.explanation), broader: e.broader }] : []
+      return e && offered.includes(SCOPE_WIRE[scope])
+        ? [{ scope: SCOPE_WIRE[scope], label: say(e.label), explanation: say(e.explanation), broader: e.broader }]
+        : []
     }).concat(
-      // The desktop card's "Allow all temporarily" (#45), offered for routine
-      // Git remote operations only.
-      canTemporarilyAllowGit(pending.toolName, pending.input, pending.threadIsEphemeral === true)
+      offered.includes('temporary')
         ? [{ scope: 'temporary' as const, label: t('permissions:scope.allowGitTemporary'), explanation: t('permissions:scope.allowGitTemporaryExplanation'), broader: true }]
         : []
     ),
@@ -313,6 +362,17 @@ export function approvalOf(
     ...(pending.requestedAt ? { requestedAt: pending.requestedAt } : {}),
     ...(pending.origin ? { origin: pending.origin } : {}),
     ...(pending.preview ? { preview: clipPreview(pending.preview) } : {}),
+    ...(secret
+      ? {
+          allowLabel: t('permissions:secretWrite.writeAnyway'),
+          found: secret.slice(0, 3).map((f) => ({ where: `${f.file}:${f.line}`, rule: f.rule, snippet: f.snippet })),
+        }
+      : {}),
+    ...(pending.held ? { denyLabel: t('rooms:approvals.dismiss') } : {}),
+    ...(folder ? { denyLabel: t('permissions:childApprovals.attachFolder.decline'), onComputer: true } : {}),
+    ...(pending.choice
+      ? { choice: { ...pending.choice, defaultId: pending.chosenId ?? pending.choice.defaultId } }
+      : {}),
   }
 }
 

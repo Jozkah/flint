@@ -36,6 +36,8 @@ export type ChatDetails = {
   model: { id: string; provider: string; name: string } | null
   /** The chat's model was removed from the computer. */
   modelMissing: boolean
+  /** Web search in this chat: its own choice, else Settings. */
+  webSearch: boolean
   /** `auto`: still on Flint, so Jev may route each turn. */
   assistant: { id: string; name: string; auto: boolean }
   effort: {

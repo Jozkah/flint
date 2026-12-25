@@ -49,6 +49,7 @@ function makeApi(initial: RemoteStatus): RemoteApi & { calls: RemoteConfig[] } {
     }),
     startPairing: vi.fn(async () => ({
       code: 'abc',
+      typedCode: '48291375',
       expiresInMs: 300_000,
       url: 'http://100.101.1.2:1340/m/#pair=abc',
     })),
@@ -190,6 +191,40 @@ describe('PairPhoneDialog', () => {
     render(<PairPhoneDialog api={api} onClose={() => {}} />)
     expect(await screen.findByTestId('remote-qr')).toBeInTheDocument()
     expect(screen.getByTestId('remote-pair-expiry')).toHaveTextContent('5:00')
+  })
+
+  it('shows the address and the code to type, and makes a new one on request', async () => {
+    const api = makeApi(status())
+    render(<PairPhoneDialog api={api} onClose={() => {}} />)
+    expect(await screen.findByTestId('remote-pair-typed')).toHaveTextContent('4829 1375')
+    // The bare address: the long link is what the code replaces.
+    expect(screen.getByTestId('remote-pair-address')).toHaveTextContent(/^http:\/\/100\.101\.1\.2:1340$/)
+    fireEvent.click(screen.getByTestId('remote-pair-new'))
+    await waitFor(() => expect(api.startPairing).toHaveBeenCalledTimes(2))
+  })
+
+  it('shows a fresh code after a refused device used up the old one', async () => {
+    const api = makeApi(status())
+    render(<PairPhoneDialog api={api} onClose={() => {}} />)
+    await screen.findByTestId('remote-qr')
+    const ask = { requestId: 'q1', deviceName: 'Pixel 9', confirmNumber: '482913' }
+    act(() => useRemoteAccess.getState().setPairingRequest(ask))
+    expect(api.startPairing).toHaveBeenCalledTimes(1)
+    act(() => useRemoteAccess.getState().setPairingRequest(null))
+    await waitFor(() => expect(api.startPairing).toHaveBeenCalledTimes(2))
+  })
+
+  it('keeps saying who was paired instead of asking for the next one', async () => {
+    const api = makeApi(status())
+    render(<PairPhoneDialog api={api} onClose={() => {}} />)
+    await screen.findByTestId('remote-qr')
+    act(() => useRemoteAccess.getState().setPairingRequest({ requestId: 'q1', deviceName: 'Pixel 9', confirmNumber: '482913' }))
+    act(() => {
+      useRemoteAccess.getState().setPairingRequest(null)
+      useRemoteAccess.getState().setLastPaired({ id: 'd2', name: 'Pixel 9', pairedAt: 0, lastSeen: null, connected: false })
+    })
+    expect(await screen.findByTestId('remote-pair-done')).toBeInTheDocument()
+    expect(api.startPairing).toHaveBeenCalledTimes(1)
   })
 
   it('countdown formats and never goes negative', () => {

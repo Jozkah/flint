@@ -11,7 +11,8 @@ import type { PushNotice } from './protocolPush'
 // ---------------------------------------------------------------------------
 
 export type RemoteEvent =
-  | { type: 'approval.requested'; requestId: string; toolName: string; threadId: string; kind?: SessionKind }
+  /** `openToAnswer`: its card says more than yes or no can answer. */
+  | { type: 'approval.requested'; requestId: string; toolName: string; threadId: string; kind?: SessionKind; openToAnswer?: boolean }
   | { type: 'approval.resolved'; requestId: string }
   | { type: 'ask.requested'; requestId: string; threadId: string; question: string }
   | { type: 'ask.resolved'; requestId: string }
@@ -75,7 +76,12 @@ export type RemoteClientMessage =
 // ---------------------------------------------------------------------------
 
 export type PairRequest = { code: string; deviceName: string }
-export type PairResponse = { status: 'pending'; pollId: string; confirmNumber: string }
+export type PairResponse = {
+  status: 'pending'
+  pollId: string
+  confirmNumber: string
+  computerName?: string | null
+}
 export type PairStatus =
   | { status: 'pending' }
   | { status: 'approved'; token: string; deviceId: string }

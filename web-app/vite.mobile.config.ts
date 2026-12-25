@@ -145,6 +145,9 @@ export default defineConfig({
     outDir: OUT_DIR,
     emptyOutDir: true,
     target: ['es2020', 'safari15'],
+    // The page's policy is `font-src 'self'`, so a font inlined as `data:` would
+    // be refused; one of KaTeX's is small enough for Vite to inline.
+    assetsInlineLimit: (file) => (/\.(woff2?|ttf)$/.test(file) ? false : undefined),
     rollupOptions: {
       input: path.resolve(__dirname, 'mobile.html'),
     },

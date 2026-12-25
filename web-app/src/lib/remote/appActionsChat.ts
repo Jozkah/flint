@@ -1,13 +1,15 @@
 // `RemoteActions` for chats: creating one, and its model, reasoning and web search.
 
 import { useThreads } from '@/hooks/useThreads'
-import { useAppState } from '@/hooks/useAppState'
 import { useModelProvider } from '@/hooks/useModelProvider'
+import { useAssistant } from '@/hooks/useAssistant'
 import { useWebSearchConfig } from '@/hooks/useWebSearchConfig'
+import { coworkWebSearchScope, useWebSearchChoice } from '@/hooks/useWebSearchChoice'
 import { resolveThreadModelId } from '@/lib/models'
 import { SESSION_STORAGE_PREFIX } from '@/constants/chat'
 import { route } from '@/constants/routes'
 import { RemoteRpcError } from './bridge'
+import { chatRunning } from './chatRuns'
 import type { RemoteActions } from './actions'
 import type { ModelRef } from './protocol'
 import { resolveReplyModel } from '@/lib/resolveReplyModel'
@@ -49,15 +51,16 @@ export function chatActions(ctx: AppActionContext): Pick<
   | 'chatBusy'
   | 'createChat'
   | 'setWebSearch'
+  | 'setSessionWebSearch'
   | 'setChatReasoning'
   | 'setChatModel'
 > {
   const { navigate, chatModelOf } = ctx
   return {
     chatExists: (id) => Boolean(useThreads.getState().threads[id]),
-    chatBusy: (id) => Boolean(useAppState.getState().busyThreads[id]),
+    chatBusy: chatRunning,
 
-    createChat: async ({ text, model, reasoning, files, docs }) => {
+    createChat: async ({ text, model, reasoning, webSearch, files, docs }) => {
       const providers = useModelProvider.getState()
       // The phone's new chat names no model until one is chosen. Then the
       // computer picks the way its own composer does: the selected model, else
@@ -86,7 +89,11 @@ export function chatActions(ctx: AppActionContext): Pick<
       // The phone's Reasoning toggle belongs to the model the chat really got,
       // which is only known here once the fallback has been resolved.
       if (reasoning) setModelSetting({ id: modelId, provider }, 'reasoning', 'Reasoning', reasoning)
-      const thread = await useThreads.getState().createThread({ id: modelId, provider }, text)
+      // With the assistant the desktop's own new chat starts with.
+      const thread = await useThreads
+        .getState()
+        .createThread({ id: modelId, provider }, text, useAssistant.getState().currentAssistant)
+      if (webSearch !== undefined) useWebSearchChoice.getState().set(thread.id, webSearch)
       // Documents wait in the composer's store, as if attached there.
       if (docs?.length) useChatAttachments.getState().setAttachments(thread.id, (prev) => [...prev, ...docs])
       // The first-message hand-off ChatInput uses: the conversation sends it
@@ -107,6 +114,9 @@ export function chatActions(ctx: AppActionContext): Pick<
     },
 
     setWebSearch: (on) => useWebSearchConfig.getState().setWebSearchEnabled(on),
+
+    setSessionWebSearch: (kind, id, on) =>
+      useWebSearchChoice.getState().set(kind === 'cowork' ? coworkWebSearchScope(id) : id, on),
 
     setChatReasoning: (chatId, mode, model) => {
       const target =

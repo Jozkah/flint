@@ -1,88 +1,16 @@
 // Conversation pieces: user bubbles, Flint's replies, and the tool timeline
 // in the desktop's style (coloured dot on the rail, "Used read" in the kind's
 // colour, a tinted origin chip, the argument in mono).
-import { Fragment, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { RemoteAttachment, RemoteMessage, RemoteNote, RemoteToolStep } from '@/lib/remote/protocol'
 import { FlintMark } from './bits'
 import { clock, toolLabel } from './format'
 import { I } from './icons'
 import { displayNameOf } from '@/lib/displayName'
 import { ASSISTANT_ICON } from './assistants'
+import { Prose } from './markdown'
 import { ReplyRow } from './reply'
 import { t } from '../i18n'
-
-/** Inline `code` and @mentions inside a line of text. */
-function inline(text: string): ReactNode[] {
-  return text.split(/(`[^`\n]+`|@[A-Za-z][\w.-]*)/g).map((part, i) =>
-    part.length > 2 && part.startsWith('`') && part.endsWith('`') ? (
-      <code key={i}>{part.slice(1, -1)}</code>
-    ) : part.startsWith('@') && part.length > 1 ? (
-      <span key={i} className="ment">
-        {part}
-      </span>
-    ) : (
-      <Fragment key={i}>{part}</Fragment>
-    )
-  )
-}
-
-/** Plain text with light structure: paragraphs, bullet lists, fenced code.
- * Everything is rendered as text nodes, never as HTML. */
-export function Prose({ text, tail }: { text: string; tail?: ReactNode }) {
-  const blocks: ReactNode[] = []
-  const chunks = text.split(/(```[\s\S]*?(?:```|$))/g)
-  chunks.forEach((chunk, ci) => {
-    if (chunk.startsWith('```')) {
-      const body = chunk.replace(/^```[^\n]*\n?/, '').replace(/```$/, '')
-      blocks.push(
-        <pre key={`c${ci}`} className="cmd" style={{ margin: '0 0 8px' }}>
-          {body.replace(/\n$/, '')}
-        </pre>
-      )
-      return
-    }
-    chunk
-      .split(/\n{2,}/)
-      .map((p) => p.trim())
-      .filter(Boolean)
-      .forEach((p, pi) => {
-        const lines = p.split('\n')
-        if (lines.every((l) => /^\s*([-*•]|\d+\.)\s+/.test(l))) {
-          blocks.push(
-            <ul key={`${ci}-${pi}`}>
-              {lines.map((l, li) => (
-                <li key={li}>{inline(l.replace(/^\s*([-*•]|\d+\.)\s+/, ''))}</li>
-              ))}
-            </ul>
-          )
-        } else {
-          blocks.push(
-            <p key={`${ci}-${pi}`}>
-              {lines.map((l, li) => (
-                <Fragment key={li}>
-                  {li > 0 && <br />}
-                  {inline(l)}
-                </Fragment>
-              ))}
-            </p>
-          )
-        }
-      })
-  })
-  if (tail) {
-    const last = blocks[blocks.length - 1]
-    // The caret sits at the end of the last line, as on the desktop.
-    if (last && typeof last === 'object' && 'type' in last && last.type === 'p') {
-      blocks[blocks.length - 1] = (
-        <p key={last.key ?? 'tail'}>
-          {(last.props as { children: ReactNode }).children}
-          {tail}
-        </p>
-      )
-    } else blocks.push(<p key="tail">{tail}</p>)
-  }
-  return <div className="prose">{blocks}</div>
-}
 
 export function UserBubble({ text, attachments }: { text: string; attachments?: RemoteAttachment[] }) {
   return (

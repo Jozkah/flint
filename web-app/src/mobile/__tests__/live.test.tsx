@@ -169,6 +169,18 @@ describe('live screens', () => {
     expect(client.rpc).toHaveBeenCalledWith('stream.get', { kind: 'chat', id: 'c1' })
   })
 
+  it('asks for a chat’s details again when its reply ends', async () => {
+    const client = useFixtures()
+    resetApp({ name: 'chat', id: 'c1' })
+    render(<Shell />)
+    expect(await screen.findByText(/The cache key is built from the region only/, {}, T)).toBeInTheDocument()
+    const asked = () => client.rpc.mock.calls.filter(([method]) => method === 'chat.details').length
+    rtlAct(() => handleEvent(delta(0, 'An answer')))
+    const before = asked()
+    rtlAct(() => handleEvent({ type: 'stream.done', kind: 'chat', id: 'c1', messageId: 'a9' }))
+    await vi.waitFor(() => expect(asked()).toBeGreaterThan(before), T)
+  })
+
   it('Cowork shows a tool step arriving live, and the change bars', async () => {
     useFixtures()
     resetApp({ name: 'cowork', id: 'w1' })
