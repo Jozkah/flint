@@ -5986,6 +5986,23 @@ fn each_request_gets_one_invocation_id_and_records_under_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn the_ledger_is_told_what_was_paid_for() {
+    let usage = serde_json::json!({ "usage": {
+        "prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "reread_tokens": 300,
+        "prompt_tokens_details": { "cached_tokens": 40 },
+    } });
+    let usage = Usage::from_completion(&usage).expect("usage");
+    assert_eq!(
+        usage_reported(&usage),
+        serde_json::json!({
+            "inputTokens": 400, "outputTokens": 20, "totalTokens": 420, "requests": 1, "cachedInputTokens": 40,
+        })
+    );
+    let nothing = usage_reported(&Usage::default());
+    assert_eq!((&nothing["inputTokens"], &nothing["totalTokens"]), (&serde_json::Value::Null, &serde_json::Value::Null));
+}
+
 /// AH-121: the loop's `skill_read` reaches a skill in the user's store --
 /// the store root, as the plugin's skill functions take it -- from a
 /// project that has no skill of that name.

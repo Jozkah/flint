@@ -261,6 +261,9 @@ async fn a_server_that_ends_every_reply_early_is_not_asked_forever() {
     assert_eq!(text_of(&completion), &read);
     assert_eq!(completion["choices"][0]["finish_reason"], "length");
     assert_eq!(completion["usage"]["completion_tokens"], 8 * 1_024);
+    // The conversation is as long as it was, but it was paid for eight times.
+    assert_eq!(completion["usage"]["prompt_tokens"], READ);
+    assert_eq!(completion["usage"]["reread_tokens"], 7 * READ);
     assert_eq!(server.sent().len(), 8);
 
     // A thought would come to as much the next time.

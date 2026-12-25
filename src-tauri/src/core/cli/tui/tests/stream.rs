@@ -4113,6 +4113,7 @@ fn terminal_usage_updates_context_when_no_intermediate_event_arrives() {
             total_tokens: Some(128),
             cached_prompt_tokens: None,
             cache_write_tokens: None,
+            reread_tokens: None,
         }),
     );
     assert_eq!(app.turn_prompt_tokens, 120);

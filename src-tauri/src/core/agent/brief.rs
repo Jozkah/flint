@@ -59,6 +59,8 @@ pub(super) struct Length {
     wrote: u64,
     /// What the first of them was counted as.
     usage: Value,
+    /// What those after it had to read again.
+    reread: u64,
 }
 
 impl Length {
@@ -71,6 +73,7 @@ impl Length {
             pieces: 0,
             wrote: 0,
             usage: Value::Null,
+            reread: 0,
         }
     }
 
@@ -131,6 +134,8 @@ impl Length {
         }
         if self.pieces == 0 {
             self.usage = completion["usage"].clone();
+        } else {
+            self.reread += usage.prompt_tokens.unwrap_or_default();
         }
         self.pieces += 1;
         self.wrote = so_far;
@@ -147,11 +152,12 @@ impl Length {
         if self.pieces == 0 {
             return;
         }
-        let last = Usage::from_completion(completion).and_then(|usage| usage.completion_tokens);
-        let wrote = self.wrote + last.unwrap_or_default();
+        let last = Usage::from_completion(completion).unwrap_or_default();
+        let wrote = self.wrote + last.completion_tokens.unwrap_or_default();
         let read = Usage::from_completion(&json!({ "usage": self.usage })).and_then(|usage| usage.prompt_tokens);
         let mut usage = self.usage;
         usage["completion_tokens"] = json!(wrote);
+        usage["reread_tokens"] = json!(self.reread + last.prompt_tokens.unwrap_or_default());
         if let Some(read) = read {
             usage["total_tokens"] = json!(read + wrote);
         }

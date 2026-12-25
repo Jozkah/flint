@@ -36,7 +36,8 @@ impl TokenRates {
     /// USD for one reported usage record. An omitted count contributes nothing
     /// rather than being guessed at.
     fn cost_of(&self, usage: &Usage) -> f64 {
-        self.cost_usd(
+        let reread = usage.reread_tokens.unwrap_or(0) as f64 * self.prompt_usd;
+        reread + self.cost_usd(
             usage.prompt_tokens.unwrap_or(0),
             usage.completion_tokens.unwrap_or(0),
             usage.cached_prompt_tokens.unwrap_or(0),
@@ -409,6 +410,17 @@ mod tests {
             (spent - (30_300.0 * 1e-6 + 300.0 * 10e-6)).abs() < 1e-9,
             "every request pays for its whole prompt: {spent}"
         );
+    }
+
+    /// The rest of a reply is asked for with the whole prompt once more. The
+    /// money is gone; as tokens the prompt is not new.
+    #[test]
+    fn a_reply_in_pieces_is_paid_for_by_the_piece() {
+        let in_pieces = usage_with_parts(10_000, 100, 10_100).map(|u| Usage { reread_tokens: Some(30_000), ..u });
+        let mut b = capped(1.0);
+        assert_eq!(b.record(&in_pieces), 10_100);
+        let spent = b.spent_usd().expect("metered");
+        assert!((spent - (40_000.0 * 1e-6 + 100.0 * 10e-6)).abs() < 1e-9, "{spent}");
     }
 
     /// An unmetered run reports `None`, not `0.0`.

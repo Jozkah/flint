@@ -513,6 +513,10 @@ pub struct Usage {
     /// total, never added to it again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_write_tokens: Option<u64>,
+    /// Prompt tokens of the requests that asked for the rest of this reply:
+    /// billed like the prompt, and no part of it. For the run's own accounts.
+    #[serde(skip)]
+    pub reread_tokens: Option<u64>,
 }
 
 impl Usage {
@@ -563,6 +567,7 @@ impl Usage {
             total_tokens: total,
             cached_prompt_tokens: cached,
             cache_write_tokens: cache_write,
+            reread_tokens: num(usage.get("reread_tokens")),
         })
     }
 }
@@ -770,6 +775,7 @@ pub(crate) mod tests {
                         total_tokens: Some(128),
                         cached_prompt_tokens: Some(64),
                         cache_write_tokens: None,
+                        reread_tokens: None,
                     },
                     execution_id: Some("exec-1".into()),
                 },
