@@ -1652,6 +1652,11 @@ pub fn transition(data_folder: &Path, id: &str, input: TransitionInput) -> Resul
                     c.limits.task_access = Some(access);
                 }
             }
+            // It may have waited since an earlier start of the app. Left with that
+            // one's mark, it would be read as running when the app stopped.
+            if !epoch_alive(&c.process_epoch) {
+                c.process_epoch = epoch();
+            }
             c.updated_at = now();
             save(data_folder, &c)?;
             append_event(data_folder, id, "campaign-status", None, &format!("{from:?} -> {to:?}"));
@@ -3363,6 +3368,29 @@ pub(crate) mod tests {
         let _ = child.kill();
         let _ = child.wait();
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// Seen live: a plan waited for the approval when the app was closed. Approved
+    /// after the next start, the campaign was "running when the app stopped" at once
+    /// and nothing of it started, and so was a paused one that was resumed.
+    #[test]
+    fn a_campaign_from_before_a_restart_runs_when_it_is_started() {
+        for from in [CampaignStatus::Planned, CampaignStatus::Paused, CampaignStatus::Interrupted] {
+            let d = data_dir("restarted");
+            create(&d, input(Some("c"), vec![plan("a", &[], &[])])).unwrap();
+            let mut c = read_raw(&d, "c").unwrap();
+            c.status = from;
+            c.process_epoch = "an-earlier-process".into();
+            save(&d, &c).unwrap();
+            if from == CampaignStatus::Planned {
+                let approve = TransitionInput { campaign: Some(CampaignStatus::Approved), task: None, integration: None };
+                transition(&d, "c", approve).unwrap();
+            }
+            let run = TransitionInput { campaign: Some(CampaignStatus::Running), task: None, integration: None };
+            transition(&d, "c", run).unwrap();
+            assert_eq!(get(&d, "c").unwrap().status, CampaignStatus::Running, "from {from:?}");
+            std::fs::remove_dir_all(&d).ok();
+        }
     }
 
     #[test]
