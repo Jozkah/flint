@@ -841,6 +841,7 @@ export function ThreadConversation({
       sideQuestion,
       chatMessages,
       chatMessagesRef,
+      toolCallAbortController,
       handleContinue,
       handleGoOn,
       t,

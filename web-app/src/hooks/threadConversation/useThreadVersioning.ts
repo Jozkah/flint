@@ -221,10 +221,10 @@ export function useThreadVersioning({
   // or without a word after its tools. What it wrote since its last tool is
   // replayed as an assistant prefill, so the model continues from where it left
   // off; the transport puts it back in front of what the model adds, and the KV
-  // cache is reused.
-  const handleContinue = useLatestCallback((messageId: string) => {
+  // cache is reused. False when there is nothing to go on with.
+  const handleContinue = useLatestCallback((messageId: string): boolean => {
     const plan = planReplyResume(chatMessagesRef.current, messageId)
-    if (!plan) return
+    if (!plan) return false
     setContinueFromContent(partialOf(plan.rest))
     setPendingContinueMessage(
       chatMessagesRef.current.find((m) => m.id === messageId) ?? null
@@ -233,7 +233,7 @@ export function useThreadVersioning({
     if (!plan.messages) {
       // It ran no tool: the same question again.
       handleRegenerate(messageId)
-      return
+      return true
     }
     beginAnswer(messageId)
     useMessageErrors.getState().clearError(messageId)
@@ -243,6 +243,7 @@ export function useThreadVersioning({
     setChatMessages(plan.messages)
     // No message: the chat goes on with its last one.
     void sendMessage()
+    return true
   })
 
   // Answer the turn the chat ends with: go on with the reply it has begun, or

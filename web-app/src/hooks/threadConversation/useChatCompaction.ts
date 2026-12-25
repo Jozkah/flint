@@ -9,6 +9,9 @@ import {
 } from '@/lib/chatCompaction'
 import { CompactionSummaryError, resolveAutoCompact } from '@/lib/compaction'
 import { getCompactionPolicy } from '@/lib/compactionPolicy'
+import { releaseToolAbort } from '@/lib/chat/chatToolLoop'
+import { useAppState } from '@/hooks/useAppState'
+import { useChatSessions } from '@/stores/chat-session-store'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import type { UIMessage } from '@ai-sdk/react'
 import type { useTranslation } from '@/i18n/react-i18next-compat'
@@ -25,6 +28,7 @@ export function useChatCompaction({
   sideQuestion,
   chatMessages,
   chatMessagesRef,
+  toolCallAbortController,
   handleContinue,
   handleGoOn,
   t,
@@ -38,7 +42,8 @@ export function useChatCompaction({
   sideQuestion: ReturnType<typeof useChat>['sideQuestion']
   chatMessages: UIMessage[]
   chatMessagesRef: MutableRefObject<UIMessage[]>
-  handleContinue: (messageId: string) => void
+  toolCallAbortController: MutableRefObject<AbortController | null>
+  handleContinue: (messageId: string) => boolean
   handleGoOn: () => void
   t: ReturnType<typeof useTranslation>['t']
   thread: Thread | undefined
@@ -104,6 +109,16 @@ export function useChatCompaction({
   // pass has to fold something, and when nothing is left to fold the banner
   // takes over -- so the window is the only limit.
   recoverContextLimitRef.current = async (message) => {
+    // A part of the turn: what is queued waits for it, and Stop ends it.
+    const turn = new AbortController()
+    toolCallAbortController.current = turn
+    useAppState.getState().setThreadBusy(threadId, true)
+    // The chat's own: a view that was left is not drawn again.
+    const live = () => {
+      const chat = useChatSessions.getState().sessions[threadId]?.chat
+      if (chat) chatMessagesRef.current = chat.messages
+      return chatMessagesRef.current
+    }
     try {
       const policy = await getCompactionPolicy()
       const params = thread?.assistants?.[0]?.parameters as
@@ -118,15 +133,20 @@ export function useChatCompaction({
       // Without the partial reply: it goes on below, and a summary boundary
       // on a message that may be replaced would be lost.
       const record = await compactNow(
-        chatMessagesRef.current.filter((m) => m.id !== message.id)
+        live().filter((m) => m.id !== message.id),
+        undefined,
+        turn.signal
       )
-      if (!record) return false
-      setGrowingContext(true)
-      handleContinue(message.id)
-      return true
+      if (!record || turn.signal.aborted) return false
+      const goesOn = handleContinue(message.id)
+      setGrowingContext(goesOn)
+      return goesOn
     } catch (e) {
       console.warn('[chat] compaction after the window filled failed', e)
       return false
+    } finally {
+      releaseToolAbort(toolCallAbortController, turn.signal)
+      useAppState.getState().setThreadBusy(threadId, false)
     }
   }
   useEffect(

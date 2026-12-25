@@ -103,7 +103,7 @@ import {
  * live one. A controller that was aborted stays, so a late "resubmit?" check
  * still sees the Stop (the next loop replaces it).
  */
-function releaseToolAbort(
+export function releaseToolAbort(
   ref: MutableRefObject<AbortController | null>,
   signal: AbortSignal
 ): void {

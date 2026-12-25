@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
   write: {} as Record<string, (chunks: any[]) => void>,
   /** Begins the reply of a 'silent' step, which has not said a thing. */
   begin: {} as Record<string, () => void>,
+  /** Sums a conversation up; where nothing is set there is nothing to sum up. */
+  compact: null as null | ((signal?: AbortSignal) => Promise<unknown>),
 }))
 
 vi.mock('@tanstack/react-router', () => ({
@@ -52,8 +54,8 @@ vi.mock('@/lib/routed-chat-transport', () => ({
     }
     refreshTools() {}
     async updateRagToolsAvailability() {}
-    async compactNow() {
-      return null
+    async compactNow(_thread: string, _messages: UIMessage[], signal?: AbortSignal) {
+      return h.compact?.(signal) ?? null
     }
     async sideQuestion() {
       return null
@@ -163,6 +165,7 @@ import { useToolApproval } from '@/hooks/useToolApproval'
 import { allApprovalRequests, useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { __testing as chatLoopGuard } from '@/lib/chatLoopGuard'
 import { useMessageErrors } from '@/stores/message-errors'
+import { useMessageQueue } from '@/stores/message-queue-store'
 
 const finish = (finishReason: string, usage?: Record<string, number>): UIMessageChunk[] => [
   { type: 'finish-step' },
@@ -244,6 +247,7 @@ beforeEach(() => {
   h.sent.length = 0
   h.scripts = {}
   h.release = {}
+  h.compact = null
   hub.mcp = () => mcp
   // The disk: what is written is there when it is read back.
   const disk = { threads: [] as any[], messages: [] as any[] }
@@ -589,6 +593,102 @@ describe('a temporary chat let go of while it works', () => {
     expect(result).toMatchObject({ ok: true })
     const kept = useMessages.getState().getMessages(result.threadId)
     expect(JSON.stringify(kept)).toContain('As far as this')
+  })
+})
+
+describe('a reply that fills the window', () => {
+  const full = finish('length', { inputTokens: 5_000, outputTokens: 3_192 })
+  const part = (words: string): UIMessageChunk => ({ type: 'text-delta', id: 't', delta: words })
+  beforeEach(() => {
+    h.compact = async () => ({ record: { at: 1 } })
+  })
+
+  it('goes on from all it wrote after the chat was left', async () => {
+    h.scripts.a = ['waits', 'hangs']
+    await open('a')
+    await press('send')
+    await waitFor(() => expect(requests('a')).toBe(1))
+    await act(async () => h.write.a([{ type: 'text-start', id: 't' }, part('The first half.')]))
+    await leave()
+    await act(async () => h.release.a([part(' The second half.'), { type: 'text-end', id: 't' }, ...full]))
+    await waitFor(() => expect(requests('a')).toBe(2))
+    expect(h.sent[1].from).toEqual({ text: 'The first half. The second half.', reasoning: '' })
+    await settled()
+    expect(useAppState.getState().busyThreads.a).toBeFalsy()
+  })
+
+  it('goes on after the chat was left before its first word', async () => {
+    h.scripts.a = ['silent', says(' And the end.')]
+    await open('a')
+    await press('send')
+    await waitFor(() => expect(requests('a')).toBe(1))
+    await leave()
+    await act(async () => {
+      h.begin.a()
+      h.release.a([...text('All of it.'), ...full])
+    })
+    await waitFor(() => expect(requests('a')).toBe(2))
+    expect(h.sent[1].from).toEqual({ text: 'All of it.', reasoning: '' })
+  })
+
+  it('does not run a tool again that ran after the chat was left', async () => {
+    h.scripts.a = [calls('c1'), 'waits', [{ type: 'start' }, { type: 'start-step' }, ...text('So far'), ...full], says(' and done.')]
+    await open('a')
+    await press('send')
+    await toolRuns('c1')
+    await toolAnswers('c1')
+    await waitFor(() => expect(requests('a')).toBe(2))
+    await leave()
+    await act(async () => h.release.a(calls('c2').slice(2)))
+    await toolRuns('c2')
+    await toolAnswers('c2')
+    await waitFor(() => expect(requests('a')).toBe(4))
+    expect(JSON.stringify(h.sent[3].messages)).toContain('answer to c2')
+    expect(h.sent[3].from).toEqual({ text: 'So far', reasoning: '' })
+  })
+
+  it('goes on before what was queued meanwhile is sent', async () => {
+    let summed = (_: unknown) => {}
+    h.compact = () => new Promise((done) => (summed = done))
+    h.scripts.a = ['waits', says(' And the end.'), says('To the other one.')]
+    await open('a')
+    await press('send')
+    await waitFor(() => expect(requests('a')).toBe(1))
+    act(() => useMessageQueue.getState().enqueue('a', { id: 'q', text: 'one more', createdAt: 1 }))
+    await act(async () => h.release.a([...text('The first half.'), ...full]))
+    await settled()
+    expect(requests('a')).toBe(1)
+    await act(async () => summed({ record: { at: 1 } }))
+    await waitFor(() => expect(requests('a')).toBe(3))
+    expect(h.sent[1].from).toEqual({ text: 'The first half.', reasoning: '' })
+    expect(JSON.stringify(h.sent[2].messages.at(-1))).toContain('one more')
+    expect(JSON.stringify(h.sent[2].messages)).toContain('And the end.')
+  })
+})
+
+describe('the summary a full window needs', () => {
+  it('is over with Stop, and the reply is kept as it is', async () => {
+    let signal: AbortSignal | undefined
+    h.compact = (stop) =>
+      new Promise((_, fail) => {
+        signal = stop
+        stop?.addEventListener('abort', () => fail(new Error('stopped')))
+      })
+    h.scripts.a = [
+      [{ type: 'start' }, { type: 'start-step' }, ...text('The first half.'), ...finish('length', { inputTokens: 5_000, outputTokens: 3_192 })],
+      says('Never.'),
+    ]
+    await open('a')
+    await press('send')
+    await waitFor(() => expect(signal).toBeDefined())
+    expect(useAppState.getState().busyThreads.a).toBe(true)
+    await press('stop')
+    await settled()
+    expect(signal!.aborted).toBe(true)
+    expect(requests('a')).toBe(1)
+    expect(useAppState.getState().busyThreads.a).toBeFalsy()
+    expect(screen.getByTestId('message-assistant')).toHaveTextContent('The first half.')
+    expect(screen.getByTestId('message-assistant')).toHaveAttribute('data-stopped', 'true')
   })
 })
 

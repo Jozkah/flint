@@ -285,9 +285,9 @@ export function useChat(
 
   // Manual compaction of this conversation (`/compact`, the banner's button).
   const compactNow = useCallback(
-    async (messages: UIMessage[], focus?: string) =>
+    async (messages: UIMessage[], focus?: string, signal?: AbortSignal) =>
       sessionId && transportRef.current
-        ? transportRef.current.compactNow(sessionId, messages, undefined, focus)
+        ? transportRef.current.compactNow(sessionId, messages, signal, focus)
         : null,
     [sessionId]
   )
