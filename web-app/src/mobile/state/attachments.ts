@@ -90,8 +90,9 @@ export function pastedFiles(key: string, data: Pick<DataTransfer, 'files' | 'get
   const fits =
     typed.length + text.length <= MAX_MESSAGE_CHARS &&
     new Blob([JSON.stringify(typed + text)]).size <= MAX_REQUEST_BYTES - REQUEST_REST_BYTES
-  if (fits) return []
   const names = (attachments.get().by[key] ?? []).map((a) => a.name)
+  // With no room for another file it stays in the box, for the user to shorten.
+  if (fits || names.length >= MAX_FILES) return []
   return [new File([text], nextPastedTextName(names), { type: 'text/plain' })]
 }
 

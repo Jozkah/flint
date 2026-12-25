@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { fitWithin, downscaleImage } from '../ui/downscale'
-import { attachments, addDeskFile, addFiles, outgoing, insertIntoComposer } from '../state/attachments'
+import { MAX_FILES, attachments, addDeskFile, addFiles, outgoing, insertIntoComposer } from '../state/attachments'
 import { Composer } from '../shell/Composer'
 import { resetApp, useFixtures } from './helpers'
 import { sendMessage } from '../state/app'
@@ -95,6 +95,14 @@ describe('pasting', () => {
   it('leaves other text to the box', () => {
     expect(paste({ text: 'a few words' })).toBe(true)
     expect(chips()).toEqual([])
+  })
+
+  // Neither attached nor in the box, it was gone.
+  it('leaves a long text to the box when no more files fit', async () => {
+    paste({ files: Array.from({ length: MAX_FILES }, (_, i) => new File(['x'], `${i}.txt`, { type: 'text/plain' })) })
+    await waitFor(() => expect(chips()).toHaveLength(MAX_FILES))
+    expect(paste({ text: 'word '.repeat(20_001) })).toBe(true)
+    expect(chips()).toHaveLength(MAX_FILES)
   })
 })
 
