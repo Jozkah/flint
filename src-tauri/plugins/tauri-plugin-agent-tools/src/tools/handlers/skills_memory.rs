@@ -139,7 +139,7 @@ pub(super) fn skill_read(args: &serde_json::Value, ctx: &ToolContext<'_>) -> Str
     // subagent passes to read the body itself.
     if parsed.fork && arg_str(args, "file").is_none() && !arg_bool(args, "inline") {
         return format!(
-            "The skill '{name}' runs in its own context. Call `dispatch_subagent` with              subagent_name \"skill-{name}\", a `description` that states the user's task and says              \"first call skill_read with name '{name}' and inline true, then carry it out\",              and `allowed_tools` including skill_read plus the tools the task needs. Report              only its answer back."
+            "The skill '{name}' runs in its own context. Call `dispatch_subagent` with subagent_name \"skill-{name}\", a `description` that states the user's task and says \"first call skill_read with name '{name}' and inline true, then carry it out\", and `allowed_tools` including skill_read plus the tools the task needs. Report only its answer back."
         );
     }
     // AH-040: a skill that says which tools it needs is withheld where this

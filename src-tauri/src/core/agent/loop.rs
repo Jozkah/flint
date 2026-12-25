@@ -6464,7 +6464,7 @@ Address it and continue."
                         "role": "user",
                         "content": format!(
                             "{summary}
-Nobody is available to give guidance, so stop calling                              tools that are being refused or repeating. Reply now in plain text:                              what you finished, what you could not do, and why."
+Nobody is available to give guidance, so stop calling tools that are being refused or repeating. Reply now in plain text: what you finished, what you could not do, and why."
                         ),
                     }));
                 }

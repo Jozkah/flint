@@ -540,7 +540,7 @@ fn capture_snapshot_into(req: &ProviderRequest, data_folder: &std::path::Path) -
                 req.url
             ),
             Unattributed::Lost => log::warn!(
-                "prompt snapshot: a dispatch to {} carried part of its identity but no session;                  the x-jan-session header did not survive the fetch chain",
+                "prompt snapshot: a dispatch to {} carried part of its identity but no session; the x-jan-session header did not survive the fetch chain",
                 req.url
             ),
         }

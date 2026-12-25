@@ -790,7 +790,7 @@ pub(super) async fn read_no_follow(path: &Path) -> std::io::Result<Vec<u8>> {
 /// The answer when a link appeared in the path after it was checked.
 pub(super) fn swapped_link(verb: &str, path: &str) -> String {
     format!(
-        "ERROR: refused to {verb} {path}: a part of the path became a symbolic link after it          was checked"
+        "ERROR: refused to {verb} {path}: a part of the path became a symbolic link after it was checked"
     )
 }
 

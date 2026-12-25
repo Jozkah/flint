@@ -117,7 +117,7 @@ pub(super) async fn bash_job_action(args: &serde_json::Value, ctx: &ToolContext<
             let input = arg_str(args, "input").unwrap_or("");
             let close = arg_bool(args, "close");
             if input.is_empty() && !close {
-                return "ERROR: \"write\" needs a non-empty \"input\" (or \"close\": true to                         end the command's input)"
+                return "ERROR: \"write\" needs a non-empty \"input\" (or \"close\": true to end the command's input)"
                     .to_string();
             }
             match write_bash_job(job_id, owner, input, close).await {
@@ -186,7 +186,7 @@ pub(super) async fn bash(args: &serde_json::Value, ctx: &ToolContext<'_>) -> Str
     let (background, timeout_secs) = bash_timeout(args);
     let interactive = arg_bool(args, "interactive");
     if interactive && !background {
-        return "ERROR: \"interactive\" needs \"background\": true: a foreground command has no                 job_id to write to."
+        return "ERROR: \"interactive\" needs \"background\": true: a foreground command has no job_id to write to."
             .to_string();
     }
 

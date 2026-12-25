@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use futures_util::future::{BoxFuture, FutureExt};
 use ignore::WalkBuilder;
 use tokio::sync::oneshot;
 
@@ -265,6 +266,30 @@ pub async fn run_pre_tool_hooks(
     }
 }
 
+/// Runs the call of a tool so that a crash ends this one call. Left alone it
+/// takes the answer along: the app waits for it for good, and a run in the
+/// terminal is over. The call is boxed: these are too large to pass around on
+/// the stack once more.
+pub(crate) async fn caught<T>(tool: &str, call: BoxFuture<'_, T>) -> Result<T, String> {
+    std::panic::AssertUnwindSafe(call).catch_unwind().await.map_err(|crash| {
+        let said = crash.downcast_ref::<String>().map(String::as_str);
+        let said = said.or_else(|| crash.downcast_ref::<&str>().copied()).unwrap_or("no reason given");
+        log::error!("the tool '{tool}' crashed: {said}");
+        format!(
+            "ERROR: the tool '{tool}' crashed inside Flint ({said}). That is a fault in Flint, not in the call. \
+             What it had done by then may have taken effect: look first, then do it in another way."
+        )
+    })
+}
+
+/// A crash for the tests, where the arguments ask for one.
+#[cfg(test)]
+pub(crate) fn crash_if_asked(args: &serde_json::Value, how: &serde_json::Value) {
+    if &args["crash"] == how {
+        panic!("{}", how.as_str().unwrap_or("on purpose"));
+    }
+}
+
 /// Execute a built-in tool. Returns the tool-result text plus, for a `read` of
 /// an image file, the base64 `image_url` content parts the model needs to see
 /// the image. Errors are returned as a String STARTING WITH "ERROR" rather than
@@ -274,6 +299,16 @@ pub async fn execute_builtin(
     args: &serde_json::Value,
     ctx: &ToolContext<'_>,
 ) -> (String, Option<Vec<ImageContentPart>>) {
+    caught(tool.name, Box::pin(run_builtin(tool, args, ctx))).await.unwrap_or_else(|said| (said, None))
+}
+
+async fn run_builtin(
+    tool: &BuiltinTool,
+    args: &serde_json::Value,
+    ctx: &ToolContext<'_>,
+) -> (String, Option<Vec<ImageContentPart>>) {
+    #[cfg(test)]
+    crash_if_asked(args, &true.into());
     let project_root = ctx.project_root;
     let scratch = ctx.scratch_root;
 
@@ -615,13 +650,13 @@ pub(crate) async fn execute_text(
         "open_in_browser" => crate::access::result_json(
             "unavailable",
             serde_json::json!({
-                "message": "The browser is opened by the Flint desktop app; this surface                             cannot open one. Give the user the address instead.",
+                "message": "The browser is opened by the Flint desktop app; this surface cannot open one. Give the user the address instead.",
             }),
         ),
         "image_gen" | "image_edit" | "image_view" | "studio_list_generations" | "studio_generate_image" | "studio_open_in_editor" => crate::access::result_json(
             "unavailable",
             serde_json::json!({
-                "message": "Images are made by the image engine in the Flint desktop app;                             this surface has no access to it. Tell the user what you                             wanted to generate.",
+                "message": "Images are made by the image engine in the Flint desktop app; this surface has no access to it. Tell the user what you wanted to generate.",
             }),
         ),
         // Reaching this arm means the call came from a surface with no browser
@@ -843,6 +878,15 @@ pub async fn secret_findings(
 /// numbers match the file as the model saw it. `None` for non-mutating tools
 /// and on error.
 pub async fn execute_builtin_with_diff(
+    tool: &BuiltinTool,
+    args: &serde_json::Value,
+    ctx: &ToolContext<'_>,
+) -> (String, Option<String>, Option<Vec<ImageContentPart>>) {
+    let call = Box::pin(run_builtin_with_diff(tool, args, ctx));
+    caught(tool.name, call).await.unwrap_or_else(|said| (said, None, None))
+}
+
+async fn run_builtin_with_diff(
     tool: &BuiltinTool,
     args: &serde_json::Value,
     ctx: &ToolContext<'_>,

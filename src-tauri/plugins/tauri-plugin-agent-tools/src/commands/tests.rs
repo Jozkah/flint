@@ -449,6 +449,30 @@ async fn a_tool_call_journals_its_agent_and_refuses_an_identity_that_is_not_one(
     assert_eq!((child.id.as_str(), child.label.as_str()), ("agent:explorer", "Explorer"));
     assert_eq!(child.invocation.as_deref(), Some("inv-1"));
 
+    // Whatever crashes on the way to the tool, the app gets an answer.
+    let crash = json!({"path": "by-main.txt", "crash": "on the way"});
+    let err = execute_tool(
+        df.clone(),
+        t1.into(),
+        None,
+        "read".into(),
+        crash,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect_err("it crashed");
+    assert!(err.to_string().contains("the tool 'read' crashed inside Flint (on the way)"), "{err}");
+
     // Not an agent: refused, and nothing written.
     let err = execute_tool(
         df.clone(),

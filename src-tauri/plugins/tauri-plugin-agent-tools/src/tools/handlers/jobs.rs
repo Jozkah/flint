@@ -98,14 +98,14 @@ pub(super) async fn write_bash_job(
             Some(job) if job.owner.as_deref() == owner => {
                 if job.poll_finished() {
                     return Err(format!(
-                        "ERROR: job {job_id} has already finished; there is nothing to write to.                          Collect its output with {{\"job_id\": \"{job_id}\"}}."
+                        "ERROR: job {job_id} has already finished; there is nothing to write to. Collect its output with {{\"job_id\": \"{job_id}\"}}."
                     ));
                 }
                 match job.stdin.clone() {
                     Some(stdin) => stdin,
                     None => {
                         return Err(format!(
-                            "ERROR: job {job_id} was not started with \"interactive\": true, so                              its stdin is closed."
+                            "ERROR: job {job_id} was not started with \"interactive\": true, so its stdin is closed."
                         ))
                     }
                 }
@@ -124,7 +124,7 @@ pub(super) async fn write_bash_job(
     .await;
     match wrote {
         Err(_) => Err(format!(
-            "ERROR: job {job_id} did not read its stdin within {}s; nothing is known to have              been delivered. It may be busy or not reading input.",
+            "ERROR: job {job_id} did not read its stdin within {}s; nothing is known to have been delivered. It may be busy or not reading input.",
             JOB_WRITE_TIMEOUT.as_secs()
         )),
         Ok(Err(e)) => Err(format!("ERROR: could not write to job {job_id}: {e}. It may have exited.")),

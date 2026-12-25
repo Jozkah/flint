@@ -1582,6 +1582,21 @@ async fn preview_diff_does_not_write_and_matches_execution_diff() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A crash took the answer along: the app waited for it for good, and a run in
+/// the terminal was over.
+#[tokio::test]
+async fn a_tool_that_crashes_says_so() {
+    let root = unique_root();
+    for name in ["read", "write", "bash"] {
+        let args = json!({"path": "a.txt", "content": "x", "command": "echo hi", "crash": true});
+        let (content, diff) = execute_builtin_with_diff(lookup(name).unwrap(), &args, &root).await;
+        assert!(content.starts_with(&format!("ERROR: the tool '{name}' crashed inside Flint (on purpose)")), "{content}");
+        assert_eq!(diff, None);
+        assert!(execute_builtin(lookup(name).unwrap(), &args, &root).await.starts_with("ERROR: the tool"));
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The diff is display-only for `edit` as well as `write`: the UI renders it,
 /// the model gets the concise summary and never the replayed hunk.
 #[tokio::test]

@@ -142,7 +142,7 @@ struct ToolCallRequest {
 pub(crate) fn hidden_state_msg(name: &str) -> String {
     let dir = crate::tools::sandbox::JAN_DIR;
     format!(
-        "tool '{name}' is denied: {dir} is the agent's own state directory and is hidden.          This call was not run; the run continues. Leave {dir} out of the command (it does          not exist for you) and carry on with the rest of the task."
+        "tool '{name}' is denied: {dir} is the agent's own state directory and is hidden. This call was not run; the run continues. Leave {dir} out of the command (it does not exist for you) and carry on with the rest of the task."
     )
 }
 
@@ -1068,7 +1068,20 @@ pub async fn execute_tool_unsandboxed_withdraw(thread_id: String, retry: String)
     retry_offers().withdraw(&retry, &thread_id);
 }
 
+/// [`run_tool_call`], which answers whatever happens in it: an app that gets none
+/// shows the tool as running for good.
 async fn execute_tool_inner(
+    request: ToolCallRequest,
+    sink: Option<crate::tools::OutputSink>,
+    unsandboxed: bool,
+    approval: Option<ApprovalSource>,
+) -> Result<ToolResult, AgentToolsError> {
+    let name = request.name.clone();
+    let call = Box::pin(run_tool_call(request, sink, unsandboxed, approval));
+    handlers::caught(&name, call).await.unwrap_or_else(|said| Err(AgentToolsError::from(said)))
+}
+
+async fn run_tool_call(
     request: ToolCallRequest,
     sink: Option<crate::tools::OutputSink>,
     // True only for a call the user approved to run outside the sandbox,
@@ -1109,6 +1122,8 @@ async fn execute_tool_inner(
         actor,
         extra_projects,
     } = request;
+    #[cfg(test)]
+    handlers::crash_if_asked(&args, &"on the way".into());
     // Refused before the tool runs, not after it has changed a file: a call
     // that cannot say who it is acting for must not leave a change that will
     // later be attributed to someone.
