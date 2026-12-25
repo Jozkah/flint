@@ -862,7 +862,6 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
             let cd = POWERSHELL_WORKSPACE_CD;
             let shims = POWERSHELL_CMD_SHIMS;
             let files = POWERSHELL_WORKSPACE_FILE_CMDS;
-            let node = super::node_runner::POWERSHELL_NODE_TEST_SHIM;
             let prelude = powershell_core_prelude();
             // Constrained language mode allows neither what follows nor the
             // script block the command is compiled in, so it runs plainly.
@@ -883,7 +882,6 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
                  {cd}\n\
                  {shims}\n\
                  {files}\n\
-                 {node}\n\
                  {nested}\n\
                  . ([scriptblock]::Create('{body}')) | Out-Default; {POWERSHELL_CUT_SHORT}\n\
                  $global:__JanThrown = @($Error | Select-Object -First ([Math]::Max(0, $Error.Count - $global:__JanErrors)) | \

@@ -2416,7 +2416,7 @@ mod win {
             .iter()
             .filter_map(|name| std::env::var_os(name).map(|value| (*name, value)))
             .collect();
-        win_env::build(
+        let mut env = win_env::build(
             &ProcessEnv,
             &SandboxEnvSpec {
                 home,
@@ -2443,7 +2443,13 @@ mod win {
                 )),
                 None => failure,
             }
-        })
+        })?;
+        if let Some(load) = crate::tools::node_sandbox::option(home) {
+            let mut options = env.get("NODE_OPTIONS").unwrap_or_default().to_os_string();
+            options.push(format!(" {load}"));
+            env.set("NODE_OPTIONS", options);
+        }
+        Ok(env)
     }
 
     /// `path` with every 8.3 short component expanded (`C:\Users\RUNNER~1`

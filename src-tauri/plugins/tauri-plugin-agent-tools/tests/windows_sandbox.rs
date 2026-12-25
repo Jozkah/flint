@@ -663,3 +663,90 @@ fn go_sees_a_writable_build_cache() {
         "GOCACHE still points at the host profile: {seen}"
     );
 }
+
+/// Every way Node has to start a program and read what it says, and the other two
+/// things a test runner needs: ignored output and the real path of its folders.
+const NODE_CHILDREN: &str = r#"
+const fs = require('fs'), os = require('os'), cp = require('child_process'), net = require('net')
+const node = process.execPath, out = {}, here = process.cwd()
+out.sync = cp.spawnSync(node, ['-e', 'console.log(1 + 1); console.error("e")'], { encoding: 'utf8' }).stdout.trim()
+out.shell = cp.execSync('echo hi', { encoding: 'utf8' }).trim()
+out.input = String(cp.execFileSync(node, ['-e', 'process.stdin.pipe(process.stdout)'], { input: 'abc' }))
+out.ignored = cp.spawnSync(node, ['-p', '3'], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }).stdout.trim()
+out.real = fs.realpathSync(here) === here && fs.realpathSync.native(here) === here && !!fs.realpathSync(os.tmpdir())
+try { fs.realpathSync('missing') } catch (e) { out.missing = e.code }
+out.left = fs.readdirSync(os.tmpdir()).filter((f) => /^nul/i.test(f)).length
+if (process.send) process.on('message', (n) => { process.send(n * 2); process.disconnect() })
+else cp.fork(__filename).on('message', (n) => {
+  out.fork = n
+  const own = net.createServer((c) => c.end('own')).listen('\\\\.\\pipe\\flint-test', () => net.connect('\\\\.\\pipe\\flint-test').on('data', (d) => {
+    out.pipe = String(d); own.close()
+    fs.realpath(here, (e, real) => { out.later = !e && real === here; console.log(JSON.stringify(out)) })
+  }))
+}).send(21)
+"#;
+
+/// libuv asks for a pipe name the container refuses, takes that for a name in use
+/// and tries the next one for ever: Vitest, Jest and every test of a command line
+/// program sat there until the deadline.
+#[test]
+fn node_starts_programs_and_finds_real_paths_in_the_sandbox() {
+    let sandbox = Sandbox::new("node");
+    if !sandbox.cmd("node --version").status.success() {
+        eprintln!("skipped: no Node that the sandbox can start");
+        return;
+    }
+    std::fs::write(sandbox.workspace.join("children.js"), NODE_CHILDREN).unwrap();
+    // A package linked as pnpm does it: what it needs lies beside its own folder.
+    let store = sandbox.workspace.join(r"node_modules\.pnpm\a@1\node_modules");
+    for (package, code) in [("a", "module.exports = 'a+' + require('b')"), ("b", "module.exports = 'b'")] {
+        std::fs::create_dir_all(store.join(package)).unwrap();
+        std::fs::write(store.join(package).join("index.js"), code).unwrap();
+    }
+    let linked = sandbox.cmd(r"mklink /J node_modules\a node_modules\.pnpm\a@1\node_modules\a");
+    assert!(linked.status.success(), "{}", text(&linked));
+    let says = "console.log('cjs ' + require('a'), require('module').registerHooks ? 'hooks' : '')";
+    std::fs::write(sandbox.workspace.join("linked.js"), says).unwrap();
+    std::fs::write(sandbox.workspace.join("linked.mjs"), "import a from 'a'; console.log('esm ' + a)").unwrap();
+    let found = text(&sandbox.cmd("node linked.js & node linked.mjs"));
+    assert!(found.contains("cjs a+b"), "{found}");
+    // Node 22.15 is the first that lets the search of `import` be put right.
+    assert!(!found.contains("hooks") || found.contains("esm a+b"), "{found}");
+    let argv = appcontainer::helper_args(
+        &sandbox.workspace,
+        Some(&sandbox.scratch),
+        &[],
+        false,
+        &cmd_exe(),
+        &["/C".to_string(), "node children.js".to_string()],
+    );
+    let mut child = Command::new(HELPER)
+        .args(&argv)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("Node hangs in the sandbox: {}", text(&child.wait_with_output().unwrap()));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let said = text(&child.wait_with_output().unwrap());
+    for part in [
+        r#""sync":"2""#,
+        r#""shell":"hi""#,
+        r#""input":"abc""#,
+        r#""ignored":"3""#,
+        r#""real":true"#,
+        r#""missing":"ENOENT""#,
+        r#""left":0"#,
+        r#""fork":42"#,
+        r#""pipe":"own""#,
+        r#""later":true"#,
+    ] {
+        assert!(said.contains(part), "{part} is missing in {said}");
+    }
+}

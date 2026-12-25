@@ -382,16 +382,7 @@ pub(super) async fn bash(args: &serde_json::Value, ctx: &ToolContext<'_>) -> Str
                     job_stdin,
                 );
             }
-            terminate_on_timeout(
-                command,
-                pid,
-                &mut rx,
-                timeout_secs,
-                sandboxed,
-                shell_flavor,
-                shell_description,
-            )
-            .await
+            terminate_on_timeout(pid, &mut rx, timeout_secs).await
         }
     }
 }

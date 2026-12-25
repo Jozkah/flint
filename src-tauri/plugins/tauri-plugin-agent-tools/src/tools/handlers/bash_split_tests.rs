@@ -113,17 +113,16 @@ fn background_started_text_keeps_the_sentence_the_desktop_parses() {
 }
 
 #[test]
-fn timeout_text_lists_warning_note_and_partial_output_in_order() {
-    let clean = timeout_text(5, true, None, "  ");
+fn timeout_text_lists_warning_and_partial_output_in_order() {
+    let clean = timeout_text(5, true, "  ");
     assert!(clean.starts_with("ERROR: command timed out after 5s and was terminated."));
     assert!(!clean.contains("[warning"));
     assert!(!clean.contains("--- output before the timeout ---"));
 
-    let messy = timeout_text(5, false, Some("\n[note]".into()), "partial");
+    let messy = timeout_text(5, false, "partial");
     let warn = messy.find("[warning: the process tree").unwrap();
-    let note = messy.find("[note]").unwrap();
     let part = messy.find("--- output before the timeout ---\npartial").unwrap();
-    assert!(warn < note && note < part);
+    assert!(warn < part);
 }
 
 #[tokio::test]

@@ -256,13 +256,9 @@ pub(crate) fn background_job_started_text(job_id: &str, timeout_secs: u64) -> St
 /// AH-020: a foreground command past its deadline is terminated, with
 /// whatever it printed before.
 pub(super) async fn terminate_on_timeout(
-    command: &str,
     pid: Option<u32>,
     rx: &mut oneshot::Receiver<String>,
     timeout_secs: u64,
-    sandboxed: bool,
-    shell_flavor: proc::ShellFlavor,
-    shell_description: &'static str,
 ) -> String {
     let killed = match pid {
         Some(pid) => proc::kill_tree(pid),
@@ -277,22 +273,12 @@ pub(super) async fn terminate_on_timeout(
         .ok()
         .and_then(|r| r.ok())
         .unwrap_or_default();
-    timeout_text(
-        timeout_secs,
-        killed.stopped(),
-        crate::tools::node_runner::timeout_note(command, sandboxed, shell_flavor, shell_description),
-        &partial,
-    )
+    timeout_text(timeout_secs, killed.stopped(), &partial)
 }
 
 /// The timeout result: what happened, a warning when the stop was not clean,
-/// the runner note, and the output before the deadline.
-pub(crate) fn timeout_text(
-    timeout_secs: u64,
-    stopped: bool,
-    runner_note: Option<String>,
-    partial: &str,
-) -> String {
+/// and the output before the deadline.
+pub(crate) fn timeout_text(timeout_secs: u64, stopped: bool, partial: &str) -> String {
     let mut out = format!(
         "ERROR: command timed out after {timeout_secs}s and was terminated. \
          This is a timeout, not a cancellation: the command was still running \
@@ -303,9 +289,6 @@ pub(crate) fn timeout_text(
     if !stopped {
         // Fail loudly rather than claim a clean stop we did not achieve.
         out.push_str("\n[warning: the process tree may not have terminated cleanly]");
-    }
-    if let Some(note) = runner_note {
-        out.push_str(&note);
     }
     if !partial.trim().is_empty() {
         out.push_str("\n--- output before the timeout ---\n");
