@@ -6,7 +6,7 @@ import { useThreads } from '@/hooks/useThreads'
 import { getServiceHub } from '@/hooks/useServiceHub'
 import { cancelPendingMessageWrites } from '@/lib/messageWriteQueue'
 import { uiMessageHasMeaningfulContent } from '@/lib/messages'
-import { getParentId, planContinuation } from '@/lib/message-branching'
+import { getParentId, planContinuation, showingReply } from '@/lib/message-branching'
 import {
   buildAssistantThreadMessage,
   resolveAssistantParentIn,
@@ -128,6 +128,11 @@ async function persistOne(threadId: string, chatMessages: UIMessage[]) {
   } else {
     written = (await messages.createMessage(built)) ?? built
   }
+  const question = showingReply(saved, built)
+  if (question) {
+    cancelPendingMessageWrites(threadId, question.id)
+    await messages.modifyMessage(question)
+  }
   if (continuation.deletePartialId) {
     cancelPendingMessageWrites(threadId, continuation.deletePartialId)
     await messages.deleteMessage(threadId, continuation.deletePartialId)
@@ -140,6 +145,7 @@ async function persistOne(threadId: string, chatMessages: UIMessage[]) {
     const next = list.some((m) => m.id === written.id)
       ? list.map((m) => (m.id === written.id ? written : m))
       : [...list, written]
+    if (question) next[next.findIndex((m) => m.id === question.id)] = question
     return { messages: { ...state.messages, [threadId]: next } }
   })
 }
@@ -237,6 +243,9 @@ async function checkpointOne(threadId: string, chatMessages: UIMessage[]) {
   // Same path onFinish takes, so its final save replaces this one in place.
   if (existing) useMessages.getState().updateMessage(built)
   else await useMessages.getState().addMessage(built)
+  // It is the version to show from now on, also when the app dies here.
+  const question = showingReply(useMessages.getState().getMessages(threadId), built)
+  if (question) useMessages.getState().updateMessage(question)
 }
 
 /**

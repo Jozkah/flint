@@ -260,3 +260,30 @@ describe('settleCrashedCheckpoints', () => {
     expect(settleCrashedCheckpoints([user('u', 't')])).toEqual([])
   })
 })
+
+/** A question that already has one reply, and shows it. */
+const answered = () => [
+  { ...user('u-t', 't'), metadata: { parentId: null, activeChildId: 'old' } },
+  { ...user('old', 't'), role: 'assistant', metadata: { parentId: 'u-t' } },
+] as unknown as ThreadMessage[]
+
+describe('a second reply to a question', () => {
+  const shown = () => useMessages.getState().getMessages('t').find((m) => m.id === 'u-t')?.metadata?.activeChildId
+
+  beforeEach(() => {
+    h.threads.t = {}
+    useMessages.setState({ messages: { t: answered() } })
+    stream('t', { id: 'new', role: 'assistant', parts: [{ type: 'text', text: 'Once more' }] })
+  })
+
+  it('is the one shown once a checkpoint saved it', async () => {
+    await checkpointStreamingReplies()
+    expect(shown()).toBe('new')
+  })
+
+  it('is the one shown when the app closed while it was written', async () => {
+    await persistInterruptedReplies()
+    expect(shown()).toBe('new')
+    expect(h.modifyMessage).toHaveBeenCalledWith(expect.objectContaining({ id: 'u-t' }))
+  })
+})
