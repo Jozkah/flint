@@ -432,16 +432,14 @@ impl Resource {
                     // every one.
                     // A line that cannot be read as a whole (unbalanced quotes)
                     // stays one `Unknown`, which fails closed.
-                    let whole = Resource::command(line);
-                    let commands = crate::tools::cmdscan::simple_commands(line);
-                    let mut found: Vec<Resource> = commands.iter().map(|c| Resource::command(c)).collect();
-                    if commands.is_empty() || matches!(whole, Resource::Unknown { .. }) {
-                        found = vec![whole];
+                    match crate::tools::cmdscan::read_commands(line) {
+                        Some(commands) if commands.is_empty() => out.push(Resource::command(line)),
+                        Some(commands) => out.extend(commands.iter().map(|c| Resource::command(c))),
+                        None => out.push(Resource::Unknown {
+                            tool: tool_name.to_string(),
+                            why: "unbalanced quotes in command".into(),
+                        }),
                     }
-                    if found.iter().any(|r| matches!(r, Resource::Unknown { .. })) {
-                        found = powershell_commands(line).unwrap_or(found);
-                    }
-                    out.append(&mut found);
                 }
                 Some(_) => out.push(Resource::Unknown {
                     tool: tool_name.to_string(),
@@ -635,31 +633,13 @@ fn is_git_program(program: &str) -> bool {
     stem == "git"
 }
 
-/// The commands of a line that does not read as POSIX, told by PowerShell's rules,
-/// which every sandboxed shell on Windows goes by. With them goes the line itself
-/// as one that is not plain: no rule that names a program vouches for it.
-fn powershell_commands(line: &str) -> Option<Vec<Resource>> {
-    let text = crate::tools::cmdscan::powershell_as_posix(line).filter(|_| cfg!(windows))?;
-    let mut found: Vec<Resource> =
-        crate::tools::cmdscan::posix_commands(&text).iter().map(|c| Resource::command(c)).collect();
-    if found.is_empty() || found.iter().any(|r| matches!(r, Resource::Unknown { .. })) {
-        return None;
-    }
-    found.push(Resource::Command {
-        program: crate::tools::cmdscan::NON_PLAIN_MARK.to_string(),
-        argv: vec![line.trim().to_string()],
-        git: GitOp::Other,
-    });
-    Some(found)
-}
-
 /// Split a command line into words, honouring single and double quotes.
 ///
 /// Returns `None` when the quotes do not balance, which the caller turns into
 /// [`Resource::Unknown`]. A `\"` counts as a quote first, as in `"C:\dir\"` on
 /// Windows, and as a sign when they do not balance that way: so does the `\'` of
 /// `'don'\''t'`, which is how the scanner hands on an apostrophe.
-fn split_words(line: &str) -> Option<Vec<String>> {
+pub(crate) fn split_words(line: &str) -> Option<Vec<String>> {
     split_words_by(line, false).or_else(|| split_words_by(line, true))
 }
 
@@ -1516,6 +1496,20 @@ mod tests {
                 assert!(!rule.matches_allow("bash", &found, &crate::subject::Subject::MainAgent), "{command}");
             }
         }
+    }
+
+    /// `cat > notes.md <<'EOF'` is how models write a file, and few texts have no
+    /// apostrophe: each was refused, "unbalanced quotes in command".
+    #[test]
+    fn a_here_document_with_an_apostrophe_is_no_unreadable_command() {
+        let read = |command: &str| Resource::for_builtin("bash", &[], false, &serde_json::json!({ "command": command }), None);
+        let unknown = |found: &[Resource]| found.iter().any(|r| matches!(r, Resource::Unknown { .. }));
+        let found = read("cat > notes.md <<'EOF'\nIt's fine: 5\" and `x`\nEOF\ncat notes.md");
+        assert!(!unknown(&found), "{found:?}");
+        let rule = ResourceRule::parse("bash(cat*)").unwrap();
+        assert!(!rule.matches_allow("bash", &found, &crate::subject::Subject::MainAgent), "{found:?}");
+        assert!(unknown(&read("cat > notes.md <<'EOF'\nfine\nEOF\necho 'open")));
+        assert!(unknown(&read("cat <<'EOF'\nit's never closed")));
     }
 
     #[test]

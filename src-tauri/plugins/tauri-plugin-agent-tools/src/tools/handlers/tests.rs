@@ -5438,3 +5438,14 @@ async fn write_and_edit_refuse_a_read_only_attached_root_even_unconfined() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&ro);
 }
+
+/// The guard of secret files gave up at the first part of a line that it could not
+/// take apart, and let the rest go.
+#[test]
+fn a_secret_file_is_seen_behind_an_apostrophe() {
+    assert!(bash_secret_staging("cat > a.md <<'EOF'\nit's\nEOF\ngit add .env").is_some());
+    assert!(bash_secret_staging("git status; git add a.txt").is_none());
+    if cfg!(windows) {
+        assert!(bash_secret_staging("# Let's stage it\ngit add .env").is_some());
+    }
+}

@@ -477,8 +477,8 @@ fn stopped_text(tool: &str, reason: crate::lifecycle::StopReason, limit: std::ti
 /// A `git add` of a secret-looking file named in a shell command line.
 fn bash_secret_staging(command: &str) -> Option<String> {
     for simple in crate::tools::cmdscan::simple_commands(command) {
-        let tokens = crate::tools::git_tool::split_command_line(&simple)?;
-        let first = tokens.first()?;
+        let Some(tokens) = crate::tools::git_tool::split_command_line(&simple) else { continue };
+        let Some(first) = tokens.first() else { continue };
         let base = first.rsplit(['/', '\\']).next().unwrap_or(first).to_ascii_lowercase();
         if matches!(base.as_str(), "git" | "git.exe") {
             if let Some(why) = crate::tools::command_guards::secret_staging_refusal(&tokens[1..]) {

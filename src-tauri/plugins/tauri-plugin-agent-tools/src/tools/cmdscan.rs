@@ -1095,6 +1095,10 @@ fn strip_base(t: &str) -> String {
 /// for whoever splits the result again. A segment it cannot take apart is
 /// returned as written rather than dropped.
 pub fn simple_commands(command: &str) -> Vec<String> {
+    read_commands(command).unwrap_or_else(|| as_it_stands(command))
+}
+
+fn as_it_stands(command: &str) -> Vec<String> {
     let mut out = Vec::new();
     for escapes in quote_readings(command) {
         let mut read = Vec::new();
@@ -1102,16 +1106,100 @@ pub fn simple_commands(command: &str) -> Vec<String> {
         read.retain(|c| !out.contains(c));
         out.append(&mut read);
     }
+    out
+}
+
+/// [`simple_commands`] by the ways of reading a line that get to its end, or `None`
+/// when none does: as it stands; with the texts of its here-documents, which may
+/// hold a quote of their own; and on Windows by PowerShell's rules, whatever the
+/// first says. What only the later ways find makes the line one that is not plain.
+pub fn read_commands(command: &str) -> Option<Vec<String>> {
+    let ends = |text: &str| crate::resource::split_words(text).is_some();
+    let mut shown = command.to_string();
+    let mut out = Some(as_it_stands(command)).filter(|read| ends(command) && read.iter().all(|c| ends(c)));
+    if out.is_none() {
+        let calm = without_document_quotes(command).filter(|text| ends(text));
+        let read = calm.as_deref().map(as_it_stands).filter(|read| read.iter().all(|c| ends(c)));
+        if let (Some(calm), Some(mut read)) = (calm, read) {
+            read.push(non_plain(&calm));
+            (out, shown) = (Some(read), calm);
+        }
+    }
+    if let Some(text) = powershell_as_posix(command).filter(|_| cfg!(windows)) {
+        let mut read = Vec::new();
+        collect_commands(&text, &mut read, 0, true);
+        // Alike but for the quotes and backslashes, which PowerShell reads right.
+        let key = |c: &str| c.chars().filter(|c| !c.is_whitespace() && !"\\'\"".contains(*c)).collect::<String>();
+        let mut found = out.take().unwrap_or_default();
+        let mut more = found.is_empty() && !read.is_empty();
+        for one in read {
+            match found.iter_mut().find(|c| key(c) == key(&one)) {
+                Some(known) => *known = one,
+                None => {
+                    more = true;
+                    found.push(one);
+                }
+            }
+        }
+        if more {
+            found.push(non_plain(&text));
+        }
+        (out, shown) = (Some(found), text);
+    }
     if quotes_differ_by_shell(command, super::proc::shell().flavor) {
-        out.push(non_plain(command));
+        out.as_mut()?.push(non_plain(&shown));
     }
     out
 }
 
-/// A PowerShell line in the quoting this scanner reads, for one that does not
-/// parse as it stands: a backtick is an escape there and no command, `\` a sign
-/// like others, and a here-string or a comment may hold quotes of its own. `None`
-/// when PowerShell would not read it to its end either.
+/// The line with the quotes in its here-documents (`<<EOF`) blanked. Their text is
+/// read by no shell, but its lines stay: a document may be a script for one, and
+/// where its word is not quoted what it computes is run. `None` without one.
+fn without_document_quotes(command: &str) -> Option<String> {
+    let mut out = String::with_capacity(command.len());
+    let mut open: std::collections::VecDeque<(String, bool)> = Default::default();
+    let mut any = false;
+    for line in command.split_inclusive('\n') {
+        if let Some((word, tabs)) = open.front() {
+            let text = line.trim_end_matches(['\n', '\r']);
+            if (if *tabs { text.trim_start_matches('\t') } else { text }) == word {
+                open.pop_front();
+                // The word on its own is the end and no command.
+                out.push_str(&line[text.len()..]);
+            } else {
+                out.push_str(&line.replace(['\'', '"'], " "));
+            }
+            continue;
+        }
+        let mut quote = None;
+        let chars: Vec<(usize, char)> = line.char_indices().collect();
+        for (i, (at, c)) in chars.iter().enumerate() {
+            match quote {
+                Some(q) if q == *c => quote = None,
+                Some(_) => {}
+                None if matches!(c, '\'' | '"') => quote = Some(*c),
+                None if line[*at..].starts_with("<<") && !line[*at..].starts_with("<<<") && (i == 0 || chars[i - 1].1 != '<') => {
+                    let rest = line[at + 2..].strip_prefix('-');
+                    let word = rest.unwrap_or(&line[at + 2..]).trim_start_matches([' ', '\t']);
+                    let end = word.find(|c: char| c.is_whitespace() || ";|&<>()".contains(c)).unwrap_or(word.len());
+                    let word: String = word[..end].chars().filter(|c| !matches!(c, '\'' | '"' | '\\')).collect();
+                    if !word.is_empty() {
+                        any = true;
+                        open.push_back((word, rest.is_some()));
+                    }
+                }
+                None => {}
+            }
+        }
+        out.push_str(line);
+    }
+    (any && open.is_empty()).then_some(out)
+}
+
+/// A PowerShell line in the quoting this scanner reads: a backtick is an escape
+/// there and no command, `\` a sign like others, a here-string or a comment may hold
+/// quotes of its own, and what a script block runs are commands. `None` when
+/// PowerShell would not read it to its end.
 pub fn powershell_as_posix(command: &str) -> Option<String> {
     let mut ps = PowerShellReader { chars: command.chars().collect(), at: 0, out: String::new() };
     ps.code(false)?;
@@ -1141,6 +1229,8 @@ impl PowerShellReader {
     /// Commands, to the end, or with `nested` to the bracket that closes them.
     fn code(&mut self, nested: bool) -> Option<()> {
         let mut depth = 0usize;
+        // Whether each open brace is one of a block, and not of a table `@{`.
+        let mut blocks: Vec<bool> = Vec::new();
         while let Some(c) = self.peek(0) {
             let starts_word = self.at == 0
                 || self.chars[self.at - 1].is_whitespace()
@@ -1165,6 +1255,26 @@ impl PowerShellReader {
                     self.double(None)?;
                 }
                 ')' if nested && depth == 0 => return Some(()),
+                '$' if self.peek(1) == Some('{') => {
+                    while self.peek(0).is_some_and(|c| c != '}') {
+                        self.out.push(self.chars[self.at]);
+                        self.at += 1;
+                    }
+                    self.put("}");
+                }
+                '{' if self.peek(1) == Some('}') => {
+                    self.put("{}");
+                    self.at += 1;
+                }
+                '{' => {
+                    let block = self.at == 0 || self.chars[self.at - 1] != '@';
+                    blocks.push(block);
+                    self.put(if block { " ; " } else { "{" });
+                }
+                '}' => {
+                    let block = blocks.pop().unwrap_or(true);
+                    self.put(if block { " ; " } else { "}" });
+                }
                 _ => {
                     depth = match c {
                         '(' => depth + 1,
@@ -1281,13 +1391,6 @@ impl PowerShellReader {
         self.at = end + 3;
         Some(())
     }
-}
-
-/// [`simple_commands`] of a line in POSIX quoting, whatever the system.
-pub fn posix_commands(command: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    collect_commands(command, &mut out, 0, true);
-    out
 }
 
 /// Whether `command` holds a character this scanner reads with POSIX quoting
@@ -1456,13 +1559,61 @@ pub fn normalize(command: &str) -> String {
 
 #[cfg(test)]
 mod simple_command_tests {
-    use super::{posix_commands, powershell_as_posix, simple_commands, NON_PLAIN_MARK};
+    use super::{as_it_stands, powershell_as_posix, simple_commands, NON_PLAIN_MARK};
 
     /// What PowerShell runs, told by its own rules.
     fn powershell(command: &str) -> Vec<String> {
-        let mut found = posix_commands(&powershell_as_posix(command).unwrap_or_else(|| panic!("not read: {command}")));
+        let text = powershell_as_posix(command).unwrap_or_else(|| panic!("not read: {command}"));
+        let mut found = Vec::new();
+        super::collect_commands(&text, &mut found, 0, true);
         found.retain(|c| !c.starts_with(NON_PLAIN_MARK));
         found
+    }
+
+    /// The other guards read a line this way too: on Windows it is what PowerShell
+    /// runs, on every system a here-document is text.
+    #[test]
+    fn a_line_that_does_not_read_as_posix_hides_nothing() {
+        let rm = "Remove-Item x";
+        let windows = [
+            ("# Let's look\nGet-Content secrets/keys.txt", "Get-Content secrets/keys.txt"),
+            ("# Let's push\ngit push origin main", "git push origin main"),
+            ("# it's one\nRemove-Item x\n# it's two", rm),
+            ("cd C:\\work\\\ngit reset --hard", "git reset --hard"),
+            ("Write-Output \"C:\\\"; Write-Output \"it's $(Remove-Item x)\"", rm),
+            ("Write-Output \"C:\\$(Remove-Item x)\"", rm),
+            ("try { git reset --hard } catch { }", "git reset --hard"),
+            ("1..3 | % { Remove-Item x }", rm),
+            ("function f { Remove-Item x }; f", rm),
+            ("Start-Job -ScriptBlock { Remove-Item x }", rm),
+        ];
+        for (line, hidden) in windows.into_iter().filter(|_| cfg!(windows)) {
+            let found = simple_commands(line);
+            assert!(found.contains(&hidden.to_string()), "{line}: {found:?}");
+            assert!(found.iter().any(|c| c.starts_with(NON_PLAIN_MARK)), "{line}: {found:?}");
+        }
+        let found = simple_commands("cat > a.md <<'EOF'\nit's \"one\nEOF\nrm -rf y");
+        assert!(found.contains(&"rm -rf y".to_string()), "{found:?}");
+        let found = simple_commands("bash <<EOF\nrm -rf x\necho it's $(rm -rf z)\nEOF");
+        assert!(["rm -rf x", "rm -rf z"].iter().all(|c| found.contains(&c.to_string())), "{found:?}");
+    }
+
+    /// What both read alike is listed once, and a rule for its programs covers it.
+    #[test]
+    fn an_ordinary_line_is_read_as_before() {
+        for line in [
+            "Get-ChildItem src -Recurse | Select-Object Name",
+            "if (Test-Path a) { ls a }",
+            "npm test 2>&1",
+            r#"Get-Content "C:\a b\c.txt""#,
+            "cd a && git commit -m \"don't\"",
+            "RUST_LOG=debug cargo test -- --nocapture",
+        ] {
+            assert_eq!(simple_commands(line), as_it_stands(line), "{line}");
+        }
+        // A backslash that is no escape stays where the shell leaves it.
+        let cd = if cfg!(windows) { r"cd 'F:\work\a'" } else { "cd F:worka" };
+        assert_eq!(simple_commands(r"cd F:\work\a; git status"), [cd, "git status"]);
     }
 
     /// `echo "a\""` ends where it says so: what follows was taken for more of its
