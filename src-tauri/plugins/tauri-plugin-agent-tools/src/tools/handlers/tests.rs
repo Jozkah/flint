@@ -3945,6 +3945,22 @@ fn spawned_shells_are_told_not_to_prompt() {
     }
 }
 
+/// Python writes to a pipe in the system's code page: its "✓" ended the script
+/// with an UnicodeEncodeError, and "Größe" came out broken.
+#[tokio::test]
+async fn python_writes_what_is_read() {
+    let mut ctx_root = unique_root();
+    std::fs::create_dir_all(&ctx_root).unwrap();
+    ctx_root = ctx_root.canonicalize().unwrap();
+    let mut ctx = ToolContext::new(&ctx_root, &ctx_root, &[]);
+    ctx.sandbox = false;
+    let out = bash(&json!({"command": "python -c \"print('Größe ✓ Привет')\""}), &ctx).await;
+    if out.contains("not found") || out.contains("not recognized") {
+        return;
+    }
+    assert!(out.contains("Größe ✓ Привет"), "{out}");
+}
+
 #[tokio::test]
 async fn bash_missing_working_dir_errors() {
     let root = unique_root().join("does-not-exist");

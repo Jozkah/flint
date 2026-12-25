@@ -851,6 +851,7 @@ fn powershell_core_prelude() -> String {
 ///   done before the script ends. PowerShell holds a table back for a moment
 ///   to see how wide its columns get, and `exit` drops what is held: a command
 ///   ending in `| Select-Object Name` returned nothing, its errors included.
+/// - What it and the programs it starts write is UTF-8 (see [`POWERSHELL_UTF8`]).
 pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String {
     match flavor {
         ShellFlavor::PowerShell => {
@@ -876,6 +877,7 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
                 "{prelude}$null = New-PSDrive -Name JanWorkspace -PSProvider FileSystem -Root '{ws}' -Scope Global; \
                  Set-Location JanWorkspace:\\; $env:JAN_WORKSPACE = '{ws}'; $global:__JanOk = $true\n\
                  {constrained}\n\
+                 {POWERSHELL_UTF8}\n\
                  [Environment]::CurrentDirectory = '{ws}'; $global:__JanErrors = $Error.Count\n\
                  {web}\n\
                  {here}\n\
@@ -898,9 +900,21 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
                  {POWERSHELL_EXIT}"
             )
         }
-        _ => command.to_string(),
+        ShellFlavor::Cmd => format!("{CMD_UTF8}{command}"),
+        ShellFlavor::Posix => command.to_string(),
     }
 }
+
+/// A Windows console starts in the system's old code page, and that is what
+/// PowerShell, `cmd` and most programs write to a pipe. Read as UTF-8, "Größe" was
+/// broken and a letter the code page does not have was a `?`. `$OutputEncoding` is
+/// what PowerShell pipes into a program: ASCII in 5.1.
+const POWERSHELL_UTF8: &str = "try { [Console]::OutputEncoding = $OutputEncoding = \
+     [Text.UTF8Encoding]::new($false) } catch { }";
+
+/// The same for `cmd`. `chcp` says something, and `>nul` is refused where the null
+/// device refuses the sandbox, so a loop that does nothing swallows it.
+const CMD_UTF8: &str = "(for /f %_ in ('chcp 65001') do @cd .) & ";
 
 /// Follows the line that runs a command. That line only fails when the command
 /// did not run to its end: it does not parse, or it cut a table off and went on
@@ -1328,6 +1342,46 @@ mod located_tests {
         )
     }
 
+    /// Windows shells write in the console's old code page unless told otherwise:
+    /// "Größe" arrived as "Gr\u{fffd}\u{fffd}e", and letters that code page does not
+    /// have, a Cyrillic file name for one, as question marks.
+    #[cfg(windows)]
+    #[test]
+    fn letters_come_out_as_they_are() {
+        let (code, out, err) = run_wrapped(
+            "Write-Output 'Größe ✓ Привет'; cmd /c 'echo zwei Größen'; 'drei Größen ✓' | findstr drei; \
+             Set-Content 'Übung Привет.txt' x; Get-ChildItem -Name",
+        );
+        for said in ["Größe ✓ Привет", "zwei Größen", "drei Größen ✓", "Übung Привет.txt"] {
+            assert!(out.contains(said), "{said}: {out} / {err}");
+        }
+        assert_eq!((code, err.as_str()), (0, ""), "{out}");
+        assert!(run_wrapped("Get-Item 'nicht größer'").2.contains("nicht größer"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let shell = |flavor, program: &str, args: &[&str], command: &str, cwd: Option<&Path>| {
+            let cfg = ShellConfig {
+                program: program.into(),
+                args: args.iter().map(|a| a.to_string()).collect(),
+                via_stdin: false,
+                flavor,
+                description: "test",
+            };
+            let mut cmd = std::process::Command::new(program);
+            shell_line(&mut cmd, &cfg, command, cwd, true);
+            let out = cmd.current_dir(dir.path()).output().unwrap();
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        let chained = "echo Größe ✓ && cmd /c exit 3 || (echo \"q u\" & dir /b & exit 4)";
+        std::fs::write(dir.path().join("Übung Привет.txt"), "x").unwrap();
+        let (code, out) = shell(ShellFlavor::Cmd, "cmd", &["/C"], chained, Some(dir.path()));
+        assert_eq!(out.replace("\r\n", "\n"), "Größe ✓ \n\"q u\" \nÜbung Привет.txt\n");
+        assert_eq!(code, Some(4));
+        // A supervised job starts without the prologue.
+        let job = shell(ShellFlavor::PowerShell, "powershell", &["-NoProfile", "-Command"], "'Größe ✓'; exit 5", None);
+        assert_eq!((job.0, job.1.trim()), (Some(5), "Größe ✓"));
+    }
+
     /// Where a policy locks PowerShell down (App Control, AppLocker), or its temp
     /// folder cannot be written, it runs in constrained language mode. Nothing of
     /// the prologue can be set up there: the command was never run, and its result
@@ -1701,6 +1755,7 @@ pub(crate) fn shell_line(
 ) {
     let line = || match cwd {
         Some(cwd) => located(cfg.flavor, command, cwd),
+        None if cfg.flavor == ShellFlavor::PowerShell => format!("{POWERSHELL_UTF8}\n{command}"),
         None => command.to_string(),
     };
     #[cfg(windows)]
