@@ -63,7 +63,11 @@ export function useAutoSessionWorktree(input: Input) {
     input.sessionId ? s.bySession[input.sessionId] : undefined
   )
   const [isGit, setIsGit] = useState<boolean | null>(null)
+  const [asking, setAsking] = useState(false)
   const inFlight = useRef<string | null>(null)
+  /** The same, for the page; and the last one that is over, whatever came of it. */
+  const [settingUp, setSettingUp] = useState<string | null>(null)
+  const [settled, setSettled] = useState<string | null>(null)
   const inputRef = useRef(input)
   inputRef.current = input
   const isFork = useCoworkSessions(
@@ -109,6 +113,7 @@ export function useAutoSessionWorktree(input: Input) {
     let timer: ReturnType<typeof setTimeout> | undefined
     setIsGit(null)
     const folder = input.folder
+    setAsking(!!folder)
     if (!folder) return
     // null = the check failed, not "not a repo": stay unknown and retry a
     // couple of times, so a busy backend is not remembered as a negative.
@@ -120,6 +125,7 @@ export function useAutoSessionWorktree(input: Input) {
           return
         }
         setIsGit(yes)
+        setAsking(false)
       })
     }
     check(2)
@@ -169,6 +175,7 @@ export function useAutoSessionWorktree(input: Input) {
     const key = `${sid}\u0000${folder}`
     if (inFlight.current === key) return
     inFlight.current = key
+    setSettingUp(key)
     void (async () => {
       try {
         const dataFolder = await serviceHub
@@ -214,6 +221,8 @@ export function useAutoSessionWorktree(input: Input) {
         else useCoworkWorktrees.getState().forget(sid)
       } finally {
         inFlight.current = null
+        setSettingUp(null)
+        setSettled(key)
       }
     })()
   }, [action, input.sessionId, input.folder, isGit, mark, copyPath, serviceHub, attach])
@@ -287,8 +296,12 @@ export function useAutoSessionWorktree(input: Input) {
     parallel.mark(sid, folder, 'skipped')
   }, [serviceHub])
 
+  const inView = `${input.sessionId}\u0000${input.folder}`
+  const about = action !== 'none' && settled !== inView
   return {
     isGit,
+    /** The session is getting a worktree, or about to: a message waits for it. */
+    settingUp: settingUp === inView || (about && (asking || isGit !== null || mark === 'copy')),
     workOnCopy,
     /**
      * Why the default put this session in its own worktree, while it applies.

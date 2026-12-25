@@ -894,6 +894,46 @@ describe('what a run carries, decided by the route', () => {
     h.runTurn.mockReset()
   })
 
+  // Seen live after an app start on a busy PC: the worktree of the session took
+  // eleven seconds to come back, and its message had gone without it after ten.
+  it.each([
+    ['is being set up', 'agent_worktree_resume'],
+    ['waits for Git to answer', 'agent_is_git_repo'],
+  ])('waits for a worktree as long as it %s', async (_what, slow) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      seedSession({ access: 'managed-worktree', turns: PRIOR_TURNS })
+      let found = () => {}
+      const answers = { agent_is_git_repo: true, agent_worktree_resume: worktreeRecord() }
+      const answer = (cmd: keyof typeof answers) => async () => {
+        if (cmd === slow) await new Promise<void>((r) => (found = r))
+        return answers[cmd]
+      }
+      installInvoke({
+        agent_is_git_repo: answer('agent_is_git_repo'),
+        agent_worktree_resume: answer('agent_worktree_resume'),
+      })
+      await renderRoute()
+      await act(async () => void (await vi.advanceTimersByTimeAsync(500)))
+      fireEvent.click(screen.getByTestId('submit'))
+      await act(async () => void (await vi.advanceTimersByTimeAsync(40_000)))
+      expect(h.runTurn).not.toHaveBeenCalled()
+      await act(async () => found())
+      await act(async () => void (await vi.advanceTimersByTimeAsync(500)))
+      expect(h.runTurn).toHaveBeenCalledTimes(1)
+      await h.deps.dispatch(call('write', { path: 'a.ts', content: 'x' }))
+      expect(h.executeAgentTool).toHaveBeenCalledWith(
+        'write',
+        expect.anything(),
+        SESSION,
+        expect.objectContaining({ readOnlyProject: WORKTREE })
+      )
+    } finally {
+      vi.useRealTimers()
+      h.runTurn.mockReset()
+    }
+  })
+
   // Both show the same folder, and what had been read for it was thrown away because
   // another session had started the reading.
   it('knows the instructions of a folder in the session that was opened meanwhile', async () => {

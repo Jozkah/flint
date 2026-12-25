@@ -157,8 +157,10 @@ function CoworkRoute() {
 
 /** A folder that cannot be read in this time does not hold a message up. */
 const FOLDER_READ_LIMIT_MS = 5_000
-/** Making a worktree takes a moment, and one that is gone never comes. */
+/** A worktree that nobody is setting up is not coming. */
 const WORKTREE_LIMIT_MS = 10_000
+/** That of a large repository takes a while. */
+const WORKTREE_SETUP_LIMIT_MS = 180_000
 
 /** Stable empty lane, so a session with no run does not re-render per write. */
 const NO_LIVE_TURNS: CoworkTurn[] = []
@@ -913,7 +915,8 @@ export function CoworkPage() {
     WORKTREE_LIMIT_MS,
     opened
   )
-  const opening = reading || awaitsGrant || awaitsWorktree
+  const settingUp = useWaitAtMost(autoWorktree.settingUp, WORKTREE_SETUP_LIMIT_MS, opened)
+  const opening = reading || awaitsGrant || awaitsWorktree || settingUp
   /** Into the queue of this session, from where it is sent once it can be. */
   const queueHere = (
     sid: string,
