@@ -562,6 +562,8 @@ export class RoomRunTurns extends RoomRunBase {
       if (lastDeltaAt && at - lastDeltaAt < STREAM_GAP_MS) streamedMs += at - lastDeltaAt
       lastDeltaAt = at
     }
+    // Neither tools nor words are held back for the sake of a window nobody knows.
+    const window = this.statedWindow(args.model) ?? 0
     const res = await this.deps.streamReply({
       model: args.model,
       ...(args.participant &&
@@ -583,8 +585,8 @@ export class RoomRunTurns extends RoomRunBase {
         : {}),
       system: built.system,
       messages: built.messages,
-      maxOutputTokens: this.maxOutputTokens(args.model, !!toolContext),
-      contextBudget: { window: this.contextWindow(args.model) },
+      maxOutputTokens: this.maxOutputTokens(args.model, !!toolContext, window),
+      contextBudget: { window },
       signal: this.signal,
       ...this.patienceFor(args.model),
       onStreamActivity: tick,

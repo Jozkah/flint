@@ -101,7 +101,7 @@ export type StreamReplyInput = {
   /**
    * The speaker's own context window. A turn that runs tools measures each
    * step's request against it and clears old tool output, or ends the tool
-   * loop, before the window is crossed. Absent: no per-step guard. What a model
+   * loop, before the window is crossed. Absent or 0: no per-step guard. What a model
    * may think on top of its reply keeps to it too.
    */
   contextBudget?: { window: number }

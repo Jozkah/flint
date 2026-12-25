@@ -66,7 +66,7 @@ async function turns(
     })
   )
   await seedMessages(p, 'room-1', long(120))
-  const sent: { prompt: number; talk: number; reply: number }[] = []
+  const sent: { prompt: number; talk: number; reply: number; window?: number }[] = []
   await runRoom(
     'room-1',
     engineDeps(
@@ -74,7 +74,8 @@ async function turns(
       async (input) => {
         const talk = estimateTokens(input.messages.map((m) => m.content).join('\n'))
         const prompt = estimateTokens(input.system) + talk
-        sent.push({ prompt, talk, reply: input.maxOutputTokens })
+        const { window } = input.contextBudget ?? {}
+        sent.push({ prompt, talk, reply: input.maxOutputTokens, window })
         return { text: uniqueText(), ...reply(prompt) }
       },
       { contextWindow: () => window, compaction: () => ({ enabled: false }), ...over }
@@ -124,6 +125,46 @@ describe('the discussion a participant with tools is sent', () => {
     expect(beside.talk).toBeGreaterThan(8_192 / 7)
     const [alone] = await turns(8_192, { access: 'none', replyTokens: 8_192 })
     expect(alone.reply).toBe(4_096)
+  })
+})
+
+/**
+ * Someone answered "Use 8,192 (safe default)". That keeps the discussion small;
+ * the model may well have a million.
+ */
+describe('a window nobody knows', () => {
+  const nobody = { contextWindow: undefined, replyTokens: 4_096 }
+
+  it.each(['read', 'none'] as const)(
+    'has the discussion kept small, and nothing else (tools: %s)',
+    async (access) => {
+      for (const sent of await turns(0, { ...nobody, access })) {
+        expect(sent.prompt + 2_048).toBeLessThan(8_192)
+        expect(sent.talk).toBeGreaterThan(8_192 / 7)
+        expect(sent.reply).toBe(4_096)
+        // What tells the turn to hold tools back and to end its tool loop early.
+        expect(sent.window).toBe(0)
+      }
+    }
+  )
+
+  it('is known once a server names it, also a larger one', async () => {
+    let refused = false
+    const [first, again, , third] = await turns(0, {
+      ...nobody,
+      access: 'none',
+      reply: () => {
+        if (refused) return {}
+        refused = true
+        throw new Error(
+          "This model's maximum context length is 32768 tokens. However, you requested 34000 tokens"
+        )
+      },
+    })
+    expect(first.window).toBe(0)
+    expect(again.window).toBe(32_768)
+    expect(third.window).toBe(32_768)
+    expect(third.prompt).toBeGreaterThan(8_192)
   })
 })
 

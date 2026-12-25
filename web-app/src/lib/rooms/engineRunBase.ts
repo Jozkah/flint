@@ -2,8 +2,8 @@ import { rt } from './text'
 import { estimateTokens } from '@/lib/context-manager'
 import { compactionHeadroom } from '@/lib/compaction'
 import {
-  contextWindowFor,
   defaultProviderLookup,
+  knownWindowFor,
   preflightParticipants,
   resolveModel,
   type ProviderLookup,
@@ -12,7 +12,12 @@ import { serverReportedLimit, type EndpointBinding } from '@/lib/contextLimitRec
 import { modelMaxOutputTokens } from '@/lib/modelLimits'
 import { learnServerLimit } from '@/lib/runningWindow'
 import { thinksFirst } from '@/lib/utilityAgents'
-import { buildSystemPrompt, isProjectable, type SpeakerIdentity } from './context'
+import {
+  FALLBACK_CONTEXT_WINDOW,
+  buildSystemPrompt,
+  isProjectable,
+  type SpeakerIdentity,
+} from './context'
 import { checkLimits, clampLimits, breachNote, type LimitBreach } from './limits'
 import { toRoomPersistenceError } from './persistence'
 import { activeParticipants } from './policy'
@@ -187,14 +192,20 @@ export class RoomRunBase {
   /**
    * The reply cap for one call: the room's per-turn limit, held to the most the
    * model itself can write when its entry says (Edit Model), and to half of its
-   * window: a server counts the cap with the prompt and refuses the two together.
-   * Beside tools it is a quarter, or a long reply would leave them no room.
+   * `window`: a server counts the cap with the prompt and refuses the two
+   * together. Beside tools it is a quarter, or a long reply would leave them no
+   * room. A window of 0, one nobody knows, holds nothing.
    */
-  maxOutputTokens(model?: RoomModelRef, tools = false): number {
+  maxOutputTokens(
+    model?: RoomModelRef,
+    tools = false,
+    window = model ? this.contextWindow(model) : 0
+  ): number {
     const room = clampLimits(this.room.limits).maxOutputTokensPerTurn
     if (!model) return room
     const own = modelMaxOutputTokens(resolveModel(model, this.lookup).model)
-    return Math.min(room, own ?? room, Math.floor(this.contextWindow(model) / (tools ? 4 : 2)))
+    const share = window > 0 ? Math.floor(window / (tools ? 4 : 2)) : room
+    return Math.min(room, own ?? room, share)
   }
 
   /**
@@ -211,17 +222,23 @@ export class RoomRunBase {
     )
   }
 
+  /** The window the discussion is kept to: a small one where nobody knows it. */
   contextWindow(model: RoomModelRef): number {
+    return this.statedWindow(model) ?? FALLBACK_CONTEXT_WINDOW
+  }
+
+  /** The window somebody said `model` has, else null. */
+  statedWindow(model: RoomModelRef): number | null {
     const running = this.runningWindows.get(modelKey(model))
     // The participant's own model decides: its Max Context Tokens when set.
     const userSet = this.deps.compaction?.(model).window
     const known =
       userSet != null && userSet > 0
         ? Math.min(userSet, running ?? userSet)
-        : (running ?? this.deps.contextWindow?.(model) ?? contextWindowFor(model, this.lookup))
+        : (running ?? this.deps.contextWindow?.(model) ?? knownWindowFor(model, this.lookup))
     // A server that said what its window really is outranks any setting.
     const learned = serverReportedLimit(this.endpointOf(model))?.contextTokens
-    return Math.min(known, learned ?? known)
+    return known === null ? (learned ?? null) : Math.min(known, learned ?? known)
   }
 
   /**
@@ -242,9 +259,10 @@ export class RoomRunBase {
     return this.downProviders.has(model.provider) ? { patienceMs: BRIEF_PATIENCE_MS } : {}
   }
 
-  /** Remember the window a server named in a refusal for length. Whether it is less than was thought. */
+  /** Remember the window a server named in a refusal for length. Whether that is news. */
   learnWindow(model: RoomModelRef, limit: number | null | undefined): boolean {
-    if (limit == null || !(limit > 0) || limit >= this.contextWindow(model)) return false
+    if (limit == null || !(limit > 0)) return false
+    if (limit >= (this.statedWindow(model) ?? Infinity)) return false
     learnServerLimit(this.endpointOf(model), {
       contextTokens: Math.floor(limit),
       requestTokens: null,
