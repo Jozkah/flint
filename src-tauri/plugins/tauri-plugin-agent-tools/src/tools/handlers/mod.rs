@@ -742,6 +742,10 @@ fn apply_edits(
                 Err(e) => return Err(format!("ERROR: {shown}: edit {}: {e}", i + 1)),
             }
         }
+        // A line is found as it is, whatever ends the lines of the file. What is put
+        // in its place ends its own as the file does.
+        let in_ending = (!old_string.contains('\n')).then(|| super::fuzzy_edit::in_file_ending(&content, new_string));
+        let new_string = in_ending.as_deref().unwrap_or(new_string);
         if replace_all {
             // Rename-style replacement: every occurrence, no uniqueness guard.
             content = content.replace(old_string, new_string);

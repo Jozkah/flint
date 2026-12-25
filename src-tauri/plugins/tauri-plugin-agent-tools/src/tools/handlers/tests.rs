@@ -377,6 +377,25 @@ async fn edit_matches_a_multi_line_old_string_in_a_crlf_file() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// "Insert delta after gamma": the line is found as it is, and the two that were put
+/// in its place were parted by a bare newline in a file with Windows line ends.
+#[test]
+fn what_an_edit_puts_in_ends_its_lines_as_the_file_does() {
+    let edit = |content: &str, old: &str, new: &str, all: bool| {
+        let edit = serde_json::json!({ "old_string": old, "new_string": new, "replace_all": all });
+        apply_edits(content, &[edit], "f").unwrap()
+    };
+    for all in [false, true] {
+        assert_eq!(edit("one\r\ntwo\r\n", "two", "two\nthree", all), "one\r\ntwo\r\nthree\r\n");
+        assert_eq!(edit("one\r\ntwo\r\n", "two", "two\r\nthree", all), "one\r\ntwo\r\nthree\r\n");
+        assert_eq!(edit("one\ntwo\n", "two", "two\r\nthree", all), "one\ntwo\nthree\n");
+        assert_eq!(edit("one", "one", "one\ntwo", all), "one\ntwo");
+    }
+    // Asked for the line ends themselves, it changes those.
+    assert_eq!(edit("one\r\ntwo\r\n", "\r\n", "\n", true), "one\ntwo\n");
+    assert_eq!(edit("one\ntwo\n", "\n", "\r\n", true), "one\r\ntwo\r\n");
+}
+
 #[tokio::test]
 #[cfg(windows)]
 async fn write_and_edit_refuse_names_windows_cannot_address() {
