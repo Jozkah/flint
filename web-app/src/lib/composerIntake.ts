@@ -58,40 +58,23 @@ export function missingMediaCapabilities(
   return missing
 }
 
-/** Audio and video files among pasted clipboard items, by item type. */
-export function pastedMediaFiles(items: ArrayLike<DataTransferItem>): {
-  audio: File[]
-  video: File[]
-} {
-  const audio: File[] = []
-  const video: File[] = []
-  for (const item of Array.from(items)) {
-    const file = item.getAsFile()
-    if (!file) continue
-    if (AUDIO_TYPES.includes(item.type)) audio.push(file)
-    else if (item.type.startsWith('video/')) video.push(file)
-  }
-  return { audio, video }
-}
-
 /**
- * The image files among pasted clipboard items. `found` is false when there
- * were no image items at all; image items that yield no file come back as
- * `found` with no files, so the caller can try the async clipboard instead.
+ * The files among pasted clipboard items: copied in a file manager, or a
+ * picture. A picture that yields no file comes back as `found` with no files,
+ * so the caller can try the async clipboard instead.
  */
-export function pastedImageFiles(items: ArrayLike<DataTransferItem>): {
+export function pastedFiles(items: ArrayLike<DataTransferItem>): {
   found: boolean
   files: File[]
 } {
-  const imageItems = Array.from(items).filter((item) =>
-    item.type.startsWith('image/')
-  )
   const files: File[] = []
-  for (const item of imageItems) {
+  let found = false
+  for (const item of Array.from(items)) {
     const file = item.getAsFile()
     if (file) files.push(file)
+    if (file || item.type.startsWith('image/')) found = true
   }
-  return { found: imageItems.length > 0, files }
+  return { found, files }
 }
 
 /**

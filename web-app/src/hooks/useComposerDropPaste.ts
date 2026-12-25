@@ -11,8 +11,7 @@ import {
   clipboardImageFiles,
   clipboardMayHoldImage,
   missingMediaCapabilities,
-  pastedImageFiles,
-  pastedMediaFiles,
+  pastedFiles,
   pasteIsTextFirst,
   splitDroppedFiles,
 } from '@/lib/composerIntake'
@@ -115,8 +114,11 @@ export function useComposerDropPaste({
     }
 
     const dropped = Array.from(e.dataTransfer.files ?? [])
-    if (dropped.length === 0) return
+    if (dropped.length > 0) takeFiles(dropped)
+  }
 
+  /** Dropped or pasted, each file goes to the same place. */
+  const takeFiles = (files: File[]) => {
     const {
       audio: audioOnes,
       video: videoOnes,
@@ -124,7 +126,7 @@ export function useComposerDropPaste({
       // anything else keeps going to the image path.
       documents: documentOnes,
       images: imageOnes,
-    } = splitDroppedFiles(dropped, isDocumentAttachmentName)
+    } = splitDroppedFiles(files, isDocumentAttachmentName)
     const missing = missingMediaCapabilities(
       { audio: audioOnes.length, video: videoOnes.length },
       { audio: audioSupported, video: videoSupported }
@@ -210,46 +212,19 @@ export function useComposerDropPaste({
     if (largePaste.handlePaste(e)) return
     const pasted = pastedPath(e.clipboardData?.getData('text/plain') ?? '')
     if (pasted) void offerPastedPath(pasted)
-    const mediaItems = e.clipboardData?.items
-    if (mediaItems && mediaItems.length > 0) {
-      const { audio: audioFiles, video: videoFiles } =
-        pastedMediaFiles(mediaItems)
-      if (audioFiles.length > 0 || videoFiles.length > 0) {
-        e.preventDefault()
-        const missing = missingMediaCapabilities(
-          { audio: audioFiles.length, video: videoFiles.length },
-          { audio: audioSupported, video: videoSupported }
-        )
-        const attachMedia = async () => {
-          if (audioFiles.length > 0) await processAudioFiles(audioFiles)
-          if (videoFiles.length > 0) await processVideoFiles(videoFiles)
-        }
-        if (missing.length > 0) requestCapabilities(missing, attachMedia)
-        else await attachMedia()
-          return
-      }
-    }
-
-    // Pasted images are handled whatever the model can read: one it
-    // cannot see opens the question below rather than being dropped on
-    // the floor, which is what gating this on vision amounted to.
-    const clipboardItems = e.clipboardData?.items
     // Spreadsheet cells and Office/browser selections put a rendered picture
     // next to their text. The text is what was meant, so it wins unless the
     // clipboard holds a real file.
     if (pasteIsTextFirst(e.clipboardData)) return
 
-    // Try clipboardData.items first (traditional method). Image items that
-    // give no file fall through to the async clipboard below.
-    if (clipboardItems && clipboardItems.length > 0) {
-      const images = pastedImageFiles(clipboardItems)
-      if (images.found) {
-        e.preventDefault()
-        if (images.files.length > 0) {
-          attachFiles(images.files)
-          return
-        }
-      }
+    // A copied file, or a picture. One the model cannot read opens the
+    // question a drop of it opens. Image items that give no file fall
+    // through to the async clipboard below.
+    const { found, files: copied } = pastedFiles(e.clipboardData?.items ?? [])
+    if (found) e.preventDefault()
+    if (copied.length > 0) {
+      takeFiles(copied)
+      return
     }
 
     // Modern Clipboard API fallback (for Linux, images copied from web, etc.)
