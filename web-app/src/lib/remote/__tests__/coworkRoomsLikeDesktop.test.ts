@@ -20,6 +20,7 @@ import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useCoworkUserEdits } from '@/hooks/useCoworkUserEdits'
 import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
+import { injectFilesIntoPrompt } from '@/lib/fileMetadata'
 import { useRoomsStore } from '@/lib/rooms/store'
 import { coworkExtras } from '../appExtrasCowork'
 import { approvalOf, todosOf } from '../details'
@@ -56,7 +57,32 @@ beforeEach(() => {
   useRoomsStore.setState({ summaries: [], runningRoomIds: [], room: null } as never)
 })
 
+describe('a question in a Cowork session', () => {
+  it('names the documents sent with it instead of the list made for the model', () => {
+    const text = injectFilesIntoPrompt('Where is the key?', [{ id: 'n', name: 'notes.txt', injectionMode: 'inline' }])
+    session({ messages: [{ id: 'q', role: 'user', parts: [{ type: 'text', text }] }] })
+    expect(appSources.coworkMessages('w1')).toMatchObject([
+      { text: 'Where is the key?', attachments: [{ name: 'notes.txt', kind: 'file' }] },
+    ])
+  })
+})
+
 describe('the files of a Cowork session', () => {
+  it.each([
+    ['without a folder', {}],
+    ['that may only review its folder', { folder: 'C:/work', access: 'review-only' }],
+  ])('opens a file made in a session %s', async (_, over) => {
+    files['C:/data/sandbox/w1/calc.py'] = 'def area(w, h): return w * h'
+    session({ ...over, turns: [{ ...wrote('calc.py'), diff: '+1 def area(w, h): return w * h' }] })
+    expect(await coworkExtras.coworkFile('w1', 'calc.py')).toMatchObject({
+      status: 'ready',
+      content: 'def area(w, h): return w * h',
+      touched: ['calc.py'],
+    })
+    files['C:/data/sandbox/w1/other.py'] = 'x'
+    expect(await coworkExtras.coworkFile('w1', 'other.py')).toMatchObject({ status: 'missing', content: '' })
+  })
+
   it('previews a page made in a session without a folder', async () => {
     files['C:/data/sandbox/w1/radar.html'] = '<h1>Radar</h1>'
     session({ turns: [wrote('radar.html')] })

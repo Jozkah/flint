@@ -10,6 +10,7 @@ import { getServiceHub } from '@/hooks/useServiceHub'
 import { replyMetaOf } from './replyMeta'
 import { activePathOf, getVersionInfo, hasBranching } from '@/lib/message-branching'
 import { messageExtrasOf, toolStepsOf } from './details'
+import { shownQuestion } from './question'
 import { convertThreadMessageToUIMessage } from '@/lib/messages'
 import { flushPendingMessageWrites } from '@/lib/messageWriteQueue'
 import { isInterrupted } from '@/lib/coworkInflight'
@@ -23,6 +24,7 @@ import type { LiveReply } from './live'
 import { useChatSessions } from '@/stores/chat-session-store'
 import { useMessageErrors } from '@/stores/message-errors'
 import { removeReasoningContent } from '@/utils/reasoning'
+import { i18n } from '@/i18n/react-i18next-compat'
 
 /** A Cowork session's context window and how much of it the last request
  * used, resolved as the desktop's counter resolves them (minus a local
@@ -107,6 +109,14 @@ export function chatErrorText(m: ThreadMessage, live?: string): string {
   return text ? `The reply failed: ${text.slice(0, 2000)}` : 'The reply failed'
 }
 
+/** The text of a message as it was sent. */
+export function sentTextOf(m: ThreadMessage): string {
+  return (m.content ?? [])
+    .map((c) => (c.type === 'reasoning' ? '' : (c.text?.value ?? '')))
+    .filter(Boolean)
+    .join('\n')
+}
+
 /** What the reply says. Its thinking travels on its own, as `reasoning`. */
 export function threadMessageText(m: ThreadMessage): string {
   return (m.content ?? [])
@@ -168,17 +178,24 @@ export async function chatActivePath(id: string) {
     // The desktop marks the message a failed reply answers, which is mostly
     // the user's own; the status alone never says so.
     const failed = String(m.status) === 'error' || Boolean(errors[m.id] || m.metadata?.error || m.metadata?.contextError)
-    const notes = [...(extras.notes ?? []), ...(failed ? [{ kind: 'error' as const, text: chatErrorText(m, errors[m.id]) }] : [])]
+    const question = m.role === 'user' ? shownQuestion(sentTextOf(m), m.metadata) : null
+    const attachments = [...(question?.attachments ?? []), ...(extras.attachments ?? [])]
+    const stopped = m.role === 'assistant' && m.metadata?.stopped === true
+    const notes = [
+      ...(extras.notes ?? []),
+      ...(stopped ? [{ kind: 'stopped' as const, text: i18n.t('common:run.stopped') as string }] : []),
+      ...(failed ? [{ kind: 'error' as const, text: chatErrorText(m, errors[m.id]) }] : []),
+    ]
     return {
       id: m.id,
       role: m.role as RemoteMessage['role'],
-      text: threadMessageText(m),
+      text: question ? question.text : threadMessageText(m),
       createdAt: ms(m.created_at),
       ...(m.role === 'assistant' ? replyMetaOf(m) : {}),
       ...(info && info.count > 1 ? { versions: info } : {}),
       ...(tools.length ? { tools } : {}),
       ...(extras.reasoning ? { reasoning: extras.reasoning } : {}),
-      ...(extras.attachments ? { attachments: extras.attachments } : {}),
+      ...(attachments.length ? { attachments } : {}),
       ...(notes.length ? { notes } : {}),
     }
   }

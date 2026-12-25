@@ -8,6 +8,7 @@ import { allApprovalRequests, useToolApprovalRequests } from '@/hooks/useToolApp
 import { useRoomsStore } from '@/lib/rooms/store'
 import { getRoomPersistence } from '@/lib/rooms/persistence'
 import { pageOf, uiMessageText, type RemoteSources } from './handlers'
+import { shownQuestion } from './question'
 import { coworkDetailOf, messageExtrasOf, roomDetailOf, toolStepsOf } from './details'
 import { toMs } from '@/lib/messageTime'
 import type { CoworkActivity, CoworkChanges, RemoteMessage } from './protocol'
@@ -87,15 +88,19 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
     )
     return session.messages.map((m): RemoteMessage => {
       const tools = m.role === 'assistant' ? toolStepsOf(m, awaiting) : []
+      const extras = messageExtrasOf(m)
+      const question = m.role === 'user' ? shownQuestion(uiMessageText(m), m.metadata) : null
+      const attachments = [...(question?.attachments ?? []), ...(extras.attachments ?? [])]
       return {
         id: m.id,
         role: m.role as RemoteMessage['role'],
-        text: uiMessageText(m),
+        text: question ? question.text : uiMessageText(m),
         // Each message keeps its stored time; old rows without one fall back
         // to the session's last change.
         createdAt: toMs((m.metadata as { createdAt?: unknown } | undefined)?.createdAt) ?? session.updated,
         ...(tools.length ? { tools } : {}),
-        ...messageExtrasOf(m),
+        ...extras,
+        ...(attachments.length ? { attachments } : {}),
       }
     })
   },
