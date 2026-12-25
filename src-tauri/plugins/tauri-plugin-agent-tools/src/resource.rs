@@ -434,11 +434,14 @@ impl Resource {
                     // stays one `Unknown`, which fails closed.
                     let whole = Resource::command(line);
                     let commands = crate::tools::cmdscan::simple_commands(line);
+                    let mut found: Vec<Resource> = commands.iter().map(|c| Resource::command(c)).collect();
                     if commands.is_empty() || matches!(whole, Resource::Unknown { .. }) {
-                        out.push(whole);
-                    } else {
-                        out.extend(commands.iter().map(|c| Resource::command(c)));
+                        found = vec![whole];
                     }
+                    if found.iter().any(|r| matches!(r, Resource::Unknown { .. })) {
+                        found = powershell_commands(line).unwrap_or(found);
+                    }
+                    out.append(&mut found);
                 }
                 Some(_) => out.push(Resource::Unknown {
                     tool: tool_name.to_string(),
@@ -632,18 +635,50 @@ fn is_git_program(program: &str) -> bool {
     stem == "git"
 }
 
+/// The commands of a line that does not read as POSIX, told by PowerShell's rules,
+/// which every sandboxed shell on Windows goes by. With them goes the line itself
+/// as one that is not plain: no rule that names a program vouches for it.
+fn powershell_commands(line: &str) -> Option<Vec<Resource>> {
+    let text = crate::tools::cmdscan::powershell_as_posix(line).filter(|_| cfg!(windows))?;
+    let mut found: Vec<Resource> =
+        crate::tools::cmdscan::posix_commands(&text).iter().map(|c| Resource::command(c)).collect();
+    if found.is_empty() || found.iter().any(|r| matches!(r, Resource::Unknown { .. })) {
+        return None;
+    }
+    found.push(Resource::Command {
+        program: crate::tools::cmdscan::NON_PLAIN_MARK.to_string(),
+        argv: vec![line.trim().to_string()],
+        git: GitOp::Other,
+    });
+    Some(found)
+}
+
 /// Split a command line into words, honouring single and double quotes.
 ///
 /// Returns `None` when the quotes do not balance, which the caller turns into
-/// [`Resource::Unknown`].
+/// [`Resource::Unknown`]. A `\"` counts as a quote first, as in `"C:\dir\"` on
+/// Windows, and as a sign when they do not balance that way: so does the `\'` of
+/// `'don'\''t'`, which is how the scanner hands on an apostrophe.
 fn split_words(line: &str) -> Option<Vec<String>> {
+    split_words_by(line, false).or_else(|| split_words_by(line, true))
+}
+
+fn split_words_by(line: &str, escapes: bool) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut current = String::new();
     let mut quote: Option<char> = None;
     let mut started = false;
 
-    for ch in line.chars() {
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
         match quote {
+            Some('"') if escapes && ch == '\\' && matches!(chars.peek(), Some('"' | '\\' | '$' | '`')) => {
+                current.extend(chars.next());
+            }
+            None if escapes && ch == '\\' && matches!(chars.peek(), Some('\'' | '"' | '\\')) => {
+                current.extend(chars.next());
+                started = true;
+            }
             Some(q) if ch == q => quote = None,
             Some(_) => current.push(ch),
             None if ch == '\'' || ch == '"' => {
@@ -1453,6 +1488,35 @@ mod tests {
     }
 
     // ---- failing closed --------------------------------------------------
+
+    #[test]
+    fn a_quote_inside_quotes_does_not_make_a_command_unreadable() {
+        let read = |command: &str| Resource::for_builtin("bash", &[], false, &serde_json::json!({ "command": command }), None);
+        let unknown = |found: &[Resource]| found.iter().any(|r| matches!(r, Resource::Unknown { .. }));
+        assert!(!unknown(&read(r#"echo "5\" disk"; ls"#)));
+        assert!(unknown(&read("echo 'unterminated")));
+        // An apostrophe in it is quoted anew on the way, and that was not read.
+        let commit = read(r#"git commit -m "don't crash"; echo "it's done""#);
+        assert!(!unknown(&commit), "{commit:?}");
+        assert!(commit.iter().any(|r| matches!(r, Resource::Command { argv, .. } if argv.contains(&"don't crash".to_string()))), "{commit:?}");
+
+        // Seen live: refused as "arguments could not be resolved", five times in a row.
+        for command in [
+            "Set-Content -Path src/a.js -Value \"export const a = (text) => {`n  return text.replace(/[^a-z0-9]/g, '')`n}\"",
+            "$prefix = if ($text.EndsWith(\"`n\")) { '' } else { [Environment]::NewLine }; Add-Content a.txt $prefix",
+            "$diffs += \"$i`: $($before[$i])\"; $diffs",
+            "# it doesn't exist yet\nNew-Item a.txt",
+            "@'\nit's\n'@ | Set-Content a.md",
+        ] {
+            let found = read(command);
+            assert_eq!(unknown(&found), !cfg!(windows), "{command}: {found:?}");
+            // No rule for one program vouches for a line that was hard to read.
+            if cfg!(windows) {
+                let rule = ResourceRule::parse("bash(Set-Content*)").unwrap();
+                assert!(!rule.matches_allow("bash", &found, &crate::subject::Subject::MainAgent), "{command}");
+            }
+        }
+    }
 
     #[test]
     fn an_unparseable_command_is_unknown_not_allowed() {

@@ -436,16 +436,27 @@ pub const NON_PLAIN_MARK: &str = "[non-plain]";
 
 pub fn scan_command(command: &str) -> CommandScan {
     let mut bases = BTreeSet::new();
-    if scan_into(command, &mut bases, 0) {
+    if quote_readings(command).iter().all(|escapes| scan_into(command, &mut bases, 0, *escapes)) {
         CommandScan::Bases(bases)
     } else {
         CommandScan::Opaque
     }
 }
 
+/// The ways to read `\"` inside double quotes, for `split_segments`. It is a sign
+/// to a POSIX shell and ends them for PowerShell. Which shell runs a line on
+/// Windows is not known here, so what either would run counts.
+fn quote_readings(command: &str) -> &'static [bool] {
+    match (cfg!(windows), command.contains("\\\"")) {
+        (false, _) => &[true],
+        (true, false) => &[false],
+        (true, true) => &[false, true],
+    }
+}
+
 /// Collect the bases of `command` into `bases`. Returns `false` the moment an
 /// opaque construct is hit, which aborts the whole scan.
-fn scan_into(command: &str, bases: &mut BTreeSet<String>, depth: usize) -> bool {
+fn scan_into(command: &str, bases: &mut BTreeSet<String>, depth: usize, escapes: bool) -> bool {
     if depth > 8 || line_evaluates_text(command) {
         return false;
     }
@@ -461,12 +472,12 @@ fn scan_into(command: &str, bases: &mut BTreeSet<String>, depth: usize) -> bool 
         return false;
     }
     for sub in subs {
-        if !scan_into(&sub, bases, depth + 1) {
+        if !scan_into(&sub, bases, depth + 1, escapes) {
             return false;
         }
     }
-    for seg in split_segments(&outer) {
-        if !scan_segment(&seg, bases, depth) {
+    for seg in split_segments(&outer, escapes) {
+        if !scan_segment(&seg, bases, depth, escapes) {
             return false;
         }
     }
@@ -637,7 +648,10 @@ fn capture_backtick(chars: &[char], tick: usize) -> (String, usize) {
 /// Split on the shell control operators that separate commands, honoring
 /// quotes. `(`/`)` (subshell grouping; substitutions are already removed) also
 /// separate.
-fn split_segments(s: &str) -> Vec<String> {
+///
+/// `escapes`: `\"` inside double quotes is a sign, as in POSIX. PowerShell and cmd
+/// end the quotes there.
+fn split_segments(s: &str, escapes: bool) -> Vec<String> {
     let chars: Vec<char> = s.chars().collect();
     let mut segs = Vec::new();
     let mut cur = String::new();
@@ -646,11 +660,14 @@ fn split_segments(s: &str) -> Vec<String> {
     while i < chars.len() {
         let c = chars[i];
         if let Some(q) = quote {
-            if c == q {
-                quote = None;
-            }
             cur.push(c);
             i += 1;
+            if c == q {
+                quote = None;
+            } else if escapes && q == '"' && c == '\\' && i < chars.len() {
+                cur.push(chars[i]);
+                i += 1;
+            }
             continue;
         }
         match c {
@@ -724,7 +741,7 @@ fn split_segments(s: &str) -> Vec<String> {
 
 /// Resolve one simple command segment to its base(s). Returns `false` if it is
 /// opaque.
-fn scan_segment(seg: &str, bases: &mut BTreeSet<String>, depth: usize) -> bool {
+fn scan_segment(seg: &str, bases: &mut BTreeSet<String>, depth: usize, escapes: bool) -> bool {
     let tokens = tokenize(seg);
     // A loop over a glob or an expansion iterates whatever the filesystem or
     // the variable holds when it runs, and the body can use each value as a
@@ -805,7 +822,7 @@ fn scan_segment(seg: &str, bases: &mut BTreeSet<String>, depth: usize) -> bool {
             match shell_mode(&tokens, idx) {
                 ShellMode::Inline(c_arg) => {
                     return match tokens.get(c_arg) {
-                        Some(cmd) => scan_into(cmd, bases, depth + 1),
+                        Some(cmd) => scan_into(cmd, bases, depth + 1, escapes),
                         None => false,
                     };
                 }
@@ -1079,10 +1096,197 @@ fn strip_base(t: &str) -> String {
 /// returned as written rather than dropped.
 pub fn simple_commands(command: &str) -> Vec<String> {
     let mut out = Vec::new();
-    collect_commands(command, &mut out, 0);
+    for escapes in quote_readings(command) {
+        let mut read = Vec::new();
+        collect_commands(command, &mut read, 0, *escapes);
+        read.retain(|c| !out.contains(c));
+        out.append(&mut read);
+    }
     if quotes_differ_by_shell(command, super::proc::shell().flavor) {
         out.push(non_plain(command));
     }
+    out
+}
+
+/// A PowerShell line in the quoting this scanner reads, for one that does not
+/// parse as it stands: a backtick is an escape there and no command, `\` a sign
+/// like others, and a here-string or a comment may hold quotes of its own. `None`
+/// when PowerShell would not read it to its end either.
+pub fn powershell_as_posix(command: &str) -> Option<String> {
+    let mut ps = PowerShellReader { chars: command.chars().collect(), at: 0, out: String::new() };
+    ps.code(false)?;
+    (ps.at == ps.chars.len()).then_some(ps.out)
+}
+
+struct PowerShellReader {
+    chars: Vec<char>,
+    at: usize,
+    out: String,
+}
+
+/// PowerShell takes the typographic ones for quotes as well.
+fn is_single(c: char) -> bool {
+    matches!(c, '\'' | '\u{2018}'..='\u{201B}')
+}
+
+fn is_double(c: char) -> bool {
+    matches!(c, '"' | '\u{201C}'..='\u{201E}')
+}
+
+impl PowerShellReader {
+    fn peek(&self, ahead: usize) -> Option<char> {
+        self.chars.get(self.at + ahead).copied()
+    }
+
+    /// Commands, to the end, or with `nested` to the bracket that closes them.
+    fn code(&mut self, nested: bool) -> Option<()> {
+        let mut depth = 0usize;
+        while let Some(c) = self.peek(0) {
+            let starts_word = self.at == 0
+                || self.chars[self.at - 1].is_whitespace()
+                || ";|&(){}".contains(self.chars[self.at - 1]);
+            match c {
+                '`' => self.escape(false),
+                '\\' => self.put("\\\\"),
+                '#' if starts_word => {
+                    while self.peek(0).is_some_and(|c| c != '\n') {
+                        self.at += 1;
+                    }
+                }
+                '<' if self.peek(1) == Some('#') => {
+                    let end = self.chars[self.at..].windows(2).position(|w| w == ['#', '>'])?;
+                    self.at += end + 2;
+                    self.out.push(' ');
+                }
+                '@' if self.peek(1).is_some_and(|q| is_single(q) || is_double(q)) => self.here_string()?,
+                q if is_single(q) => self.single()?,
+                q if is_double(q) => {
+                    self.at += 1;
+                    self.double(None)?;
+                }
+                ')' if nested && depth == 0 => return Some(()),
+                _ => {
+                    depth = match c {
+                        '(' => depth + 1,
+                        ')' => depth.saturating_sub(1),
+                        _ => depth,
+                    };
+                    self.out.push(c);
+                    self.at += 1;
+                }
+            }
+        }
+        (!nested).then_some(())
+    }
+
+    fn put(&mut self, text: &str) {
+        self.out.push_str(text);
+        self.at += 1;
+    }
+
+    /// A backtick and what follows it: a line end or a tab for some letters, a
+    /// joined line before a line end, else that sign as it is.
+    fn escape(&mut self, quoted: bool) {
+        let Some(c) = self.peek(1) else {
+            self.at += 1;
+            return;
+        };
+        self.at += 2;
+        match c {
+            '\n' | '\r' | '0' | 'a' | 'b' | 'f' | 'n' | 'r' | 't' | 'v' => self.out.push(' '),
+            '$' | '`' | '"' | '\\' => self.out.extend(['\\', c]),
+            c if !quoted && !c.is_alphanumeric() => self.out.extend(['\\', c]),
+            c => self.out.push(c),
+        }
+    }
+
+    fn single(&mut self) -> Option<()> {
+        self.put("'");
+        loop {
+            let c = self.peek(0)?;
+            let doubled = is_single(c) && self.peek(1).is_some_and(is_single);
+            if is_single(c) && !doubled {
+                self.put("'");
+                return Some(());
+            }
+            self.at += usize::from(doubled);
+            self.literal(c);
+        }
+    }
+
+    /// A sign of a single-quoted text.
+    fn literal(&mut self, c: char) {
+        if is_single(c) {
+            self.put(r"'\''");
+        } else {
+            self.out.push(c);
+            self.at += 1;
+        }
+    }
+
+    /// The rest of a double-quoted text, to its quote or, in a here-string, `end`.
+    /// What it computes is code again.
+    fn double(&mut self, end: Option<usize>) -> Option<()> {
+        self.out.push('"');
+        loop {
+            if end == Some(self.at) {
+                break;
+            }
+            match self.peek(0)? {
+                '`' => self.escape(true),
+                '\\' => self.put("\\\\"),
+                '$' if self.peek(1) == Some('(') => {
+                    self.out.push_str("$(");
+                    self.at += 2;
+                    self.code(true)?;
+                    self.put(")");
+                }
+                q if is_double(q) && end.is_none() && !self.peek(1).is_some_and(is_double) => {
+                    self.at += 1;
+                    break;
+                }
+                q if is_double(q) => {
+                    self.at += usize::from(end.is_none());
+                    self.put("\\\"");
+                }
+                c => {
+                    self.out.push(c);
+                    self.at += 1;
+                }
+            }
+        }
+        self.out.push('"');
+        Some(())
+    }
+
+    /// `@'`, lines, and `'@` at the start of one.
+    fn here_string(&mut self) -> Option<()> {
+        let double = is_double(self.peek(1)?);
+        let first = self.at + 2 + self.chars[self.at + 2..].iter().position(|c| *c == '\n')?;
+        if self.chars[self.at + 2..first].iter().any(|c| !c.is_whitespace()) {
+            return None;
+        }
+        let closes = |w: &[char]| w[0] == '\n' && w[2] == '@' && if double { is_double(w[1]) } else { is_single(w[1]) };
+        let end = first + self.chars[first..].windows(3).position(closes)?;
+        self.at = (first + 1).min(end);
+        if double {
+            self.double(Some(end))?;
+        } else {
+            self.out.push('\'');
+            while self.at < end {
+                self.literal(self.chars[self.at]);
+            }
+            self.out.push('\'');
+        }
+        self.at = end + 3;
+        Some(())
+    }
+}
+
+/// [`simple_commands`] of a line in POSIX quoting, whatever the system.
+pub fn posix_commands(command: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_commands(command, &mut out, 0, true);
     out
 }
 
@@ -1107,7 +1311,8 @@ fn non_plain(command: &str) -> String {
     format!("{NON_PLAIN_MARK} {}", command.trim())
 }
 
-fn collect_commands(command: &str, out: &mut Vec<String>, depth: usize) {
+/// `escapes`: whether `\"` stays inside of double quotes.
+fn collect_commands(command: &str, out: &mut Vec<String>, depth: usize, escapes: bool) {
     if depth > 8 {
         out.push(command.trim().to_string());
         out.push(non_plain(command));
@@ -1123,10 +1328,10 @@ fn collect_commands(command: &str, out: &mut Vec<String>, depth: usize) {
         out.push(non_plain(command));
     }
     for sub in subs {
-        collect_commands(&sub, out, depth + 1);
+        collect_commands(&sub, out, depth + 1, escapes);
     }
-    for seg in split_segments(&outer) {
-        command_of_segment(&seg, out, depth);
+    for seg in split_segments(&outer, escapes) {
+        command_of_segment(&seg, out, depth, escapes);
     }
 }
 
@@ -1135,15 +1340,15 @@ fn collect_commands(command: &str, out: &mut Vec<String>, depth: usize) {
 /// redefining builtin, a command word built at run time) the segment is also
 /// listed with [`NON_PLAIN_MARK`], so the gate never treats it as covered by a
 /// rule that names only the program.
-fn command_of_segment(seg: &str, out: &mut Vec<String>, depth: usize) {
+fn command_of_segment(seg: &str, out: &mut Vec<String>, depth: usize, escapes: bool) {
     let mut unplain = false;
-    walk_segment(seg, out, depth, &mut unplain);
+    walk_segment(seg, out, depth, escapes, &mut unplain);
     if unplain {
         out.push(non_plain(seg));
     }
 }
 
-fn walk_segment(seg: &str, out: &mut Vec<String>, depth: usize, unplain: &mut bool) {
+fn walk_segment(seg: &str, out: &mut Vec<String>, depth: usize, escapes: bool, unplain: &mut bool) {
     let tokens = tokenize(seg);
     let mut idx = 0;
     for _ in 0..64 {
@@ -1194,7 +1399,7 @@ fn walk_segment(seg: &str, out: &mut Vec<String>, depth: usize, unplain: &mut bo
             match shell_mode(&tokens, idx) {
                 ShellMode::Inline(c_arg) => {
                     if let Some(cmd) = tokens.get(c_arg) {
-                        collect_commands(cmd, out, depth + 1);
+                        collect_commands(cmd, out, depth + 1, escapes);
                         return;
                     }
                     *unplain = true;
@@ -1251,7 +1456,80 @@ pub fn normalize(command: &str) -> String {
 
 #[cfg(test)]
 mod simple_command_tests {
-    use super::simple_commands;
+    use super::{posix_commands, powershell_as_posix, simple_commands, NON_PLAIN_MARK};
+
+    /// What PowerShell runs, told by its own rules.
+    fn powershell(command: &str) -> Vec<String> {
+        let mut found = posix_commands(&powershell_as_posix(command).unwrap_or_else(|| panic!("not read: {command}")));
+        found.retain(|c| !c.starts_with(NON_PLAIN_MARK));
+        found
+    }
+
+    /// `echo "a\""` ends where it says so: what follows was taken for more of its
+    /// text, and an allowed `echo` let it through.
+    #[test]
+    fn a_quote_inside_double_quotes_does_not_hide_what_follows() {
+        let bases = |line: &str| match super::scan_command(line) {
+            super::CommandScan::Bases(found) => found.into_iter().collect::<Vec<_>>(),
+            super::CommandScan::Opaque => vec!["opaque".into()],
+        };
+        assert_eq!(bases(r#"echo "a\"" ; rm -rf x"#), ["echo", "rm"]);
+        for line in [r#"echo "a\"" ; rm -rf x"#, r#"echo "$(echo "a\"" ; rm -rf x)""#, r#"cd "C:\work\" ; rm -rf x"#] {
+            let found = simple_commands(line);
+            if line.contains("work") && !cfg!(windows) {
+                continue;
+            }
+            assert!(found.contains(&"rm -rf x".to_string()), "{line}: {found:?}");
+        }
+    }
+
+    /// `` `n `` is a line end and no command, `\` is a sign like others, and a
+    /// here-string or a comment may hold an apostrophe.
+    #[test]
+    fn a_powershell_line_is_read_by_its_own_rules() {
+        assert_eq!(
+            powershell("Set-Content a.js \"f = {`n  t.replace(/[^a-z]/g, '')`n}\"; Get-Content a.js"),
+            [r"Set-Content a.js 'f = {   t.replace(/[^a-z]/g, '\'''\'') }'", "Get-Content a.js"]
+        );
+        assert_eq!(powershell("Write-Output \"a`\"b\"; ls"), ["Write-Output 'a\"b'", "ls"]);
+        assert_eq!(powershell("Write-Output \"a \"\"b\"\" c\"; ls"), ["Write-Output 'a \"b\" c'", "ls"]);
+        assert_eq!(powershell(r#"cd "C:\work\"; ls 'it''s'"#), [r"cd 'C:\work\'", r"ls 'it'\''s'"]);
+        assert_eq!(powershell(r"cd C:\work; ls"), [r"cd 'C:\work'", "ls"]);
+        assert_eq!(powershell("# don't\nls <# isn't #> src"), ["ls src"]);
+        assert_eq!(powershell("ls `\n  src"), ["ls src"]);
+        for (command, last) in [
+            ("@'\nit's $(rm x)\n'@ | Set-Content a.md", "Set-Content a.md"),
+            ("@\"\nsay \"hi\" it's\n\"@ | Set-Content b.md", "Set-Content b.md"),
+        ] {
+            let got = powershell(command);
+            assert_eq!(got.last().map(String::as_str), Some(last), "{got:?}");
+            assert!(!got.iter().any(|c| c.starts_with("rm")), "{got:?}");
+        }
+    }
+
+    /// Nothing that runs may hide behind one of those rules.
+    #[test]
+    fn what_a_powershell_line_runs_is_seen() {
+        for hidden in [
+            "Re`move-Item x",
+            "Write-Output \"$(Remove-Item x)\"",
+            "Write-Output \"a`\"\" ; Remove-Item x",
+            "Write-Output \"a $(Write-Output \"b\" ; Remove-Item x) c\"",
+            "@\"\n$(Remove-Item x)\n\"@",
+            "'#'; Remove-Item x",
+            "Write-Output a#b ; Remove-Item x",
+            "# a\nRemove-Item x",
+            "Write-Output \"C:\\\" ; Remove-Item x ; Write-Output \"\"",
+            "Write-Output \u{2018}a\u{2019} ; Remove-Item x",
+        ] {
+            assert!(powershell(hidden).contains(&"Remove-Item x".to_string()), "{hidden}: {:?}", powershell(hidden));
+        }
+        let text = powershell("Write-Output \"`$(Remove-Item x)\"");
+        assert!(!text.iter().any(|c| c.starts_with("Remove-Item")), "{text:?}");
+        for open in ["Write-Output \"a", "Write-Output 'a", "@'\nx", "<# a", "Write-Output \"$(ls\""] {
+            assert_eq!(powershell_as_posix(open), None, "{open}");
+        }
+    }
 
     #[test]
     fn each_command_in_a_line_starts_at_its_program() {

@@ -2233,3 +2233,11 @@ async fn git_read_is_reported_for_children_and_never_in_the_main_list() {
     assert_eq!(names(&got.child_schemas), ["git_read"]);
     assert_eq!(serde_json::to_value(&got).unwrap()["childSchemas"][0]["function"]["name"], "git_read");
 }
+
+/// A refusal that does not say what is wrong is sent again as it was.
+#[test]
+fn a_call_that_cannot_be_read_is_refused_with_the_reason() {
+    let bash = crate::tools::lookup("bash").unwrap();
+    let said = unreadable_call(bash, &serde_json::json!({ "command": "echo 'open" }), Path::new("."));
+    assert!(said.contains("file, command or destination (unbalanced quotes in command), so"), "{said}");
+}

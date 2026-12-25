@@ -1423,12 +1423,7 @@ async fn run_tool_call(
         // The argument could not be read, so nothing can vouch for it. Say
         // which one: told only "refused", a model retries the same call.
         Decision::HardDeny(gate::DenyReason::Resource) => {
-            return Err(format!(
-                "tool '{name}' was refused: its arguments could not be resolved to a \
-                 file, command or destination, so no permission rule could be applied \
-                 to it. Re-issue the call with explicit, well-formed arguments."
-            )
-            .into());
+            return Err(unreadable_call(tool, &args, &root).into());
         }
         // A destructive git operation needs a rule that names it. A blanket
         // `allow = ["bash"]` is permission to run commands, not permission to
@@ -2228,6 +2223,26 @@ fn recorded_outcome(
         },
         _ => None,
     }
+}
+
+/// Why no permission rule could be applied to a call: what in it was not read.
+fn unreadable_call(tool: &crate::tools::BuiltinTool, args: &serde_json::Value, root: &Path) -> String {
+    use crate::resource::Resource;
+    let net = tool.capability == crate::tools::Capability::Net;
+    let why = Resource::for_builtin(tool.name, tool.path_args, net, args, Some(root))
+        .into_iter()
+        .find_map(|r| match r {
+            Resource::Unknown { why, .. } => Some(why),
+            _ => None,
+        })
+        .map(|why| format!(" ({why})"))
+        .unwrap_or_default();
+    format!(
+        "tool '{}' was refused: its arguments could not be resolved to a file, command or \
+         destination{why}, so no permission rule could be applied to it. Re-issue the call with \
+         explicit, well-formed arguments.",
+        tool.name
+    )
 }
 
 fn record_permission_decision(
