@@ -44,6 +44,11 @@ impl OutputNotes {
         if shell_flavor == proc::ShellFlavor::PowerShell {
             out = proc::strip_prologue(&out, cwd_display);
         }
+        if sandboxed && jail::null_device_refuses_sandbox() {
+            let denied = std::io::Error::from_raw_os_error(5).to_string();
+            let denied = denied.trim_end_matches(" (os error 5)");
+            out = crate::tools::shell_diag::without_start_file_denials(command_text, &out, denied);
+        }
         // Before the failure notes, and whatever the exit code: a command that
         // ends in a successful statement still hit the wall.
         let unreachable = if sandboxed {
