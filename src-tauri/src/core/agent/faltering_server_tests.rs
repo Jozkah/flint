@@ -201,12 +201,16 @@ fn circling(at: u64) -> String {
 
 /// Says `before`, and then thinks in circles until it is hung up on.
 async fn think_in_circles(listener: &TcpListener, before: &[Value]) -> Value {
+    go_on_and_on(listener, before, |at| thinks(&circling(at))).await
+}
+
+async fn go_on_and_on(listener: &TcpListener, before: &[Value], more: impl Fn(u64) -> Value) -> Value {
     let (mut socket, _) = listener.accept().await.expect("accept");
     let (_, body) = read_request(&mut socket).await;
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
     socket.write_all(format!("{head}{}", lines(before)).as_bytes()).await.expect("reply");
     for at in 0u64.. {
-        if socket.write_all(lines(&[thinks(&circling(at))]).as_bytes()).await.is_err() {
+        if socket.write_all(lines(&[more(at)]).as_bytes()).await.is_err() {
             break;
         }
     }
@@ -279,6 +283,20 @@ async fn what_was_said_before_the_circles_stays_and_the_circles_do_not() {
     let sent = server.await.expect("server");
     assert_eq!(sent[1]["messages"][1]["content"], "I will look. ");
     assert!(last_word(&sent[1]).contains("round in circles"));
+}
+
+#[tokio::test]
+async fn an_answer_that_only_repeats_itself_is_ended() {
+    let (listener, addr) = listen("127.0.0.1:0").await;
+    let server = tokio::spawn(async move {
+        go_on_and_on(&listener, &[], |_| says("and then the keeper lit the lamp again, ")).await;
+    });
+    let (tx, rx) = mpsc::unbounded_channel();
+    let error = ask(&url(addr), &tx).await.expect_err("no end to it");
+    assert!(error.contains("kept repeating the same text"), "{error}");
+    let shown = told(rx);
+    assert!(shown.starts_with("and then the keeper") && shown.len() < 200_000, "{}", shown.len());
+    server.await.expect("asked once, and hung up on");
 }
 
 // -- A reply that breaks off.

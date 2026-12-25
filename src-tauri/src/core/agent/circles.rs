@@ -1,9 +1,9 @@
-//! A model that goes round in circles while it thinks.
+//! A model that goes round in circles.
 //!
-//! One did for an hour and 43 minutes: 621,207 words, 298 different ones, some
-//! thirty sentences in ever another order. Nothing comes of that but heat, and
-//! where every token costs money, a bill. The app draws the same line
-//! (`web-app/src/lib/reasoningLoopGuard.ts`).
+//! One thought for an hour and 43 minutes: 621,207 words, 298 different ones,
+//! some thirty sentences in ever another order. Nothing comes of that but heat,
+//! and where every token costs money, a bill. The app draws the same lines, for
+//! what is thought and for what is said (`web-app/src/lib/reasoningLoopGuard.ts`).
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
@@ -14,6 +14,9 @@ pub(super) const MAX_ROUNDS: u32 = 2;
 /// Said when it did so again and again.
 pub(super) const GIVEN_UP: &str =
     "Reasoning stopped after repeating the same text. Try a different model or a lower thinking budget.";
+/// Said of an answer, which is not asked for again: it is there to be read.
+pub(super) const SAID_ENOUGH: &str =
+    "The reply was stopped because it kept repeating the same text. Try again, or use a different model.";
 
 /// The longest unit whose exact repeats are looked for, in words.
 const MAX_PERIOD: usize = 64;
@@ -28,14 +31,20 @@ const PHRASE: usize = 5;
 /// A phrase that was said this often is worn out.
 const WORN: u32 = 10;
 /// Of so many words on end, so many have to be worn phrases to call it a circle.
-const STRETCH: usize = 1000;
-const WORN_WORDS: usize = 700;
+struct Limit {
+    stretch: usize,
+    worn: usize,
+}
+const THOUGHTS: Limit = Limit { stretch: 1000, worn: 700 };
+/// An answer may have to say the same a thousand times: somebody asked for it.
+const ANSWER: Limit = Limit { stretch: 20_000, worn: 19_000 };
 /// The phrases remembered; then it begins anew.
 const MAX_PHRASES: usize = 100_000;
 
-/// Watches what a model thinks.
+/// Watches what a model thinks, or says.
 #[derive(Default)]
 pub(super) struct Guard {
+    of_an_answer: bool,
     pending: String,
     /// The last words, each by its hash.
     words: VecDeque<u64>,
@@ -55,7 +64,11 @@ fn is_unspaced(c: char) -> bool {
 }
 
 impl Guard {
-    /// Whether the thoughts go round in circles, with `text` thought as well.
+    pub(super) fn of_an_answer() -> Self {
+        Self { of_an_answer: true, ..Self::default() }
+    }
+
+    /// Whether it goes round in circles, with `text` as well.
     pub(super) fn add(&mut self, text: &str) -> bool {
         self.pending.push_str(text);
         let whole = self.pending.rfind(char::is_whitespace).unwrap_or(0);
@@ -76,7 +89,7 @@ impl Guard {
         }
         let over = self.words.len().saturating_sub(MAX_PERIOD * MIN_REPEATS);
         self.words.drain(..over);
-        circles || self.repeats()
+        circles || (!self.of_an_answer && self.repeats())
     }
 
     /// Whether nearly all of the last words are of phrases said many times before.
@@ -97,10 +110,11 @@ impl Guard {
         *times += 1;
         self.worn.push_back(is_worn);
         self.worn_words += usize::from(is_worn);
-        if self.worn.len() > STRETCH {
+        let limit = if self.of_an_answer { ANSWER } else { THOUGHTS };
+        if self.worn.len() > limit.stretch {
             self.worn_words -= usize::from(self.worn.pop_front().unwrap_or_default());
         }
-        self.worn_words >= WORN_WORDS
+        self.worn_words >= limit.worn
     }
 
     /// Whether the last words are one unit over and over: a paragraph, or three
@@ -163,6 +177,16 @@ mod tests {
         assert!(stopped_after(circle.take(2_000)).is_some());
         // And an exact repeat at once.
         assert!(stopped_after(std::iter::repeat_n("5228, 12804, 17892, ".to_string(), 40)).is_some_and(|w| w < 60));
+    }
+
+    #[test]
+    fn an_answer_may_repeat_itself_as_often_as_anyone_would_ask() {
+        let mut guard = Guard::of_an_answer();
+        assert!(!(0..1_000).any(|_| guard.add("All work and no play makes Jack a dull boy.\n")));
+        let mut guard = Guard::of_an_answer();
+        assert!((0..20_000).any(|_| guard.add("and then the keeper lit the lamp again, ")));
+        let mut guard = Guard::of_an_answer();
+        assert!(!(0..4_000).any(|i| guard.add(&format!("| {i} | yes | no | {} |\n", i * 7919 % 97))));
     }
 
     #[test]

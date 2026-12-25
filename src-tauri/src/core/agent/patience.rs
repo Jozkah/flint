@@ -43,7 +43,7 @@ pub(super) async fn see_through<'a>(
     events: &mpsc::UnboundedSender<StreamEvent>,
     plan: impl Fn(&Value) -> Result<ChatPlan<'a>, String>,
 ) -> Result<Value, String> {
-    let mut reply = Reply { guard: Some(circles::Guard::default()), ..Default::default() };
+    let mut reply = Reply { guards: Some(Guards::default()), ..Default::default() };
     let mut wire = OnTheWire::of(body);
     let mut length = Length::of(url, body);
     let mut drops = 0;
@@ -69,21 +69,23 @@ pub(super) async fn see_through<'a>(
         // In this one task, so a run that is stopped takes both with it. The
         // passing on is over when the request is, or before that where nothing
         // will come of it: the request is dropped then, which hangs up.
-        let (ended, in_circles) = {
+        let (ended, circle) = {
             let passing = reply.pass_on(heard, events, &mut wire);
             tokio::pin!(asking, passing);
             tokio::select! {
                 biased;
-                in_circles = &mut passing => match in_circles {
-                    true => (Err(Ended::for_good(circles::GIVEN_UP.into())), true),
-                    false => (asking.await, false),
+                circle = &mut passing => match circle {
+                    Some(Circle::Thoughts) => (Err(Ended::for_good(circles::GIVEN_UP.into())), circle),
+                    Some(Circle::Answer) => (Err(Ended::for_good(circles::SAID_ENOUGH.into())), circle),
+                    None => (asking.await, None),
                 },
                 ended = &mut asking => {
                     passing.await;
-                    (ended, false)
+                    (ended, None)
                 }
             }
         };
+        let in_circles = circle == Some(Circle::Thoughts);
         let ended = match ended {
             Ok(completion) => {
                 refusals::answered(url, &sent, &completion);
@@ -232,6 +234,24 @@ enum Fault {
     InCircles,
 }
 
+/// What goes round in one.
+#[derive(Clone, Copy, PartialEq)]
+enum Circle {
+    Thoughts,
+    Answer,
+}
+
+struct Guards {
+    thoughts: circles::Guard,
+    answer: circles::Guard,
+}
+
+impl Default for Guards {
+    fn default() -> Self {
+        Self { thoughts: circles::Guard::default(), answer: circles::Guard::of_an_answer() }
+    }
+}
+
 /// A reply and the requests it takes.
 #[derive(Default)]
 struct Reply {
@@ -251,9 +271,9 @@ struct Reply {
     rest: Option<Rest>,
     /// What was wrong with the one before.
     fault: Option<Fault>,
-    /// Sees when the model thinks in circles. None where the model it is asked
-    /// of sees to that itself.
-    guard: Option<circles::Guard>,
+    /// They see when the model goes round in circles. None where the model it is
+    /// asked of sees to that itself.
+    guards: Option<Guards>,
     /// The longest it may be for the credit there is.
     most: Option<u64>,
     /// Whether it goes without thinking for the same reason.
@@ -304,17 +324,20 @@ impl Reply {
         true
     }
 
-    /// Hand the request's events on, and keep what they said. True, and at once,
-    /// when the model thinks in circles.
+    /// Hand the request's events on, and keep what they said. Over at once when
+    /// the model goes round in circles.
     async fn pass_on(
         &mut self,
         mut heard: mpsc::UnboundedReceiver<StreamEvent>,
         events: &mpsc::UnboundedSender<StreamEvent>,
         wire: &mut OnTheWire,
-    ) -> bool {
+    ) -> Option<Circle> {
         while let Some(mut event) = heard.recv().await {
             match &mut event {
                 StreamEvent::Token { text } => {
+                    if self.guards.as_mut().is_some_and(|guards| guards.answer.add(text)) {
+                        return Some(Circle::Answer);
+                    }
                     match &mut self.rest {
                         Some(rest) => self.loose.push_str(&rest.take(text)),
                         None => self.loose.push_str(text),
@@ -328,8 +351,8 @@ impl Reply {
                     }
                 }
                 StreamEvent::Reasoning { text } => {
-                    if self.guard.as_mut().is_some_and(|guard| guard.add(text)) {
-                        return true;
+                    if self.guards.as_mut().is_some_and(|guards| guards.thoughts.add(text)) {
+                        return Some(Circle::Thoughts);
                     }
                     self.now.reasoning.push_str(text);
                 }
@@ -348,7 +371,7 @@ impl Reply {
             }
             let _ = events.send(event);
         }
-        false
+        None
     }
 
     /// Hand on the text that was held back: it is over, or something follows.
@@ -366,7 +389,9 @@ impl Reply {
 
     /// The request under way broke off.
     fn broke_off(&mut self, body: &Value) {
-        self.guard = self.guard.take().map(|_| circles::Guard::default());
+        if let Some(guards) = &mut self.guards {
+            guards.thoughts = circles::Guard::default();
+        }
         let now = std::mem::take(&mut self.now);
         self.mid_word = !std::mem::take(&mut self.loose).is_empty();
         self.before.text.push_str(&now.text);
