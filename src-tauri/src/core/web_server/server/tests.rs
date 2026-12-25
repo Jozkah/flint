@@ -280,6 +280,8 @@ fn the_login_page_shows_a_notice_chosen_here_never_one_from_the_request() {
     assert!(!hostile.contains("<script>alert"));
     assert!(!hostile.contains("class=\"notice\""));
     assert!(login_page(None).contains("action=\"/api/v1/session\""));
+    // An iPhone zooms into a field whose text is under 16px, and stays zoomed.
+    assert!(login_page(None).contains("@media (pointer: coarse) { input { font-size: 16px; }"));
     assert!(!login_page(None).contains("{{"));
 }
 

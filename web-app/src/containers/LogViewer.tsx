@@ -209,7 +209,9 @@ export function LogsDashboard({
             placeholder={t('logs:search')}
             className="w-full sm:w-[220px]"
           />
-          <div className="max-w-full min-w-0 overflow-x-auto max-sm:w-full">
+          {/* Scrolls sideways, which clips; the padding keeps the taps just
+              above and below the filters. */}
+          <div className="max-w-full min-w-0 overflow-x-auto max-sm:w-full pointer-coarse:-my-2 pointer-coarse:py-2">
             <Segmented<LogLevelFilter>
               size="sm"
               className="w-full min-w-[26rem] sm:w-[440px]"

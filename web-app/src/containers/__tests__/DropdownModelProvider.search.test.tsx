@@ -104,6 +104,14 @@ describe('DropdownModelProvider model search', () => {
     expect(visible()).toEqual(IDS)
   })
 
+  // The row's padding belongs to the field, so a tap anywhere in it types.
+  it('fills its row up to the edges', () => {
+    render(<DropdownModelProvider />)
+    const field = screen.getByPlaceholderText('common:searchModels')
+    expect(field).toHaveClass('self-stretch', '-mt-1.5', 'pt-1.5', '-mb-2', 'pb-2')
+    expect(field.parentElement).toHaveClass('pt-1.5', 'pb-2')
+  })
+
   it('matches substrings of name or id, not scattered letters', () => {
     render(<DropdownModelProvider />)
     search('gpt')

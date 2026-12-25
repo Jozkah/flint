@@ -231,7 +231,13 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
 
   // Who this conversation is: the title, on the chat frame's header row.
   const identity = (
-    <div className="flex min-w-0 flex-1 items-center gap-3">
+    <div
+      className={cn(
+        'flex flex-1 items-center gap-3',
+        // Beside the model on a phone: the icon and the folders button stay.
+        isPhone && !isSplit ? 'min-w-14' : 'min-w-0'
+      )}
+    >
       <Icon name="comment" size={16} />
       <h1
         ref={titleRef}
@@ -243,6 +249,9 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
         className={
           cn(
             'min-w-0 text-sm leading-none font-medium',
+            // On a phone the model needs this row, and the breadcrumb right
+            // above names the chat.
+            isPhone && !isSplit && 'sr-only',
             isSplit ? 'flex-1' : 'truncate',
             isSplit && isActive
               ? 'text-foreground'
@@ -394,7 +403,8 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
               the conversation. The breadcrumb already names the chat. */}
           <div className="flex w-full min-w-0 items-center gap-1.5 md:pr-1">
             {statusMark}
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            {/* Asks for no width of its own, so it gives way to the title. */}
+            <div className="flex w-0 min-w-0 flex-1 items-center gap-1.5">
               {projectChip}
             </div>
             {controlsWith(contextControls)}

@@ -10,16 +10,17 @@ import { cn } from "@/lib/utils"
  * the accent gradient (lib/accent.ts) and is kept to one per working context.
  * Outline and surface are the quiet card-coloured buttons that lift on hover.
  * Destructive is a soft error-tinted fill, so a red-hued accent can never
- * make a primary action look destructive, nor the reverse. Coarse pointers
- * get 44px targets from the call sites that need them (pointer-coarse:).
+ * make a primary action look destructive, nor the reverse. On a touch screen
+ * every button answers in 44px around itself (touch-target), which a primary
+ * one must not clip there; its text sizes grow to 44px as well.
  */
 const buttonVariants = cva(
-  "relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-xs font-medium transition-[transform,background-color,border-color,box-shadow,color,filter] duration-150 ease-expo active:scale-[.96] disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-3.5 shrink-0 [&_svg]:shrink-0 outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/40 aria-invalid:border-destructive cursor-pointer",
+  "touch-target relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-xs font-medium transition-[transform,background-color,border-color,box-shadow,color,filter] duration-150 ease-expo active:scale-[.96] disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-3.5 shrink-0 [&_svg]:shrink-0 outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/40 aria-invalid:border-destructive cursor-pointer",
   {
     variants: {
       variant: {
         default:
-          "overflow-hidden border border-primary bg-grad text-on-grad shadow-[inset_0_1px_0_rgba(255,255,255,.14)] hover:brightness-110 dark:border-white/80",
+          "overflow-hidden pointer-coarse:overflow-visible border border-primary bg-grad text-on-grad shadow-[inset_0_1px_0_rgba(255,255,255,.14)] hover:brightness-110 dark:border-white/80",
         destructive:
           "border-[0.8px] border-transparent bg-destructive/12 text-destructive-text hover:bg-destructive/18",
         outline:
@@ -43,6 +44,13 @@ const buttonVariants = cva(
         "icon-lg": "size-9",
       },
     },
+    compoundVariants: [
+      {
+        variant: "default",
+        size: ["default", "sm", "lg"],
+        className: "pointer-coarse:min-h-11",
+      },
+    ],
     defaultVariants: {
       variant: "default",
       size: "default",

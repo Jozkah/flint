@@ -61,7 +61,7 @@ function LeaveSettingsButton() {
       title={t('common:back')}
       onClick={leaveSettings}
       className={cn(
-        'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-nav-hover hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 outline-hidden',
+        'touch-target relative flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-nav-hover hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 outline-hidden',
         sidebarOpen && 'md:hidden'
       )}
     >

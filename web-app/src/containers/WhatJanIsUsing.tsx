@@ -364,7 +364,7 @@ export function WhatJanIsUsingToggle({
     >
       <PanelRight className="size-3.5" aria-hidden />
       {/* A narrow header keeps the icon; the label would be cut (C068). */}
-      <span className="max-sm:sr-only @max-[24rem]/hslot:sr-only">
+      <span className="max-sm:sr-only @max-[56rem]/bar:sr-only">
         {t('context:details')}
       </span>
     </Button>

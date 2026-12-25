@@ -434,6 +434,10 @@ describe('MessageItem', () => {
     const regenBtn = screen.getByLabelText('chat:actions.regenerate')
     fireEvent.click(regenBtn)
     expect(onRegenerate).toHaveBeenCalledWith('msg-1')
+    // On a phone the row wraps: the buttons at its end used to be cut off.
+    const row = screen.getByTestId('reply-actions')
+    expect(row).toContainElement(regenBtn)
+    expect(row).toHaveClass('pointer-coarse:flex-wrap', 'pointer-coarse:h-auto')
   })
 
   // C092: after the last reply is deleted the user message is last and had no

@@ -60,6 +60,8 @@
     background: var(--accent); color: var(--accent-fg); font: inherit; font-weight: 600;
   }
   button:hover { background: var(--accent-hover); }
+  /* An iPhone zooms into a field whose text is under 16px, and stays zoomed. */
+  @media (pointer: coarse) { input { font-size: 16px; } input, button { height: 44px; } }
   button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
   .notice {
     margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 13px;

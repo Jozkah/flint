@@ -61,7 +61,8 @@ export function CoworkSandboxChip() {
           aria-label={t('common:sandbox.a11y')}
         >
           <TriangleAlert size={12} className="shrink-0" />
-          <span>{t('common:sandbox.noTerminal')}</span>
+          {/* A phone's composer row has no room for the words. */}
+          <span className="max-sm:sr-only">{t('common:sandbox.noTerminal')}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80 p-3">

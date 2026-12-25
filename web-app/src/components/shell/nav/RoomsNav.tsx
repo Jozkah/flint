@@ -282,7 +282,7 @@ export function RoomsNav({ icon }: { icon?: React.ReactNode }) {
             aria-label={t('common:shell.showRooms')}
             aria-expanded={expanded}
             onClick={() => setTreeOpen(!expanded)}
-            className="grid size-5 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-3"
+            className="touch-target relative grid size-5 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-3"
           >
             <span
               className={cn(
