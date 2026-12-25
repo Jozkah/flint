@@ -378,17 +378,36 @@ fn the_runner_gate_confinement_cap_turn_and_stream() {
     let (status, _) = server.rpc("agent_run_create", json!({ "folder": folder, "access": "bypass" }));
     assert_eq!(status, 403);
 
-    // One session fits; a second is refused by the cap.
+    // One session fits. While it works a second is refused by the cap; idle,
+    // it leaves memory for the second and comes back with its next turn.
+    let (status, other) = server.rpc("agent_run_create", json!({ "folder": folder }));
+    assert_eq!(status, 200, "{other}");
+    let other = other["id"].as_str().unwrap().to_owned();
     let (status, created) = server.rpc("agent_run_create", json!({ "folder": folder, "access": "ask" }));
     assert_eq!(status, 200, "{created}");
     let id = created["id"].as_str().unwrap().to_owned();
+    let (_, listed) = server.rpc("agent_run_list", json!({}));
+    let live = |id: &str| listed["sessions"].as_array().unwrap().iter().any(|s| s["id"] == id && s["live"] == true);
+    assert!(live(&id) && !live(&other), "{listed}");
+    let (status, started) = server.rpc("agent_run_start", json!({ "id": other, "input": "SLOW hello" }));
+    assert_eq!(status, 200, "{started}");
     let (status, _) = server.rpc("agent_run_create", json!({ "folder": folder }));
     assert_eq!(status, 429);
+    server.events(&other, 0, Duration::from_secs(60), is_completed);
 
-    // It is listed and live before its first turn.
+    // Two at the same moment both find a place in turn.
+    let (one, two) = std::thread::scope(|scope| {
+        let create = || server.rpc("agent_run_create", json!({ "folder": folder })).0;
+        let one = scope.spawn(create);
+        let two = scope.spawn(create);
+        (one.join().unwrap(), two.join().unwrap())
+    });
+    assert_eq!((one, two), (200, 200));
+
+    // It made room in its turn, and is listed as before.
     let (_, listed) = server.rpc("agent_run_list", json!({}));
     let row = listed["sessions"].as_array().unwrap().iter().find(|s| s["id"] == id.as_str()).unwrap_or_else(|| panic!("{listed}"));
-    assert_eq!(row["live"], true);
+    assert_ne!(row["live"], true);
     assert_eq!(row["status"], "idle");
 
     // A turn: events arrive in order and the turn closes.
