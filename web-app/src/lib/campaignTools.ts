@@ -308,7 +308,8 @@ const digest = (c: Campaign) => ({
     check: t.evidence?.check
       ? {
           command: t.evidence.check.command,
-          passed: t.evidence.check.undecided ? null : t.evidence.check.passed,
+          passed: t.evidence.check.undecided || t.evidence.check.asBefore ? null : t.evidence.check.passed,
+          ...(t.evidence.check.asBefore ? { failed_before_this_task: true } : {}),
           exit_code: t.evidence.check.exitCode ?? null,
         }
       : null,

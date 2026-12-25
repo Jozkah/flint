@@ -116,6 +116,8 @@ export type TaskCheck = {
    * be run, or lacked a package. A person decides then.
    */
   undecided?: string | null
+  /** It fails in the same way without the task's work: that was there before. */
+  asBefore?: boolean
   output: string
   at: string
 }

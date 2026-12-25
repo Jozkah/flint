@@ -282,6 +282,10 @@ pub struct TaskCheck {
     /// be run, or lacked a package. A person decides then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undecided: Option<String>,
+    /// It fails in the same way without the task's work, so what fails was there
+    /// before and does not count against the task.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub as_before: bool,
     /// The tail of the output, size-capped.
     pub output: String,
     pub at: String,

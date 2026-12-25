@@ -27,6 +27,7 @@ use crate::core::agent::campaign::{
 use crate::core::agent::verification::{self, RepairBudget, Verdict, VerificationInput, VerificationReport};
 use crate::core::agent::worktree::{self, EnsureOptions, RepoIdentity, WorktreeRecord, WorktreeState};
 
+mod checks;
 mod packages;
 pub(in crate::core::agent) use packages::tidy as tidy_copy;
 mod ran;
@@ -696,7 +697,7 @@ pub fn verify_prepare(
 
     // The objective check is evidence for the verifier and also a signal of
     // its own: a PASS cannot stand against a check that failed.
-    let (mut tests, check) = task_check_evidence(&c, &record, run_checks);
+    let (mut tests, check) = task_check_evidence(data_folder, &c, &t, &record, roots, run_checks);
     if let Some(ran) = t.session_id.as_deref().and_then(|session| ran::commands_of(data_folder, session)) {
         tests.push_str(&format!("\n\n{ran}"));
     }
@@ -839,7 +840,17 @@ fn append_untracked_files(diffs: &mut String, dir: &Path, fresh: &str, declared:
 
 /// Run (or explain not running) the task's objective check. Returns the text
 /// for the verifier and the recorded check, if one was attempted.
-fn task_check_evidence(c: &Campaign, record: &WorktreeRecord, run_checks: bool) -> (String, Option<TaskCheck>) {
+///
+/// One that fails is run again once the campaign's merged work is in the copy,
+/// and compared with how it ends without the task's work.
+fn task_check_evidence(
+    data_folder: &Path,
+    c: &Campaign,
+    t: &CampaignTask,
+    record: &WorktreeRecord,
+    roots: &Path,
+    run_checks: bool,
+) -> (String, Option<TaskCheck>) {
     if !run_checks {
         return ("checks were not run for this verification".to_string(), None);
     }
@@ -852,14 +863,24 @@ fn task_check_evidence(c: &Campaign, record: &WorktreeRecord, run_checks: bool) 
                 timed_out: false,
                 passed: false,
                 undecided: Some(why.clone()),
+                as_before: false,
                 output: why.clone(),
                 at: campaign::now(),
             };
             (format!("$ {command}  ({source})\n{why}"), Some(check))
         }
         GateChoice { command: Some(command), source, blocked: None } => {
-            match run_check(Path::new(&c.source_root), Path::new(&record.path), &command, TASK_CHECK_SECS) {
+            let copy = Path::new(&record.path);
+            let failed = |run: &CommandRun| !run.timed_out && run.exit_code != Some(0);
+            let mut ran = run_check(Path::new(&c.source_root), copy, &command, TASK_CHECK_SECS);
+            if ran.as_ref().is_ok_and(|(run, _)| failed(run)) && checks::catch_up(c, t, record, roots, &merge_message(t)) {
+                ran = run_check(Path::new(&c.source_root), copy, &command, TASK_CHECK_SECS);
+            }
+            match ran {
                 Ok((run, undecided)) => {
+                    let as_before = failed(&run)
+                        && undecided.is_none()
+                        && checks::fails_without(data_folder, c, roots, &command, copy, &run);
                     let mut text = format!(
                         "$ {command}  ({source})\nexit: {}{}\n{}",
                         run.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "none".into()),
@@ -869,6 +890,12 @@ fn task_check_evidence(c: &Campaign, record: &WorktreeRecord, run_checks: bool) 
                     if let Some(why) = &undecided {
                         text.push_str(&format!("\n[This result says nothing about the work: {why}]"));
                     }
+                    if as_before {
+                        text.push_str(
+                            "\n[The check fails in the same way without this task's work: these failures were there \
+                             before. Judge the task by its own change.]",
+                        );
+                    }
                     let check = TaskCheck {
                         command: command.clone(),
                         source: source.clone(),
@@ -876,6 +903,7 @@ fn task_check_evidence(c: &Campaign, record: &WorktreeRecord, run_checks: bool) 
                         timed_out: run.timed_out,
                         passed: !run.timed_out && run.exit_code == Some(0),
                         undecided,
+                        as_before,
                         output: tail(&run.output, MAX_TASK_CHECK_OUTPUT),
                         at: campaign::now(),
                     };
@@ -1382,7 +1410,7 @@ fn pass_downgrade(t: &CampaignTask, in_part: bool) -> Option<(TaskVerdict, Strin
     let facts = t.evidence.clone().unwrap_or_default();
     if !facts.markers.is_empty() {
         Some((TaskVerdict::Fail, format!("conflict markers remain in {}", facts.markers.join(", "))))
-    } else if let Some(check) = facts.check.as_ref().filter(|k| !k.passed) {
+    } else if let Some(check) = facts.check.as_ref().filter(|k| !k.passed && !k.as_before) {
         Some(if check.timed_out {
             (TaskVerdict::Blocked, format!("the objective check `{}` timed out, so it decided nothing", check.command))
         } else if let Some(why) = &check.undecided {
@@ -1403,10 +1431,10 @@ fn pass_downgrade(t: &CampaignTask, in_part: bool) -> Option<(TaskVerdict, Strin
             TaskVerdict::Blocked,
             "the work changed nothing against its base, yet its acceptance criteria name files".to_string(),
         ))
-    } else if in_part && facts.check.is_none() {
+    } else if in_part && !facts.check.as_ref().is_some_and(|k| k.passed) {
         Some((
             TaskVerdict::Blocked,
-            "the checker's model had room for only a part of the change, and no check of the project ran".to_string(),
+            "the checker's model had room for only a part of the change, and no check of the project passed".to_string(),
         ))
     } else {
         None
@@ -1503,6 +1531,10 @@ pub fn merge_task(data_folder: &Path, roots: &Path, id: &str, task_id: &str) -> 
     merge_task_locked(data_folder, roots, id, task_id)
 }
 
+fn merge_message(t: &CampaignTask) -> String {
+    format!("Merge task {}: {}", t.id, t.title.chars().take(100).collect::<String>())
+}
+
 /// [`merge_task`] for a caller already holding the campaign's lock. The
 /// campaign and the task's status are read fresh, inside the lock.
 fn merge_task_locked(data_folder: &Path, roots: &Path, id: &str, task_id: &str) -> Result<MergeReport, CampaignError> {
@@ -1532,7 +1564,7 @@ fn merge_task_locked(data_folder: &Path, roots: &Path, id: &str, task_id: &str) 
     // Re-derived from Git, not read from the record.
     let integration = integration_record(&c, roots)?;
     let record = task_record(&c, &t, roots)?;
-    let message = format!("Merge task {task_id}: {}", t.title.chars().take(100).collect::<String>());
+    let message = merge_message(&t);
     let outcome = worktree::merge(&record, Some(&c.integration_branch), Some(&message)).map_err(io)?;
 
     if !outcome.conflicts.is_empty() {
@@ -3366,6 +3398,87 @@ two
         assert_eq!(t.tokens_used, 0);
     }
 
+    /// Seen live: one task repaired the failing test, another added a helper. The
+    /// helper's copy was older than the repair, so its check failed twice over a
+    /// test that had nothing to do with it, and the campaign stood still.
+    #[test]
+    fn a_failing_check_is_repeated_on_what_the_campaign_has_merged_since() {
+        let f = fixture("since", vec![plan("a", &[]), task_with_acceptance("b", &[])]);
+        start(&f);
+        let b = finished(&f, "b", Some(("b.txt", "b\n")));
+        // What it left uncommitted is its work as well.
+        std::fs::write(Path::new(&b.path).join("late.txt"), "late\n").unwrap();
+        work(&f, "a", "a.txt", "a\n");
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+        set_check(&f, "git cat-file -e HEAD:a.txt");
+        let req = verify_prepare(&f.data, &f.roots, &f.id, "b", "m", true).unwrap();
+        let shown = req.request["messages"][1]["content"].as_str().unwrap().to_string();
+        assert!(shown.contains("b.txt") && shown.contains("late.txt") && !shown.contains("+++ b/a.txt"), "{shown}");
+        let out = verify_finish(&f.data, &f.id, "b", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
+        assert!(out.check.as_ref().unwrap().passed, "{:?}", out.check);
+        assert_eq!((out.verdict.as_str(), out.next), ("PASS", VerifyNext::Verified));
+        assert!(merge_task(&f.data, &f.roots, &f.id, "b").unwrap().merged);
+        assert_eq!(integration_file(&f, "late.txt").as_deref(), Some("late\n"));
+    }
+
+    /// Work that does not go together with what was merged is left as it is: the
+    /// merge names the conflict, and a resolver takes it from there.
+    #[test]
+    fn a_copy_that_cannot_take_the_merged_work_is_checked_as_it_is() {
+        let f = fixture("apart", vec![plan("a", &[]), task_with_acceptance("b", &[])]);
+        start(&f);
+        let b = finished(&f, "b", Some(("shared.txt", "theirs\n")));
+        work(&f, "a", "shared.txt", "mine\n");
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+        set_check(&f, "exit 3");
+        verify_prepare(&f.data, &f.roots, &f.id, "b", "m", true).unwrap();
+        assert!(worktree::operation_in_progress(Path::new(&b.path)).is_none());
+        assert_eq!(std::fs::read_to_string(Path::new(&b.path).join("shared.txt")).unwrap().replace('\r', ""), "theirs\n");
+        let out = verify_finish(&f.data, &f.id, "b", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
+        assert_eq!(out.verdict, "FAIL");
+    }
+
+    /// In a project whose tests are red already no task could ever pass.
+    #[test]
+    fn a_check_that_fails_without_the_task_as_well_does_not_count_against_it() {
+        let f = fixture("before", vec![task_with_acceptance("a", &[]), task_with_acceptance("b", &[])]);
+        start(&f);
+        // Prints one failure everywhere, and what `more.txt` holds where there is one.
+        set_check(&f, "echo 'FAILED old test (12ms)'; cat more.txt; exit 1");
+        finished(&f, "a", Some(("a.txt", "a\n")));
+        let shown = tests_shown(&f, "a", true);
+        assert!(shown.contains("without this task's work"), "{shown}");
+        let pass = Some("VERDICT: PASS\nEVIDENCE: ok");
+        let out = verify_finish(&f.data, &f.id, "a", pass, None, 0, false).unwrap();
+        assert_eq!((out.verdict.as_str(), out.next), ("PASS", VerifyNext::Verified));
+        let check = out.check.unwrap();
+        assert!(!check.passed && check.as_before, "{check:?}");
+
+        // One failure more than before is the task's own.
+        finished(&f, "b", Some(("more.txt", "FAILED new test (3ms)\n")));
+        let shown = tests_shown(&f, "b", true);
+        assert!(!shown.contains("without this task's work"), "{shown}");
+        let out = verify_finish(&f.data, &f.id, "b", pass, None, 0, false).unwrap();
+        assert_eq!((out.verdict.as_str(), out.next), ("FAIL", VerifyNext::Repair));
+        // Nothing is left behind in the repository.
+        let listed = worktree::run(&f.src, &["worktree", "list", "--porcelain"]).unwrap();
+        assert!(!listed.contains("flint-check"), "{listed}");
+    }
+
+    #[test]
+    fn a_failure_is_told_from_another_and_not_by_its_time_or_place() {
+        let copy = Path::new(if cfg!(windows) { "C:\\x\\copy" } else { "/x/copy" });
+        let lines = |text: &str| checks::failures(text, copy);
+        let at = |file: &str| copy.join(file).display().to_string();
+        assert_eq!(lines("\u{1b}[31m✖ adds (1.23ms)\u{1b}[0m\nok 1"), lines("✖ adds (45ms)\nok 2\nok 3"));
+        assert_eq!(lines(&format!("Error: Cannot find module '{}'", at("a.js"))), lines("Error: Cannot find module './a.js'").iter().map(|l| l.replace("./a.js", &format!(".{}a.js", std::path::MAIN_SEPARATOR))).collect());
+        assert_eq!(lines("2 failed, 9 passed"), lines("2 failed, 11 passed"));
+        assert_eq!(lines("src/a.ts(3,5): error TS2345"), lines("src/a.ts(9,5): error TS2345"));
+        assert_ne!(lines("✖ case 1 (1ms)"), lines("✖ case 2 (1ms)"));
+        assert_ne!(lines("src/a.ts(3,5): error TS2345"), lines("src/a.ts(3,5): error TS2322"));
+        assert!(lines("all is well\n✔ adds (1ms)").is_empty());
+    }
+
     #[test]
     fn a_verifier_fail_stays_a_fail_when_the_check_passes() {
         let f = fixture("checkok", vec![task_with_acceptance("a", &[])]);
@@ -3867,6 +3980,7 @@ two
                     timed_out: false,
                     passed: false,
                     undecided: None,
+                    as_before: false,
                     output: format!("{}\nAssertionError: 2 is not 3", "ok\n".repeat(900)),
                     at: campaign::now(),
                 }),

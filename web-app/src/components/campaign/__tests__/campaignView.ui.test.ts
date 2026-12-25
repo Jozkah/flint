@@ -50,6 +50,9 @@ describe('conflict and check', () => {
     // One that could not be decided is not "Tests failed".
     const check = { passed: false, undecided: 'a package is missing', output: 'x' }
     expect(taskCheckOf({ evidence: { check } })?.passed).toBeNull()
+    // Nor is one that fails in the same way without the task's work.
+    const before = { passed: false, asBefore: true, output: 'FAILED old test' }
+    expect(taskCheckOf({ evidence: { check: before } })?.passed).toBeNull()
   })
 })
 
