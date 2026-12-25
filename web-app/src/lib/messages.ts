@@ -343,7 +343,12 @@ export function convertThreadMessageToUIMessage(
     } else if (content.type === 'text' && content.text?.value) {
       // Text content - split out any legacy <think>/<thought> reasoning so it
       // renders in the reasoning UI instead of inline (see reasoningPartsFromText).
-      parts.push(...reasoningPartsFromText(content.text.value))
+      // What a person wrote about such tags is no reasoning.
+      if (threadMessage.role === 'user') {
+        parts.push({ type: 'text', text: content.text.value })
+      } else {
+        parts.push(...reasoningPartsFromText(content.text.value))
+      }
     } else if (content.type === 'image_url' && content.image_url?.url) {
       parts.push({
         type: 'file',
