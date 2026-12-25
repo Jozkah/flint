@@ -179,8 +179,13 @@ fn looks_like_text(head: &[u8]) -> bool {
     !head.contains(&0)
         && match std::str::from_utf8(head) {
             Ok(_) => true,
-            // A multi-byte character cut by the sample's end is still text.
-            Err(e) => e.error_len().is_none() && head.len() - e.valid_up_to() < 4,
+            // A multi-byte character cut by the sample's end is still text, and
+            // so is an older encoding (the document parser finds out which):
+            // it has no control characters but the ones that lay out a page.
+            Err(e) => {
+                (e.error_len().is_none() && head.len() - e.valid_up_to() < 4)
+                    || head.iter().all(|b| *b >= 0x20 || matches!(b, b'\t' | b'\n' | b'\r' | 0x0c))
+            }
         }
 }
 

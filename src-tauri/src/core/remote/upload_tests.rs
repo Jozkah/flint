@@ -36,6 +36,16 @@ fn bytes_decide_the_type() {
 }
 
 #[test]
+fn text_in_an_older_encoding_is_text() {
+    // "Zoë öffnet um 8" as a spreadsheet writes it in Windows-1252.
+    let csv = b"name;note\r\nZo\xeb;\xf6ffnet um 8\r\n";
+    assert_eq!(decide_mime("text/csv", "list.csv", csv).unwrap(), "text/csv");
+    assert_eq!(decide_mime("", "list.txt", csv).unwrap(), "text/plain");
+    // Bytes no text has, whatever it is called.
+    assert!(decide_mime("text/plain", "a.txt", b"\x93\x01\x02\xfe\x07\xff").is_err());
+}
+
+#[test]
 fn uploads_are_sized_ordered_and_owned() {
     let dir = tempfile::tempdir().unwrap();
     let now = Instant::now();
