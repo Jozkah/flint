@@ -520,7 +520,8 @@ pub struct Finding {
 pub struct DiffInput {
     pub diff: String,
     pub files: Vec<String>,
-    /// The diff was cut at [`MAX_DIFF_CHARS`].
+    /// Not all of the change is in `diff`: it was cut at [`MAX_DIFF_CHARS`], or
+    /// a new file is larger than [`MAX_UNTRACKED_BYTES`].
     pub truncated: bool,
     /// `REVIEW.md` from the repository root, when present.
     pub rules: Option<String>,
@@ -560,16 +561,23 @@ fn cut_chars(text: &str, max: usize) -> (String, bool) {
     (text.chars().take(max).collect(), true)
 }
 
-/// A new file as the diff a reviewer would otherwise never see.
-fn untracked_as_diff(repo: &Path, rel: &str) -> Option<String> {
+/// A new file as the diff a reviewer would otherwise never see. `Err` with its
+/// size when it is too long to show; `None` when there is nothing to review (a
+/// picture, a link).
+fn untracked_as_diff(repo: &Path, rel: &str) -> Option<Result<String, u64>> {
+    use std::io::Read;
     let path = confined(repo, rel)?;
     let meta = std::fs::symlink_metadata(&path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_UNTRACKED_BYTES {
+    if !meta.is_file() {
         return None;
     }
-    let bytes = std::fs::read(&path).ok()?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path).ok()?.take(MAX_UNTRACKED_BYTES + 1).read_to_end(&mut bytes).ok()?;
     if bytes.contains(&0) {
         return None;
+    }
+    if bytes.len() as u64 > MAX_UNTRACKED_BYTES {
+        return Some(Err(meta.len()));
     }
     let text = String::from_utf8(bytes).ok()?;
     let mut out = format!("diff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n");
@@ -578,7 +586,7 @@ fn untracked_as_diff(repo: &Path, rel: &str) -> Option<String> {
         out.push_str(line);
         out.push('\n');
     }
-    Some(out)
+    Some(Ok(out))
 }
 
 /// The changes to review: tracked changes (staged and unstaged) against `base`
@@ -602,18 +610,26 @@ pub fn collect_diff(repo: &Path, base: Option<&str>) -> Result<DiffInput, String
     let names = run(repo, &["diff", "--name-only", base, "--"]).unwrap_or_default();
     let mut files: Vec<String> = names.lines().map(str::to_string).filter(|l| !l.is_empty()).collect();
     let mut diff = tracked;
+    let mut left_out = false;
     let untracked = run(repo, &["ls-files", "-z", "--others", "--exclude-standard"]).unwrap_or_default();
     for rel in untracked.split('\0').filter(|r| !r.is_empty()) {
         // Files that exist to hold secrets are never read, let alone sent.
         if crate::core::agent::semantic::holds_secrets(rel) {
             continue;
         }
-        if let Some(added) = untracked_as_diff(repo, rel) {
-            if !diff.is_empty() {
-                diff.push('\n');
+        let Some(added) = untracked_as_diff(repo, rel) else { continue };
+        if !diff.is_empty() {
+            diff.push('\n');
+        }
+        match added {
+            Ok(added) => {
+                diff.push_str(&added);
+                files.push(rel.to_string());
             }
-            diff.push_str(&added);
-            files.push(rel.to_string());
+            Err(bytes) => {
+                diff.push_str(&format!("[the new file {rel} is not shown: {bytes} bytes are too many]\n"));
+                left_out = true;
+            }
         }
     }
     if diff.trim().is_empty() {
@@ -621,7 +637,8 @@ pub fn collect_diff(repo: &Path, base: Option<&str>) -> Result<DiffInput, String
     }
     // Redact before cutting, so a cut cannot leave half a key block behind.
     let (diff, redactions) = redact_diff(&diff);
-    let (diff, truncated) = cut_chars(&diff, MAX_DIFF_CHARS);
+    let (diff, cut) = cut_chars(&diff, MAX_DIFF_CHARS);
+    let truncated = cut || left_out;
     Ok(DiffInput { diff, files, truncated, rules: read_review_rules(repo), base: base.to_string(), redactions })
 }
 
@@ -693,7 +710,7 @@ pub fn build_review_request(model_id: &str, input: &DiffInput, security: bool) -
     let (begin, end) = fence("UNTRUSTED DATA");
     let mut body = format!("{begin}\n[DIFF against {}]\n{}\n", neutralize(&input.base), neutralize(&input.diff));
     if input.truncated {
-        body.push_str("[the diff was cut here; the rest was not shown]\n");
+        body.push_str("[not all of the change is shown]\n");
     }
     if input.redactions > 0 {
         body.push_str(&format!("[{} secret value(s) in the diff were redacted]\n", input.redactions));
@@ -1288,6 +1305,27 @@ mod diff_review_tests {
         git_in(dir.path(), &["commit", "-q", "-m", "first"]);
         std::fs::write(dir.path().join("a.txt"), "two\n").unwrap();
         dir
+    }
+
+    /// A long new file was left out without a word, and the result read as if
+    /// it had been reviewed.
+    #[test]
+    fn a_new_file_too_large_to_show_is_said_to_be_left_out() {
+        let dir = repo_with_commit();
+        std::fs::write(dir.path().join("table.js"), "row\n".repeat(20_000)).unwrap();
+        std::fs::write(dir.path().join("ok.txt"), "fine\n").unwrap();
+        let input = collect_diff(dir.path(), None).unwrap();
+        assert!(input.truncated);
+        assert!(!input.files.contains(&"table.js".to_string()));
+        assert!(!input.diff.contains("+row") && input.diff.contains("+fine"));
+        assert!(input.diff.contains("table.js"), "the reviewer knows of it: {}", input.diff);
+
+        // A picture has nothing to review, and a file of secrets is nobody's business.
+        std::fs::remove_file(dir.path().join("table.js")).unwrap();
+        std::fs::write(dir.path().join("shot.png"), vec![0u8; 100_000]).unwrap();
+        std::fs::write(dir.path().join(".env"), "TOKEN=hunter2hunter2\n".repeat(5_000)).unwrap();
+        let input = collect_diff(dir.path(), None).unwrap();
+        assert!(!input.truncated && !input.diff.contains(".env"));
     }
 
     #[test]
