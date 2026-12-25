@@ -34,7 +34,8 @@ vi.mock('@/containers/SplitConversation', () => ({
 import { CampaignRunHost } from '../CampaignRunHost'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useCampaignStore } from '@/hooks/useCampaigns'
-import { useHostedSessions } from '@/lib/coworkHosting'
+import { useHostedSessions, useRegisterHostedSession } from '@/lib/coworkHosting'
+import { isSessionInView } from '@/lib/mailboxDelivery'
 
 const campaigns = (over: Record<string, unknown> = {}) => [
   {
@@ -100,6 +101,24 @@ describe('CampaignRunHost', () => {
       })
     )
     expect(screen.queryByTestId('pane-s1')).toBeNull()
+  })
+
+  it('has the session of a page it mounts count as one that can run', async () => {
+    const Page = ({ sessionId }: { sessionId: string }) => {
+      useRegisterHostedSession(sessionId)
+      return null
+    }
+    mocks.list.mockResolvedValue(campaigns())
+    expect(isSessionInView('s1')).toBe(false)
+    let r!: ReturnType<typeof render>
+    await act(async () => {
+      r = render(<CampaignRunHost renderPane={Page as never} />)
+    })
+    expect(isSessionInView('s1')).toBe(true)
+    // It does not count as a visible one, to which the host would yield.
+    expect(useHostedSessions.getState().counts).toEqual({})
+    r.unmount()
+    expect(isSessionInView('s1')).toBe(false)
   })
 
   it('unmounts its pages with the host', async () => {

@@ -25,6 +25,7 @@
  * Nothing here reads or writes approvals, grants or policy.
  */
 import { useSplitConversation } from '@/hooks/useSplitConversation'
+import { useHostedSessions } from '@/lib/coworkHosting'
 import {
   sessionMailbox,
   wrapForModel,
@@ -198,10 +199,12 @@ export async function dequeueClaimedReady(
  */
 /**
  * A session is in view when it is the current Cowork session or is open in a
- * split-view pane.
+ * split-view pane. One whose page the campaign host has mounted counts as well:
+ * that page is its own, so what is sent goes nowhere else.
  */
 export function isSessionInView(sid: string): boolean {
   if (useCoworkSessions.getState().currentId === sid) return true
+  if (useHostedSessions.getState().hidden[sid]) return true
   return useSplitConversation
     .getState()
     .panes.some((p) => p.kind === 'cowork' && p.refId === sid)

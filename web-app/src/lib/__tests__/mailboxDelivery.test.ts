@@ -9,6 +9,7 @@ import { useMessageQueue } from '@/stores/message-queue-store'
 import { useCoworkSessions, type CoworkSession } from '@/hooks/useCoworkSessions'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { useSessionMessaging } from '@/hooks/useSessionMessaging'
+import { useHostedSessions } from '@/lib/coworkHosting'
 import { fakeMailbox, flush } from './mailboxFake'
 
 const session = (id: string): CoworkSession =>
@@ -346,6 +347,21 @@ describe('mailbox delivery', () => {
     useCoworkSessions.setState({ currentId: 'A' })
     await drainIdleSession('A', run, fake.mailbox)
     expect(sent.map(([into]) => into)).toEqual(['A'])
+    expect(q('A')).toEqual([])
+  })
+
+  // The page took its task out of the queue and put it back, since nobody looked
+  // at the session: a campaign's task without a pane never began.
+  it('sends into a session whose page the campaign host has mounted', async () => {
+    useCoworkSessions.setState({ currentId: 'B' })
+    useMessageQueue.getState().enqueue('A', { id: 'p1', text: 'your task', createdAt: 1 })
+    const run = vi.fn()
+    await drainIdleSession('A', run, fake.mailbox)
+    expect(run).not.toHaveBeenCalled()
+    useHostedSessions.setState({ hidden: { A: 1 } })
+    await drainIdleSession('A', run, fake.mailbox)
+    useHostedSessions.setState({ hidden: {} })
+    expect(run).toHaveBeenCalledWith('your task', undefined, undefined, expect.any(Function))
     expect(q('A')).toEqual([])
   })
 

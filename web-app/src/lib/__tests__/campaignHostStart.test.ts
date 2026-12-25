@@ -38,6 +38,19 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('a task without a pane', () => {
+  // Its start was taken back after 15 seconds, "its pane closed", over and over.
+  it('is not one whose pane was closed while its page is mounted unseen', async () => {
+    const { createRunnerHost } = await import('../campaignHost')
+    const { useHostedSessions } = await import('../coworkHosting')
+    const host = createRunnerHost()
+    expect(host.isShown?.('s1')).toBe(false)
+    useHostedSessions.setState({ hidden: { s1: 1 } })
+    expect(host.isShown?.('s1')).toBe(true)
+    useHostedSessions.setState({ hidden: {} })
+  })
+})
+
 describe('a task that found no room at its first start', () => {
   it('has its first message there once when it is started again', async () => {
     const { createRunnerHost } = await import('../campaignHost')

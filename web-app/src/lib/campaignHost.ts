@@ -32,6 +32,7 @@ import { allowNotifications, notifyInBackground } from '@/lib/notify'
 import { accountPanes } from '@/lib/campaignPanes'
 import { useCampaignResumed } from '@/hooks/useCampaignResumed'
 import { useCampaignNotes } from '@/lib/campaignNotes'
+import { isSessionInView } from '@/lib/mailboxDelivery'
 import {
   createCampaignRunner,
   parseModel,
@@ -278,11 +279,7 @@ export function createRunnerHost(): RunnerHost {
         ? 'input'
         : null
     },
-    isShown: (sid) =>
-      useCoworkSessions.getState().currentId === sid ||
-      useSplitConversation
-        .getState()
-        .panes.some((p) => p.kind === 'cowork' && p.refId === sid),
+    isShown: isSessionInView,
     hasEnded: (sid) => !!useCoworkRun.getState().outcomes[sid],
     forgetEnding: (sid) =>
       useCoworkRun.setState((s) => ({ outcomes: omitKey(s.outcomes, sid) })),
