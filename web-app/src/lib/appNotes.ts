@@ -6,6 +6,8 @@
  * over them.
  */
 
+import type { UIMessage } from 'ai'
+
 /** The metadata such a message carries. */
 export const APP_NOTE = { appNote: true } as const
 
@@ -19,6 +21,18 @@ export function isAppNote(message: Message): boolean {
   if ((message.metadata as { appNote?: boolean } | undefined)?.appNote) return true
   const first = message.parts?.[0] as { type?: string; text?: unknown } | undefined
   return first?.type === 'text' && typeof first.text === 'string' && SAYS_SO.test(first.text)
+}
+
+/**
+ * A conversation whose run the user stopped, with word of it for the model:
+ * without one it did the stopped work along with whatever was asked next.
+ */
+export function withStopNote(sid: string, messages: UIMessage[]): UIMessage[] {
+  const text =
+    'Note from Flint (not typed by the user): the user stopped the work on the request above. ' +
+    'Do not carry on with it unless they ask for it again.'
+  const note = { id: `${sid}-user-${messages.length}`, role: 'user', metadata: APP_NOTE, parts: [{ type: 'text', text }] }
+  return [...messages, note as UIMessage]
 }
 
 /**

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { builtinToolCount } from '@/lib/cowork/builtinToolCount'
-import { APP_NOTE } from '@/lib/appNotes'
+import { APP_NOTE, withStopNote } from '@/lib/appNotes'
 import { closeBrowserSession } from '@/lib/browserTool'
 import { useBrowserVerify } from '@/hooks/useBrowserVerify'
 import { parseSlashMarker, slashDisplay } from '@/lib/slashCommands'
@@ -560,20 +560,21 @@ export async function runCoworkRequest(
     handle.pendingAsks.clear()
     // What the user asked is kept, as it is when a turn stops later on.
     const prior = current?.messages ?? []
+    const said = text
+      ? [
+          ...prior,
+          {
+            id: `${sid}-user-${prior.length}`,
+            role: 'user',
+            parts: [{ type: 'text', text }],
+            ...(hidden ? { metadata: APP_NOTE } : {}),
+          } as any,
+        ]
+      : prior
     useCoworkSessions.getState().commitTurns(
       sid,
       rs.runTurns,
-      text
-        ? [
-            ...prior,
-            {
-              id: `${sid}-user-${prior.length}`,
-              role: 'user',
-              parts: [{ type: 'text', text }],
-              ...(hidden ? { metadata: APP_NOTE } : {}),
-            } as any,
-          ]
-        : prior,
+      ending.stoppedBy === 'aborted' ? withStopNote(sid, said) : said,
       useCoworkRun.getState().subagents[sid] ?? [],
       undefined
     )

@@ -1,4 +1,5 @@
 import type { UIMessage } from 'ai'
+import { withStopNote } from '@/lib/appNotes'
 import { closeBrowserSession } from '@/lib/browserTool'
 import { INTERRUPTED_BY_RUN_END } from '@/lib/coworkActivity'
 import { NOT_WHOLE, endRun, type RunHandle, type RunOutcome } from '@/lib/coworkRunner'
@@ -85,12 +86,14 @@ export function settleRun({
     // unrepairable afterwards.
     useCoworkActivity.getState().settleRun(runId, INTERRUPTED_BY_RUN_END)
     useCoworkActivity.getState().finishWorkflow(runId)
+    const stop = thrown?.stoppedBy ?? outcome?.stoppedBy ?? null
+    const said = outcome?.messages ?? messages
     useCoworkSessions
       .getState()
       .commitTurns(
         sid,
         runTurns,
-        outcome?.messages ?? messages,
+        stop === 'aborted' ? withStopNote(sid, said) : said,
         useCoworkRun.getState().subagents[sid] ?? [],
         outcome?.usage ?? undefined
       )
@@ -114,7 +117,6 @@ export function settleRun({
     // Unanswered questions end with the run that asked them.
     for (const resolve of handle.pendingAsks.values()) resolve(null)
     handle.pendingAsks.clear()
-    const stop = thrown?.stoppedBy ?? outcome?.stoppedBy ?? null
     const unfinished = thrown ? undefined : outcome?.unfinished
     // Refused if this run no longer owns the session -- stopped and
     // replaced, or the session deleted -- so a late ending lands nowhere.
