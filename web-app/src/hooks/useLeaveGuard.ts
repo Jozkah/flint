@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useAppState } from '@/hooks/useAppState'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { isPlatformTauri } from '@/lib/platform/utils'
+import { runningChats } from '@/lib/remote/chatRuns'
 import { useRoomsStore } from '@/lib/rooms/store'
 
 /**
@@ -20,11 +21,10 @@ const reloads = (e: KeyboardEvent): boolean =>
 
 /** Whether a reload now would end a run, a chat reply or a room's discussion. */
 const isWorking = (): boolean => {
-  const { busyThreads, currentStreamThreadId } = useAppState.getState()
   return (
     Object.keys(useCoworkRun.getState().runs).length > 0 ||
-    Object.keys(busyThreads).length > 0 ||
-    currentStreamThreadId !== undefined ||
+    runningChats().size > 0 ||
+    useAppState.getState().currentStreamThreadId !== undefined ||
     useRoomsStore.getState().runningRoomIds.length > 0
   )
 }

@@ -606,9 +606,11 @@ function makesUpFor(item: UnresolvedItem, tool: string, target: string): boolean
   // There is no such tool to succeed later on: the model went another way.
   if (UNKNOWN_TOOL.test(failure)) return true
   if (item.tool !== tool && !(WRITE_TOOLS.has(item.tool) && WRITE_TOOLS.has(tool))) return false
+  if (target !== '' && item.target === target) return true
   // A call refused for its arguments is answered by any later success of the
   // same tool (RQA-003): the retry fixes the arguments, so its target differs.
-  return (target !== '' && item.target === target) || ARGUMENT_REFUSAL.test(failure)
+  // A file that was named is still to be written, though.
+  return ARGUMENT_REFUSAL.test(failure) && !(WRITE_TOOLS.has(tool) && item.target)
 }
 
 export function deriveRunOutcome(input: RunOutcomeInput): RunOutcome {

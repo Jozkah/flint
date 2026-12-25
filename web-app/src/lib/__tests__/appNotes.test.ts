@@ -80,11 +80,12 @@ describe('a note the app wrote in the place of the user', () => {
   // "Continue" in the run's summary, and after the app was closed in the middle.
   it.each([
     ['"Continue"', { hidden: true }, says('n1', 'user', 'Finish what is left.', APP_NOTE)],
+    ['"Continue" after a change by hand', { hidden: true }, says('n1', 'user', 'Finish what is left.\n\nThe user edited a.ts.', APP_NOTE)],
     ['a recovered run', {}, says('n1', 'user', 'Note from Flint (not typed by the user): it was interrupted.')],
   ])('is where the answer is taken again from when the row above it is %s', (_, mark, request) => {
     const { createSession, commitTurns, rewindToLastUser } = useCoworkSessions.getState()
     const id = createSession()
-    const text = (request.parts[0] as { text: string }).text
+    const [text] = (request.parts[0] as { text: string }).text.split('\n')
     commitTurns(
       id,
       [

@@ -77,9 +77,11 @@ export const createTurnsSlice: StateCreator<
         if (x.id !== id) return x
         const lastTurn = x.turns.map((turn) => turn.role).lastIndexOf('user')
         const asked = x.turns[lastTurn]?.content
-        // A note the app wrote into the run has no row, and goes with it.
+        // A note the app wrote into the run has no row, and goes with it. Below
+        // its row's words a request may say what the model has to know besides.
         const hasRow = (m: UIMessage) =>
-          !isAppNote(m) || m.parts.some((p) => p.type === 'text' && p.text === asked)
+          !isAppNote(m) ||
+          m.parts.some((p) => p.type === 'text' && `${p.text}\n`.startsWith(`${asked}\n`))
         const lastMessage = x.messages
           .map((m) => m.role === 'user' && hasRow(m))
           .lastIndexOf(true)

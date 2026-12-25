@@ -428,6 +428,25 @@ describe('deriving a run outcome', () => {
     expect(unrecovered.unresolved).toHaveLength(1)
   })
 
+  it('keeps a file whose edit was refused when only another file was edited', () => {
+    const edit = (path: string | undefined, ok: boolean): CoworkTurn => ({
+      role: 'tool',
+      content: '',
+      name: 'edit',
+      callId: `e-${path}-${ok}`,
+      args: { path },
+      status: 'done',
+      toolState: ok ? 'succeeded' : 'failed',
+      isError: !ok,
+      result: ok ? 'edited' : "ERROR: missing required argument 'edits'",
+    })
+    const open = (...turns: CoworkTurn[]) =>
+      deriveRunOutcome(input({ turns: [user(), ...turns] })).unresolved.map((item) => item.target)
+    expect(open(edit('a.ts', false), edit('b.ts', true))).toEqual(['a.ts'])
+    expect(open(edit('a.ts', false), edit('a.ts', true))).toEqual([])
+    expect(open(edit(undefined, false), edit('b.ts', true))).toEqual([])
+  })
+
   it('has no checks at all when none ran, so the surface can say so', () => {
     const outcome = deriveRunOutcome(
       input({

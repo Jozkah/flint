@@ -4,6 +4,7 @@ import { shouldWarnBeforeLeaving, useLeaveGuard } from '../useLeaveGuard'
 import { useCoworkRun } from '../useCoworkRun'
 import { useAppState } from '../useAppState'
 import { useRoomsStore } from '@/lib/rooms/store'
+import { useChatSessions } from '@/stores/chat-session-store'
 
 const h = vi.hoisted(() => ({ desktop: true }))
 vi.mock('@/lib/platform/utils', async (original) => ({
@@ -53,6 +54,7 @@ describe('leaving the page while a run is live', () => {
       h.desktop = true
       useAppState.setState({ busyThreads: {}, currentStreamThreadId: undefined })
       useRoomsStore.setState({ runningRoomIds: [] })
+      useChatSessions.setState({ sessions: {} })
     }
     beforeEach(idle)
 
@@ -64,6 +66,8 @@ describe('leaving the page while a run is live', () => {
         ['a Cowork run', () => useCoworkRun.setState({ runs: { s1: { runId: 'r1', startedAt: 1 } } })],
         ['a chat reply', () => useAppState.setState({ busyThreads: { t1: true } })],
         ['a chat reply that streams', () => useAppState.setState({ currentStreamThreadId: 't1' })],
+        // The marker above holds one chat, and is cleared by the next that ends.
+        ['one of two chats', () => useChatSessions.setState({ sessions: { t1: { isStreaming: true }, t2: { isStreaming: false } } as never })],
         ['a room', () => useRoomsStore.setState({ runningRoomIds: ['room-1'] })],
       ]
       for (const [what, start] of working) {
