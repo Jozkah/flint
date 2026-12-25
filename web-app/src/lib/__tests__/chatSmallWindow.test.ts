@@ -301,6 +301,12 @@ describe('a chat in a small window with Agent tools on', () => {
     expect(names(s.requests[0])).toEqual(expect.arrayContaining(['read', ENABLE_TOOLS_NAME]))
     // The same ones every time: a change has the prompt read again from the top.
     for (const sent of s.requests) expect(names(sent)).toEqual(names(s.requests[0]))
+    // Its instructions speak of those, not of the ones that wait.
+    const told = JSON.stringify(s.requests[0].messages[0])
+    expect(told).toContain('act on an isolated scratch workspace')
+    for (const name of ['bash', 'edit', 'memory_write', 'skill_write']) {
+      expect(told.includes(name)).toBe(names(s.requests[0]).includes(name))
+    }
   })
 
   it('keeps them when the instructions grow by a little', async () => {

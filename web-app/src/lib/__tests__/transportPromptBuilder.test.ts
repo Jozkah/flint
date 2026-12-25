@@ -43,6 +43,7 @@ vi.mock('./model-factory', () => ({
 
 type Internals = {
   tools: Record<string, unknown>
+  heldChatTools: { name: string; group: string; tool: unknown }[]
   smallContext: boolean
 }
 
@@ -110,6 +111,46 @@ describe('transport prompt builders (output fixed across the module split)', () 
     expect(transport.buildAgentToolsSystemInstruction()).toMatchSnapshot()
     sandbox.mockReturnValue(false)
     expect(transport.buildAgentToolsSystemInstruction()).toMatchSnapshot()
+    useAgentToolsConfig.setState({ agentToolsEnabled: false })
+    sandbox.mockRestore()
+  })
+
+  it('names no tool that waits for lack of room in a small window', async () => {
+    const { useAgentToolsConfig } = await import('@/hooks/useAgentToolsConfig')
+    const agentTools = await import('@/lib/agentTools')
+    const skillCatalog = await import('@/lib/skillCatalog')
+    const sandbox = vi.spyOn(agentTools, 'sandboxEnforces').mockReturnValue(true)
+    useAgentToolsConfig.setState({ agentToolsEnabled: true })
+    internals().smallContext = true
+    const without = (...names: string[]) => {
+      internals().heldChatTools = names.map((name) => ({ name, group: 'x', tool: {} }))
+      return transport.buildAgentToolsSystemInstruction()
+    }
+    const all = without()
+    // What waits by its subject is offered once the talk comes to it.
+    expect(without('git', 'host_powershell')).toBe(all)
+
+    const reading = without(
+      'write', 'edit', 'bash', 'request_access', 'memory_write', 'memory_list', 'memory_read',
+      'skill_write', 'skill_list', 'skill_read'
+    )
+    expect(reading).toContain('read, ls, find and grep act on an isolated scratch workspace')
+    expect(reading).not.toMatch(/\b(write|edit|bash|request_access|memory_\w+|skill_\w+)\b/)
+    expect(reading.length).toBeLessThan(all.length * 0.6)
+
+    expect(without('memory_write', 'memory_list', 'memory_read')).toBe(
+      all.replace('memory_write/memory_list/memory_read keep facts across chats; ', '')
+    )
+    expect(without('skill_write', 'skill_list', 'skill_read')).toBe(
+      all.replace('; skill_write records a repeatable procedure', '')
+    )
+    const catalog = vi.spyOn(skillCatalog, 'skillCatalogBlock').mockReturnValue('SKILLS: pdf')
+    expect(without()).toContain('SKILLS: pdf')
+    expect(without('skill_read')).not.toContain('SKILLS: pdf')
+    catalog.mockRestore()
+    expect(without('read', 'ls', 'find', 'grep')).toContain(
+      'write and edit act on an isolated scratch workspace'
+    )
     useAgentToolsConfig.setState({ agentToolsEnabled: false })
     sandbox.mockRestore()
   })

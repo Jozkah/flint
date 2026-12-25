@@ -3250,6 +3250,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       threadId: this.threadId,
       smallContext: this.smallContext,
       shellWithheld: () => this.chatShellWithheld(),
+      isHeld: (tool) => this.heldChatTools.some(({ name }) => name === tool),
     })
   }
 

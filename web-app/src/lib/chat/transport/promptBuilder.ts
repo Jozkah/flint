@@ -168,21 +168,33 @@ export function buildWebSearchSystemInstruction({
 /**
  * The workspace note for small-context mode: the same rules (isolated
  * workspace, read-only folders, shell routing, sandbox limits, request_access,
- * git through the git tool), without the explanations.
+ * git through the git tool), without the explanations. Nothing is said of a tool
+ * that waits because the window has no room for it (`isHeld`).
  */
 export function buildCompactAgentToolsInstruction({
   threadId,
   shellWithheld,
+  isHeld,
 }: {
   threadId: string | undefined
   shellWithheld: () => boolean
+  isHeld: (tool: string) => boolean
 }): string {
-  const parts = [
-    '# Workspace',
-    'read, ls, find, grep, write and edit act on an isolated scratch workspace (relative paths,',
-    'deleted with this chat), not the whole filesystem. memory_write/memory_list/memory_read',
-    'keep facts across chats; skill_write records a repeatable procedure.',
+  const parts = ['# Workspace']
+  const files = ['read', 'ls', 'find', 'grep', 'write', 'edit'].filter((name) => !isHeld(name))
+  if (files.length > 0) {
+    parts.push(
+      `${files.slice(0, -1).join(', ')} and ${files.at(-1)} act on an isolated scratch workspace`,
+      '(relative paths, deleted with this chat), not the whole filesystem.'
+    )
+  }
+  const lasting = [
+    ...(isHeld('memory_write')
+      ? []
+      : ['memory_write/memory_list/memory_read keep facts across chats']),
+    ...(isHeld('skill_write') ? [] : ['skill_write records a repeatable procedure']),
   ]
+  if (lasting.length > 0) parts.push(`${lasting.join('; ')}.`)
   const folders = threadId
     ? chatFoldersOf(useThreads.getState().threads[threadId])
     : []
@@ -192,11 +204,11 @@ export function buildCompactAgentToolsInstruction({
       ...folders.map((folder) => `- \`${folder}\``)
     )
   }
-  const skills = skillCatalogBlock(undefined, undefined, true)
+  const skills = isHeld('skill_read') ? '' : skillCatalogBlock(undefined, undefined, true)
   if (skills) parts.push('', skills, '')
   // Switched off: no word about bash, so the model is not told of a tool it
   // lacks. The git tool and request_access are separate tools and stay.
-  const bashOff = shellWithheld()
+  const bashOff = shellWithheld() || isHeld('bash')
   parts.push(bashOff ? SHELL_ROUTING_GUIDANCE_NO_BASH : SHELL_ROUTING_GUIDANCE)
   if (sandboxEnforces()) {
     parts.push(
@@ -206,9 +218,13 @@ export function buildCompactAgentToolsInstruction({
             'bash runs sandboxed in the workspace: writes only there, no reading of the home',
             'directory.',
           ]),
-      'For a path outside the workspace, after a refusal, call request_access with the narrowest',
-      'absolute path, a one-sentence',
-      'reason and access_mode "write" when needed; if denied, do not ask again for that path.',
+      ...(isHeld('request_access')
+        ? []
+        : [
+            'For a path outside the workspace, after a refusal, call request_access with the narrowest',
+            'absolute path, a one-sentence',
+            'reason and access_mode "write" when needed; if denied, do not ask again for that path.',
+          ]),
       ...(bashOff
         ? []
         : [
@@ -229,13 +245,15 @@ export function buildAgentToolsSystemInstruction({
   threadId,
   smallContext,
   shellWithheld,
+  isHeld,
 }: {
   threadId: string | undefined
   smallContext: boolean
   shellWithheld: () => boolean
+  isHeld: (tool: string) => boolean
 }): string {
   if (!useAgentToolsConfig.getState().agentToolsEnabled) return ''
-  if (smallContext) return buildCompactAgentToolsInstruction({ threadId, shellWithheld })
+  if (smallContext) return buildCompactAgentToolsInstruction({ threadId, shellWithheld, isHeld })
   const parts = [
     '# Workspace',
     'read, ls, find, grep, write and edit operate on an isolated agent',
