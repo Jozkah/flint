@@ -12,8 +12,14 @@ describe('Button', () => {
     for (const s of sizes) expect(screen.getByRole('button', { name: s })).toHaveClass('touch-target', 'relative')
   })
 
-  // The primary button clips its overflow, and with it any larger hit area.
-  it('makes a primary button itself 44px tall on touch', () => {
+  // Clipped, a small primary button would lose the area around it.
+  it('does not clip a primary button’s touch area, whatever its size', () => {
+    render(<><Button size="xs">Tiny</Button><Button size="icon">Icon</Button><Button size="icon-xs">Dot</Button></>)
+    for (const name of ['Tiny', 'Icon', 'Dot'])
+      expect(screen.getByRole('button', { name })).toHaveClass('touch-target', 'pointer-coarse:overflow-visible')
+  })
+
+  it('makes a primary text button itself 44px tall on touch', () => {
     render(<><Button>Save</Button><Button size="sm">Small</Button><Button size="xs">Tiny</Button><Button variant="outline">Other</Button></>)
     expect(screen.getByRole('button', { name: 'Save' })).toHaveClass('pointer-coarse:min-h-11')
     expect(screen.getByRole('button', { name: 'Small' })).toHaveClass('pointer-coarse:min-h-11')

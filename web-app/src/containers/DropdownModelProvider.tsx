@@ -516,7 +516,8 @@ const DropdownModelProvider = memo(function DropdownModelProvider({
               value={searchValue}
               onChange={(e) => setSearchValue(e.target.value)}
               placeholder={t('common:searchModels')}
-              className="min-w-0 flex-1 self-stretch bg-transparent text-base font-normal text-foreground outline-0 placeholder:text-muted-foreground md:text-[length:calc(var(--ui-font-base)*0.8125)]"
+              // Takes over the row's padding, so a tap at its edge types too.
+              className="-mt-1.5 -mb-2 min-w-0 flex-1 self-stretch bg-transparent pt-1.5 pb-2 text-base font-normal text-foreground outline-0 placeholder:text-muted-foreground md:text-[length:calc(var(--ui-font-base)*0.8125)]"
             />
             {searchValue.length > 0 && (
               <button
