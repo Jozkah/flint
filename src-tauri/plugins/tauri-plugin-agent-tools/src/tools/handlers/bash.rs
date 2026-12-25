@@ -88,6 +88,28 @@ pub(super) use outcome::*;
 pub(crate) use policy::{build_bash_policy, AnchoredRoots, BashPolicy};
 use shell::*;
 
+/// The command of a `bash` call, empty when it has none. Models that manage a
+/// job write `{}` into the field all the same; beside a job_id, or the wish for
+/// a list, such a filler is no command and is never run as one.
+pub(crate) fn command_of(args: &serde_json::Value) -> &str {
+    let command = arg_str(args, "command").unwrap_or("");
+    let manages = arg_str(args, "job_id").is_some_and(|id| !id.trim().is_empty())
+        || arg_str(args, "action").map(str::trim) == Some("list");
+    if manages && matches!(command.trim(), "{}" | "[]" | "()" | "null" | "none" | "None" | "\"\"" | "''" | "-") {
+        return "";
+    }
+    command
+}
+
+/// Whether the call names something to do with a job of this conversation. It
+/// is done then, also with a command beside it: that ran instead, its exit 0
+/// read as if the job had been cancelled.
+fn acts_on_a_job(args: &serde_json::Value, owner: Option<&str>) -> bool {
+    let action = arg_str(args, "action").map(str::trim).unwrap_or("");
+    matches!(action, "await" | "status" | "cancel" | "write")
+        && arg_str(args, "job_id").is_some_and(|id| inspect_bash_job(id.trim(), owner).is_some())
+}
+
 /// A `bash` call with no command: collect, inspect, cancel or list
 /// backgrounded jobs.
 pub(super) async fn bash_job_action(args: &serde_json::Value, ctx: &ToolContext<'_>) -> String {
@@ -179,10 +201,17 @@ pub(super) async fn bash(args: &serde_json::Value, ctx: &ToolContext<'_>) -> Str
     if arg_str(args, "session").is_some_and(|s| !s.trim().is_empty()) {
         return bash_session(args, ctx).await;
     }
-    let Some(command) = arg_str(args, "command").filter(|command| !command.trim().is_empty())
-    else {
+    let command = command_of(args);
+    if command.trim().is_empty() {
         return bash_job_action(args, ctx).await;
-    };
+    }
+    if acts_on_a_job(args, ctx.job_owner) {
+        let out = bash_job_action(args, ctx).await;
+        return format!(
+            "{out}\n[The command in this call was not run: with an action and a job_id a call manages that job. \
+             Send the command in a call of its own.]"
+        );
+    }
     let (background, timeout_secs) = bash_timeout(args);
     let interactive = arg_bool(args, "interactive");
     if interactive && !background {

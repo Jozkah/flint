@@ -1391,7 +1391,7 @@ fn capability_default(c: &GateCtx) -> Decision {
             }
         }
         Capability::Exec => {
-            let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
+            let command = crate::tools::handlers::command_of(args);
             // Polling a previously backgrounded command (job_id, no new
             // command) never prompts: the exec permission was already
             // granted (or denied above) when the command was started. A real
@@ -2352,6 +2352,37 @@ mod tests {
                 &crate::subject::Subject::MainAgent,
             );
             assert_eq!(d, Decision::Prompt(PromptKind::Exec), "job_id {job_id:?}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `{}` beside a job_id is no command and is never run as one, so there is
+    /// nothing to ask about. Anything that could run is asked about as ever.
+    #[test]
+    fn an_empty_shell_of_a_command_beside_a_job_never_prompts() {
+        let root = unique_root();
+        let perms = ToolPermissions::new(PermissionDefault::ReadOnly, &[], &[], &[]).with_readonly_shell(false);
+        let judge = |args: serde_json::Value| {
+            resolve_decision(
+                lookup("bash").unwrap(),
+                &args,
+                &root,
+                None,
+                &[],
+                &perms,
+                &SessionGrants::default(),
+                true,
+                &crate::subject::Subject::MainAgent,
+            )
+        };
+        assert_eq!(judge(json!({"command": "{}", "job_id": "bash-0", "action": "cancel"})), Decision::Allow);
+        for asked in [
+            json!({"command": "{}"}),
+            json!({"command": "{}", "job_id": " "}),
+            json!({"command": "{} ; rm x", "job_id": "bash-0", "action": "cancel"}),
+            json!({"command": "ls", "job_id": "bash-0", "action": "cancel"}),
+        ] {
+            assert_eq!(judge(asked.clone()), Decision::Prompt(PromptKind::Exec), "{asked}");
         }
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -4798,7 +4829,7 @@ fn resolve_decision_frozen(
             }
         }
         Capability::Exec => {
-            let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
+            let command = crate::tools::handlers::command_of(args);
             // Polling a previously backgrounded command (job_id, no new
             // command) never prompts: the exec permission was already
             // granted (or denied above) when the command was started. A real

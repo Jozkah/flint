@@ -56,6 +56,7 @@ use bash::*;
 mod bash_session;
 use bash_session::*;
 pub use bash::direct_edit_shell_start;
+pub(crate) use bash::command_of;
 pub use bash::working_folder;
 pub use bash::rebase_relative_paths;
 pub use bash::bash_result_failed;

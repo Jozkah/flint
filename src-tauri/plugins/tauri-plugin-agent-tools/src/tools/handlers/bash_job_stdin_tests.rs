@@ -100,3 +100,43 @@ fn written_lines_are_gated_like_commands() {
     let commands = res.iter().filter(|r| matches!(r, Resource::Command { .. })).count();
     assert_eq!(commands, 2, "{res:?}");
 }
+
+/// A model that manages a job fills the field for a command with `{}`, or with
+/// the command it means to run next. `{}` was run, the job was not cancelled,
+/// and `[exit 0]` read as if it had been.
+#[tokio::test]
+async fn an_action_on_a_job_is_done_whatever_stands_in_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = unconfined(dir.path()).with_job_owner("stdin-e");
+    let sleep = if cfg!(windows) { "ping -n 60 127.0.0.1" } else { "sleep 60" };
+    let start = || async {
+        let out = bash(&json!({"command": sleep, "background": true}), &ctx).await;
+        out.split("job_id=").nth(1).unwrap().split(')').next().unwrap().to_string()
+    };
+    let gone = |id: String| async move {
+        for _ in 0..100 {
+            if inspect_bash_job(&id, Some("stdin-e")).is_none_or(|job| job.finished) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        false
+    };
+
+    let id = start().await;
+    let status = bash(&json!({"command": "{}", "job_id": id, "action": "status"}), &ctx).await;
+    assert!(status.contains("state=running"), "{status}");
+    let out = bash(&json!({"command": "{}", "job_id": id, "action": "cancel", "description": "Stopped it"}), &ctx).await;
+    assert!(out.starts_with("Stopped job") && gone(id).await, "{out}");
+
+    let id = start().await;
+    let out = bash(&json!({"command": "echo hi > ran.txt", "job_id": id, "action": "cancel"}), &ctx).await;
+    assert!(out.starts_with("Stopped job") && out.contains("was not run") && gone(id).await, "{out}");
+    assert!(!dir.path().join("ran.txt").exists(), "{out}");
+
+    // An id of no job here is a stray one, and the command is what is meant.
+    let out = bash(&json!({"command": "echo hi", "job_id": "none", "action": "await"}), &ctx).await;
+    assert!(out.contains("hi") && out.contains("[exit 0]"), "{out}");
+    let list = bash(&json!({"command": "null", "action": "list"}), &ctx).await;
+    assert!(list.starts_with("Background commands") || list.starts_with("No background"), "{list}");
+}
