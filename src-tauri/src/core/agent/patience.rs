@@ -114,7 +114,7 @@ pub(super) async fn see_through<'a>(
             reply.let_go(events);
             show(reply.reader.give_up(), events);
             if let Some(completion) = kept {
-                let mut completion = reply.as_it_stands(completion);
+                let mut completion = reply.what_there_is(completion);
                 length.add_up(&mut completion);
                 if ended.error.contains(CONTEXT_OVERFLOW_MARKER) {
                     completion[WINDOW_FULL] = json!(parse_context_limit(&ended.error));
@@ -331,7 +331,7 @@ impl Reply {
 
     /// The completion of what there is of the reply, from that of a request before
     /// the last. What that came to is counted already.
-    fn as_it_stands(self, mut completion: Value) -> Value {
+    fn what_there_is(self, mut completion: Value) -> Value {
         completion["usage"] = Value::Null;
         if let Some(message) = completion.pointer_mut("/choices/0/message") {
             message["content"] = json!([self.before.text, self.now.text].concat());
