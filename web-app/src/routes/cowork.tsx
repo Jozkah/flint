@@ -742,11 +742,6 @@ export function CoworkPage() {
         delete next[sid]
         return next
       })
-      // The run ended to take this folder: carry on in a new one with it.
-      if (restartAfterFolderRef.current[sid]) {
-        delete restartAfterFolderRef.current[sid]
-        void runRequestRef.current(null)
-      }
       return
     }
     const choice = pendingAccess[sid]
@@ -913,6 +908,15 @@ export function CoworkPage() {
   }
   const awaitsAccess =
     awaitsGrant || (access === 'managed-worktree' && effective.destination !== 'managed')
+  // A run ended to take the folder picked for it: carry on in a new one with it,
+  // once that may be edited.
+  useEffect(() => {
+    const sid = session?.id
+    if (!sid || running || awaitsAccess || pendingFolder[sid]) return
+    if (!restartAfterFolderRef.current[sid]) return
+    delete restartAfterFolderRef.current[sid]
+    void runRequestRef.current(null)
+  }, [session?.id, running, awaitsAccess, pendingFolder])
   // A paired phone's message to the session in view takes the same path. It has
   // no composer to go back to when it is refused, so it waits in the queue then:
   // behind a run that is in the way, else for the user.

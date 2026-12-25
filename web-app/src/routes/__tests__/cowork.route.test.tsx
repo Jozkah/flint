@@ -68,7 +68,7 @@ const h = vi.hoisted(() => ({
   deps: null as any,
   runTurn: vi.fn(),
   listSubagents: vi.fn(async () => []),
-  toast: { error: vi.fn(), success: vi.fn(), message: vi.fn() },
+  toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), message: vi.fn() }),
   /** What the composer sends. Tests change it to drive the classifier. */
   text: 'do the thing',
   /** What the server of a custom provider says it runs a model in. */
@@ -946,7 +946,7 @@ describe('what a run carries, decided by the route', () => {
     // The stale reply: the picker moved the session while the backend was
     // still answering. A grant kept here would be authority nobody asked for.
     let release: (id: string) => void = () => {}
-    h.directEditAuthorize.mockImplementation(
+    h.directEditAuthorize.mockImplementationOnce(
       () => new Promise<string>((resolve) => (release = resolve))
     )
     await renderRoute()
@@ -966,7 +966,13 @@ describe('what a run carries, decided by the route', () => {
     await waitFor(() =>
       expect(h.directEditRevoke).toHaveBeenCalledWith('grant-late')
     )
-    expect(useDirectEditGrants.getState().bySession[SESSION]).toBeUndefined()
+    // The folder they are on gets one of its own.
+    await waitFor(() =>
+      expect(useDirectEditGrants.getState().bySession[SESSION]).toMatchObject({
+        folder: '/somewhere-else',
+        grantId: 'grant-1',
+      })
+    )
   })
 })
 
@@ -1475,6 +1481,61 @@ describe('the folder the session is bound to', () => {
         '/another/repo'
       )
     )
+  })
+})
+
+describe('a folder that is attached while a run is going', () => {
+  const untilStopped = (signal: AbortSignal) =>
+    new Promise((_, reject) => {
+      const stopped = Object.assign(new Error('aborted'), { name: 'AbortError' })
+      signal.addEventListener('abort', () => reject(stopped))
+    })
+  const written = () =>
+    h.executeAgentTool.mock.calls.filter(([name]) => name === 'write').map((args) => args[3])
+  const soon = (check: () => void) => waitFor(check, { timeout: 5000 })
+  afterEach(() => h.runTurn.mockReset())
+
+  it('may be edited by the run that goes on in it', async () => {
+    seedSession({ folder: null })
+    h.pickFolder.mockResolvedValue('/another/repo')
+    h.runTurn.mockImplementation(async ({ deps, signal }: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      if (h.runTurn.mock.calls.length === 1) await untilStopped(signal)
+      await deps.dispatch(call('write', { path: 'a.ts', content: 'x' }))
+    })
+    await renderRoute()
+    await userEvent.click(screen.getByTestId('submit'))
+    await soon(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    await userEvent.click(screen.getByRole('button', { name: 'common:workspace.a11yNoFolder' }))
+    await userEvent.click(await screen.findByText('common:workspace.attach'))
+    await userEvent.click(await screen.findByRole('button', { name: /workspace\.pendingNote/ }))
+    await userEvent.click(await screen.findByText('common:workspace.pendingApplyNow'))
+
+    await soon(() => expect(written()).toHaveLength(1))
+    expect(written()[0]).toMatchObject({ readOnlyProject: '/another/repo', writeGrant: 'grant-1' })
+  })
+
+  it('does not hold up what is sent after a run that began without the right to edit it', async () => {
+    seedSession({ access: 'edit-folder' })
+    // The platform answers late: the run is on its way by then.
+    let answer = (_can: boolean) => {}
+    h.directEditCapability.mockReturnValueOnce(new Promise<boolean>((done) => (answer = done)))
+    let finish = () => {}
+    h.runTurn.mockImplementation(async ({ deps }: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      if (h.runTurn.mock.calls.length === 1) await new Promise<void>((done) => (finish = done))
+      else await deps.dispatch(call('write', { path: 'a.ts', content: 'x' }))
+    })
+    await renderRoute()
+    await userEvent.click(screen.getByTestId('submit'))
+    await soon(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    await act(async () => answer(true))
+    act(() => {
+      useMessageQueue.getState().enqueue(SESSION, { id: 'q', text: 'next', createdAt: 1 })
+    })
+    await act(async () => finish())
+
+    await soon(() => expect(h.runTurn).toHaveBeenCalledTimes(2))
+    await soon(() => expect(written()).toHaveLength(1))
+    expect(written()[0]).toMatchObject({ writeGrant: 'grant-1' })
   })
 })
 
