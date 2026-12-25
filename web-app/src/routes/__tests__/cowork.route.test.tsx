@@ -45,6 +45,7 @@ const h = vi.hoisted(() => ({
   projectListDir: vi.fn(async () => []),
   projectReadFile: vi.fn(async () => ''),
   awaitsSkills: false,
+  attached: vi.fn((_given: { docs: { name: string }[] }) => {}),
   bashJobsList: vi.fn(async () => []),
   executeAgentTool: vi.fn(async () => ({ content: 'ok' })),
   loadGitStatus: vi.fn(async () => ({
@@ -305,6 +306,14 @@ vi.mock('@/lib/compaction', async (orig) => {
   }
 })
 
+vi.mock('@/lib/coworkAttachments', async (orig) => ({
+  ...(await orig<typeof import('@/lib/coworkAttachments')>()),
+  prepareCoworkAttachments: async (given: { docs: { name: string }[] }) => {
+    h.attached(given)
+    return { modelSuffix: '', shownNote: '', keptImages: [], parts: [], failed: [], truncated: [] }
+  },
+}))
+
 // Heavy chrome, replaced by the smallest thing that keeps the seam.
 vi.mock('@/containers/ChatInput', () => ({
   default: (props: any) => (
@@ -402,6 +411,7 @@ import { CoworkPaneContext, PaneChromeContext } from '@/hooks/useCoworkPane'
 import { useCoworkView } from '@/hooks/useCoworkView'
 import { useSplitConversation } from '@/hooks/useSplitConversation'
 import { useMessageQueue } from '@/stores/message-queue-store'
+import { useChatAttachments } from '@/hooks/useChatAttachments'
 import { useInterfaceSettings } from '@/hooks/useInterfaceSettings'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { forgetAllServerLimits, rememberServerLimit } from '@/lib/contextLimitRecovery'
@@ -859,6 +869,93 @@ describe('what a run carries, decided by the route', () => {
     await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
     expect(h.transports.at(-1)?.config.projectInstructions).toBe('Always answer in rhyme.')
     h.projectReadFile.mockReset()
+    h.runTurn.mockReset()
+  })
+
+  // The composer holds the document of the next message by then.
+  it('sends a message that waited with its own document only', async () => {
+    seedSession({ access: 'edit-folder' })
+    const doc = (name: string) => ({ type: 'document', name, path: `/docs/${name}` }) as never
+    const staged = useChatAttachments.getState()
+    let grant = () => {}
+    h.directEditAuthorize.mockImplementationOnce((async () => {
+      await new Promise<void>((r) => (grant = r))
+      return 'grant-1'
+    }) as never)
+    await renderRoute()
+    staged.setAttachments(SESSION, [doc('first.txt')])
+    await userEvent.click(screen.getByTestId('submit'))
+    staged.setAttachments(SESSION, [doc('next.txt')])
+    await act(async () => grant())
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    expect(h.attached.mock.calls.map(([given]) => given.docs.map((d) => d.name))).toEqual([['first.txt']])
+    expect(staged.getAttachments(SESSION).map((d) => d.name)).toEqual(['next.txt'])
+    staged.clearAttachments(SESSION)
+    h.runTurn.mockReset()
+  })
+
+  // Both show the same folder, and what had been read for it was thrown away because
+  // another session had started the reading.
+  it('knows the instructions of a folder in the session that was opened meanwhile', async () => {
+    seedSession()
+    const [first] = useCoworkSessions.getState().sessions
+    useCoworkSessions.setState({ sessions: [first, { ...first, id: 'sess-2' }] })
+    let read = () => {}
+    const reading = new Promise<void>((r) => (read = r))
+    h.projectReadFile.mockImplementation((async (_data: string, _folder: string, name: string) => {
+      await reading
+      if (name !== 'FLINT.md') throw new Error('file not found')
+      return { content: 'Always answer in rhyme.', binary: false, oversized: false }
+    }) as never)
+    await renderRoute()
+    act(() => useCoworkSessions.setState({ currentId: 'sess-2' }))
+    await act(async () => read())
+    await userEvent.click(screen.getByTestId('submit'))
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    expect(h.transports.at(-1)?.config.projectInstructions).toBe('Always answer in rhyme.')
+    h.projectReadFile.mockReset()
+    h.runTurn.mockReset()
+  })
+
+  // The right to edit the folder before was still there, and the message went with it.
+  it('waits for the grant of a folder that was picked instead of the last one', async () => {
+    seedSession({ access: 'edit-folder' })
+    await renderRoute()
+    await waitFor(() => expect(useDirectEditGrants.getState().bySession[SESSION]?.grantId).toBe('grant-1'))
+    let revoked = () => {}
+    h.directEditRevoke.mockImplementationOnce((() => new Promise((r) => (revoked = () => r(true)))) as never)
+    h.directEditAuthorize.mockResolvedValue('grant-2')
+    act(() => {
+      const [session] = useCoworkSessions.getState().sessions
+      useCoworkSessions.setState({ sessions: [{ ...session, folder: '/other' }] })
+    })
+    await userEvent.click(screen.getByTestId('submit'))
+    await act(() => new Promise((r) => setTimeout(r, 100)))
+    expect(h.runTurn).not.toHaveBeenCalled()
+    await act(async () => revoked())
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    expect(useDirectEditGrants.getState().bySession[SESSION]).toMatchObject({ grantId: 'grant-2', folder: '/other' })
+    h.runTurn.mockReset()
+  })
+
+  // The answer for a session that was left counted as the one for the session in view.
+  it('does not wait for ever when the grant of another session comes late', async () => {
+    seedSession({ access: 'edit-folder' })
+    const [first] = useCoworkSessions.getState().sessions
+    useCoworkSessions.setState({ sessions: [first, { ...first, id: 'sess-2' }] })
+    let grant = () => {}
+    h.directEditAuthorize.mockImplementation((async (_data: string, sid: string) => {
+      if (sid !== SESSION) throw new Error('gone')
+      await new Promise<void>((r) => (grant = r))
+      return 'grant-1'
+    }) as never)
+    await renderRoute()
+    await waitFor(() => expect(h.directEditAuthorize).toHaveBeenCalledTimes(1))
+    act(() => useCoworkSessions.setState({ currentId: 'sess-2' }))
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalled())
+    await act(async () => grant())
+    await userEvent.click(screen.getByTestId('submit'))
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
     h.runTurn.mockReset()
   })
 

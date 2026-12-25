@@ -104,6 +104,8 @@ export function useCoworkViewState({
       : 0
   )
   const idleDrainRef = useRef(false)
+  const shownRef = useRef(session?.id)
+  shownRef.current = session?.id
   useEffect(() => {
     // The platform is asked and the grant is fetched when a session is opened.
     // A run before that is refused, or may only read.
@@ -126,7 +128,7 @@ export function useCoworkViewState({
         return
       }
       void runRequestRef.current(text, from, false, undefined, refused)
-    })
+    }, undefined, () => shownRef.current === sid)
       .then(() => {
         idleDrainRef.current = false
       })

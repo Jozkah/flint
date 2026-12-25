@@ -7,7 +7,6 @@ import {
   LEGACY_NATIVE_INSTRUCTION_FILE,
   MAX_INSTRUCTION_BYTES,
   NATIVE_INSTRUCTION_FILE,
-  bindingKey,
   classifyInstruction,
   isMissingFileError,
   type InstructionFile,
@@ -20,7 +19,6 @@ import {
 import { loadProjectTooling, type LoadedTooling } from '@/lib/projectTooling'
 import type { Dispatch } from 'react'
 import type { SetStateAction } from 'react'
-import type { RefObject } from 'react'
 import type { ServiceHub } from '@/services'
 
 export type CoworkFolderScansArgs = {
@@ -30,7 +28,6 @@ export type CoworkFolderScansArgs = {
   setTooling: Dispatch<SetStateAction<{ folder: string; loaded: LoadedTooling | null; } | null>>
   setInstructionFiles: Dispatch<SetStateAction<InstructionFile[]>>
   setProjectInstructions: Dispatch<SetStateAction<string | null>>
-  sessionIdRef: RefObject<string | null>
   serviceHub: ServiceHub
   instructionsVersion: number
 }
@@ -42,7 +39,6 @@ export function useCoworkFolderScans({
   setTooling,
   setInstructionFiles,
   setProjectInstructions,
-  sessionIdRef,
   serviceHub,
   instructionsVersion,
 }: CoworkFolderScansArgs): {
@@ -121,9 +117,8 @@ export function useCoworkFolderScans({
       setProjectInstructions(null)
       return
     }
-    // The binding this read belongs to. A result for the previous folder must
-    // not land on the current one, so it is compared before anything is set.
-    const startedFor = bindingKey({ sessionId: sessionIdRef.current, folder })
+    // A result for the previous folder must not land on the current one. For
+    // another session on the same folder it is as good.
     let alive = true
     void (async () => {
       const probe = async (
@@ -173,11 +168,6 @@ export function useCoworkFolderScans({
         )),
       ]
       if (!alive) return
-      if (
-        bindingKey({ sessionId: sessionIdRef.current, folder }) !== startedFor
-      ) {
-        return
-      }
       const files = probes.map(classifyInstruction)
       setInstructionFiles(files)
       // The prompt gets exactly what the card calls active, from the same
@@ -190,6 +180,6 @@ export function useCoworkFolderScans({
     return () => {
       alive = false
     }
-  }, [folder, serviceHub, instructionsVersion, sessionIdRef, setInstructionFiles, setProjectInstructions])
+  }, [folder, serviceHub, instructionsVersion, setInstructionFiles, setProjectInstructions])
   return { awaitsFolder: !agentsListed || (!!folder && readFolder !== folder) }
 }

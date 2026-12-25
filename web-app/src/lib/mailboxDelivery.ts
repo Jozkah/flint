@@ -224,7 +224,9 @@ export async function drainIdleSession(
     attachments: QueuedAttachments | undefined,
     refused: () => void
   ) => void,
-  mailbox: ClaimMailbox = sessionMailbox
+  mailbox: ClaimMailbox = sessionMailbox,
+  /** `run` sends into what its page shows, which can be another session by then. */
+  shows: () => boolean = () => true
 ): Promise<void> {
   const next = await dequeueClaimedReady(sid, mailbox)
   if (!next) return
@@ -234,7 +236,7 @@ export async function drainIdleSession(
       queues: { ...state.queues, [sid]: [message, ...(state.queues[sid] ?? [])] },
     }))
   }
-  if (!isSessionInView(sid)) return putBack(next)
+  if (!shows() || !isSessionInView(sid)) return putBack(next)
   run(next.text, next.from, next.attachments, () =>
     putBack(isRunning(sid) ? next : { ...next, held: true })
   )

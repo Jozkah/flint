@@ -350,6 +350,19 @@ describe('mailbox delivery', () => {
     expect(q('A')).toEqual([])
   })
 
+  // A pane of its own kept the session in view, while the page that had taken the
+  // message showed another one.
+  it('does not send through a page that shows another session by then', async () => {
+    let shown = 'A'
+    useMessageQueue.getState().enqueue('A', { id: 'p1', text: 'mine', createdAt: 1 })
+    const run = vi.fn()
+    const drained = drainIdleSession('A', run, fake.mailbox, () => shown === 'A')
+    shown = 'B'
+    await drained
+    expect(run).not.toHaveBeenCalled()
+    expect(q('A').map((m) => [m.id, m.held === true])).toEqual([['p1', false]])
+  })
+
   // The page took its task out of the queue and put it back, since nobody looked
   // at the session: a campaign's task without a pane never began.
   it('sends into a session whose page the campaign host has mounted', async () => {

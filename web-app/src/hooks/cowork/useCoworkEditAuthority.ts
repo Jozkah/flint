@@ -189,11 +189,14 @@ export function useCoworkEditAuthority({
   const [autoEditOver, setAutoEditOver] = useState<string | null>(null)
   // Authority does not change under a run. It is asked for once that is over.
   const busy = useCoworkActiveWork((s) => s.blockingKind(session?.id) !== null)
-  /** The session is to edit its folder, and the grant for that is on its way. */
+  /**
+   * The session is to edit its folder, and the grant for that is on its way. One for
+   * the folder it had before is being taken back.
+   */
   const awaitsGrant =
     access === 'edit-folder' &&
     editKey !== null &&
-    !liveGrant &&
+    liveGrant?.folder !== folder &&
     autoEditOver !== editKey &&
     (capabilityState.known ? capabilityState.directEdit : capabilityState.reason === 'loading')
   useEffect(() => {
@@ -251,7 +254,8 @@ export function useCoworkEditAuthority({
         })
       } finally {
         done()
-        setAutoEditOver(key)
+        // Not for a session that was left: this is about the one in view.
+        if (autoEditAttempted.current.has(key)) setAutoEditOver(key)
       }
     })()
   }, [

@@ -619,7 +619,6 @@ export function CoworkPage() {
     setTooling,
     setInstructionFiles,
     setProjectInstructions,
-    sessionIdRef,
     serviceHub,
     instructionsVersion,
   })
@@ -934,17 +933,15 @@ export function CoworkPage() {
   const handleSubmit = (
     text: string,
     files?: SubmittedFile[],
-    onRefused?: () => void
+    onRefused?: () => void,
+    /** Its documents, where the composer may hold those of the next message. */
+    given?: Attachment[]
   ) => {
     // Read the staged documents now: the composer clears them as soon as this
     // returns.
     const sid = session?.id
-    const docs = sid
-      ? useChatAttachments
-          .getState()
-          .getAttachments(sid)
-          .filter((a) => a.type === 'document')
-      : []
+    const staged = sid ? useChatAttachments.getState().getAttachments(sid) : []
+    const docs = given ?? staged.filter((a) => a.type === 'document')
     if (sid && opening) {
       queueHere(sid, text, files ?? [], docs)
       return
@@ -977,8 +974,11 @@ export function CoworkPage() {
     const docs = docsFromPhone(session.id)
     if (opening) queueHere(session.id, text, files, docs)
     else {
-      handleSubmit(text, files, () =>
-        queueHere(session.id, text, files, docs, !useCoworkRun.getState().runs[session.id])
+      handleSubmit(
+        text,
+        files,
+        () => queueHere(session.id, text, files, docs, !useCoworkRun.getState().runs[session.id]),
+        docs
       )
     }
   })
