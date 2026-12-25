@@ -699,8 +699,8 @@ impl RemoteHub {
     }
 
     /// Finished uploads of a device, for the window to attach.
-    pub fn uploads_finished(&self, device_id: &str, ids: &[String]) -> Vec<Upload> {
-        lock(&self.uploads).finished(device_id, ids)
+    pub fn uploads_take(&self, device_id: &str, ids: &[String]) -> Vec<Upload> {
+        lock(&self.uploads).take(device_id, ids)
     }
 
     // -- preview -------------------------------------------------------------

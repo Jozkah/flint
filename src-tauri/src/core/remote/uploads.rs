@@ -23,6 +23,7 @@ pub const MAX_PENDING_PER_DEVICE: usize = 20;
 /// How long an upload stays claimable after its last chunk.
 pub const UPLOAD_TTL: Duration = Duration::from_secs(6 * 3600);
 /// Bytes all devices together may have announced and not yet sent or removed.
+/// Files already sent stay beside them while there is room.
 pub const MAX_PENDING_BYTES: u64 = 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,6 +40,9 @@ pub struct Upload {
     /// A chunk of this upload is being appended. A second PUT at the same
     /// offset arriving meanwhile is refused instead of appending twice.
     pub writing: bool,
+    /// Handed over with a message. It stays claimable, for a send that is tried
+    /// again, but no longer waits.
+    pub sent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -280,12 +284,16 @@ impl UploadBook {
         if size > max_mb as u64 * 1024 * 1024 {
             return Err(UploadError::TooLarge(max_mb));
         }
-        if self.uploads.values().filter(|u| u.device_id == device_id).count() >= MAX_PENDING_PER_DEVICE {
+        let waiting = self.uploads.values().filter(|u| u.device_id == device_id && !u.sent).count();
+        if waiting >= MAX_PENDING_PER_DEVICE {
             return Err(UploadError::TooMany);
         }
-        let pending: u64 = self.uploads.values().map(|u| u.size).sum();
-        if pending.saturating_add(size) > MAX_PENDING_BYTES {
-            return Err(UploadError::TooMany);
+        while self.uploads.values().map(|u| u.size).sum::<u64>().saturating_add(size) > MAX_PENDING_BYTES {
+            let oldest = self.uploads.values().filter(|u| u.sent).min_by_key(|u| u.touched);
+            let Some((device, id)) = oldest.map(|u| (u.device_id.clone(), u.id.clone())) else {
+                return Err(UploadError::TooMany);
+            };
+            self.remove(&device, &id);
         }
         let id = uuid::Uuid::new_v4().simple().to_string();
         let name = clean_name(name);
@@ -300,6 +308,7 @@ impl UploadBook {
             mime: None,
             touched: now,
             writing: false,
+            sent: false,
         };
         self.uploads.insert(id, up.clone());
         Ok(up)
@@ -414,5 +423,16 @@ impl UploadBook {
             .filter(|u| u.mime.is_some())
             .cloned()
             .collect()
+    }
+
+    /// [`Self::finished`], for the message they are sent with.
+    pub fn take(&mut self, device_id: &str, ids: &[String]) -> Vec<Upload> {
+        let taken = self.finished(device_id, ids);
+        for u in &taken {
+            if let Some(x) = self.uploads.get_mut(&u.id) {
+                x.sent = true;
+            }
+        }
+        taken
     }
 }

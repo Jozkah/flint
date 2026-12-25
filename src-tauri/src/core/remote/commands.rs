@@ -627,7 +627,7 @@ pub async fn remote_upload_take(
     device_id: String,
     ids: Vec<String>,
 ) -> Result<Vec<UploadedFile>, String> {
-    let ups = state.hub.uploads_finished(&device_id, &ids);
+    let ups = state.hub.uploads_take(&device_id, &ids);
     tauri::async_runtime::spawn_blocking(move || {
         ups.into_iter()
             .map(|u| {

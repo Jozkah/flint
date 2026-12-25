@@ -114,6 +114,51 @@ fn too_many_pending_uploads_are_refused() {
     assert!(b.start(dir.path(), "other", "a.txt", 1, "text/plain", 25, now).is_ok());
 }
 
+/// One finished upload of `size` bytes, taken for its message when `sent`.
+fn upload(b: &mut UploadBook, dir: &std::path::Path, size: u64, sent: bool, now: Instant) -> Upload {
+    let mb = (size / (1024 * 1024)) as u32 + 1;
+    let u = b.start(dir, "d", "a.txt", size, "text/plain", mb, now).unwrap();
+    b.wrote(&u.id, size as usize, now);
+    b.finish("d", &u.id, b"hi").unwrap();
+    if sent {
+        assert_eq!(b.take("d", std::slice::from_ref(&u.id)).len(), 1);
+    }
+    u
+}
+
+#[test]
+fn files_that_were_sent_do_not_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let mut b = UploadBook::default();
+    let first = upload(&mut b, dir.path(), 2, true, now);
+    for _ in 0..MAX_PENDING_PER_DEVICE {
+        upload(&mut b, dir.path(), 2, true, now);
+    }
+    for _ in 0..MAX_PENDING_PER_DEVICE {
+        upload(&mut b, dir.path(), 2, false, now);
+    }
+    assert_eq!(b.start(dir.path(), "d", "a.txt", 1, "text/plain", 25, now), Err(UploadError::TooMany));
+    // A send that is tried again still finds its file.
+    assert_eq!(b.take("d", std::slice::from_ref(&first.id)).len(), 1);
+}
+
+#[test]
+fn the_oldest_sent_files_make_room_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let t0 = Instant::now();
+    let mut b = UploadBook::default();
+    let third = MAX_PENDING_BYTES / 3;
+    let old = upload(&mut b, dir.path(), third, true, t0);
+    let newer = upload(&mut b, dir.path(), third, true, t0 + Duration::from_secs(1));
+    let waiting = upload(&mut b, dir.path(), third, false, t0);
+    let next = upload(&mut b, dir.path(), third, false, t0 + Duration::from_secs(2));
+    assert!(b.get("d", &old.id).is_none());
+    for kept in [&newer, &waiting, &next] {
+        assert!(b.get("d", &kept.id).is_some());
+    }
+}
+
 #[test]
 fn preview_only_reaches_local_origins() {
     assert_eq!(local_origin("http://localhost:5173/app?x=1").as_deref(), Some("http://localhost:5173"));
