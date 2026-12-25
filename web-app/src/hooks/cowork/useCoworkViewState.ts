@@ -27,8 +27,8 @@ import type { CodeOpenOptions } from '@/lib/codeOpen'
 
 export type CoworkViewStateArgs = {
   running: boolean
-  /** The session works in a copy of its own that it may not write to yet. */
-  awaitsCopy: boolean
+  /** The session may not write yet where it is to work: a moment after it is opened. */
+  awaitsAccess: boolean
   session: CoworkSession | null
   runRequestRef: RefObject<(text: string | null, from?: QueuedMessageSender | undefined, hidden?: boolean | undefined, attachmentInput?: CoworkAttachmentInput | undefined, onRefused?: (() => void) | undefined) => Promise<void>>
   transcriptRef: RefObject<HTMLDivElement | null>
@@ -44,7 +44,7 @@ export type CoworkViewStateArgs = {
 
 export function useCoworkViewState({
   running,
-  awaitsCopy,
+  awaitsAccess,
   session,
   runRequestRef,
   transcriptRef,
@@ -105,9 +105,9 @@ export function useCoworkViewState({
   )
   const idleDrainRef = useRef(false)
   useEffect(() => {
-    // Until the session may write to its own copy (the platform is asked and
-    // the grant fetched anew after a start), a run would be refused.
-    if (running || awaitsCopy || !session?.id || idleDrainRef.current) return
+    // The platform is asked and the grant is fetched when a session is opened.
+    // A run before that is refused, or may only read.
+    if (running || awaitsAccess || !session?.id || idleDrainRef.current) return
     // Held input waits for the user; only what is ready goes. Mail is claimed
     // first, so a reply a tool already consumed is not sent again.
     idleDrainRef.current = true
@@ -133,7 +133,7 @@ export function useCoworkViewState({
       .catch(() => {
         idleDrainRef.current = false
       })
-  }, [running, awaitsCopy, session?.id, readyCount, runRequestRef])
+  }, [running, awaitsAccess, session?.id, readyCount, runRequestRef])
 
   /**
    * Where the transcript was scrolled to, kept across a trip to Settings.

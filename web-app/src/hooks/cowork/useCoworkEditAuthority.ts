@@ -4,6 +4,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from 'react'
 import { toast } from 'sonner'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
@@ -179,6 +180,15 @@ export function useCoworkEditAuthority({
   // scoped grant as the manual access selector; until it arrives, effective
   // access remains Review only. Never override a later mode selection.
   const autoEditAttempted = useRef<Set<string>>(new Set())
+  const editKey = session?.id && folder ? `${session.id}\u0000${folder}` : null
+  const [autoEditOver, setAutoEditOver] = useState<string | null>(null)
+  /** The session is to edit its folder, and the grant for that is on its way. */
+  const awaitsGrant =
+    access === 'edit-folder' &&
+    editKey !== null &&
+    !liveGrant &&
+    autoEditOver !== editKey &&
+    (capabilityState.known ? capabilityState.directEdit : capabilityState.reason === 'loading')
   useEffect(() => {
     const current = session?.id && folder ? `${session.id}\u0000${folder}` : null
     for (const key of autoEditAttempted.current) {
@@ -238,6 +248,7 @@ export function useCoworkEditAuthority({
         })
       } finally {
         done()
+        setAutoEditOver(key)
       }
     })()
   }, [
@@ -387,6 +398,7 @@ export function useCoworkEditAuthority({
     [fileDiffs, git.status]
   )
   return {
+    awaitsGrant,
     authorizeManagedWorktree,
     authorizeDirectEdit,
     returnToReviewOnly,

@@ -668,6 +668,7 @@ export function CoworkPage() {
     showPromptSnapshot,
     sandboxApply,
     directEditFacts,
+    awaitsGrant,
   } = useCoworkEditAuthority({
     session,
     git,
@@ -910,22 +911,24 @@ export function CoworkPage() {
       onRefused
     )
   }
+  const awaitsAccess =
+    awaitsGrant || (access === 'managed-worktree' && effective.destination !== 'managed')
   // A paired phone's message to the session in view takes the same path. It has
-  // no composer to go back to when it is refused, so it waits in the queue: for
-  // the copy or the run that is in the way, else for the user.
-  const awaitsCopy = access === 'managed-worktree' && effective.destination !== 'managed'
-  useRemoteComposer('cowork', session?.id, (text, files) =>
-    handleSubmit(text, files, () => {
-      if (!session) return
+  // no composer to go back to when it is refused, so it waits in the queue then:
+  // behind a run that is in the way, else for the user.
+  useRemoteComposer('cowork', session?.id, (text, files) => {
+    if (!session) return
+    const queue = (held: boolean) =>
       useMessageQueue.getState().enqueue(session.id, {
         id: crypto.randomUUID(),
         text,
         createdAt: Date.now(),
-        held: !awaitsCopy && !useCoworkRun.getState().runs[session.id],
+        held,
         ...(files?.length ? { attachments: { files, docs: [] } } : {}),
       })
-    })
-  )
+    if (awaitsAccess) queue(false)
+    else handleSubmit(text, files, () => queue(!useCoworkRun.getState().runs[session.id]))
+  })
   // A widget's button sends its prompt as the user's next message, once the
   // run in view has ended.
   const widgetBusyRef = useRef(false)
@@ -997,7 +1000,7 @@ export function CoworkPage() {
     phoneStrip,
   } = useCoworkViewState({
     running,
-    awaitsCopy,
+    awaitsAccess,
     session,
     runRequestRef,
     transcriptRef,

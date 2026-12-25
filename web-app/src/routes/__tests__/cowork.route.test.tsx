@@ -764,6 +764,39 @@ describe('what a run carries, decided by the route', () => {
     expect(useDirectEditGrants.getState().bySession[SESSION]).toBeUndefined()
   })
 
+  // Mail from another session, or a phone's message, opens the session it is for
+  // and is sent at once, while the grant is only being asked for.
+  it('waits with a queued message until the folder it may edit is granted', async () => {
+    seedSession({ access: 'edit-folder' })
+    useMessageQueue.getState().enqueue(SESSION, { id: 'm1', text: 'fix it', createdAt: 1 })
+    let deps: any // eslint-disable-line @typescript-eslint/no-explicit-any
+    h.runTurn.mockImplementation(async (opts: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      deps = opts.deps
+    })
+    await renderRoute()
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    await deps.dispatch(call('write', { path: 'a.ts', content: 'x' }))
+    expect(h.executeAgentTool).toHaveBeenCalledWith(
+      'write',
+      expect.anything(),
+      SESSION,
+      expect.objectContaining({ readOnlyProject: FOLDER, writeGrant: 'grant-1' })
+    )
+    h.runTurn.mockReset()
+  })
+
+  it.each([
+    ['cannot be granted', () => h.directEditAuthorize.mockRejectedValueOnce(new Error('gone'))],
+    ['this platform cannot protect', () => h.directEditCapability.mockResolvedValue(false)],
+  ])('does not wait for ever for a folder that %s', async (_, given) => {
+    seedSession({ access: 'edit-folder' })
+    given()
+    useMessageQueue.getState().enqueue(SESSION, { id: 'm1', text: 'fix it', createdAt: 1 })
+    await renderRoute()
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    h.runTurn.mockReset()
+  })
+
   it('writes nowhere in review only, whatever the folder is', async () => {
     await renderRoute()
     const deps = await runOneTurn()
