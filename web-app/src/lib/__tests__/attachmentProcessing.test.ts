@@ -253,6 +253,33 @@ describe('processAttachmentsForSend', () => {
       expect(result.hasEmbeddedDocuments).toBe(true)
     })
 
+    // An `__init__.py` among the files kept the whole message from being sent:
+    // "No embedding model is installed".
+    it.each([
+      ['a model that can search files', true],
+      ['one that cannot', false],
+    ])('sends an empty file as such to %s', async (_, modelSupportsTools) => {
+      const ingestFileAttachment = vi.fn()
+      const result = await processAttachmentsForSend({
+        attachments: [{ name: '__init__.py', type: 'document', path: '/p/__init__.py', fileType: 'py' }],
+        threadId,
+        serviceHub: {
+          uploads: () => ({ ingestFileAttachment }),
+          rag: () => ({ parseDocument: vi.fn().mockResolvedValue('\n') }),
+        } as any,
+        parsePreference: 'inline',
+        modelSupportsTools,
+      })
+      expect(ingestFileAttachment).not.toHaveBeenCalled()
+      expect(result.hasEmbeddedDocuments).toBe(false)
+      expect(result.processedAttachments[0]).toMatchObject({
+        name: '__init__.py',
+        processed: true,
+        injectionMode: 'inline',
+        inlineContent: '(There is no text in this file.)',
+      })
+    })
+
     it('falls back to embeddings when inline parsing fails', async () => {
       const failingParse = vi.fn().mockRejectedValue(new Error('parse failed'))
       const hub = {

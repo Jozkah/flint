@@ -158,6 +158,9 @@ export const isMissingFileError = (err: unknown): boolean =>
     formatAttachmentError(err)
   )
 
+/** What the model is told of a file that was read and holds no text. */
+const NO_TEXT = '(There is no text in this file.)'
+
 /** The one notice of a message whose files failed, whoever words it last. */
 export const ATTACHMENT_FAILED_NOTICE = 'attachments-failed'
 
@@ -519,6 +522,9 @@ export const processAttachmentsForSend = async (
       if (canInline) {
         try {
           parsedContent = await parseForPrompt(doc)
+          // Read, and nothing in it: an empty file, which has nothing to index
+          // either. A PDF without text is one of pictures and handled below.
+          if (parsedContent?.trim() === '' && !isPdfAttachment(doc)) parsedContent = NO_TEXT
         } catch (err) {
           console.warn(`Failed to parse ${doc.name} for inline use`, err)
         }
@@ -581,7 +587,7 @@ export const processAttachmentsForSend = async (
         contextThreshold: effectiveContextThreshold,
       })
 
-      if (targetMode === 'inline' && parsedContent) {
+      if (parsedContent && (targetMode === 'inline' || parsedContent === NO_TEXT)) {
         completeAttachment(doc, {
           processing: false,
           processed: true,
