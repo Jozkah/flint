@@ -5452,6 +5452,7 @@ async fn run_turn_cycle(
                                         "condensed": micro_stats.condensed,
                                         "offloaded": micro_stats.offloaded,
                                         "images": micro_stats.images,
+                                        "thoughts": micro_stats.thoughts,
                                         "full": full_shrunk,
                                     }),
                                 );

@@ -41,6 +41,8 @@ struct Writer {
     counts: f64,
     /// How many tokens it thinks for before each step.
     thinks: u64,
+    /// Whether it gives out what it thinks, and counts it when it comes back.
+    aloud: bool,
     /// Whether it thinks less when told to be brief.
     heeds: bool,
     /// What it says once the files are there.
@@ -58,6 +60,7 @@ impl Writer {
             tells: true,
             counts: 1.0,
             thinks: 0,
+            aloud: false,
             heeds: true,
             last_words: "done".into(),
             seen: StdMutex::default(),
@@ -69,9 +72,14 @@ impl Writer {
     }
 }
 
+fn thoughts_in(message: &Value) -> u64 {
+    message["reasoning_content"].as_str().map_or(0, estimate_tokens_str)
+}
+
+/// What was thought apart: not every server counts it.
 fn weigh(request: &Value) -> u64 {
     let of = |key: &str| request[key].as_array().cloned().unwrap_or_default();
-    estimate_tokens(&of("messages"))
+    estimate_tokens(&strip_assistant_reasoning(&of("messages")))
         + of("tools").iter().map(|t| estimate_tokens_str(&t.to_string())).sum::<u64>()
 }
 
@@ -87,7 +95,8 @@ impl ModelInvoker for Writer {
         request: &Value,
         events: &mpsc::UnboundedSender<StreamEvent>,
     ) -> Result<Value, HarnessError> {
-        let size = (weigh(request) as f64 * self.counts) as u64;
+        let again: u64 = request["messages"].as_array().into_iter().flatten().map(thoughts_in).sum();
+        let size = (weigh(request) as f64 * self.counts) as u64 + if self.aloud { again } else { 0 };
         let mut seen = self.seen();
         if size > self.room {
             seen.refused += 1;
@@ -143,7 +152,7 @@ impl ModelInvoker for Writer {
             message["tool_calls"] = call.collect();
         }
         if self.thinks > 0 {
-            message["reasoning_content"] = json!("Hm. ");
+            message["reasoning_content"] = json!("Hm. ".repeat(if self.aloud { thinks as usize } else { 1 }));
         }
         let finish = match cut {
             true => "length",
@@ -234,6 +243,38 @@ fn assert_told(sent: &[Value]) {
             assert!(text.contains(&format!("{last}.txt")), "request {step} has lost its last call");
         }
     }
+}
+
+/// A model may think for many times what it writes, and many a template repeats
+/// it all. That goes before anything is summed up; the last steps keep theirs.
+#[tokio::test]
+async fn old_thinking_goes_before_anything_is_summed_up() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    let model = Writer { thinks: 900, aloud: true, chars: 200, ..Writer::new(16_384, 14) };
+    let (result, _) = run(&model, body("m-aloud", Some(16_384)), &tools, opening(2_700)).await;
+    assert_eq!(result.unwrap()["choices"][0]["message"]["content"], "done");
+    let seen = model.seen();
+    assert_told(&seen.sent);
+    assert_eq!((seen.refused, seen.summed_up), (0, 0));
+    let last = seen.sent.last().unwrap()["messages"].as_array().unwrap();
+    let thoughts: Vec<_> = last.iter().filter(|m| m["role"] == "assistant").map(|m| thoughts_in(m) > 0).collect();
+    assert!(thoughts.starts_with(&[false, false]) && thoughts.ends_with(&[true, true, true]), "{thoughts:?}");
+}
+
+/// The answer of a turn before stays word for word when only the thinking that
+/// led to it is too long for the window.
+#[tokio::test]
+async fn an_answer_is_not_summed_up_for_the_sake_of_its_thinking() {
+    let tools = [tool("write", 200)];
+    let mut conversation = opening(900);
+    let story = json!({ "role": "assistant", "content": "The keeper was called Ossian Vell.", "reasoning_content": "Hm. ".repeat(5_500) });
+    conversation.splice(1..1, [json!({ "role": "user", "content": "Tell me a story." }), story]);
+    let model = Writer { aloud: true, chars: 100, ..Writer::new(8_192, 2) };
+    let (result, _) = run(&model, body("m-story", Some(8_192)), &tools, conversation).await;
+    assert_eq!(result.unwrap()["choices"][0]["message"]["content"], "done");
+    let seen = model.seen();
+    assert_eq!((seen.refused, seen.summed_up), (0, 0));
+    assert!(seen.sent.iter().all(|request| text_of(request).contains("Ossian Vell")));
 }
 
 /// Five and a half thousand tokens of an 8K window are instructions and tools.

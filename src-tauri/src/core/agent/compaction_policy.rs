@@ -56,11 +56,13 @@ fn is_dense_script(c: char) -> bool {
     )
 }
 
-/// Estimate the tokens a wire message will cost, counting text content, tool-call
-/// names and arguments, and tool results. Non-text parts (images) are counted at
-/// a flat, deliberately conservative cost rather than zero.
+/// Estimate the tokens a wire message will cost, counting text content, what was
+/// thought before it, tool-call names and arguments, and tool results. Non-text
+/// parts (images) are counted at a flat, deliberately conservative cost rather
+/// than zero.
 pub fn estimate_message_tokens(msg: &Value) -> u64 {
     let mut total: u64 = 4; // per-message role/framing overhead.
+    total += msg[THINKING].as_str().map_or(0, estimate_tokens_str);
     match msg.get("content") {
         Some(Value::String(text)) => total += estimate_tokens_str(text),
         Some(Value::Array(parts)) => {
@@ -331,6 +333,8 @@ pub struct MicrocompactStats {
     pub offloaded: usize,
     /// Number of images from older messages replaced by a text marker.
     pub images: usize,
+    /// Number of older replies whose thinking was dropped.
+    pub thoughts: usize,
     /// Estimated tokens removed (before minus after).
     pub tokens_removed: u64,
 }
@@ -630,6 +634,7 @@ pub fn microcompact_offloading(
         out.push(msg.clone());
     }
     let images = drop_stale_images(&mut out, KEEP_RECENT_IMAGE_MESSAGES);
+    let thoughts = drop_stale_thinking(&mut out, cfg.protect_recent_results);
     let after = estimate_tokens(&out);
     (
         out,
@@ -637,9 +642,38 @@ pub fn microcompact_offloading(
             condensed,
             offloaded,
             images,
+            thoughts,
             tokens_removed: before.saturating_sub(after),
         },
     )
+}
+
+/// Where a reply has what the model thought before it.
+const THINKING: &str = "reasoning_content";
+
+/// Drop what was thought in turns that are over, and in all but the last steps
+/// of the one under way: those that `fresh` tool results or fewer came after.
+/// It can be many times what was said, and the least useful part once that
+/// stands. A server that asks for it gets the stand-in of a reply that has none
+/// (`refusals/thinking.rs`). Returns how many replies lost theirs.
+fn drop_stale_thinking(messages: &mut [Value], fresh: usize) -> usize {
+    let (mut later, mut own, mut turn_is_over) = (0usize, 0usize, false);
+    let mut dropped = 0;
+    for message in messages.iter_mut().rev() {
+        match role(message) {
+            "tool" => own += 1,
+            "user" => turn_is_over = true,
+            "assistant" => {
+                let stale = turn_is_over || later >= fresh;
+                if stale && message.as_object_mut().is_some_and(|m| m.remove(THINKING).is_some()) {
+                    dropped += 1;
+                }
+                later += std::mem::take(&mut own);
+            }
+            _ => {}
+        }
+    }
+    dropped
 }
 
 /// The newest messages that carry an image keep theirs; the model is likely
@@ -1136,6 +1170,45 @@ mod tests {
         let (again, stats2) = microcompact_offloading(&out, &MicrocompactConfig::default(), None);
         assert_eq!(stats2.images, 0);
         assert_eq!(again, out);
+    }
+
+    // --- stale thinking ---
+
+    #[test]
+    fn microcompact_keeps_the_thinking_of_the_last_steps_only() {
+        let step = |id: &str| json!({
+            "role": "assistant", "content": null, "reasoning_content": format!("thought {id}"),
+            "tool_calls": [{ "id": id, "type": "function", "function": { "name": "read", "arguments": "{}" } }],
+        });
+        let mut convo = vec![
+            json!({ "role": "user", "content": "hi" }),
+            json!({ "role": "assistant", "content": "hello", "reasoning_content": "thought hello" }),
+            json!({ "role": "user", "content": "go" }),
+        ];
+        for id in ["a", "b", "c", "d", "e", "f"] {
+            convo.extend([step(id), json!({ "role": "tool", "tool_call_id": id, "content": "ok" })]);
+        }
+        let (out, stats) = microcompact(&convo, &MicrocompactConfig::default());
+        assert_eq!(stats.thoughts, 3);
+        assert!(stats.tokens_removed > 0, "{stats:?}");
+        let kept: Vec<_> = out.iter().filter_map(|m| m["reasoning_content"].as_str()).collect();
+        assert_eq!(kept, ["thought c", "thought d", "thought e", "thought f"]);
+        // Nothing else of them goes, and a second pass finds nothing.
+        assert_eq!(out[1], json!({ "role": "assistant", "content": "hello" }));
+        assert!(out[3]["tool_calls"].is_array());
+        assert_eq!(microcompact(&out, &MicrocompactConfig::default()).1.thoughts, 0);
+        // The step just done keeps its own, however much it called for.
+        let mut many = vec![step("a")];
+        many.extend((0..6).map(|i| json!({ "role": "tool", "tool_call_id": i.to_string(), "content": "ok" })));
+        assert_eq!(microcompact(&many, &MicrocompactConfig::default()).1.thoughts, 0);
+    }
+
+    #[test]
+    fn a_message_costs_what_was_thought_for_it_too() {
+        let said = json!({ "role": "assistant", "content": "yes" });
+        let mut thought = said.clone();
+        thought["reasoning_content"] = json!("Hm. ".repeat(500));
+        assert_eq!(estimate_message_tokens(&thought), estimate_message_tokens(&said) + 500);
     }
 
     // --- microcompaction ---
