@@ -164,7 +164,7 @@ pub trait Host: Send + Sync + 'static {
     fn data(&self) -> PathBuf;
     fn roots(&self) -> Vec<PathBuf>;
     fn config(&self) -> DriverConfig;
-    /// Sessions in memory (the cap counts every one, driver's or not).
+    /// Sessions that hold their place, driver's or not (an idle one makes room).
     fn live_count(&self) -> usize;
     fn view(&self, session: &str) -> Option<SessionView>;
     /// Whether a stored session of this id exists and can be resumed.
@@ -1875,7 +1875,7 @@ impl Host for RunnerHost {
     }
 
     fn live_count(&self) -> usize {
-        self.runner.live_count()
+        self.runner.held_count()
     }
 
     fn view(&self, session: &str) -> Option<SessionView> {
