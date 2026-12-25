@@ -1159,10 +1159,10 @@ fn applied_hash(listed: &str) -> String {
 /// What the marker stands for: the listed folders, and which of their `.jan`
 /// are empty, because those are granted differently ([`AclStep::IsolateJan`]).
 #[cfg_attr(not(windows), allow(dead_code))]
-fn applied_state(listed: &str, roots: &[PathBuf]) -> String {
-    let empty: Vec<bool> =
-        roots.iter().map(|r| is_empty_dir(&r.join(crate::tools::sandbox::JAN_DIR))).collect();
-    format!("{listed}\n{empty:?}")
+fn applied_state(listed: &str, roots: &[PathBuf], is_open: impl Fn(&Path) -> bool) -> String {
+    let open: Vec<bool> =
+        roots.iter().map(|r| is_open(&r.join(crate::tools::sandbox::JAN_DIR))).collect();
+    format!("{listed}\n{open:?}")
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -1780,7 +1780,7 @@ mod win {
         // O05-010), the record still says so, and every isolated `.jan` is
         // still in place.
         if recorded == listed
-            && super::applied_matches(record, &super::applied_state(&listed, roots))
+            && super::applied_matches(record, &super::applied_state(&listed, roots, super::is_empty_dir))
             && roots.iter().all(|r| r.join(crate::tools::sandbox::JAN_DIR).is_dir())
         {
             // A `git init` or a clone the last command made has no guard yet.
@@ -1792,6 +1792,7 @@ mod win {
         super::forget_applied(record);
         let (old_write, old_read) = super::parse_roots_record(&recorded);
         let previous: Vec<PathBuf> = old_write.into_iter().chain(old_read).collect();
+        let mut open = Vec::new();
         for step in root_acl_plan(&previous, roots, &read_roots, |p| p.is_dir()) {
             match step {
                 AclStep::Revoke(path) => {
@@ -1812,6 +1813,7 @@ mod win {
                     if super::is_empty_dir(&jan) {
                         let look = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
                         set_entry(&jan, sid, SET_ACCESS, look, 0)?;
+                        open.push(jan);
                     }
                 }
                 // Without FILE_DELETE_CHILD the shell cannot rename the
@@ -1843,8 +1845,11 @@ mod win {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
         std::fs::write(record, &listed).map_err(|e| format!("{}: {e}", record.display()))?;
-        // A failed marker write only costs the next command a full walk.
-        let _ = super::note_applied(record, &super::applied_state(&listed, roots));
+        // As it was found above: something may have been put into it since, and
+        // the next command has to close it then. A failed marker write only
+        // costs that one a full walk.
+        let state = super::applied_state(&listed, roots, |jan| open.iter().any(|o| o == jan));
+        let _ = super::note_applied(record, &state);
         Ok(())
     }
 
@@ -3441,7 +3446,7 @@ mod tests {
         );
         // O05-010: the applied set is marked on disk, for the next process.
         let listed = std::fs::read_to_string(&record).unwrap();
-        let state = applied_state(&listed, std::slice::from_ref(&repo));
+        let state = applied_state(&listed, std::slice::from_ref(&repo), is_empty_dir);
         assert!(applied_matches(&record, &state), "no applied marker after a full apply");
 
         win::revoke_recorded_roots(&name).unwrap();
@@ -3450,6 +3455,53 @@ mod tests {
         assert!(!applied_marker(&record).exists(), "the applied marker outlived the revoke");
         std::fs::write(repo.join("owner.txt"), b"still mine").expect("owner keeps access");
 
+        drop(sid);
+        win::delete_profile(&name);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The container may look into an empty `.jan`. The app may put something
+    /// there while the grants are still being made; the next command closes it.
+    #[cfg(windows)]
+    #[test]
+    fn a_jan_folder_filled_while_grants_are_made_is_closed_by_the_next_command() {
+        let n = std::process::id();
+        let base = std::env::temp_dir().join(format!("jan_ac_filled_{n}"));
+        let (first, second) = (base.join("first"), base.join("second"));
+        std::fs::create_dir_all(&first).unwrap();
+        for i in 0..1500 {
+            std::fs::create_dir_all(second.join(format!("d{i}"))).unwrap();
+        }
+        let name = format!("jan.test.filled.{n}");
+        let sid = match win::test_profile(&name) {
+            Ok(sid) => sid,
+            Err(e) => {
+                eprintln!("skipped: no AppContainer profile here: {e}");
+                return;
+            }
+        };
+        let psid = win::sid_ptr(&sid);
+        let record = win::write_root_record(&name);
+        let roots = [first.clone(), second.clone()];
+        let app = std::thread::spawn({
+            let (jan, next) = (first.join(".jan"), second.join(".jan"));
+            move || {
+                while !next.exists() {
+                    std::thread::yield_now();
+                }
+                std::fs::create_dir_all(jan.join("agent")).unwrap();
+            }
+        });
+
+        win::sync_write_roots(&record, psid, &roots, &[]).unwrap();
+        app.join().unwrap();
+        assert!(!win::aces_for(&first.join(".jan"), psid).is_empty(), "it was empty when it was opened");
+        win::sync_write_roots(&record, psid, &roots, &[]).unwrap();
+        assert!(win::aces_for(&first.join(".jan"), psid).is_empty(), "the look outlived the empty folder");
+        // One that is still empty stays open.
+        assert!(!win::aces_for(&second.join(".jan"), psid).is_empty());
+
+        win::revoke_recorded_roots(&name).unwrap();
         drop(sid);
         win::delete_profile(&name);
         let _ = std::fs::remove_dir_all(&base);
