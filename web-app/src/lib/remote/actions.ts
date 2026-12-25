@@ -24,14 +24,14 @@ export function createActionHandlers(
   /** Queue, steer or send, as the desktop composer does. */
   const deliver = async (
     kind: 'chat' | 'cowork',
-    id: string,
+    target: string | (() => string),
     text: string,
     steer: boolean,
-    busy: () => boolean,
+    busy: (id: string) => boolean,
     att: PlannedAttachments = NO_ATTACHMENTS
   ): Promise<SendResult> => {
     const attaching = att.files.length + att.docs.length > 0
-    const queue = (): SendResult => {
+    const queue = (id: string): SendResult => {
       if (attaching) {
         // Queued with its attachments and sent with them once the run ends.
         // The uploads are already taken on the desktop; refusing would make the
@@ -42,15 +42,17 @@ export function createActionHandlers(
       a.enqueue(id, text, steer)
       return { kind, id, delivery: steer ? 'steered' : 'queued' }
     }
-    if (busy()) {
-      const queued = queue()
-      void inWindowTurn(() => a.open(kind, id))
+    if (typeof target === 'string' && busy(target)) {
+      const queued = queue(target)
+      void inWindowTurn(() => a.open(kind, target))
       return queued
     }
     return inWindowTurn(async () => {
+      // Made and sent to in one turn: opening another session drops an empty one.
+      const id = typeof target === 'string' ? target : target()
       a.open(kind, id)
       // A message sent just before this one may have started a run by now.
-      if (busy()) return queue()
+      if (busy(id)) return queue(id)
       if (att.docs.length) a.stageDocs?.(id, att.docs)
       // The desktop may have started a run while the view mounted.
       const sent = att.files.length

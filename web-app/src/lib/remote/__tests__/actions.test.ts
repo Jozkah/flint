@@ -194,6 +194,19 @@ describe('cowork.send', () => {
     expect(a.sendViaComposer).toHaveBeenCalledWith('cowork', 'w-new', 'Fix it')
   })
 
+  // Opening a session drops the ones that are still empty.
+  it('sends to each of two sessions started at once before the next one is made', async () => {
+    const steps: string[] = []
+    let n = 0
+    vi.mocked(a.createCowork).mockImplementation(() => (steps.push('make'), `w-${++n}`))
+    vi.mocked(a.sendViaComposer).mockImplementation(async (_, id) => (steps.push(`send ${id}`), true))
+    const sent = await Promise.all(
+      ['Fix it', 'Test it'].map((text, i) => call('cowork.send', { clientId: `m-cw001${i}`, text, new: true }))
+    )
+    expect(sent.map((r) => (r as { result: { id: string } }).result.id)).toEqual(['w-1', 'w-2'])
+    expect(steps).toEqual(['make', 'send w-1', 'make', 'send w-2'])
+  })
+
   it('keeps folders and write access to the computer', async () => {
     expect(await call('cowork.send', { clientId: 'm-cw0002', text: 'x', new: true, folder: '/etc' })).toMatchObject({
       error: { code: 'bad_params' },

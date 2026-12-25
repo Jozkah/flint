@@ -77,12 +77,17 @@ export function sendHandlers(ctx: ActionContext): Pick<RemoteHandlers, 'chat.sen
       const model = modelOf(p.model)
       return cache.once(`${ctx.device.id}:cowork:${clientId}`, async () => {
         const att = await prepare(ctx.device.id, { kind: 'cowork', id: isNew ? null : id, model }, p, text)
-        // A new session is the one in view at once.
-        const sid = isNew ? await inWindowTurn(() => a.createCowork({ folder, mode, model })) : id
-        if (typeof p.webSearch === 'boolean') a.setSessionWebSearch('cowork', sid, p.webSearch)
-        if (!isNew && mode) a.setCoworkMode(sid, mode)
-        if (!isNew && p.resume === true && !a.coworkBusy(sid)) a.recoverInterrupted?.(sid)
-        return deliver('cowork', sid, textWith(text, att), p.steer === true, () => a.coworkBusy(sid), att)
+        const setWebSearch = (sid: string) => {
+          if (typeof p.webSearch === 'boolean') a.setSessionWebSearch('cowork', sid, p.webSearch)
+          return sid
+        }
+        if (!isNew) {
+          setWebSearch(id)
+          if (mode) a.setCoworkMode(id, mode)
+          if (p.resume === true && !a.coworkBusy(id)) a.recoverInterrupted?.(id)
+        }
+        const target = isNew ? () => setWebSearch(a.createCowork({ folder, mode, model })) : id
+        return deliver('cowork', target, textWith(text, att), p.steer === true, a.coworkBusy, att)
       })
     },
     'room.send': async (params, ctx) => {
