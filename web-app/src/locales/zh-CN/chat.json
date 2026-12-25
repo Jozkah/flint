@@ -329,6 +329,7 @@
     "noUserMessage": "此对话中没有可回复的用户消息。请添加一条消息，或从包含你问题的轮次重新生成。",
     "promptHooksStopped": "提示钩子运行期间该轮被停止，因此提示未提交。",
     "reasoningLoop": "因重复相同文本，推理已停止。请尝试其他模型或降低思考预算。",
+    "replyLoop": "回复不断重复相同的文本，已被停止。请重试或换用其他模型。",
     "serviceUnavailable": "模型服务尚未就绪，或未选择模型或提供商。",
     "contextUsed": "（已使用 {{used}} / {{total}} 个上下文 token。）",
     "imageOmitted": "(已省略图片:该模型不支持视觉)",

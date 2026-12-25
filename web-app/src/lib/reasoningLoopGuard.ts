@@ -18,8 +18,9 @@ const PHRASE = 5
 /** A phrase that was said this often is worn out. */
 const WORN = 10
 /** Of so many words on end, so many have to be worn phrases to call it a circle. */
-const STRETCH = 1000
-const WORN_WORDS = 700
+const THOUGHTS = { stretch: 1000, worn: 700 }
+/** An answer may have to say the same a thousand times: somebody asked for it. */
+const ANSWER = { stretch: 20_000, worn: 19_000 }
 /** The phrases remembered; then it begins anew. */
 const MAX_PHRASES = 100_000
 /** Scripts written without spaces: each character counts as a word. */
@@ -37,9 +38,13 @@ const WORDS = new RegExp(`[${UNSPACED}]|[^${UNSPACED}]+`, 'g')
 class Circle {
   private last: number[] = []
   private readonly said = new Map<number, number>()
-  private readonly worn = new Uint8Array(STRETCH)
+  private readonly worn: Uint8Array
   private at = 0
   private wornWords = 0
+
+  constructor(private readonly limit: typeof THOUGHTS) {
+    this.worn = new Uint8Array(limit.stretch)
+  }
 
   /** Whether the thoughts go round in a circle, with this said. */
   add(text: string): boolean {
@@ -58,8 +63,33 @@ class Circle {
     const isWorn = times >= WORN ? 1 : 0
     this.wornWords += isWorn - this.worn[this.at]
     this.worn[this.at] = isWorn
-    this.at = (this.at + 1) % STRETCH
-    return this.wornWords >= WORN_WORDS
+    this.at = (this.at + 1) % this.limit.stretch
+    return this.wornWords >= this.limit.worn
+  }
+}
+
+/** Cuts a stream into words, whatever pieces it comes in. */
+class Words {
+  private pending = ''
+
+  take(delta: string): string[] {
+    const words = (this.pending + delta).split(/\s+/)
+    this.pending = words.pop() ?? ''
+    if (this.pending.length > MAX_PENDING) {
+      words.push(this.pending.slice(0, MAX_PENDING))
+      this.pending = ''
+    }
+    return words.filter(Boolean)
+  }
+}
+
+/** Sees that an answer only repeats itself, and will not come to an end. */
+export class ReplyLoopGuard {
+  private readonly words = new Words()
+  private readonly circle = new Circle(ANSWER)
+
+  add(delta: string): boolean {
+    return this.words.take(delta).filter((word) => this.circle.add(word)).length > 0
   }
 }
 
@@ -71,19 +101,12 @@ class Circle {
  * without a fixed order is told by its phrases (`Circle`).
  */
 export class ReasoningLoopGuard {
-  private pending = ''
+  private readonly words = new Words()
   private tokens: string[] = []
-  private readonly circle = new Circle()
+  private readonly circle = new Circle(THOUGHTS)
 
   add(delta: string): boolean {
-    const joined = this.pending + delta
-    const words = joined.split(/\s+/)
-    this.pending = words.pop() ?? ''
-    if (this.pending.length > MAX_PENDING) {
-      words.push(this.pending.slice(0, MAX_PENDING))
-      this.pending = ''
-    }
-    const said = words.filter(Boolean)
+    const said = this.words.take(delta)
     this.tokens.push(...said)
     if (this.tokens.length > WINDOW) this.tokens.splice(0, this.tokens.length - WINDOW)
     return said.filter((word) => this.circle.add(word)).length > 0 || this.looping()

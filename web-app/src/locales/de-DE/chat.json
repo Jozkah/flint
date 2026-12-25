@@ -334,6 +334,7 @@
     "noUserMessage": "Diese Unterhaltung enthält keine Nutzernachricht, auf die geantwortet werden kann. Füge eine Nachricht hinzu oder generiere ab einer Runde neu, die deine Frage enthält.",
     "promptHooksStopped": "Der Durchlauf wurde angehalten, während seine Prompt-Hooks liefen, daher wurde der Prompt nicht gesendet.",
     "reasoningLoop": "Das Denken wurde gestoppt, weil derselbe Text wiederholt wurde. Probiere ein anderes Modell oder ein niedrigeres Denkbudget.",
+    "replyLoop": "Die Antwort wurde gestoppt, weil sie immer wieder denselben Text wiederholte. Versuche es noch einmal oder nimm ein anderes Modell.",
     "serviceUnavailable": "Der Modelldienst ist nicht bereit, oder es ist kein Modell oder Anbieter ausgewählt.",
     "contextUsed": "({{used}} von {{total}} Kontext-Tokens verwendet.)",
     "imageOmitted": "(Bild ausgelassen: Das Modell kann keine Bilder verarbeiten)",

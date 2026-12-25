@@ -33,7 +33,7 @@ import {
   type FailureFacts,
 } from '@/lib/runRetry'
 import { isWholeObject, recoverToolArgs } from '@/lib/toolCallRepair'
-import { ReasoningLoopGuard } from '@/lib/reasoningLoopGuard'
+import { ReasoningLoopGuard, ReplyLoopGuard } from '@/lib/reasoningLoopGuard'
 import { affordableReply, tellOfLittleCredit } from './littleCredit'
 import { tellsOfAReply } from '@/lib/unreadableReply'
 
@@ -650,6 +650,7 @@ async function patientStream(
   /** Replies so far in which the model thought in circles. */
   let rounds = 0
   let guard = new ReasoningLoopGuard()
+  const replyGuard = new ReplyLoopGuard()
 
   // What the reader has been given so far.
   let text = ''
@@ -1096,6 +1097,14 @@ async function patientStream(
             report(lost.failure)
             over = true
           }
+          continue
+        }
+
+        // An answer that is shown cannot be asked for anew.
+        if (part.type === 'text-delta' && !failed && replyGuard.add(part.delta)) {
+          leave()
+          report(markRetried(new Error(i18n.t('chat:transport.replyLoop'))))
+          over = true
           continue
         }
 

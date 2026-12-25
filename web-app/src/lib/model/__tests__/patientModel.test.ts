@@ -1234,6 +1234,35 @@ describe('a model that thinks in circles', () => {
     expect(JSON.stringify(s.sent[1].messages)).not.toContain('the line says uga')
   })
 
+  it('is stopped where its answer goes round in circles, which nobody asks for twice', async () => {
+    let told = 0
+    const s = serverOf([
+      ({ signal }) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start: (c) => signal?.addEventListener('abort', () => c.error(signal.reason), { once: true }),
+            async pull(c) {
+              await new Promise((read) => setTimeout(read, 1))
+              const line = `data: ${JSON.stringify(says('and then the keeper lit the lamp again, '))}\n\n`
+              told += 500
+              if (!signal?.aborted) c.enqueue(new TextEncoder().encode(line.repeat(500)))
+            },
+          }),
+          { headers: { 'content-type': 'text/event-stream' } }
+        ),
+    ])
+    const out = await settled(read(patient(s.model)))
+    expect(s.sent).toHaveLength(1)
+    expect(s.sent[0].signal?.aborted).toBe(true)
+    expect(told).toBeLessThan(4_000)
+    // What there is of it stays.
+    expect(out.text).toMatch(/^and then the keeper lit the lamp again/)
+    expect(failureFacts(out.error)).toMatchObject({
+      message: i18n.t('chat:transport.replyLoop'),
+      retried: true,
+    })
+  })
+
   it('has a call run that it made before', async () => {
     const s = serverOf([circles(calls('c1', 'write', '{"path":"a.txt"}'))])
     const out = await settled(read(patient(s.model)))

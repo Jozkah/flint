@@ -349,6 +349,7 @@
     "noUserMessage": "Cuộc trò chuyện này không có tin nhắn người dùng nào để trả lời. Hãy thêm tin nhắn, hoặc tạo lại từ một lượt có câu hỏi của bạn.",
     "promptHooksStopped": "Lượt này bị dừng khi các hook prompt đang chạy, nên prompt chưa được gửi.",
     "reasoningLoop": "Quá trình suy luận đã dừng vì lặp lại cùng một đoạn văn bản. Hãy thử mô hình khác hoặc ngân sách suy nghĩ thấp hơn.",
+    "replyLoop": "Câu trả lời đã bị dừng vì cứ lặp lại cùng một đoạn văn bản. Hãy thử lại hoặc dùng mô hình khác.",
     "serviceUnavailable": "Dịch vụ mô hình chưa sẵn sàng, hoặc chưa chọn mô hình hay nhà cung cấp.",
     "contextUsed": "(Đã dùng {{used}} trên {{total}} token ngữ cảnh.)",
     "imageOmitted": "(đã bỏ qua hình ảnh: mô hình không có khả năng nhìn)",

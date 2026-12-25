@@ -1,4 +1,21 @@
-import { ReasoningLoopGuard } from '../reasoningLoopGuard'
+import { ReasoningLoopGuard, ReplyLoopGuard } from '../reasoningLoopGuard'
+
+describe('ReplyLoopGuard', () => {
+  const says = (guard: ReplyLoopGuard, text: string, times: number) =>
+    Array.from({ length: times }).some(() => guard.add(text))
+
+  it('ends an answer that will not end by itself', () => {
+    expect(says(new ReplyLoopGuard(), 'and then the keeper lit the lamp again, ', 20_000)).toBe(true)
+  })
+
+  it('writes what was asked for a thousand times', () => {
+    const guard = new ReplyLoopGuard()
+    expect(says(guard, 'All work and no play makes Jack a dull boy.\n', 1_000)).toBe(false)
+    // Nor does a long table with a few values in it come to an end.
+    const rows = Array.from({ length: 4_000 }, (_, i) => `| ${i} | yes | no | ${(i * 7919) % 97} |\n`)
+    expect(rows.some((row) => guard.add(row))).toBe(false)
+  })
+})
 
 describe('ReasoningLoopGuard', () => {
   it('stops a long repeated reasoning sequence across stream chunks', () => {

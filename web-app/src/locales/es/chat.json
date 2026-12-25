@@ -349,6 +349,7 @@
     "noUserMessage": "Esta conversación no tiene ningún mensaje de usuario al que responder. Añade un mensaje o regenera desde un turno que incluya tu pregunta.",
     "promptHooksStopped": "El turno se detuvo mientras se ejecutaban sus hooks de prompt, por lo que el prompt no se envió.",
     "reasoningLoop": "El razonamiento se detuvo tras repetir el mismo texto. Prueba con otro modelo o con un presupuesto de razonamiento menor.",
+    "replyLoop": "La respuesta se detuvo porque repetía una y otra vez el mismo texto. Inténtalo de nuevo o usa otro modelo.",
     "serviceUnavailable": "El servicio de modelos no está listo, o no hay ningún modelo o proveedor seleccionado.",
     "contextUsed": "(Se usaron {{used}} de {{total}} tokens de contexto.)",
     "imageOmitted": "(imagen omitida: el modelo no tiene visión)",

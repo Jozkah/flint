@@ -349,6 +349,7 @@
     "noUserMessage": "Cette conversation ne contient aucun message utilisateur auquel répondre. Ajoutez un message ou régénérez à partir d’un tour qui contient votre question.",
     "promptHooksStopped": "Le tour a été arrêté pendant l’exécution de ses hooks de prompt, le prompt n’a donc pas été envoyé.",
     "reasoningLoop": "Le raisonnement s’est arrêté après avoir répété le même texte. Essayez un autre modèle ou un budget de réflexion plus bas.",
+    "replyLoop": "La réponse a été arrêtée, car elle répétait sans cesse le même texte. Réessayez ou utilisez un autre modèle.",
     "serviceUnavailable": "Le service de modèles n’est pas prêt, ou aucun modèle ou fournisseur n’est sélectionné.",
     "contextUsed": "({{used}} jetons de contexte utilisés sur {{total}}.)",
     "imageOmitted": "(image omise : le modèle n’a pas de vision)",
