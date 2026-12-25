@@ -91,13 +91,17 @@ async fn host_git_step(
     let Some(pipe) = pipe else {
         return Ok(git_tool::execute(&plan, &cwd).await);
     };
-    let said = match git_tool::output_to_hand_on(&plan, &cwd).await {
+    let first = pipe.into.split('|').next().unwrap_or_default().to_ascii_lowercase();
+    let words: Vec<&str> = first.split_whitespace().collect();
+    let beginning = matches!(words.as_slice(), ["select" | "select-object", "-first", ..]) || words.first() == Some(&"head");
+    let said = match git_tool::output_to_hand_on(&plan, &cwd, beginning).await {
         Ok(said) => said,
         Err(failed) => return Ok(failed),
     };
     let file = write_temp_output(&said, ctx.scratch_root).ok_or("its output could not be handed on to the rest of the pipe")?;
     let source = file.display().to_string().replace('\'', "''");
-    let rest = format!("{}Get-Content -LiteralPath '{source}' -Encoding UTF8 | {}", pipe.moves, pipe.into);
+    // Plain strings, as a program's lines are. Those of `Get-Content` carry the path.
+    let rest = format!("{}[IO.File]::ReadLines('{source}') | {}", pipe.moves, pipe.into);
     let mut call = with_command(args, rest);
     if let Some(obj) = call.as_object_mut() {
         obj.remove("background");

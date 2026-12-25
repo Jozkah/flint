@@ -2435,16 +2435,48 @@ pub(super) async fn execute_offline(plan: &GitPlan, argv: Vec<String>, cwd: &Pat
     execute_with(plan, argv, cwd, true).await
 }
 
-/// What a read prints, whole, for the rest of a pipe. `Err` holds the tool result
-/// where there is nothing to hand on.
-pub async fn output_to_hand_on(plan: &GitPlan, cwd: &Path) -> Result<String, String> {
-    let ran = run_with(plan, argv_for(plan), cwd, false).await?;
-    if ran.out.stdout.len() >= crate::tools::owned::CAPTURE_CAP {
+/// The first argument of a read that is a pattern of paths. Git takes it here for
+/// the name of one file (`GIT_LITERAL_PATHSPECS`) and finds nothing, without a word.
+pub(super) fn path_pattern(args: &[String]) -> Option<&str> {
+    let sub = args.first()?.as_str();
+    let only_paths = args.iter().position(|a| a == "--");
+    let mut texts = usize::from(sub == "grep" && !has_opt(args, &["-e", "-f"]));
+    let mut rest = args.iter().enumerate().skip(1);
+    while let Some((at, a)) = rest.next() {
+        let path = only_paths.is_some_and(|from| at > from);
+        if !path && a.starts_with('-') {
+            // Its value is a text to look for, a form to print or a date.
+            if matches!(a.as_str(), "-S" | "-G" | "-L" | "-e" | "-f" | "--grep" | "--author" | "--committer" | "--since" | "--until" | "--after" | "--before") {
+                rest.next();
+            }
+            continue;
+        }
+        if !path && texts > 0 {
+            texts -= 1;
+            continue;
+        }
+        // `:/fix.*` is a commit by its message, `:0:a.txt` a file as it is staged.
+        let magic = a.starts_with(':') && (path || matches!(sub, "ls-files" | "grep"));
+        if magic || (a.contains(['*', '?']) && !a.starts_with(":/")) {
+            return Some(a);
+        }
+    }
+    None
+}
+
+/// The most of a read that is handed on to the rest of a pipe.
+const HAND_ON_CAP: usize = 16 * 1024 * 1024;
+
+/// What a read prints for the rest of a pipe: all of it, or with `beginning` as much
+/// as there is room for. `Err` holds the tool result where there is nothing to hand on.
+pub async fn output_to_hand_on(plan: &GitPlan, cwd: &Path, beginning: bool) -> Result<String, String> {
+    let ran = run_with(plan, argv_for(plan), cwd, false, Some(HAND_ON_CAP)).await?;
+    if ran.out.stdout.len() >= HAND_ON_CAP && !beginning {
         return Err(format!(
-            "ERROR: `{}` prints more than {} KB, too much to hand on to the rest of the pipe. Narrow it down: name paths, \
+            "ERROR: `{}` prints more than {} MB, too much to hand on to the rest of the pipe. Narrow it down: name paths, \
              or use `-n`, `--stat` or `--name-only`.",
             ran.shown,
-            crate::tools::owned::CAPTURE_CAP / 1024
+            HAND_ON_CAP / (1024 * 1024)
         ));
     }
     if ran.out.stdout.is_empty() && !ran.out.status.success() {
@@ -2468,13 +2500,20 @@ impl Ran {
 }
 
 async fn execute_with(plan: &GitPlan, argv: Vec<String>, cwd: &Path, offline: bool) -> String {
-    match run_with(plan, argv, cwd, offline).await {
+    match run_with(plan, argv, cwd, offline, None).await {
         Ok(ran) => ran.render(),
         Err(text) => text,
     }
 }
 
-async fn run_with(plan: &GitPlan, argv: Vec<String>, cwd: &Path, offline: bool) -> Result<Ran, String> {
+/// `most`: stop the call when it has printed so much. Without it the rest is dropped.
+async fn run_with(
+    plan: &GitPlan,
+    argv: Vec<String>,
+    cwd: &Path,
+    offline: bool,
+    most: Option<usize>,
+) -> Result<Ran, String> {
     if plan.program == Program::Gh && plan.args.first().map(String::as_str) == Some("pr")
         && plan.args.get(1).map(String::as_str) == Some("create") {
         if let Err(reason) = pr_preflight(plan, cwd).await {
@@ -2508,7 +2547,12 @@ async fn run_with(plan: &GitPlan, argv: Vec<String>, cwd: &Path, offline: bool) 
         LOCAL_TIMEOUT_SECS
     };
     let shown = crate::secrets::redact_secrets(&plan.display());
-    let out = match crate::tools::owned::output_with_timeout(&mut cmd, Duration::from_secs(secs)).await {
+    let time = Duration::from_secs(secs);
+    let ran = match most {
+        Some(most) => crate::tools::owned::output_up_to(&mut cmd, time, most).await,
+        None => crate::tools::owned::output_with_timeout(&mut cmd, time).await,
+    };
+    let out = match ran {
         Err(_) => return Err(format!("ERROR: `{shown}` timed out after {secs}s and was stopped")),
         Ok(Err(e)) => return Err(format!("ERROR: could not start {}: {e}", plan.program.as_str())),
         Ok(Ok(out)) => out,
@@ -2715,6 +2759,14 @@ pub async fn run(args: &Value, ctx: &crate::tools::ToolContext<'_>) -> String {
         Ok(p) => p,
         Err(e) => return format!("ERROR: git: {e}"),
     };
+    if plan.program == Program::Git && plan.class == GitClass::Read {
+        if let Some(pattern) = path_pattern(&plan.args) {
+            return format!(
+                "ERROR: git: `{pattern}` would be taken as the name of one file: patterns do not work here. \
+                 Name the file or its folder"
+            );
+        }
+    }
     let roots = Roots::from_ctx(ctx);
     let cwd = match resolve_cwd(args.get("cwd").and_then(Value::as_str), &plan, &roots) {
         Ok(c) => c,
@@ -3794,6 +3846,32 @@ mod tests {
             assert!(risky_config(k, v).is_none(), "{k}={v}");
         }
         assert!(CONFIG_OVERRIDES.contains(&("http.sslVerify", "true")));
+    }
+
+    /// `git ls-files '*.ts'` said "exit 0, no output" in a project full of them.
+    #[tokio::test]
+    async fn a_pattern_of_paths_is_named_instead_of_finding_nothing() {
+        let args = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        for (line, found) in [
+            ("ls-files *.ts", Some("*.ts")),
+            ("grep -n foo.* -- src *.rs", Some("*.rs")),
+            ("grep -e a* b?", Some("b?")),
+            ("diff -- . :!a.json", Some(":!a.json")),
+            ("log -3 src/*.rs", Some("src/*.rs")),
+            ("log --grep a.*b -S x*y -3", None),
+            ("log --format=%h*%s", None),
+            ("grep a.*b src", None),
+            ("show :/fix.*", None),
+            ("show :0:a.txt", None),
+            ("show HEAD:app/[id]/a.ts", None),
+        ] {
+            assert_eq!(path_pattern(&args(line)), found, "{line}");
+        }
+        let root = scratch_dir("patterns");
+        let ctx = crate::tools::ToolContext::new(&root, &root, &[]);
+        let said = run(&json!({ "args": ["ls-files", "*.ts"] }), &ctx).await;
+        assert!(said.starts_with("ERROR: git: `*.ts` would be taken as the name of one file"), "{said}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

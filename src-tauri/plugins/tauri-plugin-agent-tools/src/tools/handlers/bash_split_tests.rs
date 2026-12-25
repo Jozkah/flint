@@ -223,13 +223,27 @@ async fn git_after_a_cd_and_into_a_pipe_does_not_ask_to_leave_the_sandbox() {
     let out = ran("cd 'kit Größe'; git diff | Select-String zwei; Get-ChildItem -Name".into()).await;
     assert!(out.contains("+zwei Größen") && !out.contains("eins"), "{out}");
     assert!(out.contains("a.txt") && out.contains("[exit 0]"), "{out}");
+    // Plain lines, as from a program.
+    let out = ran("git -C 'kit Größe' ls-files | ConvertTo-Json".into()).await;
+    assert!(out.contains("\"a.txt\"") && !out.contains("PSPath"), "{out}");
+    // A long history is not read to its end for its beginning, and is there whole
+    // for what looks through it.
+    std::fs::write(repo.join("long.txt"), "a line of this long file, and one more word\n".repeat(60_000)).unwrap();
+    let git = crate::tools::git_native::discover_git().unwrap();
+    for args in [&["add", "long.txt"][..], &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "long"]] {
+        assert!(std::process::Command::new(&git).args(args).current_dir(&repo).status().unwrap().success());
+    }
+    let out = ran("git -C 'kit Größe' show HEAD:long.txt | Select-Object -First 2".into()).await;
+    assert_eq!(out.matches("a line of this long file").count(), 2, "{out}");
+    let out = ran("git -C 'kit Größe' show HEAD:long.txt | Select-String 'one more' | Measure-Object | ForEach-Object Count".into()).await;
+    assert!(out.contains("60000"), "{out}");
     let left = std::fs::read_dir(scratch.join("jan-bash")).map(|d| d.count()).unwrap_or(0);
     assert_eq!(left, 0, "what was handed on is gone again");
 
     let out = ran("cd 'kit Größe'; git show HEAD:a.txt | Set-Content before.txt; Get-Content before.txt".into()).await;
     assert!(out.contains("one") && std::fs::read_to_string(repo.join("before.txt")).unwrap().trim() == "one", "{out}");
 
-    let out = ran("$n = 41 + 1\nforeach ($i in 1..2) {\n  Write-Output \"n=$n i=$i\"\n}\ngit -C 'kit Größe' log -1 --format=%s".into()).await;
+    let out = ran("$n = 41 + 1\nforeach ($i in 1..2) {\n  Write-Output \"n=$n i=$i\"\n}\ngit -C 'kit Größe' log -2 --format=%s".into()).await;
     assert!(out.contains("n=42 i=2") && out.contains("first commit") && !out.contains("ERROR"), "{out}");
 }
 

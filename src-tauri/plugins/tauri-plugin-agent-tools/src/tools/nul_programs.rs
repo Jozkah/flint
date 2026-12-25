@@ -51,7 +51,7 @@ pub enum Piece {
 /// The rest of `git ... | Select-Object -First 5`, for a shell in the sandbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pipe {
-    /// The `cd`s that came before, with a `; ` after each.
+    /// The `cd`s that came before, a line for each.
     pub moves: String,
     pub into: String,
 }
@@ -92,7 +92,7 @@ pub fn split_for_host_git(command: &str, extra: &[String]) -> Option<Vec<Piece>>
         dir.extend(named);
         split.close()?;
         let pipe = match into {
-            Some(into) if needs_earlier(&into, &into, &split.earlier) => return None,
+            Some(into) if needs_earlier(&into, &split.earlier) => return None,
             into => into.map(|into| Pipe { moves: split.moves.clone(), into }),
         };
         let dir = (!dir.as_os_str().is_empty()).then(|| dir.to_string_lossy().into_owned());
@@ -120,10 +120,9 @@ impl Split<'_> {
     fn close(&mut self) -> Option<()> {
         let steps = std::mem::take(&mut self.open);
         let texts: Vec<&str> = steps.iter().map(|s| self.command[s.clone()].trim()).collect();
-        let idle = |t: &&&str| only_moves(t) || t.starts_with('#');
-        if let Some(begins) = texts.iter().find(|t| !idle(t)) {
+        if texts.iter().any(|t| !only_moves(t) && !t.starts_with('#')) {
             let text = self.command[steps.first()?.start..steps.last()?.end].trim();
-            if !self.pieces.is_empty() && needs_earlier(text, begins, &self.earlier) {
+            if !self.pieces.is_empty() && needs_earlier(text, &self.earlier) {
                 return None;
             }
             self.pieces.push(Piece::Shell(format!("{}{text}", self.moves)));
@@ -131,8 +130,9 @@ impl Split<'_> {
             self.earlier.push('\n');
         }
         for t in texts.iter().filter(|t| only_moves(t)) {
+            // On a line of its own: a comment may end it.
             self.moves.push_str(t);
-            self.moves.push_str("; ");
+            self.moves.push('\n');
         }
         Some(())
     }
@@ -259,15 +259,20 @@ fn may_move(step: &str) -> bool {
 /// A plain `git <read>`: its arguments, the folder of its `-C`, and what it is
 /// piped into.
 fn plain_git_read(step: &str, extra: &[String]) -> Option<(Vec<String>, Option<String>, Option<String>)> {
-    let mut quote = None;
-    let pipe = step.char_indices().find(|(_, c)| {
-        match quote {
-            Some(q) if q == *c => quote = None,
-            None if matches!(c, '\'' | '"') => quote = Some(*c),
-            _ => {}
-        }
-        quote.is_none() && *c == '|'
-    });
+    let outside_quotes = |text: &str, wanted: &dyn Fn(usize, char) -> bool| {
+        let mut quote = None;
+        text.char_indices().find(|(at, c)| {
+            match quote {
+                Some(q) if q == *c => quote = None,
+                None if matches!(c, '\'' | '"') => quote = Some(*c),
+                _ => {}
+            }
+            quote.is_none() && wanted(*at, *c)
+        })
+    };
+    let comment = |at: usize, c: char| c == '#' && step[..at].ends_with(char::is_whitespace);
+    let step = outside_quotes(step, &comment).map_or(step, |(at, _)| step[..at].trim_end());
+    let pipe = outside_quotes(step, &|_, c| c == '|');
     let (call, into) = match pipe {
         Some((at, _)) => (&step[..at], Some(step[at + 1..].trim().to_string())),
         None => (step, None),
@@ -290,19 +295,23 @@ fn plain_git_read(step: &str, extra: &[String]) -> Option<(Vec<String>, Option<S
     }
     // `git -C <dir> status` is the same read, aimed at a folder.
     let named = if args.len() > 1 && args[0] == "-C" { args.drain(..2).nth(1) } else { None };
+    if super::git_tool::path_pattern(&args).is_some() {
+        return None;
+    }
     let plan = super::git_tool::plan("git", &args).ok()?;
     let reads = plan.class == super::git_tool::GitClass::Read && plan.destructive.is_none() && !plan.reaches_remote;
     reads.then_some((args, named, into))
 }
 
 /// Whether `text`, run in a shell of its own, would miss something: a variable it
-/// does not set, how the step before it ended, or what `earlier` steps defined,
+/// does not set, how a program before it ended, or what `earlier` steps defined,
 /// switched or stopped.
-fn needs_earlier(text: &str, begins: &str, earlier: &str) -> bool {
+fn needs_earlier(text: &str, earlier: &str) -> bool {
     const LASTING: &[&str] = &[
         "function", "filter", "class", "enum", "using", "import-module", "ipmo", "add-type", "set-alias",
         "new-alias", "sal", "nal", "set-variable", "new-variable", "sv", "nv", "set-strictmode",
         "set-psdebug", "new-psdrive", "trap", "exit", "return", "throw", "break", "continue", "alias", "eval",
+        "start-job", "start-transcript", "register-objectevent",
     ];
     const SETTINGS: &[&str] =
         &["preference", "$global:", "$script:", "$psdefaultparametervalues", "outputencoding", "inputencoding"];
@@ -316,7 +325,38 @@ fn needs_earlier(text: &str, begins: &str, earlier: &str) -> bool {
     lasts
         || SETTINGS.iter().any(|s| lower.contains(s))
         || variables(text).any(|(name, set)| !set && !matches!(name.as_str(), "?" | "lastexitcode"))
-        || variables(begins).any(|(name, _)| matches!(name.as_str(), "?" | "lastexitcode"))
+        || asks_how_it_ended(text)
+}
+
+/// Whether `text` asks how a program ended before it has started one itself.
+fn asks_how_it_ended(text: &str) -> bool {
+    for step in cut(text, false).unwrap_or_default() {
+        let step = text[step].trim();
+        if variables(step).any(|(name, _)| matches!(name.as_str(), "?" | "lastexitcode")) {
+            return true;
+        }
+        if starts_a_program(step) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether a step is a call of a program, and none of PowerShell's own.
+fn starts_a_program(step: &str) -> bool {
+    const VERBS: &[&str] = &[
+        "add", "clear", "compare", "convertfrom", "convertto", "copy", "export", "foreach", "format", "get", "group",
+        "import", "invoke", "join", "measure", "move", "new", "out", "pop", "push", "read", "remove", "rename",
+        "resolve", "select", "set", "sort", "split", "start", "stop", "tee", "test", "wait", "where", "write",
+    ];
+    const OWN: &[&str] = &[
+        "echo", "ls", "dir", "cat", "type", "cd", "pwd", "cp", "copy", "mv", "move", "rm", "del", "ri", "gc", "gci",
+        "gi", "sls", "select", "where", "sort", "measure", "tee", "write", "sleep", "clear", "cls", "mkdir", "md",
+        "rd", "rmdir", "ni", "sc", "ac", "if", "foreach", "for", "while", "do", "switch", "try", "param",
+    ];
+    let word = step.trim_start_matches(['&', ' ']).split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+    let own = OWN.contains(&word.as_str()) || word.split_once('-').is_some_and(|(verb, _)| VERBS.contains(&verb));
+    !own && word.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '.' | '"' | '\'')) && !step.starts_with(['"', '\''])
 }
 
 /// The variables of a PowerShell text in the order it names them first, each with
@@ -609,15 +649,20 @@ mod tests {
         );
         assert_eq!(
             cut_up("cd sub; npm test; git status; ls"),
-            [shell("cd sub; npm test"), git("status", Some("sub")), shell("cd sub; ls")]
+            [shell("cd sub; npm test"), git("status", Some("sub")), shell("cd sub\nls")]
         );
         let below = Path::new("a b").join("c").to_string_lossy().into_owned();
         assert_eq!(cut_up("Set-Location -LiteralPath 'a b'\ngit -C c log -1"), [git("log -1", Some(&below))]);
         assert_eq!(
             cut_up("Push-Location x; git status; Pop-Location; ls"),
-            [git("status", Some("x")), shell("Push-Location x; Pop-Location; ls")]
+            [git("status", Some("x")), shell("Push-Location x\nPop-Location; ls")]
         );
-        assert_eq!(cut_up("# the state\ngit status # now"), [git("status", None)]);
+        assert_eq!(cut_up("# the state\ngit status # now | then"), [git("status", None)]);
+        // What follows is not part of the comment.
+        assert_eq!(
+            cut_up("cd web # the front\ngit status\nnpm test"),
+            [git("status", Some("web")), shell("cd web # the front\nnpm test")]
+        );
     }
 
     /// Every step had a shell of its own: a variable was gone in the next one,
@@ -643,6 +688,8 @@ mod tests {
             "$n = 5; git diff | Select-String $n",
             "git diff --quiet; if ($LASTEXITCODE -ne 0) { 'changed' }",
             "git diff --quiet; $?",
+            "git diff --quiet; 'checked'; Write-Output x; if ($LASTEXITCODE) { exit 1 }",
+            "Start-Job { npm test }; git status; Get-Job",
             "function f { 1 }; git status; f",
             "Import-Module x; git status; Get-X",
             "npm test; if ($LASTEXITCODE -ne 0) { exit 1 }; git status; npm run deploy",
@@ -662,7 +709,7 @@ mod tests {
         assert_eq!(cut_up("git diff HEAD~1 | Select-Object -First 50"), [piped("diff HEAD~1", None, "", "Select-Object -First 50")]);
         assert_eq!(
             cut_up(r#"cd sub; git log "--format=%h|%s" | Out-String | Write-Output"#),
-            [piped("log --format=%h|%s", Some("sub"), "cd sub; ", "Out-String | Write-Output")]
+            [piped("log --format=%h|%s", Some("sub"), "cd sub\n", "Out-String | Write-Output")]
         );
         for c in ["git diff | git apply --stat", "git log | head && npm test", "git ls-files | % { git blame $_ }", "git log |"] {
             assert_eq!(split_for_host_git(c, &[]), None, "{c}");
@@ -675,8 +722,12 @@ mod tests {
             cut_up("git show a:b 2>$null; git -C . rev-parse --show-toplevel 2>$null; ls src 2>$null"),
             [git("show a:b", None), git("rev-parse --show-toplevel", Some(".")), shell("ls src 2>$null")]
         );
-        for c in ["git log '--format=%h (%an)' -3", "git grep -n -E '^(<<<|>>>)' -- . ':!a.json'"] {
+        for c in ["git log '--format=%h (%an)' -3", "git grep -n -E '^(<<<|>>>).*' -- . 'app/[id]/a.ts'", "git log --grep 'a.*b' -3", "git show ':/fix.*'"] {
             assert!(split_for_host_git(c, &[]).is_some(), "{c}");
+        }
+        // The host's git takes a pattern for the name of one file, and finds none.
+        for c in ["git ls-files '*.ts'", "git grep foo -- '*.ts'", "git diff -- . ':!a.json'", "git log -3 *.rs", "git grep -e foo *.ts"] {
+            assert_eq!(split_for_host_git(c, &[]), None, "{c}");
         }
         for c in ["git show $rev", "git log \"--format=$f\"", "git show (x)", "git show stash@{0}"] {
             assert_eq!(split_for_host_git(c, &[]), None, "{c}");
