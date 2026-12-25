@@ -21,6 +21,7 @@ import { useTranslation } from '@/i18n/react-i18next-compat'
 import { cn } from '@/lib/utils'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { emptyReplyReason } from '@/lib/rooms/emptyReply'
 import { liveStatus } from '@/lib/rooms/liveStatus'
 import { useMessageWindow } from '@/hooks/useMessageWindow'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
@@ -487,14 +488,8 @@ function workspaceActions(message: RoomMessage): WorkspaceActions | undefined {
  * model spent its tokens on, folded as chat folds it.
  */
 function EmptyReply({ message, t }: { message: RoomMessage; t: T }) {
-  if (message.author.kind !== 'participant' || message.kind !== 'speech') return null
-  if (message.status !== 'complete' || message.text.trim()) return null
-  const why =
-    message.finishReason === 'length'
-      ? t('rooms:transcript.emptyReply.length', { count: message.usage?.outputTokens ?? 0 })
-      : message.toolCalls?.length
-        ? t('rooms:transcript.emptyReply.tools')
-        : t('rooms:transcript.emptyReply.none')
+  const why = emptyReplyReason(message, t)
+  if (!why) return null
   return (
     <div className="flex flex-col gap-1.5" data-testid="empty-reply">
       <p className="text-xs text-warning">{why}</p>

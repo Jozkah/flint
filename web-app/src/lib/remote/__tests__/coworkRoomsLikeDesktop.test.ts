@@ -217,6 +217,25 @@ describe('approvals', () => {
 })
 
 describe('a room’s transcript', () => {
+  it('says why a reply has no text, as the computer does', async () => {
+    const said = (id: string, over: object) => ({
+      type: 'message',
+      message: { id, kind: 'speech', text: '', status: 'complete', createdAt: 1, author: { kind: 'participant', participantId: 'p', name: 'Tomas' }, ...over },
+    })
+    h.room = {
+      room: { participants: [] },
+      journal: [
+        said('m1', { finishReason: 'length', usage: { inputTokens: 1, outputTokens: 8192, estimated: false } }),
+        said('m2', { kind: 'final-position' }),
+        said('m3', { text: 'Yes.' }),
+      ],
+    }
+    const [cut, none, answered] = await appSources.roomMessages('r1')
+    expect(cut.notes).toEqual([{ kind: 'stopped', text: expect.stringContaining('8192 tokens') }])
+    expect(none.notes).toEqual([{ kind: 'stopped', text: 'No text reply.' }])
+    expect(answered.notes).toBeUndefined()
+  })
+
   it('sets notes apart from speakers and says why a turn failed', async () => {
     const m = (id: string, over: object) => ({ type: 'message', message: { id, text: '', createdAt: 1, status: 'complete', kind: 'speech', ...over } })
     h.room = {
