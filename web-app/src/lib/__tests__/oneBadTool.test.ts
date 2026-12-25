@@ -68,6 +68,21 @@ describe('a schema that some service would refuse is put right', () => {
     expect(normalizeToolInputSchema(once)).toEqual(wanted)
     expect(JSON.stringify(schema)).toBe(before)
   })
+
+  it('and one that leads round and round has an end', () => {
+    const own = { type: 'object', properties: { a: { type: 'string' } } }
+    const started = Date.now()
+    const itself = Array.from({ length: 80 }, () => ({ $ref: '#' }))
+    expect(normalizeToolInputSchema({ ...own, anyOf: itself })).toEqual(own)
+    expect(Date.now() - started).toBeLessThan(1000)
+
+    const chain = Object.fromEntries(
+      Array.from({ length: 20_000 }, (_, n) => [`p${n}`, { $ref: `#/properties/p${n + 1}` }])
+    )
+    const { properties } = normalizeToolInputSchema({ type: 'object', properties: chain })
+    expect(Object.keys(properties as object)).toHaveLength(20_000)
+    expect(properties).toMatchObject({ p0: { $ref: '#/$defs/properties_p1' } })
+  })
 })
 
 describe('a tool whose name a service does not take', () => {

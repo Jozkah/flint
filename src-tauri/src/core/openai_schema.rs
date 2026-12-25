@@ -137,6 +137,12 @@ fn referred_to<'a>(reference: &str, root: &'a Value) -> Option<&'a Value> {
     root.pointer(unescaped(reference).strip_prefix('#')?)
 }
 
+/// Enough for what people write, and an end for a schema that leads round and
+/// round: how many parts are gone through for the arguments of one tool, and how
+/// deep inside each other references are followed.
+const MOST_PARTS: usize = 1000;
+const DEEPEST: usize = 64;
+
 /// The references of a schema, while it is gone through.
 struct References {
     /// Where they lead from.
@@ -145,6 +151,8 @@ struct References {
     names: BTreeMap<String, String>,
     /// What went there.
     moved: Schema,
+    /// How many schemas it is inside of.
+    depth: usize,
 }
 
 impl References {
@@ -164,6 +172,9 @@ impl References {
         let target = target.as_object()?.clone();
         if let Some(name) = self.names.get(reference) {
             return Some(format!("#/$defs/{name}"));
+        }
+        if self.depth > DEEPEST {
+            return None;
         }
         let words = unescaped(reference);
         let words = words.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
@@ -364,6 +375,7 @@ fn inside(value: Value, references: &mut References) -> Value {
 /// A schema with everything in it that a reader trips over taken out or put
 /// right.
 fn normal(node: Schema, references: &mut References) -> Schema {
+    references.depth += 1;
     let mut normal = Schema::new();
     for (key, value) in node {
         // Generators write `null` for what nobody said; only these two can mean it.
@@ -386,6 +398,7 @@ fn normal(node: Schema, references: &mut References) -> Schema {
         normal.insert(key, value);
     }
     mend(&mut normal, references);
+    references.depth -= 1;
 
     let nested = ["type", "properties", "items", "anyOf", "oneOf", "allOf", "$ref"];
     if normal.contains_key("description") && !nested.iter().any(|key| normal.contains_key(*key)) {
@@ -425,23 +438,26 @@ struct Arguments {
 }
 
 impl Arguments {
-    /// `depth` is enough for what people write, and an end for a schema that
-    /// names itself.
-    fn of(schema: &Value, root: &Value, depth: u8) -> Self {
+    /// `depth` and what is `left` of the parts are enough for what people write,
+    /// and an end for a schema that names itself.
+    fn of(schema: &Value, root: &Value, depth: u8, left: &mut usize) -> Self {
         let mut found = Self::default();
-        let (Some(schema), Some(depth)) = (schema.as_object(), depth.checked_sub(1)) else {
+        let (Some(schema), Some(depth), Some(less)) =
+            (schema.as_object(), depth.checked_sub(1), left.checked_sub(1))
+        else {
             return found;
         };
+        *left = less;
         found.add(schema.get("properties").and_then(Value::as_object).cloned().unwrap_or_default());
         found.need(listed(schema.get("required")).to_vec());
         let behind = schema.get("$ref").and_then(Value::as_str).and_then(|to| referred_to(to, root));
         for part in behind.into_iter().chain(listed(schema.get("allOf"))) {
-            let part = Self::of(part, root, depth);
+            let part = Self::of(part, root, depth, left);
             found.add(part.properties);
             found.need(part.required);
         }
         for choice in ["anyOf", "oneOf"] {
-            let parts = listed(schema.get(choice)).iter().map(|part| Self::of(part, root, depth));
+            let parts = listed(schema.get(choice)).iter().map(|part| Self::of(part, root, depth, left));
             // What only one of them needs has to stay optional.
             let mut by_all: Option<Vec<Value>> = None;
             for part in parts {
@@ -482,7 +498,7 @@ const NOT_OUTERMOST: &[&str] = &["$ref", "anyOf", "oneOf", "allOf", "not", "enum
 /// both are held to `toolSchema.fixtures.json`.
 pub(crate) fn normalize_openai_tool_parameters_schema(schema: &mut Value) {
     let root = if schema.is_object() { schema.take() } else { json!({}) };
-    let Arguments { properties, required } = Arguments::of(&root, &root, 9);
+    let Arguments { properties, required } = Arguments::of(&root, &root, 9, &mut { MOST_PARTS });
     let mut plain = root.as_object().cloned().unwrap_or_default();
     plain.retain(|key, _| !NOT_OUTERMOST.contains(&key.as_str()));
     plain.insert("type".to_string(), json!("object"));
@@ -490,7 +506,7 @@ pub(crate) fn normalize_openai_tool_parameters_schema(schema: &mut Value) {
     if !required.is_empty() {
         plain.insert("required".to_string(), required.into());
     }
-    let mut references = References { root, names: BTreeMap::new(), moved: Schema::new() };
+    let mut references = References { root, names: BTreeMap::new(), moved: Schema::new(), depth: 0 };
     let mut plain = normal(plain, &mut references);
     if !references.moved.is_empty() {
         let defs = plain.entry("$defs").or_insert_with(|| json!({}));
@@ -559,5 +575,24 @@ mod tests {
             normalize_openai_tool_parameters_schema(&mut schema);
             assert_eq!(schema, case["wanted"], "{} (again)", case["name"]);
         }
+    }
+
+    /// A few lines of schema from a server kept the app busy for minutes, or
+    /// ended it.
+    #[test]
+    fn a_schema_that_leads_round_and_round_has_an_end() {
+        let itself = vec![json!({ "$ref": "#" }); 40];
+        let mut schema = json!({ "type": "object", "properties": { "a": { "type": "string" } }, "anyOf": itself });
+        let started = std::time::Instant::now();
+        normalize_openai_tool_parameters_schema(&mut schema);
+        assert!(started.elapsed().as_secs() < 2, "{:?}", started.elapsed());
+        assert_eq!(schema, json!({ "type": "object", "properties": { "a": { "type": "string" } } }));
+
+        let link = |n: usize| (format!("p{n}"), json!({ "$ref": format!("#/properties/p{}", n + 1) }));
+        let chain: Schema = (0..20_000).map(link).collect();
+        let mut schema = json!({ "type": "object", "properties": chain });
+        normalize_openai_tool_parameters_schema(&mut schema);
+        assert_eq!(schema["properties"].as_object().map(|all| all.len()), Some(20_000));
+        assert_eq!(schema["properties"]["p0"], json!({ "$ref": "#/$defs/properties_p1" }));
     }
 }

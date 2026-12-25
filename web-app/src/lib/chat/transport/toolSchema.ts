@@ -37,6 +37,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const unique = <T,>(list: T[]): T[] => [...new Set(list)]
 
 /** The references of a schema, while it is gone through. */
+/**
+ * Enough for what people write, and an end for a schema that leads round and
+ * round: how many parts are gone through for the arguments of one tool, and how
+ * deep inside each other references are followed.
+ */
+const MOST_PARTS = 1000
+const DEEPEST = 64
+
 type References = {
   /** Where they lead from. */
   root: ToolInputSchema
@@ -44,6 +52,8 @@ type References = {
   names: Map<string, string>
   /** What went there. */
   moved: Record<string, unknown>
+  /** How many schemas it is inside of. */
+  depth: number
 }
 
 /** `ref` without the escapes of an address. */
@@ -83,6 +93,7 @@ function plainReference(ref: unknown, references: References): string | undefine
   if (!isRecord(target)) return undefined
   let name = names.get(ref)
   if (name === undefined) {
+    if (references.depth > DEEPEST) return undefined
     name = unescaped(ref).replace(/[^A-Za-z0-9]+/g, ' ').trim().replace(/ /g, '_') || 'root'
     while (name in moved || (isRecord(root.$defs) && name in root.$defs)) name += '_'
     names.set(ref, name)
@@ -223,6 +234,7 @@ function normalizeToolInputSchemaValue(value: unknown, references: References): 
     return value
   }
 
+  references.depth++
   // Generators write `null` for what nobody said; only these two can mean it.
   const said = Object.entries(value).filter(
     ([key, part]) => part !== null || key === 'default' || key === 'const'
@@ -260,6 +272,7 @@ function normalizeToolInputSchemaValue(value: unknown, references: References): 
   )
 
   mendNode(normalized, references)
+  references.depth--
 
   const hasDescription = Object.prototype.hasOwnProperty.call(normalized, 'description')
   const hasType = Object.prototype.hasOwnProperty.call(normalized, 'type')
@@ -331,10 +344,15 @@ function eitherWay(one: unknown, other: unknown): unknown {
 type Arguments = { properties: Record<string, unknown>; required: string[] }
 
 /** The arguments of a schema, with those behind its references and choices. */
-function argumentsOf(schema: unknown, root: ToolInputSchema, depth = 0): Arguments {
+function argumentsOf(
+  schema: unknown,
+  root: ToolInputSchema,
+  budget = { parts: MOST_PARTS },
+  depth = 0
+): Arguments {
   const found: Arguments = { properties: {}, required: [] }
   // Deep enough for what people write, and an end for one that names itself.
-  if (!isRecord(schema) || depth > 8) return found
+  if (!isRecord(schema) || depth > 8 || budget.parts-- <= 0) return found
   const need = (names: string[]) => {
     found.required = [...new Set([...found.required, ...names])]
   }
@@ -344,7 +362,7 @@ function argumentsOf(schema: unknown, root: ToolInputSchema, depth = 0): Argumen
         name in found.properties ? eitherWay(found.properties[name], how) : how
     }
   }
-  const inside = (part: unknown) => argumentsOf(part, root, depth + 1)
+  const inside = (part: unknown) => argumentsOf(part, root, budget, depth + 1)
 
   if (isRecord(schema.properties)) add({ properties: schema.properties, required: [] })
   if (Array.isArray(schema.required)) need(schema.required as string[])
@@ -384,7 +402,7 @@ export function normalizeToolInputSchema(
   plain.type = 'object'
   plain.properties = properties
   if (required.length > 0) plain.required = required
-  const references: References = { root: own, names: new Map(), moved: {} }
+  const references: References = { root: own, names: new Map(), moved: {}, depth: 0 }
   const normal = normalizeToolInputSchemaValue(plain, references) as ToolInputSchema
   return references.names.size > 0
     ? { ...normal, $defs: { ...(normal.$defs as object), ...references.moved } }
