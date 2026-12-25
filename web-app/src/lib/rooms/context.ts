@@ -370,25 +370,30 @@ const CJK = /[぀-ヿ㐀-鿿가-힯]/
  * model that once slipped into Chinese continues in it because its own earlier
  * messages are in the history; the last message is the one it follows.
  */
-export function languageCue(room: Room): string {
+export function languageCue(room: Room, asked = ''): string {
   const pinned = pinnedReplyLanguage()
   if (pinned) return `Reply in ${pinned}.`
-  const text = `${room.objective ?? ''} ${room.title ?? ''}`
-  return CJK.test(text)
-    ? 'Reply in the language of the objective.'
-    : 'Reply in the language of the objective, even if earlier messages or files are in Chinese or another language.'
+  // Whoever writes in another language than the objective's wants the answer in
+  // theirs; named alone, the objective wins over what the user asks for.
+  const whose = asked.trim()
+    ? "the user's latest message (of the objective, if that message is too short to tell)"
+    : 'the objective'
+  return CJK.test(`${room.objective ?? ''} ${room.title ?? ''} ${asked}`)
+    ? `Reply in the language of ${whose}.`
+    : `Reply in the language of ${whose}, even if other messages or files are in Chinese or another language.`
 }
 
 export function turnCue(
   room: Room,
   speaker: SpeakerIdentity,
-  instruction?: string | null
+  instruction?: string | null,
+  asked?: string
 ): string {
   const who =
     speaker.kind === 'participant'
       ? speaker.participant.name
       : room.moderator.name || 'moderator'
-  const base = `[Room to ${who}]: It is your turn, ${who}. ${languageCue(room)}`
+  const base = `[Room to ${who}]: It is your turn, ${who}. ${languageCue(room, asked)}`
   return instruction ? `${base}\n${instruction}` : base
 }
 
@@ -554,7 +559,8 @@ export async function buildPrompt(input: BuildPromptInput): Promise<BuiltPrompt>
 ${input.memoryBlock}`
   // Last, so a new day does not invalidate the cached prefix before it.
   system = `${system}\n\n${todayLine()}`
-  const cue = turnCue(input.room, input.speaker, input.instruction)
+  const asked = input.messages.filter((m) => m.kind === 'user').at(-1)?.text
+  const cue = turnCue(input.room, input.speaker, input.instruction, asked)
   const fixed = estimateTokens(system) + estimateTokens(cue) + SAFETY_MARGIN_TOKENS
   // History is compacted once the prompt would cross the threshold of the
   // window, not only once it would overflow it: a summary written then still

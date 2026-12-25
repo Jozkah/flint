@@ -210,6 +210,21 @@ describe('context projection', () => {
     expect(built.trimmed).toBeNull()
   })
 
+  // The last line of the prompt asked for the language of the objective: a
+  // question written in German or Japanese was answered in English.
+  it('asks for the language the user writes in, over that of the objective', async () => {
+    const cueFor = async (messages: RoomMessage[]) => {
+      const built = await buildPrompt({ room, messages, speaker: alice, contextWindow: 32000, maxOutputTokens: 512 })
+      return String(built.messages.at(-1)!.content).split('\n').at(-1)
+    }
+    const asked = (text: string) => m({ author: { kind: 'user' }, kind: 'user', text })
+    const cue = await cueFor([asked('Warum schwimmt Eis?'), m({ text: 'Weil es leichter ist.' })])
+    expect(cue).toContain("language of the user's latest message")
+    expect(cue).toContain('Chinese')
+    expect(await cueFor([asked('为什么冰会浮起来？')])).not.toContain('Chinese')
+    expect(await cueFor([m({ text: 'No question yet.' })])).toContain('language of the objective, even')
+  })
+
   it('replaces overflowing history with a summary, cached per overflow', async () => {
     const messages = Array.from({ length: 60 }, (_, i) => m({ text: `message ${i} ${'lorem ipsum '.repeat(20)}` }))
     const summarize = vi.fn(async () => 'EARLIER-SUMMARY')
