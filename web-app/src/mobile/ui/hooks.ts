@@ -25,7 +25,15 @@ export function useStickToBottom(dep: unknown) {
       following.current = isNearBottom(el)
     }
     el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
+    // The keyboard, a growing message box or a turned phone make it shorter.
+    const size = new ResizeObserver(() => {
+      if (following.current) el.scrollTop = el.scrollHeight
+    })
+    size.observe(el)
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      size.disconnect()
+    }
   }, [])
   useEffect(() => {
     const el = ref.current

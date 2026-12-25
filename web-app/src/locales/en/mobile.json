@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}} comes in a later update",
     "this": "This",
     "cantReach": "Can't reach your computer",
+    "deviceOffline": "This device is offline",
     "windowClosed": "Flint's window isn't open on your computer",
     "timeout": "Your computer didn't answer in time",
     "wentWrong": "Something went wrong",
@@ -892,12 +893,14 @@
     "thinking": "Thinking…",
     "pending": {
       "sending": "Sending…",
+      "waiting": "Waiting for the connection",
       "sent": "Sent",
       "queued": "Queued · sends when the current run ends",
       "steered": "Steering · goes to the run at its next step",
       "failed": "Not sent"
     },
     "retry": "Retry",
+    "edit": "Edit",
     "discard": "Discard",
     "messageFrom": "Message from {{from}}: {{text}}",
     "held": "Held · send it on the computer",

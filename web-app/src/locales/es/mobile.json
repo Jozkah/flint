@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}} llegará en una actualización posterior",
     "this": "Esto",
     "cantReach": "No se puede acceder a tu ordenador",
+    "deviceOffline": "Este dispositivo no tiene conexión",
     "windowClosed": "La ventana de Flint no está abierta en tu ordenador",
     "timeout": "Tu ordenador no respondió a tiempo",
     "wentWrong": "Algo salió mal",
@@ -813,12 +814,14 @@
     "thinking": "Pensando…",
     "pending": {
       "sending": "Enviando…",
+      "waiting": "Esperando la conexión",
       "sent": "Enviado",
       "queued": "En cola · se envía cuando termine la ejecución actual",
       "steered": "Dirigiendo · llega a la ejecución en su siguiente paso",
       "failed": "No enviado"
     },
     "retry": "Reintentar",
+    "edit": "Editar",
     "discard": "Descartar",
     "messageFrom": "Mensaje de {{from}}: {{text}}",
     "held": "Retenido · envíalo desde el ordenador",

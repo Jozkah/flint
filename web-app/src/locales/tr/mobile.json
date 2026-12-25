@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}} sonraki bir güncellemeyle gelecek",
     "this": "Bu",
     "cantReach": "Bilgisayarınıza ulaşılamıyor",
+    "deviceOffline": "Bu cihaz çevrimdışı",
     "windowClosed": "Flint'in penceresi bilgisayarınızda açık değil",
     "timeout": "Bilgisayarınız zamanında yanıt vermedi",
     "wentWrong": "Bir şeyler ters gitti",
@@ -804,12 +805,14 @@
     "thinking": "Düşünüyor…",
     "pending": {
       "sending": "Gönderiliyor…",
+      "waiting": "Bağlantı bekleniyor",
       "sent": "Gönderildi",
       "queued": "Sırada · mevcut çalıştırma bitince gönderilir",
       "steered": "Yönlendiriliyor · çalıştırmaya sonraki adımda gider",
       "failed": "Gönderilmedi"
     },
     "retry": "Yeniden dene",
+    "edit": "Düzenle",
     "discard": "At",
     "messageFrom": "{{from}} kişisinden mesaj: {{text}}",
     "held": "Bekletiliyor · bilgisayarda gönderin",

@@ -46,6 +46,9 @@ const CLOSE_POLICY = 1008
 const PING_EVERY_MS = 25_000
 /** How long a ping sent to check a socket may go unanswered. */
 const PONG_WAIT_MS = 5_000
+/** How long an attempt may take. To a computer that is switched off, a browser
+ * may otherwise try for minutes. */
+const OPEN_WAIT_MS = 10_000
 
 export function eventsUrl(loc: { protocol: string; host: string } = globalThis.location): string {
   const scheme = loc.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -57,6 +60,7 @@ export class EventSocket {
   private attempt = 0
   private timer: unknown = null
   private ping: ReturnType<typeof setInterval> | null = null
+  private opening: ReturnType<typeof setTimeout> | undefined
   private stopped = true
   /** Topics followed, with how many screens follow each. */
   private topics = new Map<string, number>()
@@ -88,16 +92,7 @@ export class EventSocket {
     if (this.deadTimer !== null) this.o.clearTimer(this.deadTimer)
     this.deadTimer = null
     this.stopPing()
-    const ws = this.ws
-    this.ws = null
-    if (ws) {
-      ws.onopen = ws.onclose = ws.onmessage = ws.onerror = null
-      try {
-        ws.close(1000, 'bye')
-      } catch {
-        // Already closed.
-      }
-    }
+    this.letGo()
     this.o.onState('offline')
   }
 
@@ -145,11 +140,16 @@ export class EventSocket {
     }
   }
 
-  /** Reconnect now (the page came back to the foreground, the network
-   * changed), instead of waiting out the backoff. */
-  kick() {
+  /** Checks the connection, and reconnects now instead of waiting out the
+   * backoff. `afresh` (the page came back to the foreground, the network
+   * changed, someone asked) also gives up an attempt under way, which may hang
+   * on what was there before. */
+  kick(afresh = false) {
     if (this.stopped) return
-    if (this.ws && this.ws.readyState === 0) return
+    if (this.ws && this.ws.readyState === 0) {
+      if (!afresh) return
+      this.letGo()
+    }
     // A socket that still says "open" after the phone slept or changed network
     // may be dead without having closed. Ask it; if nothing answers, replace it.
     if (this.ws && this.ws.readyState === 1) {
@@ -180,19 +180,24 @@ export class EventSocket {
     }, PONG_WAIT_MS)
   }
 
-  private dropAndReopen() {
+  /** Closes the socket and hears nothing more from it. */
+  private letGo() {
+    clearTimeout(this.opening)
     const ws = this.ws
     this.ws = null
+    if (!ws) return
+    ws.onopen = ws.onclose = ws.onmessage = ws.onerror = null
+    try {
+      ws.close(1000, 'bye')
+    } catch {
+      // Already closed.
+    }
+  }
+
+  private dropAndReopen() {
     this.stopPing()
     this.clearDead()
-    if (ws) {
-      ws.onopen = ws.onclose = ws.onmessage = ws.onerror = null
-      try {
-        ws.close()
-      } catch {
-        // Already gone.
-      }
-    }
+    this.letGo()
     if (this.stopped) return
     this.attempt = 0
     this.o.onState('offline')
@@ -218,6 +223,12 @@ export class EventSocket {
     }
     this.ws = ws
     let ready = false
+    clearTimeout(this.opening)
+    this.opening = setTimeout(() => {
+      if (this.ws !== ws) return
+      this.letGo()
+      this.retry(false)
+    }, OPEN_WAIT_MS)
     ws.onmessage = (e) => {
       let msg: RemoteSocketMessage
       try {
@@ -227,6 +238,7 @@ export class EventSocket {
       }
       if (msg.type === 'ready') {
         ready = true
+        clearTimeout(this.opening)
         this.attempt = 0
         if (this.topics.size) this.send({ type: 'subscribe', topics: [...this.topics.keys()] })
         if (this.hidden) this.send({ type: 'visibility', hidden: true })
@@ -244,6 +256,7 @@ export class EventSocket {
     ws.onclose = (e) => {
       if (this.ws !== ws) return
       this.ws = null
+      clearTimeout(this.opening)
       this.stopPing()
       this.clearDead()
       if (this.stopped) return
@@ -257,35 +270,30 @@ export class EventSocket {
     }
   }
 
-  private async retry(wasReady: boolean) {
+  private retry(wasReady: boolean) {
     this.o.onState('offline')
-    // A socket refused before it opened may be a revoked token (the server
-    // answers the upgrade with 401, which the browser does not show us).
-    if (!wasReady && this.o.probe) {
-      const ok = await this.o.probe().catch(() => true)
-      if (this.stopped) return
-      if (!ok) {
-        this.stopped = true
-        this.o.onUnauthorized()
-        return
-      }
-    }
     const delay = this.o.backoff(this.attempt++)
     this.timer = this.o.setTimer(() => {
       this.timer = null
       if (!this.stopped) this.open()
     }, delay)
+    // A socket refused before it opened may be a revoked token (the server
+    // answers the upgrade with 401, which the browser does not show us). The
+    // answer can take long, so the next attempt does not wait for it.
+    if (wasReady || !this.o.probe) return
+    void this.o.probe().then(
+      (ok) => {
+        if (ok || this.stopped) return
+        this.stop()
+        this.o.onUnauthorized()
+      },
+      () => undefined
+    )
   }
 
   private startPing() {
     this.stopPing()
-    this.ping = setInterval(() => {
-      try {
-        this.ws?.send(JSON.stringify({ type: 'ping' }))
-      } catch {
-        // The close handler reconnects.
-      }
-    }, PING_EVERY_MS)
+    this.ping = setInterval(() => this.verify(), PING_EVERY_MS)
   }
 
   private stopPing() {

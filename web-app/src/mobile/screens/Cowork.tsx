@@ -11,7 +11,7 @@ import { AskCard } from '../ui/AskCard'
 import { PromptCard } from '../ui/PromptCard'
 import { ChangeBars, WhatChanged } from '../ui/changes'
 import { PendingBubble, QueueBar, ResolvedLine, StreamingMessage } from '../ui/live'
-import { client, openDrawer, openSheet, sendMessage, toast, useApp } from '../state/app'
+import { client, openDrawer, openSheet, postMessage, toast, useApp } from '../state/app'
 import { useRpc } from '../state/rpc'
 import { pendingFor, prunePending, useLive } from '../state/live'
 import { useFollow, useStickToBottom } from '../ui/hooks'
@@ -187,7 +187,7 @@ export default function Cowork({ id }: { id: string }) {
             <button
               type="button"
               className="btn sm pri"
-              onClick={() => void sendMessage('cowork.send', { id, text: t('cowork.continueMessage'), resume: true })}
+              onClick={() => postMessage('cowork.send', { id, text: t('cowork.continueMessage'), resume: true })}
             >
               {d.ending.by === 'steps' || d.ending.by === 'tokens' || d.ending.by === 'interrupted' ? t('cowork.keepGoing') : t('cowork.tryAgain')}
             </button>
@@ -216,8 +216,8 @@ export default function Cowork({ id }: { id: string }) {
         running={running}
         stopFor={{ kind: 'cowork', id }}
         allowWhileRunning
-        onSend={async (text) => (await sendMessage('cowork.send', { id, text })) !== undefined}
-        onSteer={async (text) => (await sendMessage('cowork.send', { id, text, steer: true })) !== undefined}
+        onSend={(text) => postMessage('cowork.send', { id, text })}
+        onSteer={(text) => postMessage('cowork.send', { id, text, steer: true })}
       />
       <div className="runrow">
         <button type="button" className={`rq${d?.mode === 'auto' ? ' amber' : ''}`} onClick={() => openSheet('mode', { id, value: d?.mode })}>

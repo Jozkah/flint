@@ -1,13 +1,19 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Avatar } from '../ui/bits'
 import { I } from '../ui/icons'
 import { DictateButton, insertInto } from '../ui/dictate'
 import { openSheet } from '../state/app'
 import type { ComposerModel } from '../state/app'
 import { attachKey, attachments, removeAttachment, type PhoneAttachment } from '../state/attachments'
+import { readDraft, writeDraft } from '../state/keep'
+import { useRpc } from '../state/rpc'
 import { t } from '../i18n'
 
 const EMPTY: PhoneAttachment[] = []
+
+/** An on-screen keyboard has no Shift+Enter: there Enter is the only way to
+ * make a new line, and the button sends. */
+const touchFirst = () => globalThis.matchMedia?.('(pointer: coarse)')?.matches === true
 
 /** The files waiting in a composer, each with remove. */
 export function AttachmentChips({ k }: { k: string }) {
@@ -40,6 +46,7 @@ export function Composer({
   running,
   onSend,
   top,
+  draftKey,
   label = t('composer.message'),
   seed,
   stopFor,
@@ -65,48 +72,54 @@ export function Composer({
   onSteer?: (text: string) => Promise<boolean | void> | boolean | void
   /** Above the text box (a room's "To" chips). */
   top?: ReactNode
+  /** Whose draft this is, where `plus` does not say (a room). */
+  draftKey?: string
   label?: string
   /** Text to put in the box (a tapped suggestion); `n` changes per tap. */
   seed?: { text: string; n: number }
   /** What Stop… stops. */
   stopFor?: { kind: string; id: string }
 }) {
-  const [text, setText] = useState('')
-  const ref = useRef<HTMLTextAreaElement>(null)
   // Rooms (with `top`) take no attachments.
   const key = top === undefined ? attachKey(plus ?? { for: 'home' }) : null
+  const box = draftKey ?? key ?? 'new'
+  const [text, setTextState] = useState(() => readDraft(box))
+  const setText = (next: string) => {
+    setTextState(next)
+    writeDraft(box, next)
+  }
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const settings = useRpc('settings.get', {})
+  const newline = touchFirst() || settings.data?.enterNewline === true
   const files = attachments.use((s) => (key ? (s.by[key] ?? EMPTY) : EMPTY))
   const hasFiles = files.some((a) => a.status !== 'error')
   const insert = attachments.use((s) => s.insert)
 
-  const grow = () => {
+  useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`
-  }
+  }, [text])
 
   useEffect(() => {
     if (!seed) return
     setText(seed.text)
     ref.current?.focus()
-    requestAnimationFrame(grow)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed])
 
   // An @ reference or "Add to chat" asked for this composer.
   const textRef = useRef(text)
   textRef.current = text
   useEffect(() => {
-    if (!insert || !key || insert.key !== key) return
+    if (!insert || insert.key !== box) return
     const cur = textRef.current
     const el = ref.current
     const at = el?.selectionStart ?? cur.length
     const before = cur.slice(0, at)
     const pad = before && !/\s$/.test(before) ? ' ' : ''
-    insertInto(el, cur, (v) => {
-      setText(v)
-      requestAnimationFrame(grow)
-    }, `${pad}${insert.text} `)
+    insertInto(el, cur, setText, `${pad}${insert.text} `)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insert?.n])
 
@@ -120,11 +133,9 @@ export function Composer({
     setSending(true)
     try {
       const sent = await (steer && onSteer ? onSteer(v) : onSend(v))
-      // Keep newer text typed while the request was in flight.
-      if (sent) {
-        setText((current) => current === text ? '' : current)
-        requestAnimationFrame(grow)
-      }
+      // Keep newer text typed while the request was in flight. The page may
+      // be another one by now, so the kept draft is what tells.
+      if (sent && readDraft(box) === text) setText('')
     } finally {
       sendingRef.current = false
       setSending(false)
@@ -142,14 +153,13 @@ export function Composer({
           placeholder={placeholder}
           aria-label={label}
           value={text}
-          onChange={(e) => {
-            setText(e.target.value)
-            grow()
-          }}
+          enterKeyHint={newline ? 'enter' : 'send'}
+          onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            const mod = e.ctrlKey || e.metaKey
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (mod || !newline)) {
               e.preventDefault()
-              void send((e.ctrlKey || e.metaKey) && !!onSteer && !!running)
+              void send(mod && !!onSteer && !!running)
             }
           }}
         />
@@ -181,12 +191,7 @@ export function Composer({
             <span className="tok" />
           )}
           <DictateButton
-            insert={(words) =>
-              insertInto(ref.current, text, (v) => {
-                setText(v)
-                requestAnimationFrame(grow)
-              }, words)
-            }
+            insert={(words) => insertInto(ref.current, text, setText, words)}
           />
           {running && allowWhileRunning && onSteer && (
             <button
@@ -212,7 +217,7 @@ export function Composer({
               onClick={() => void send()}
               aria-label={running && allowWhileRunning ? t('composer.queue') : t('composer.send')}
             >
-              <I n="up" />
+              {sending ? <I n="loader" spin /> : <I n="up" />}
             </button>
           )}
         </div>

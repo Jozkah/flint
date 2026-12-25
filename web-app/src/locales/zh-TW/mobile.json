@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}}將在後續更新中推出",
     "this": "此功能",
     "cantReach": "無法連線到你的電腦",
+    "deviceOffline": "此裝置已離線",
     "windowClosed": "Flint 的視窗未在你的電腦上開啟",
     "timeout": "你的電腦沒有及時回應",
     "wentWrong": "發生錯誤",
@@ -804,12 +805,14 @@
     "thinking": "正在思考…",
     "pending": {
       "sending": "正在傳送…",
+      "waiting": "正在等待連線",
       "sent": "已傳送",
       "queued": "排隊中 · 目前執行結束時傳送",
       "steered": "引導中 · 在下一步送達該執行",
       "failed": "未傳送"
     },
     "retry": "重試",
+    "edit": "編輯",
     "discard": "捨棄",
     "messageFrom": "來自 {{from}} 的訊息：{{text}}",
     "held": "已暫存 · 請在電腦上傳送",

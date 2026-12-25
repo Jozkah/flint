@@ -8,12 +8,12 @@ import { AssistantMessage, Notes, UserBubble, VersionNav } from '../ui/messages'
 import { PendingBubble, QueueBar, ResolvedLine, StreamingMessage } from '../ui/live'
 import { ApprovalCard } from '../ui/ApprovalCard'
 import { PromptCard } from '../ui/PromptCard'
-import { client, openSheet, sendMessage, toast } from '../state/app'
+import { client, openSheet, postMessage, toast } from '../state/app'
 import { forkFrom, stepVersion } from '../state/controls'
 import { effortStops, stopLabel } from '../ui/effort'
 import { useRpc } from '../state/rpc'
 import { useSessions } from '../state/sessions'
-import { pendingFor, prunePending, useLive } from '../state/live'
+import { pendingFor, prunePending, useLive, withStream } from '../state/live'
 import { useFollow, useStickToBottom } from '../ui/hooks'
 import { copyToClipboard } from '@/lib/clipboard'
 import { t } from '../i18n'
@@ -70,7 +70,10 @@ export default function Chat({ id }: { id: string }) {
     setSeen({ id, start: data.start, messages: data.messages })
   }
   const messages = data?.messages ?? []
-  const allMessages = [...older, ...messages.filter((m) => !older.some((o) => o.id === m.id))]
+  const { messages: allMessages, stream: streamShown } = withStream(
+    [...older, ...messages.filter((m) => !older.some((o) => o.id === m.id))],
+    stream
+  )
   const pending = pendingFor(pendingAll, id, allMessages)
   useFollow('chat', id)
 
@@ -86,7 +89,6 @@ export default function Chat({ id }: { id: string }) {
     }
   }, [id, data, olderStart])
 
-  const streamShown = stream && !allMessages.some((m) => m.id === stream.messageId) ? stream : null
   const ref = useStickToBottom(messages.length + pending.length + mine.length + (streamShown?.text.length ?? 0))
   const running = session?.status === 'running' || Boolean(stream && !stream.done)
   const earlier = olderStart ?? data?.start ?? 0
@@ -221,8 +223,8 @@ export default function Chat({ id }: { id: string }) {
         running={running}
         stopFor={{ kind: 'chat', id }}
         allowWhileRunning
-        onSend={async (text) => (await sendMessage('chat.send', { id, text })) !== undefined}
-        onSteer={async (text) => (await sendMessage('chat.send', { id, text, steer: true })) !== undefined}
+        onSend={(text) => postMessage('chat.send', { id, text })}
+        onSteer={(text) => postMessage('chat.send', { id, text, steer: true })}
       />
       <div className="runrow">
         {det?.effort && (

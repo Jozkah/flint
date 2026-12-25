@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}} arribarà en una actualització posterior",
     "this": "Això",
     "cantReach": "No es pot arribar a l'ordinador",
+    "deviceOffline": "Aquest dispositiu no té connexió",
     "windowClosed": "La finestra de Flint no està oberta a l'ordinador",
     "timeout": "L'ordinador no ha respost a temps",
     "wentWrong": "Alguna cosa ha anat malament",
@@ -813,12 +814,14 @@
     "thinking": "Pensant…",
     "pending": {
       "sending": "S'està enviant…",
+      "waiting": "S'està esperant la connexió",
       "sent": "Enviat",
       "queued": "A la cua · s'envia quan acabi l'execució actual",
       "steered": "Dirigint · arriba a l'execució en el pas següent",
       "failed": "No enviat"
     },
     "retry": "Reintenta",
+    "edit": "Edita",
     "discard": "Descarta",
     "messageFrom": "Missatge de {{from}}: {{text}}",
     "held": "Retingut · envia'l des de l'ordinador",

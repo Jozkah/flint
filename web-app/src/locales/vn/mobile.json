@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}} sẽ có trong bản cập nhật sau",
     "this": "Mục này",
     "cantReach": "Không thể kết nối với máy tính của bạn",
+    "deviceOffline": "Thiết bị này đang ngoại tuyến",
     "windowClosed": "Cửa sổ Flint chưa mở trên máy tính của bạn",
     "timeout": "Máy tính của bạn không trả lời kịp thời",
     "wentWrong": "Đã xảy ra lỗi",
@@ -813,12 +814,14 @@
     "thinking": "Đang suy nghĩ…",
     "pending": {
       "sending": "Đang gửi…",
+      "waiting": "Đang chờ kết nối",
       "sent": "Đã gửi",
       "queued": "Đang chờ · gửi khi lượt chạy hiện tại kết thúc",
       "steered": "Điều hướng · đến lượt chạy ở bước tiếp theo",
       "failed": "Chưa gửi"
     },
     "retry": "Thử lại",
+    "edit": "Chỉnh sửa",
     "discard": "Loại bỏ",
     "messageFrom": "Tin nhắn từ {{from}}: {{text}}",
     "held": "Đang giữ · gửi trên máy tính",

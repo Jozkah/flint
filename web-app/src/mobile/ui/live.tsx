@@ -6,6 +6,7 @@ import { Prose } from './markdown'
 import { AssistantHeader, ToolTimeline, UserBubble } from './messages'
 import { I } from './icons'
 import { retrySend } from '../state/app'
+import { insertIntoComposer } from '../state/attachments'
 import { dropPending, type LiveStream, type PendingSend, type Resolution } from '../state/live'
 import { t } from '../i18n'
 
@@ -29,25 +30,40 @@ export function StreamingMessage({ s, model, timeline = true }: { s: LiveStream;
 
 const STATUS_WORD: Record<PendingSend['status'], string> = {
   sending: t('live.pending.sending'),
+  waiting: t('live.pending.waiting'),
   sent: t('live.pending.sent'),
   queued: t('live.pending.queued'),
   steered: t('live.pending.steered'),
   failed: t('live.pending.failed'),
 }
 
+/** Back into the message box, to change it. */
+function edit(p: PendingSend) {
+  dropPending(p.clientId)
+  insertIntoComposer(`${p.kind}:${p.id}`, p.text)
+}
+
 export function PendingBubble({ p }: { p: PendingSend }) {
   return (
     <div style={{ display: 'contents' }} data-testid="pending-send" data-status={p.status}>
-      <UserBubble text={p.text} />
+      <UserBubble text={p.text} attachments={p.files} />
       <div className="pendst">
         {p.status === 'sending' && <I n="loader" size={11} spin />}
+        {p.status === 'waiting' && <I n="clock" size={11} />}
         {p.status === 'failed' && <I n="alert" size={11} style={{ color: 'var(--destructive)' }} />}
         <span>{STATUS_WORD[p.status]}</span>
         {p.status === 'failed' && (
+          <button type="button" className="btn sm ghost" onClick={() => void retrySend(p)}>
+            {t('live.retry')}
+          </button>
+        )}
+        {(p.status === 'failed' || p.status === 'waiting') && (
           <>
-            <button type="button" className="btn sm ghost" onClick={() => void retrySend(p)}>
-              {t('live.retry')}
-            </button>
+            {!p.files && (
+              <button type="button" className="btn sm ghost" onClick={() => edit(p)}>
+                {t('live.edit')}
+              </button>
+            )}
             <button type="button" className="btn sm ghost" onClick={() => dropPending(p.clientId)}>
               {t('live.discard')}
             </button>

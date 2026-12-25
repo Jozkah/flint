@@ -5,6 +5,7 @@ import { app, back, closeAll, closeSheet, go, openDrawer, useApp } from '../stat
 import { layout, useLayout } from '../state/layout'
 import type { Route } from '../state/router'
 import { LeftNav } from './LeftNav'
+import { Lost } from './Lost'
 import { IosTabBar } from './IosTabBar'
 import { isIos } from '../platform'
 import { backFallback, isTabRoot } from './iosTabs'
@@ -231,6 +232,7 @@ export function Shell() {
         <LeftNav />
       </nav>
       <div id="views">
+        <Lost />
         <Suspense fallback={<Loading />}>
           <section className="view" key={routeKey(route)}>
             <Screen route={route} />

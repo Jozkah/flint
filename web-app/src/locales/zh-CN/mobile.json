@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}}将在后续更新中推出",
     "this": "此功能",
     "cantReach": "无法连接到你的电脑",
+    "deviceOffline": "此设备已离线",
     "windowClosed": "Flint 的窗口未在你的电脑上打开",
     "timeout": "你的电脑没有及时响应",
     "wentWrong": "出了点问题",
@@ -804,12 +805,14 @@
     "thinking": "正在思考…",
     "pending": {
       "sending": "正在发送…",
+      "waiting": "正在等待连接",
       "sent": "已发送",
       "queued": "排队中 · 当前运行结束时发送",
       "steered": "引导中 · 在下一步送达该运行",
       "failed": "未发送"
     },
     "retry": "重试",
+    "edit": "编辑",
     "discard": "丢弃",
     "messageFrom": "来自 {{from}} 的消息：{{text}}",
     "held": "已暂存 · 请在电脑上发送",

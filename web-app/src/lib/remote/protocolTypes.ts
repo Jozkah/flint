@@ -319,6 +319,8 @@ export type SettingsSnapshot = {
   version: string
   theme: 'auto' | 'light' | 'dark'
   spellCheck: boolean | null
+  /** Settings › Chat: Enter makes a new line, and Ctrl+Enter sends. */
+  enterNewline?: boolean
   language: string | null
   localApi: { enabled: boolean; host: string; port: number; prefix: string; cors: boolean; hasKey: boolean }
   webSearch: { enabled: boolean; provider: string | null }

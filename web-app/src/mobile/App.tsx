@@ -34,12 +34,10 @@ export function App({ client, store }: { client: RemoteClient; store: PairingSto
     const s = socket()
     if (auth !== 'paired' || !s) return
     s.start()
-    const wake = () => document.visibilityState === 'visible' && s.kick()
+    const wake = () => document.visibilityState === 'visible' && s.kick(true)
     document.addEventListener('visibilitychange', wake)
-    window.addEventListener('online', wake)
     return () => {
       document.removeEventListener('visibilitychange', wake)
-      window.removeEventListener('online', wake)
       s.stop()
     }
   }, [auth])

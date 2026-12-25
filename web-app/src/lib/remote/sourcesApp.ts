@@ -127,6 +127,7 @@ export const appSourcesMisc: Pick<RemoteSources, 'systemInfo' | 'mcpServers' | '
       version: VERSION,
       theme: theme === 'light' || theme === 'dark' ? theme : 'auto',
       spellCheck: general.spellCheckChatInput,
+      enterNewline: general.enterKeyInsertsNewline,
       language: general.currentLanguage ?? null,
       localApi: {
         enabled: useAppState.getState().serverStatus === 'running',

@@ -12,6 +12,7 @@
     "laterUpdate": "{{what}} hadir di pembaruan berikutnya",
     "this": "Ini",
     "cantReach": "Tidak dapat menjangkau komputer Anda",
+    "deviceOffline": "Perangkat ini sedang offline",
     "windowClosed": "Jendela Flint tidak terbuka di komputer Anda",
     "timeout": "Komputer Anda tidak menjawab tepat waktu",
     "wentWrong": "Terjadi kesalahan",
@@ -795,12 +796,14 @@
     "thinking": "Berpikir…",
     "pending": {
       "sending": "Mengirim…",
+      "waiting": "Menunggu koneksi",
       "sent": "Terkirim",
       "queued": "Antre · terkirim saat eksekusi saat ini berakhir",
       "steered": "Mengarahkan · masuk ke eksekusi pada langkah berikutnya",
       "failed": "Tidak terkirim"
     },
     "retry": "Coba lagi",
+    "edit": "Edit",
     "discard": "Buang",
     "messageFrom": "Pesan dari {{from}}: {{text}}",
     "held": "Ditahan · kirim dari komputer",
