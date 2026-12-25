@@ -155,6 +155,16 @@ describe('board actions', () => {
     expect(runner.cancel).toHaveBeenCalledWith('c1')
   })
 
+  // Left running, it went on with the cancelled work and planned a new campaign.
+  it('also stops a coordinator that is at work when its campaign is cancelled', async () => {
+    const { actions, deps } = setup([task('a', 'running')], {}, ['coord'])
+    await actions.cancel('c1')
+    expect(deps.abortRun).toHaveBeenCalledWith('coord')
+    const resting = setup([task('a', 'running')])
+    await resting.actions.cancel('c1')
+    expect(resting.deps.abortRun).not.toHaveBeenCalled()
+  })
+
   it('checks a finished task again, only while it is waiting to be checked', async () => {
     const { actions, runner } = setup([
       task('a', 'completed', { verdict: 'BLOCKED' }),
