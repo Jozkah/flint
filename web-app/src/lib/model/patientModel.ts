@@ -119,6 +119,8 @@ export type PatienceHooks = {
    * reply goes on without it. Whoever showed it has to settle it.
    */
   onAbandoned?: (toolCallId: string) => void
+  /** The rest of a reply was asked for: the usage told at its end is of that request. */
+  onAskedOn?: () => void
   /**
    * Someone waits for an answer: a reply with neither a word nor a call in it is
    * asked for again. Absent, that is up to whoever sent the request.
@@ -711,6 +713,7 @@ async function patientStream(
       how = 'user-turn'
       next = await send(ask())
     }
+    if (begun()) hooks.onAskedOn?.()
     void source.cancel().catch(() => {})
     source = next.stream.getReader()
     ended = false

@@ -2723,9 +2723,13 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     if (options.abortSignal?.aborted) forwardStop()
     else options.abortSignal?.addEventListener('abort', forwardStop, { once: true })
 
+    let askedOn = false
     const attended = attend(this.model, {
       onWait: (wait) =>
         useAppState.getState().updateThreadConnectionWait(threadId, wait),
+      onAskedOn: () => {
+        askedOn = true
+      },
       abandoned: (id, name) => this.abandonedCall(id, name),
       // The rest of a reply may be nothing: it was at its end.
       wantsWords: this.asksForWords && !continueContent?.text,
@@ -2892,7 +2896,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
             finishReason: string
           }
           const usage = usageCollector.total(finishPart.totalUsage)
-          if (estimateIsComplete) {
+          // The prompt for the rest of a reply has its beginning in it.
+          if (estimateIsComplete && !askedOn) {
             this.contextEstimate.observe(estimateKey, dispatchedEstimate, usage.inputTokens)
           }
           const durationMs = streamStartTime ? Date.now() - streamStartTime : 0

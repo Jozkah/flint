@@ -22,9 +22,10 @@ export function attend(
   model: LanguageModel,
   {
     onWait,
+    onAskedOn,
     abandoned,
     wantsWords,
-  }: Pick<PatienceHooks, 'onWait' | 'wantsWords'> & {
+  }: Pick<PatienceHooks, 'onWait' | 'onAskedOn' | 'wantsWords'> & {
     abandoned: (toolCallId: string, toolName: string) => UIMessageChunk[]
   }
 ): {
@@ -53,6 +54,7 @@ export function attend(
       },
       onAlive: () => beat(),
       onAbandoned: (id) => dropped.add(id),
+      onAskedOn,
       wantsWords,
     }),
     through: (stream) =>

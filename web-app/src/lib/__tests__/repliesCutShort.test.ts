@@ -48,6 +48,25 @@ describe('a service that ends replies at a length of its own', () => {
     expect(chat.messages.at(-1)?.metadata).toMatchObject({ finishReason: 'stop' })
   })
 
+  // Its prompt has the first half in it: the app took its own estimate for far
+  // too small, and planned for a window a third smaller than it is.
+  it('does not take the prompt of the second half for that of the message', async () => {
+    selects(nim)
+    const ratioAfter = async (...replies: Parameters<typeof scripted>[0]) => {
+      net.fetch = scripted(replies).fetch
+      const chat = new Chat()
+      await chat.say('hi')
+      expect(chat.error).toBeUndefined()
+      return (
+        chat as unknown as { transport: { estimateRatio: () => number } }
+      ).transport.estimateRatio()
+    }
+    const rest = sends(says('and the second.'), delta({}, 'stop'), used(10, 5_000))
+    expect(await ratioAfter(rest)).toBeGreaterThan(1.5)
+    const half = brief([says('The first half, ')])
+    expect(await ratioAfter(half, rest)).toBe(1)
+  })
+
   it('lets a model that thinks for long get to its answer', async () => {
     selects(nim)
     const server = scripted([brief([thinks('hm')], answers('done'))])
