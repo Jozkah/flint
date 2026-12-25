@@ -340,6 +340,12 @@ fn is_completed(e: &Value) -> bool {
     e["kind"] == "turn.completed"
 }
 
+/// The text of these events, which arrives in pieces.
+fn text_of(events: &[Value]) -> String {
+    let texts = events.iter().filter(|e| e["payload"]["type"] == "token");
+    texts.filter_map(|e| e["payload"]["text"].as_str()).collect()
+}
+
 #[test]
 fn the_runner_gate_confinement_cap_turn_and_stream() {
     let dir = scratch("main");
@@ -401,7 +407,7 @@ fn the_runner_gate_confinement_cap_turn_and_stream() {
     assert_eq!(seen.last().unwrap()["payload"]["stopReason"], "completed", "{seen:?}");
     let seqs: Vec<u64> = seen.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
     assert!(seqs.windows(2).all(|w| w[1] == w[0] + 1), "{seqs:?}");
-    assert!(seen.iter().any(|e| e["payload"].to_string().contains("stub answer")));
+    assert_eq!(text_of(&seen), "stub answer");
 
     // Resume: `after=` returns only what came later (here: nothing new, so
     // the first envelope read is past the cursor once a new turn runs).
@@ -1394,7 +1400,7 @@ fn a_coordinator_plans_in_process_and_only_a_coordinator_has_the_campaign_tools(
     );
     // The turn closed on the tool's answer, not on a client's.
     let turn = server.events(&coordinator, 0, Duration::from_secs(60), is_completed);
-    assert!(turn.iter().any(|e| e["payload"].to_string().contains("tool finished")), "{turn:?}");
+    assert_eq!(text_of(&turn), "tool finished", "{turn:?}");
     assert!(
         !turn.iter().any(|e| e["payload"]["type"] == "tool_request"),
         "the request is answered in process and never offered to a client"

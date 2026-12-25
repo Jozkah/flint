@@ -38,10 +38,11 @@ fn provider(tokens: usize, token_bytes: usize) -> String {
             std::io::Read::read_exact(&mut reader, &mut request).unwrap();
             let mut answer = String::new();
             for index in 0..tokens.max(1) {
+                // Words, each of which is passed on as it comes in.
                 let text = if index == 0 && token_bytes == 0 {
                     "stub answer".to_owned()
                 } else {
-                    "x".repeat(token_bytes.max(1))
+                    "x".repeat(token_bytes.max(1)) + " "
                 };
                 let chunk = serde_json::json!({
                     "id":"stub-1","object":"chat.completion.chunk","created":1,"model":"stub-model",
@@ -232,12 +233,11 @@ fn rpc_serves_a_session_lifecycle_after_the_handshake() {
     let turn = rpc.ask(serde_json::json!({"jsonrpc":"2.0","id":4,"method":"turn/start","params":{"sessionId":session_id,"input":"say hi"}}));
     assert!(turn["result"]["turnId"].as_str().is_some(), "{turn}");
     let mut terminal = None;
-    let mut saw_text = false;
+    let mut said = String::new();
     for _ in 0..40 {
         let record = rpc.read();
         if record["method"] == "item/token" {
-            assert_eq!(record["params"]["event"]["text"], "stub answer");
-            saw_text = true;
+            said.push_str(record["params"]["event"]["text"].as_str().unwrap());
         }
         if record["method"] == "turn/completed" {
             terminal = Some(record);
@@ -247,7 +247,7 @@ fn rpc_serves_a_session_lifecycle_after_the_handshake() {
     let terminal = terminal.expect("a terminal outcome after the streamed events");
     assert_eq!(terminal["params"]["turnId"], turn["result"]["turnId"]);
     assert_eq!(terminal["params"]["stopReason"], "completed");
-    assert!(saw_text, "the real provider's streamed token reaches RPC");
+    assert_eq!(said, "stub answer", "the real provider's streamed text reaches RPC");
     assert!(
         project
             .join(".jan/agent/threads")
