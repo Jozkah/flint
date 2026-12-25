@@ -152,6 +152,43 @@ describe('a setting the server does not take', () => {
     await expect(ask(await modelOf())).rejects.toThrow()
     expect(server.sent).toHaveLength(1)
   })
+
+  it('is the only one left out where the refusal quotes the whole request in its words', async () => {
+    // vLLM prints Python's own description of the error.
+    const quoting = (body: Body) =>
+      `2 validation errors: {'type': 'value_error', 'loc': ('body',), 'msg': 'Value error', 'input': ${JSON.stringify(
+        body
+      ).replace(/"/g, "'").replace(/}$/, `, 'note': "it's {["}`)}, 'ctx': {'error': ValueError()}}, {'loc': ('body', 'top_k'), 'msg': 'must be -1'}`
+    const server = serve((body) => 'top_k' in body && { object: 'error', message: quoting(body), type: 'BadRequestError', code: 400 })
+    expect(await ask(await modelOf())).toBe('fine')
+    expect(server.sent[1]).not.toHaveProperty('top_k')
+    expect(server.sent[1]).toMatchObject({ temperature: 0.7, top_p: 0.9, presence_penalty: 0.1 })
+  })
+
+  it('is back when leaving it out was no help', async () => {
+    vi.useFakeTimers({ now: Date.now() + 120_000, toFake: ['Date'] })
+    let broken = true
+    const server = serve(() => broken && openai('Could not template the request (got temperature=0.7, top_p=0.9)'))
+    await expect(ask(await modelOf())).rejects.toThrow(/template/)
+    broken = false
+    expect(await ask(await modelOf())).toBe('fine')
+    expect(server.sent.at(-1)).toMatchObject(settings)
+    await vi.dynamicImportSettled()
+    expect(toast.warning).not.toHaveBeenCalled()
+    vi.useRealTimers()
+  })
+
+  it.each([400, 404, 502])('is never where a conversation may go (%s)', async (status) => {
+    // OpenRouter's own words for any trouble further on.
+    const failed = { error: { message: 'Provider returned error', code: status, metadata: { provider_name: 'Azure', raw: 'upstream trouble' } }, user_id: 'user_1' }
+    const server = serve(() => failed, status)
+    const routing = { data_collection: 'deny', only: ['azure'] }
+    const over = { provider: 'openrouter', base_url: 'https://openrouter.ai/api/v1' }
+    const model = await modelOf(over, { openrouter_provider: JSON.stringify(routing) })
+    await expect(ask(model)).rejects.toThrow()
+    await expect(ask(model)).rejects.toThrow()
+    expect(server.sent.map((body) => body.provider)).toEqual(server.sent.map(() => routing))
+  })
 })
 
 describe('a reply cap the server does not take', () => {
@@ -189,6 +226,26 @@ describe('a reply cap the server does not take', () => {
     const claude = { provider: 'claude-gateway', api_type: 'anthropic', id: 'some-model' }
     expect(await ask(await modelOf(claude, {}), { maxOutputTokens: 32000 })).toBe('fine')
     expect(server.sent[1]).toMatchObject({ max_tokens: 8192 })
+  })
+
+  it('is not taken from the status of a refusal that names none', async () => {
+    for (const refusal of [
+      { error: { message: 'max_tokens is too large for this model', code: 400 } },
+      { error: { message: 'max_tokens is too large for this model', code: '1214' }, status: 422 },
+      'HTTP 400: max_tokens is too large for this model',
+    ]) {
+      forgetQuirks()
+      const server = serve((body) => 'max_tokens' in body && refusal)
+      expect(await ask(await modelOf({}, { max_tokens: 32000 }))).toBe('fine')
+      expect(server.sent[1]).not.toHaveProperty('max_tokens')
+    }
+    // Claude's API takes no request without one: what everybody else asks for, then.
+    const claude = { provider: 'claude-gateway', api_type: 'anthropic', id: 'some-model' }
+    const server = serve(
+      (body) => body.max_tokens! > 4096 && { type: 'error', error: { type: 'invalid_request_error', message: 'max_tokens is too large' } }
+    )
+    expect(await ask(await modelOf(claude, {}), { maxOutputTokens: 32000 })).toBe('fine')
+    expect(server.sent[1]).toMatchObject({ max_tokens: 4096 })
   })
 
   it('goes by its other name where the server asks for that', async () => {

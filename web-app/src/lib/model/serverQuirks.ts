@@ -18,8 +18,11 @@ export type Quirk = {
   learn(refusal: string, sent: Json): boolean
   /** Reads what a server says of a reply it could not read, too. */
   readsReplies?: boolean
-  /** The request is over: time to tell the user what was learned, once. */
-  settled?(): void
+  /**
+   * The request is over: time to tell the user what was learned, once. Where
+   * the server objected to the last word, what was learned was no help.
+   */
+  settled?(answered: boolean): void
 }
 
 const known = new Map<string, unknown>()
@@ -40,6 +43,9 @@ export function memoryOf<T>(matter: string, baseUrl: string | undefined, modelId
 
 /** Not about the request itself: the key, the account, the load. */
 const NOT_THE_REQUEST = new Set([401, 402, 403, 407, 408, 409, 425, 429, 503, 504, 529])
+
+/** Whether the server has nothing against the request itself. */
+const takes = ({ status }: Response) => status < 400 || NOT_THE_REQUEST.has(status)
 
 /** Each round follows a refusal that taught something; tools are refused one at a time. */
 const MAX_ROUNDS = 20
@@ -69,7 +75,7 @@ export function withQuirks(
     let sent = fitted(body)
     let response = await send(sent)
     for (let round = 0; round < MAX_ROUNDS; round++) {
-      if (response.status < 400 || NOT_THE_REQUEST.has(response.status)) break
+      if (takes(response)) break
       const refusal = await response
         .clone()
         .text()
@@ -84,7 +90,7 @@ export function withQuirks(
       sent = next
       response = await send(sent)
     }
-    quirks.forEach((quirk) => quirk.settled?.())
+    quirks.forEach((quirk) => quirk.settled?.(takes(response)))
     return response
   }
 }
