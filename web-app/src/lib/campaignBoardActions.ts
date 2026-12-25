@@ -405,7 +405,11 @@ export function createBoardActions(deps: BoardDeps) {
       await deps.api.cancel(id)
       return
     }
-    await deps.runner.cancel(id)
+    const { coordinatorSession } = await deps.runner.cancel(id)
+    // The turn it is in would go on with the cancelled work.
+    if (deps.liveSessions().has(coordinatorSession)) {
+      deps.abortRun(coordinatorSession)
+    }
   }
 
   /** The gate command the user is about to approve, for the confirm dialog. */
