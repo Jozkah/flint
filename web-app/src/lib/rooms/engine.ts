@@ -93,7 +93,11 @@ class RoomRun extends RoomRunTurns {
       finalize: (raw) => {
         const said = parseDirective(raw)
         // What the room settled before does not answer what the user asks now.
-        const last = [...this.messages].reverse().find((m) => m.kind === 'user' || m.kind === 'speech')
+        // A turn that failed, was stopped or stayed empty is no answer; whether one
+        // that said something is, the moderator judges.
+        const last = [...this.messages]
+          .reverse()
+          .find((m) => m.kind === 'user' || (m.kind === 'speech' && m.status === 'complete' && m.text.trim()))
         const parsed = said && last?.kind === 'user' ? { ...said, converged: false } : said
         box.directive = parsed
         if (!parsed) {
