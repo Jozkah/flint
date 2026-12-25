@@ -396,7 +396,7 @@ export class RoomRunTurns extends RoomRunBase {
         live.activity = undefined
         const planned = this.contextWindow(args.model)
         try {
-          const { res, streamedMs } = await this.streamOnce(args, st.built, live, toolContext)
+          const { res, streamedMs, chars } = await this.streamOnce(args, st.built, live, toolContext)
           if (this.signal.aborted) throw new RunAborted()
           const raw = cleanReply(typeof res.text === 'string' ? res.text : live.text)
           const usage = measureCall({
@@ -424,7 +424,7 @@ export class RoomRunTurns extends RoomRunBase {
             this.toolGrowth.set(args.participant.id, [...samples, sample].slice(-GROWTH_SAMPLES))
           }
           const extra = args.finalize ? args.finalize(raw) : {}
-          const speed = writingSpeed(usage.outputTokens, streamedMs)
+          const speed = writingSpeed(usage.outputTokens, streamedMs, chars)
           const message = this.message({
             ...base,
             text: raw,
@@ -547,18 +547,20 @@ export class RoomRunTurns extends RoomRunBase {
   /**
    * One streamed call for the turn. Returns the reply and the time spent
    * actually writing: the gaps between streamed pieces of text, not the waits
-   * for a tool or an approval in between.
+   * for a tool or an approval in between, and how much arrived in it.
    */
   async streamOnce(
     args: ModelTurnArgs,
     built: BuiltPrompt,
     live: LiveTurn,
     toolContext: ReturnType<RoomRunTurns['buildToolContext']>
-  ): Promise<{ res: StreamReplyResult; streamedMs: number }> {
+  ): Promise<{ res: StreamReplyResult; streamedMs: number; chars: number }> {
     let lastDeltaAt = 0
     let streamedMs = 0
-    const tick = () => {
+    let chars = 0
+    const tick = (arrived = 0) => {
       const at = this.deps.now()
+      chars += arrived
       if (lastDeltaAt && at - lastDeltaAt < STREAM_GAP_MS) streamedMs += at - lastDeltaAt
       lastDeltaAt = at
     }
@@ -610,7 +612,7 @@ export class RoomRunTurns extends RoomRunBase {
         this.emit({ type: 'live', roomId: this.roomId, live: { ...live } })
       },
     })
-    return { res, streamedMs }
+    return { res, streamedMs, chars }
   }
 
   /** Attach the turn's change card: the isolated workspace's diff, or the files its tools wrote. */

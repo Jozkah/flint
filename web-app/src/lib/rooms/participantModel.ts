@@ -361,7 +361,9 @@ ${outOfSteps ? OUT_OF_STEPS_NOTICE : NO_ROOM_NOTICE}`,
         part.type === 'reasoning-delta' ||
         part.type === 'tool-input-delta'
       ) {
-        input.onStreamActivity?.()
+        input.onStreamActivity?.(
+          (part.type === 'tool-input-delta' ? part.delta : part.text)?.length ?? 0
+        )
       }
       if (part.type === 'text-delta') {
         said.add(part.text)

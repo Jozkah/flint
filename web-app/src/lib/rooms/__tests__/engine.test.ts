@@ -1079,4 +1079,20 @@ describe('writingSpeed', () => {
     expect(writingSpeed(200, 10)).toBeUndefined()
     expect(writingSpeed(200, 0)).toBeUndefined()
   })
+
+  it('counts what the time was spent on: thinking that arrived, not thinking that was only counted', async () => {
+    const speed = async (thinking: number) => {
+      const p = await setup(makeRoom({ limits: { maxTurns: 1 } }))
+      const clock = { t: 1_000 }
+      const { fn } = scriptedStream((input) => {
+        // Eleven pieces of 40 characters, a second in all.
+        for (let i = 0; i < 11; i++, clock.t += 100) input.onStreamActivity?.(thinking + 40)
+        return { text: 'word '.repeat(88), usage: { inputTokens: 9, outputTokens: 900 } }
+      })
+      await runRoom('room-1', engineDeps(p, fn, { clock }), signal())
+      return messagesOf(p).find((m) => m.kind === 'speech')?.usage?.tokensPerSecond
+    }
+    expect(await speed(400)).toBeGreaterThan(800)
+    expect(await speed(0)).toBeLessThan(150)
+  })
 })

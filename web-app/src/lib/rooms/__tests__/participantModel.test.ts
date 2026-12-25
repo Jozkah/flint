@@ -218,6 +218,8 @@ describe('stream activity', () => {
       streamText: stream as never,
     })
     expect(onStreamActivity).toHaveBeenCalledTimes(3)
+    // With how much it was, for the speed of the reply.
+    expect(onStreamActivity.mock.calls.map(([chars]) => chars)).toEqual([2, 4, 1])
   })
 })
 

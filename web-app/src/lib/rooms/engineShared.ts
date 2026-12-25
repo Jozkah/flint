@@ -2,7 +2,7 @@
  * Types, errors and tuning constants shared by the room engine's run classes
  * (`engine.ts`, `engineRunBase.ts`, `engineTurns.ts`).
  */
-import { isMeaningfulSpeed } from '@/lib/tokenSpeed'
+import { arrivedTokens, isMeaningfulSpeed } from '@/lib/tokenSpeed'
 import type { ProviderLookup } from './availability'
 import type { BuiltPrompt, SpeakerIdentity } from './context'
 import type { LimitBreach } from './limits'
@@ -137,7 +137,12 @@ export const BRIEF_PATIENCE_MS = 5_000
 export const STREAM_GAP_MS = 2000
 
 /** Tokens per second for a reply, or undefined when too short or quick to mean anything. */
-export function writingSpeed(tokens: number, streamedMs: number): number | undefined {
+export function writingSpeed(
+  counted: number,
+  streamedMs: number,
+  chars = 0
+): number | undefined {
+  const tokens = arrivedTokens(counted, chars)
   if (!isMeaningfulSpeed(tokens, streamedMs)) return undefined
   return Math.round((tokens / (streamedMs / 1000)) * 10) / 10
 }

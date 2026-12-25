@@ -163,7 +163,7 @@ export async function streamAgentReply(
       const { done, value } = await reader.read()
       if (done) break
       const chunk = value as UIMessageChunk & Record<string, unknown>
-      input.onStreamActivity?.()
+      input.onStreamActivity?.(String(chunk.delta ?? chunk.inputTextDelta ?? '').length)
       switch (chunk.type) {
         case 'text-delta':
           said.add(String(chunk.delta ?? ''))

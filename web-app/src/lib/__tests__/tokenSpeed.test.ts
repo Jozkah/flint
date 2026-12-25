@@ -73,6 +73,21 @@ describe('generationSpeed', () => {
     expect(got!.tokenSpeed).toBeCloseTo(99.9, 1)
   })
 
+  it('does not time thinking that was counted but never sent', () => {
+    // vLLM over the Responses protocol: 156 characters of answer in 233 ms,
+    // 622 output tokens. It read as 2,670 tokens per second.
+    const got = generationSpeed({ outputTokens: 622, chars: 156, decodeMs: 233, steps: 1 })!
+    expect(got).toMatchObject({ tokenCount: 622, source: 'estimated' })
+    expect(got.tokenSpeed).toBeCloseTo(163, 0)
+    // The time that goes with the whole count, for the average over replies.
+    expect(got.durationMs / 1000).toBeCloseTo(622 / got.tokenSpeed, 1)
+  })
+
+  it('believes a count that fits into what arrived', () => {
+    const got = generationSpeed({ outputTokens: 301, chars: 420, decodeMs: 2000, steps: 1 })!
+    expect(got).toMatchObject({ tokenSpeed: 150, source: 'measured', durationMs: 2000 })
+  })
+
   it('says nothing when there is nothing to divide by', () => {
     expect(generationSpeed({ outputTokens: 50, decodeMs: 0 })).toBeNull()
     expect(generationSpeed({ outputTokens: 0, chars: 0, decodeMs: 1000 })).toBeNull()
