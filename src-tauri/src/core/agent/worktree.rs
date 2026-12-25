@@ -1461,6 +1461,14 @@ pub(crate) fn remove_checkout(repo: &Path, path: &Path) -> Result<(), String> {
     if path.join(".git").is_dir() {
         return Err(format!("{} is a repository of its own, so it is not removed", path.display()));
     }
+    if path.exists() && !is_worktree_of(path, repo) {
+        return Err(format!(
+            "Git cannot read {} as a worktree of {}, so nobody can say what work it holds and it is not removed. \
+             `git worktree repair`, run in the project, may mend it",
+            path.display(),
+            repo.display()
+        ));
+    }
     if run(path, &["rev-parse", "--absolute-git-dir"]).is_ok_and(|dir| Path::new(&dir).join("locked").exists()) {
         return Err(format!("{} is locked (`git worktree lock`), so it is not removed", path.display()));
     }
@@ -1646,8 +1654,21 @@ pub fn list(repo: &Path, worktrees_root: &Path) -> Vec<WorktreeRecord> {
         }
     }
     flush(&mut path, &mut head, &mut branch, &mut found);
+    // Git knows where they are, but not they where it is.
+    if found.iter().any(|record| is_cut_off(Path::new(&record.path))) {
+        let _ = run(repo, &["worktree", "repair"]);
+    }
     found.sort_by(|a, b| a.path.cmp(&b.path));
     found
+}
+
+/// Whether the worktree at `path` points to a repository that is not there: the
+/// project was moved or renamed since. Git can say nothing of what it holds then.
+fn is_cut_off(path: &Path) -> bool {
+    let Ok(link) = std::fs::read_to_string(path.join(".git")) else {
+        return false;
+    };
+    link.trim().strip_prefix("gitdir:").is_some_and(|dir| !path.join(dir.trim()).exists())
 }
 
 /// The namespace every branch Flint creates lives under.
@@ -3042,6 +3063,45 @@ a.txt
         assert!(!worktree.exists());
         assert!(packages.join("left-pad").join("index.js").exists(), "the user's own packages are gone");
         assert!(run(&f.repo, &["rev-parse", "--verify", &format!("refs/heads/{}", record.branch)]).is_err());
+    }
+
+    /// The project folder was renamed: its worktrees still point to where it was,
+    /// and Git could not say what is in them.
+    #[test]
+    fn a_worktree_of_a_project_that_was_moved_keeps_its_work() {
+        let f = fixture();
+        let made = ensure(&f.repo, &f.worktrees, "session-1").expect("create");
+        std::fs::write(Path::new(&made.path).join("a.txt"), "not committed").unwrap();
+        let moved = f._dir.path().join("renamed");
+        std::fs::rename(&f.repo, &moved).unwrap();
+
+        let found = list(&moved, &f.worktrees);
+        let [record] = &found[..] else { panic!("{found:?}") };
+        ensure_owned(record, &f.worktrees).expect("listed");
+        assert_eq!(pending(record), ["a.txt"]);
+        let error = discard(record, false).expect_err("it holds work");
+        assert!(error.contains("a.txt"), "{error}");
+        assert!(Path::new(&record.path).join("a.txt").exists());
+
+        discard(record, true).expect("said so");
+        assert!(!Path::new(&record.path).exists());
+        assert!(moved.join("a.txt").exists());
+    }
+
+    #[test]
+    fn a_folder_that_is_no_worktree_of_the_project_is_not_removed() {
+        let f = fixture();
+        let record = ensure(&f.repo, &f.worktrees, "session-1").expect("create");
+        let path = Path::new(&record.path);
+        std::fs::write(path.join("a.txt"), "not committed").unwrap();
+        std::fs::write(path.join(".git"), "gitdir: /nowhere/.git/worktrees/x").unwrap();
+        let error = discard(&record, true).expect_err("Git cannot read it");
+        assert!(error.contains("git worktree repair"), "{error}");
+        assert!(path.join("a.txt").exists());
+
+        std::fs::remove_file(path.join(".git")).unwrap();
+        assert!(discard(&record, true).is_err());
+        assert!(path.join("a.txt").exists());
     }
 
     #[test]
