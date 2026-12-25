@@ -36,6 +36,46 @@ struct Found {
     rest: String,
 }
 
+/// How the id of a call made out of text begins.
+const OF_TEXT: &str = "call_text_";
+
+/// What the conversation says about calls in a code block: whether they are
+/// what the answer shows, not calls to make.
+#[derive(Default)]
+struct Shown {
+    /// The server reads the calls of this model, or the person writes about
+    /// calls.
+    always: bool,
+    /// Those made before. Here one is again, so it was meant to be shown.
+    made: Vec<(String, Value)>,
+}
+
+impl Shown {
+    fn in_request(body: &Value) -> Self {
+        let messages = body["messages"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let made = messages.iter().filter_map(|m| m["tool_calls"].as_array()).flatten();
+        let read = made.clone().any(|call| !call["id"].as_str().unwrap_or_default().starts_with(OF_TEXT));
+        let asked = messages.iter().rfind(|m| m["role"] == "user").map(|m| &m["content"]);
+        let marked = |text: &Value| text.as_str().is_some_and(|text| find_marker(text, 0).is_some());
+        let about = asked.is_some_and(|content| {
+            marked(content) || content.as_array().into_iter().flatten().any(|part| marked(&part["text"]))
+        });
+        let made = made.filter_map(|call| {
+            let arguments = serde_json::from_str(call["function"]["arguments"].as_str()?).ok()?;
+            Some((call["function"]["name"].as_str()?.to_string(), arguments))
+        });
+        Self { always: read || about, made: made.collect() }
+    }
+
+    fn holds(&self, calls: &[Call]) -> bool {
+        let made = |call: &Call| {
+            let Ok(args) = &call.args else { return false };
+            self.made.iter().any(|(name, with)| *name == call.name && with.as_object() == Some(args))
+        };
+        self.always || calls.iter().all(made)
+    }
+}
+
 /// What a call begins with.
 const MARKERS: [&str; 19] = [
     "<tool_call>",
@@ -477,9 +517,11 @@ fn read(text: &str, tools: &Tools) -> Option<Found> {
 }
 
 /// The words before the calls in an answer, and the calls.
-fn convert(text: &str, tools: &Tools) -> Option<(String, Found)> {
+fn convert(text: &str, tools: &Tools, shown: &Shown) -> Option<(String, Found)> {
     if begins_as_call(text, tools) == Some(true) {
-        return bare_calls(text).map(|found| (String::new(), found));
+        let in_code = text.trim_start().starts_with("```");
+        let found = bare_calls(text).filter(|found| !in_code || !shown.holds(&found.calls));
+        return found.map(|found| (String::new(), found));
     }
     let mut from = 0;
     loop {
@@ -493,7 +535,7 @@ fn convert(text: &str, tools: &Tools) -> Option<(String, Found)> {
             return Some((text[..at].to_string(), found));
         }
         // One in code is shown where the block is closed after words, or words follow.
-        let Some(mut found) = found else { continue };
+        let Some(mut found) = found.filter(|found| !shown.holds(&found.calls)) else { continue };
         if within == Within::Code {
             found.rest = found.rest.trim_start_matches('`').trim_start().to_string();
         }
@@ -526,6 +568,7 @@ fn end_of_thoughts(text: &str) -> usize {
 #[derive(Default)]
 pub(super) struct Reader {
     tools: Tools,
+    examples: Shown,
     shown: String,
     held: String,
     /// There was text that is no call.
@@ -547,6 +590,7 @@ impl Reader {
             Some((tool.get("name")?.as_str()?.to_string(), types.collect()))
         });
         self.tools = named.collect();
+        self.examples = Shown::in_request(body);
     }
 
     /// What of the text so far can be shown.
@@ -598,7 +642,7 @@ impl Reader {
         let text = |key: &str| message.get(key).and_then(Value::as_str).unwrap_or_default();
         let content = text("content");
         let (thought, said) = content.split_at(end_of_thoughts(content));
-        let (kept, calls, left) = if let Some((words, found)) = convert(said, &self.tools) {
+        let (kept, calls, left) = if let Some((words, found)) = convert(said, &self.tools, &self.examples) {
             let gap = if words.is_empty() || found.rest.is_empty() { "" } else { "\n" };
             let kept = [thought, &words, gap, &found.rest].concat().trim().to_string();
             // One that was only shown may have held back words as well.
@@ -608,7 +652,7 @@ impl Reader {
         } else {
             // Some servers take a call for a part of the thoughts it ends.
             let thoughts = [text("reasoning_content"), thought.trim_end_matches("</think>")].concat();
-            match convert(&thoughts, &self.tools) {
+            match convert(&thoughts, &self.tools, &self.examples) {
                 Some((_, found))
                     if said.trim().is_empty()
                         && found.rest.is_empty()
@@ -622,7 +666,7 @@ impl Reader {
         let made = calls.into_iter().enumerate().map(|(n, call)| {
             let arguments = call.args.map_or_else(|written| written, |args| Value::Object(args).to_string());
             json!({
-                "id": format!("call_{n}"), "type": "function",
+                "id": format!("{OF_TEXT}{}_{n}", self.examples.made.len()), "type": "function",
                 "function": { "name": call.name, "arguments": arguments },
             })
         });
@@ -645,6 +689,51 @@ mod tests {
     #[test]
     fn every_token_is_known() {
         assert_eq!(TOKENS.len(), 8);
+    }
+
+    /// Asked for an example, a model shows a call in a code block and nothing
+    /// else. The run made it, the model wondered where the result came from,
+    /// showed it again, and so on.
+    #[test]
+    fn a_call_in_a_code_block_is_shown_where_the_conversation_says_so() {
+        let xml = "```xml\n<tool_call>{\"name\":\"look\",\"arguments\":{\"path\":\"a\"}}</tool_call>\n```";
+        let bare = "```json\n{\"name\":\"look\",\"arguments\":{\"path\":\"a\"}}\n```";
+        let user = |text: &str| json!({ "role": "user", "content": text });
+        let made = |id: &str, path: &str| {
+            let arguments = json!({ "path": path }).to_string();
+            json!({ "role": "assistant", "content": null, "tool_calls": [
+                { "id": id, "type": "function", "function": { "name": "look", "arguments": arguments } }
+            ]})
+        };
+        let calls = |text: &str, messages: Vec<Value>| {
+            let mut reader = Reader::default();
+            let tools = json!([{ "type": "function", "function": { "name": "look" } }]);
+            reader.offer("http://v100:8563/v1", &json!({ "tools": tools, "messages": messages }));
+            let mut shown = reader.show(text);
+            let mut completion = json!({ "choices": [{ "message": { "content": text }, "finish_reason": "stop" }] });
+            shown.push_str(&reader.make_calls(&mut completion));
+            let made = calls_of(&mut completion["choices"][0]["message"]);
+            assert_eq!(shown, if made.is_empty() { text } else { "" });
+            // Known again by its id as one the server did not read.
+            assert!(made.iter().all(|call| call["id"].as_str().unwrap().starts_with(OF_TEXT)));
+            made.len()
+        };
+        for text in [xml, bare] {
+            // Nothing says that it is an example.
+            assert_eq!(calls(text, vec![user("What is in a?")]), 1, "{text}");
+            assert_eq!(calls(text, vec![user("And now?"), made("call_text_1_0", "b")]), 1, "{text}");
+            // The same call was just made of text, and here it is again.
+            assert_eq!(calls(text, vec![user("Show me."), made("call_text_1_0", "a")]), 0, "{text}");
+            // The server reads the calls of this model.
+            assert_eq!(calls(text, vec![user("x"), made("call_ca98", "b"), user("Show me.")]), 0, "{text}");
+            // The person writes about calls, or did before.
+            let about = json!({ "role": "user", "content": [{ "type": "text", "text": "A <tool_call>?" }] });
+            assert_eq!(calls(text, vec![about.clone()]), 0, "{text}");
+            assert_eq!(calls(text, vec![about, user("Look at a.")]), 1, "{text}");
+        }
+        // Among words it is a call all the same.
+        let plain = "<tool_call>{\"name\":\"look\",\"arguments\":{\"path\":\"a\"}}</tool_call>";
+        assert_eq!(calls(plain, vec![user("A <tool_call>?"), made("call_ca98", "a")]), 1);
     }
 
     #[test]

@@ -32,6 +32,29 @@ interface Context {
   types: ArgTypes
   /** The request asked for words: calls are dropped. */
   mute: boolean
+  /** These, in a code block, are what the answer shows, not calls to make. */
+  shows: (calls: TextToolCall[]) => boolean
+}
+
+/** How the id of a call made out of text begins. */
+const OF_TEXT = 'call_text_'
+
+/** What the conversation says about calls in a code block: see `Context.shows`. */
+function shownIn(prompt: LanguageModelV3CallOptions['prompt']): Context['shows'] {
+  const made = prompt.flatMap((message) =>
+    message.role === 'assistant'
+      ? message.content.filter((part) => part.type === 'tool-call')
+      : []
+  )
+  const asked = prompt.filter((message) => message.role === 'user').pop()?.content ?? []
+  // The server reads the calls of this model, or the person writes about calls.
+  const always =
+    made.some((call) => !call.toolCallId.startsWith(OF_TEXT)) ||
+    asked.some((part) => part.type === 'text' && findMarker(part.text) !== -1)
+  // One that was made before, and here it is again, was meant to be shown.
+  const before = new Set(made.map((call) => call.toolName + JSON.stringify(call.input)))
+  return (calls) =>
+    always || calls.every((call) => before.has(call.name + JSON.stringify(call.args)))
 }
 
 function contextFor(params: LanguageModelV3CallOptions): Context | null {
@@ -49,13 +72,14 @@ function contextFor(params: LanguageModelV3CallOptions): Context | null {
       if (typeof type === 'string') types[tool.name][key] = type
     }
   }
-  return names.size > 0 ? { names, types, mute: params.toolChoice?.type === 'none' } : null
+  if (names.size === 0) return null
+  return { names, types, mute: params.toolChoice?.type === 'none', shows: shownIn(params.prompt) }
 }
 
 let counter = 0
 function callId(): string {
   counter += 1
-  return `call_text_${Date.now().toString(36)}_${counter}`
+  return `${OF_TEXT}${Date.now().toString(36)}_${counter}`
 }
 
 function toToolCallPart(call: TextToolCall) {
@@ -74,7 +98,8 @@ const runs = (call: TextToolCall, { names }: Context) =>
 function convert(text: string, context: Context): (Found & { before: string }) | null {
   if (beginsAsCall(text, context.names)) {
     const bare = parseBareCalls(text)
-    return bare && { before: '', ...bare }
+    const shown = bare && text.trimStart().startsWith('```') && context.shows(bare.calls)
+    return bare && !shown ? { before: '', ...bare } : null
   }
   for (let place = findCall(text); place; place = findCall(text, place.at + 1)) {
     const { at, within } = place
@@ -86,6 +111,7 @@ function convert(text: string, context: Context): (Found & { before: string }) |
     }
     // One in code is shown where the block is closed after words, or words follow.
     if (!parsed || (within === 'code' ? parsed.rest.replace(/^`+\s*/, '') : parsed.rest)) continue
+    if (context.shows(parsed.calls)) continue
     if (within === 'code') return { before: '', calls: parsed.calls, rest: '' }
     if (all) return { before: text.slice(0, at), calls: parsed.calls, rest: '' }
   }

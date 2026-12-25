@@ -162,6 +162,47 @@ describe('textToolCallMiddleware stream', () => {
     expect(content.flatMap((p) => (p.type === 'text' ? [p.text] : []))).toEqual([words.trim()])
   })
 
+  // Asked for an example, a model shows a call in a code block and nothing
+  // else. Flint ran it, the model wondered where the result came from, showed
+  // it again, and so on.
+  describe('of a call in a code block', () => {
+    const shown = '```xml\n<tool_call>{"name":"read_file","arguments":{"path":"a.ts"}}</tool_call>\n```'
+    const json = '```json\n{"name":"read_file","arguments":{"path":"a.ts"}}\n```'
+    const user = (text: string) => ({ role: 'user' as const, content: [{ type: 'text' as const, text }] })
+    const made = (toolCallId: string, path: string) => ({
+      role: 'assistant' as const,
+      content: [{ type: 'tool-call' as const, toolCallId, toolName: 'read_file', input: { path } }],
+    })
+    const calls = async (text: string, ...prompt: LanguageModelV3CallOptions['prompt']) => {
+      const parts = await run(text.split(/(?<=\s)/), { asks: { prompt } })
+      const whole = parts.flatMap((p) => (p.type === 'text-delta' ? p.delta : [])).join('')
+      const calls = parts.filter((p) => p.type === 'tool-call')
+      expect(whole).toBe(calls.length ? '' : text)
+      // Known again by its id as one the server did not read.
+      for (const call of calls) expect(call.toolCallId).toMatch(/^call_text_/)
+      return calls.length
+    }
+    it.each([shown, json])('makes a call where nothing says it is an example: %j', async (text) => {
+      expect(await calls(text, user('What is in a.ts?'))).toBe(1)
+      expect(await calls(text, user('And now?'), made('call_text_x_1', 'b.ts'))).toBe(1)
+    })
+    it.each([shown, json])('shows it where the same call was just made of text: %j', async (text) => {
+      expect(await calls(text, user('Show me a call.'), made('call_text_x_1', 'a.ts'))).toBe(0)
+    })
+    it.each([shown, json])('shows it where the server reads the calls of the model: %j', async (text) => {
+      expect(await calls(text, user('x'), made('call_ca98f56e', 'b.ts'), user('Show me a call.'))).toBe(0)
+    })
+    it.each([shown, json])('shows it where the person writes about calls: %j', async (text) => {
+      expect(await calls(text, user('What does a <tool_call> look like?'))).toBe(0)
+      expect(await calls(text, user('What does a <tool_call> look like?'), user('Read a.ts'))).toBe(1)
+    })
+    it('makes one written among words all the same', async () => {
+      const plain = 'I look.\n<tool_call>{"name":"read_file","arguments":{"path":"a.ts"}}</tool_call>'
+      const parts = await run([plain], { asks: { prompt: [user('A <tool_call>?'), made('call_1', 'a.ts')] } })
+      expect(parts.filter((p) => p.type === 'tool-call')).toHaveLength(1)
+    })
+  })
+
   it('makes no call to an unknown tool of a code block nobody closed', async () => {
     const text = `So:\n\`\`\`\n${unknown}`
     const parts = await run([...text])
