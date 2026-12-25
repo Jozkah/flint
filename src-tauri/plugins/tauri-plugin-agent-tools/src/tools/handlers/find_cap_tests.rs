@@ -61,7 +61,7 @@ async fn allow_large_has_a_ceiling_and_keeps_the_binary_refusal() {
     let huge = std::fs::File::create(root.join("huge.bin")).unwrap();
     huge.set_len(READ_MAX_BYTES_ALLOW_LARGE + 1).unwrap();
     drop(huge);
-    std::fs::write(root.join("blob.bin"), [0xffu8, 0xfe, 0x00, 0x80]).unwrap();
+    std::fs::write(root.join("blob.bin"), [0x00u8, 0x9f, 0x92, 0x96]).unwrap();
     let args = |p: &str| serde_json::json!({"path": p, "allow_large": true});
 
     let (out, _) = read(&args("huge.bin"), &root, None, &[]).await;

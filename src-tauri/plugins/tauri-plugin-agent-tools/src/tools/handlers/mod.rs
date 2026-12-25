@@ -780,7 +780,7 @@ pub async fn stage_change(
     let prior = match tokio::fs::read(&target).await {
         // Text only. A binary file has no lines to review, and refusing to
         // stage it is not refusing the write -- the prompt still shows it.
-        Ok(bytes) => Some(String::from_utf8(bytes).ok()?),
+        Ok(bytes) => Some(super::text_encoding::decode(bytes)?.text),
         Err(_) => None,
     };
     let proposed = match tool.name {
@@ -815,8 +815,11 @@ pub async fn preview_diff(
                 return None;
             }
             let prior = match arg_str(args, "path") {
-                Some(p) => tokio::fs::read_to_string(resolve_path(project_root, scratch, p))
+                Some(p) => tokio::fs::read(resolve_path(project_root, scratch, p))
                     .await
+                    .ok()
+                    .and_then(super::text_encoding::decode)
+                    .map(|decoded| decoded.text)
                     .unwrap_or_default(),
                 None => String::new(),
             };

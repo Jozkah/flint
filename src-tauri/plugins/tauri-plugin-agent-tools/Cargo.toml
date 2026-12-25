@@ -22,6 +22,9 @@ test-default-trusted = []
 [dependencies]
 async-trait = "0.1"
 base64 = "0.22"
+# Text files that are not UTF-8, as the document parser reads them.
+chardetng = "0.1"
+encoding_rs = "0.8"
 glob = "0.3"
 ignore = "0.4"
 regex = "1"

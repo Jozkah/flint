@@ -1160,8 +1160,7 @@ async fn read_extension_fallback_catches_a_misnamed_image() {
 #[tokio::test]
 async fn read_image_with_offset_falls_back_to_text_error() {
     let root = unique_root();
-    let bytes: Vec<u8> = vec![0x89, b'P', b'N', b'G'];
-    std::fs::write(root.join("pic.png"), &bytes).unwrap();
+    std::fs::write(root.join("pic.png"), b"\x89PNG\r\n\x1a\n").unwrap();
     let out = execute_builtin(
         lookup("read").unwrap(),
         &json!({"path": "pic.png", "offset": 1, "limit": 1}),
@@ -3424,13 +3423,43 @@ fn file_tool_relative_paths_follow_the_shell_into_the_worktree() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
+/// A script of SQL Server or a CSV of Excel was a "Binary file" to `read`, and
+/// `edit` refused it.
+#[tokio::test]
+async fn a_text_that_is_not_utf_8_is_read_and_edited_in_its_own_encoding() {
+    use crate::tools::text_encoding::encode;
+    let root = unique_root();
+    let text = "Straße: Hauptweg\r\nStadt: Köln\r\n";
+    for (name, encoding) in [("wide.sql", encoding_rs::UTF_16LE), ("ansi.csv", encoding_rs::WINDOWS_1252)] {
+        std::fs::write(root.join(name), encode(text, encoding).unwrap()).unwrap();
+        let (read, _) = read(&serde_json::json!({ "path": name }), &root, None, &[]).await;
+        assert!(read.starts_with(text), "{read}");
+        assert!(read.contains(&format!("[{name} is {} text", encoding.name())), "{read}");
+
+        let args = |new: &str| serde_json::json!({ "path": name, "edits": [{ "old_string": "Köln", "new_string": new }] });
+        let (tool, shown) = (lookup("edit").unwrap(), args("Bonn"));
+        let store = root.join("store");
+        let ctx = ToolContext::new(&root, &store, &[]);
+        assert!(super::preview_diff(tool, &shown, &ctx).await.unwrap().contains("Stadt: Köln"));
+        assert!(stage_change(tool, &shown, &ctx).await.is_some());
+        let done = edit(&args("Bonn\nLand: €"), &root, None, false, &[]).await;
+        assert!(done.starts_with("Applied 1 edit"), "{done}");
+        let now = "Straße: Hauptweg\r\nStadt: Bonn\r\nLand: €\r\n";
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), encode(now, encoding).unwrap());
+    }
+    let args = serde_json::json!({ "path": "ansi.csv", "edits": [{ "old_string": "Bonn", "new_string": "東京" }] });
+    let refused = edit(&args, &root, None, false, &[]).await;
+    assert!(refused.contains("windows-1252 text, which has no character `東`"), "{refused}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn read_and_ls_explain_the_common_mistakes() {
     let root = unique_root();
     std::fs::create_dir_all(root.join("dir")).unwrap();
     std::fs::write(root.join(".git"), "gitdir: C:/elsewhere\n").unwrap();
     std::fs::write(root.join("plain.txt"), "x").unwrap();
-    std::fs::write(root.join("blob.bin"), [0xff_u8, 0xfe, 0x00, 0x80]).unwrap();
+    std::fs::write(root.join("blob.bin"), [0x00_u8, 0x9f, 0x92, 0x96]).unwrap();
 
     let (missing, _) = read(&serde_json::json!({"path": "nope.md"}), &root, None, &[]).await;
     assert!(

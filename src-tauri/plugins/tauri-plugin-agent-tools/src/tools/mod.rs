@@ -37,6 +37,7 @@ pub mod handlers;
 pub mod patch_format;
 pub(crate) mod nofollow;
 pub mod syntax_check;
+pub mod text_encoding;
 pub mod host_tools;
 pub mod image;
 pub mod ocr;

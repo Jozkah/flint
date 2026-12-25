@@ -186,7 +186,7 @@ async fn commit(steps: &[Step]) -> Result<(), String> {
     let mut done: Vec<&Step> = Vec::new();
     for step in steps {
         let result = match step {
-            Step::Write { at, content, .. } => write_no_follow(at, content)
+            Step::Write { at, content, .. } => write_no_follow(at, content.as_str())
                 .await
                 .map_err(|e| format!("{}: {e}.", at.display())),
             Step::Remove { at, .. } => tokio::fs::remove_file(at)

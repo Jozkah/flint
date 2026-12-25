@@ -8003,6 +8003,8 @@ dependencies = [
  "ashpd",
  "async-trait",
  "base64 0.22.1",
+ "chardetng",
+ "encoding_rs",
  "futures-util",
  "glob",
  "hex",

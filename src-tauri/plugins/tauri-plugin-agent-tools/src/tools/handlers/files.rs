@@ -2,6 +2,7 @@
 //! guard and the no-follow helpers they share.
 
 use super::*;
+use crate::tools::text_encoding::{self, Decoded};
 
 pub(super) async fn read_or_list(
     args: &serde_json::Value,
@@ -288,14 +289,11 @@ pub(super) async fn read(
         }
     }
 
-    let content = match String::from_utf8(bytes) {
-        Ok(c) => c,
-        Err(_) => {
-            return (
-                format!("ERROR: Binary file ({total_bytes} bytes); read only returns text."),
-                None,
-            )
-        }
+    let Some(Decoded { text: content, encoding }) = text_encoding::decode(bytes) else {
+        return (
+            format!("ERROR: Binary file ({total_bytes} bytes); read only returns text."),
+            None,
+        );
     };
 
     let selected = if offset.is_some() || limit.is_some() {
@@ -320,12 +318,16 @@ pub(super) async fn read(
         content
     };
 
-    let out = cap_output(
+    let mut out = cap_output(
         &selected,
         MAX_LINES,
         MAX_BYTES,
         "\n[truncated: use offset/limit to read more]",
     );
+    if encoding != encoding_rs::UTF_8 {
+        let name = encoding.name();
+        out.push_str(&format!("\n[{path} is {name} text. `edit` keeps that; `write` would make it UTF-8.]"));
+    }
     // File text that happens to start with "ERROR" reads like a handler
     // failure to `classify_tool`; say that this one succeeded (Jozkah/jan#62).
     if out.trim_start().starts_with("ERROR") {
@@ -736,10 +738,10 @@ pub(super) async fn edit(
             return format!("ERROR: {shown}: {e}");
         }
     }
-    let content = match read_no_follow(&open_at).await {
-        Ok(bytes) => match String::from_utf8(bytes) {
-            Ok(c) => c,
-            Err(_) => return format!("ERROR: {shown}: stream did not contain valid UTF-8"),
+    let Decoded { text: content, encoding } = match read_no_follow(&open_at).await {
+        Ok(bytes) => match text_encoding::decode(bytes) {
+            Some(decoded) => decoded,
+            None => return format!("ERROR: {shown}: stream did not contain valid UTF-8"),
         },
         Err(e) if nofollow::is_link_refused(&e) => return swapped_link("edit", path),
         Err(e) => return format!("ERROR: {shown}: {e}"),
@@ -748,8 +750,18 @@ pub(super) async fn edit(
         Ok(content) => content,
         Err(message) => return message,
     };
+    let bytes = match text_encoding::encode(&content, encoding) {
+        Ok(bytes) => bytes,
+        Err(lacks) => {
+            return format!(
+                "ERROR: {shown} is {} text, which has no character `{lacks}`. Use characters it has, or write \
+                 the whole file anew, which makes it UTF-8.",
+                encoding.name()
+            )
+        }
+    };
 
-    match write_no_follow(&open_at, &content).await {
+    match write_no_follow(&open_at, bytes).await {
         Ok(()) => format!("Applied {} edit(s) to {shown}", edits.len()),
         Err(e) if nofollow::is_link_refused(&e) => swapped_link("edit", path),
         Err(e) => format!("ERROR: {shown}: {e}"),
@@ -771,9 +783,9 @@ pub(super) fn resolved_for_open(target: &Path) -> Result<PathBuf, String> {
 /// holds no links; the replace walks it without following one, so a link
 /// swapped into a parent or the leaf after the checks is refused rather than
 /// followed (Jozkah/jan#192, janhq/jan#9424).
-pub(super) async fn write_no_follow(path: &Path, content: &str) -> std::io::Result<()> {
+pub(super) async fn write_no_follow(path: &Path, content: impl Into<Vec<u8>>) -> std::io::Result<()> {
     let path = path.to_path_buf();
-    let bytes = content.as_bytes().to_vec();
+    let bytes = content.into();
     tokio::task::spawn_blocking(move || nofollow::write_atomic(&path, &bytes))
         .await
         .map_err(std::io::Error::other)?
