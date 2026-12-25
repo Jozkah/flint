@@ -1409,6 +1409,8 @@
     "openCoordinator": "Apri il coordinatore",
     "openTask": "Apri",
     "retry": "Riprova",
+    "checkAgain": "Ricontrolla",
+    "accept": "Accetta comunque",
     "skip": "Salta",
     "skipConfirm": "Saltare questa attività? La campagna prosegue senza.",
     "stop": "Interrompi",

@@ -43,7 +43,7 @@ function TaskRow({ task, all, run }: { task: CampaignTaskWire; all: CampaignWire
   const model = taskModel(task)
   const { word, waitingFor } = wordOf(model, all.map(taskModel))
   const can = taskActionsOf(model)
-  const hot = ['awaiting_input', 'awaiting_approval', 'failed', 'conflict'].includes(task.status)
+  const hot = can.accept || ['awaiting_input', 'awaiting_approval', 'failed', 'conflict'].includes(task.status)
   const moving = ['running', 'verifying', 'completed'].includes(task.status)
   return (
     <div className="frame cptask" data-testid="campaign-task" data-status={task.status}>
@@ -65,6 +65,16 @@ function TaskRow({ task, all, run }: { task: CampaignTaskWire; all: CampaignWire
         {can.retry && (
           <button type="button" className="btn sm pri" onClick={() => run('retry', task.id, t('campaigns.taskRetried'))}>
             {t('campaigns.retry')}
+          </button>
+        )}
+        {can.accept && (
+          <button type="button" className="btn sm pri" onClick={() => run('verify', task.id, t('campaigns.word.checking'))}>
+            {t('campaigns.checkAgain')}
+          </button>
+        )}
+        {can.accept && (
+          <button type="button" className="btn sm" onClick={() => run('accept', task.id, t('campaigns.word.ready'))}>
+            {t('campaigns.accept')}
           </button>
         )}
         {can.skip && (

@@ -1427,6 +1427,8 @@
     "openCoordinator": "Otwórz koordynatora",
     "openTask": "Otwórz",
     "retry": "Ponów",
+    "checkAgain": "Sprawdź ponownie",
+    "accept": "Zaakceptuj mimo to",
     "skip": "Pomiń",
     "skipConfirm": "Pominąć to zadanie? Kampania będzie kontynuowana bez niego.",
     "stop": "Zatrzymaj",

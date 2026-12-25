@@ -1409,6 +1409,8 @@
     "openCoordinator": "Mở bộ điều phối",
     "openTask": "Mở",
     "retry": "Thử lại",
+    "checkAgain": "Kiểm tra lại",
+    "accept": "Vẫn chấp nhận",
     "skip": "Bỏ qua",
     "skipConfirm": "Bỏ qua tác vụ này? Chiến dịch sẽ tiếp tục mà không có nó.",
     "stop": "Dừng",

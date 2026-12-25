@@ -1427,6 +1427,8 @@
     "openCoordinator": "Otevřít koordinátora",
     "openTask": "Otevřít",
     "retry": "Zkusit znovu",
+    "checkAgain": "Zkontrolovat znovu",
+    "accept": "Přesto přijmout",
     "skip": "Přeskočit",
     "skipConfirm": "Přeskočit tento úkol? Kampaň bude pokračovat bez něj.",
     "stop": "Zastavit",

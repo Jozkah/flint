@@ -107,6 +107,34 @@ describe('phone Campaigns', () => {
     )
   })
 
+  // Skip was the only button here, and it drops the finished work.
+  it('says why a check could not decide, and offers to check again or accept', async () => {
+    const client = useFixtures({
+      'campaigns.get': detail(
+        campaign({
+          tasks: [
+            task({ id: 'a', title: 'Link the pages', status: 'completed', verdict: 'BLOCKED', sessionId: 'sa', detail: 'verification blocked: no contents for docs/bees.md' }),
+            task({ id: 'b', title: 'Being checked', status: 'completed', sessionId: 'sb' }),
+          ],
+        })
+      ),
+      'approvals.campaign.act': { ok: true },
+    })
+    resetApp({ name: 'campaign', id: 'c1' })
+    render(<Shell />)
+    const needs = await screen.findByTestId('campaign-group-needs-you', {}, T)
+    expect(within(needs).getByText(/no contents for docs\/bees.md/)).toBeInTheDocument()
+    fireEvent.click(within(needs).getByRole('button', { name: 'Check again' }))
+    await waitFor(() =>
+      expect(client.rpc).toHaveBeenCalledWith('approvals.campaign.act', { id: 'c1', action: 'verify', taskId: 'a' })
+    )
+    fireEvent.click(within(needs).getByRole('button', { name: 'Accept anyway' }))
+    await waitFor(() =>
+      expect(client.rpc).toHaveBeenCalledWith('approvals.campaign.act', { id: 'c1', action: 'accept', taskId: 'a' })
+    )
+    expect(screen.getAllByRole('button', { name: 'Check again' })).toHaveLength(1)
+  })
+
   it('cancel asks first; Pause is the lead button while nothing needs the person', async () => {
     const client = useFixtures({
       'campaigns.get': detail(

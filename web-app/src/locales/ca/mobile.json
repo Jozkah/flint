@@ -1409,6 +1409,8 @@
     "openCoordinator": "Obre el coordinador",
     "openTask": "Obre",
     "retry": "Torna-ho a provar",
+    "checkAgain": "Comprova-ho un altre cop",
+    "accept": "Accepta igualment",
     "skip": "Omet",
     "skipConfirm": "Ometre aquesta tasca? La campanya continua sense ella.",
     "stop": "Atura",
