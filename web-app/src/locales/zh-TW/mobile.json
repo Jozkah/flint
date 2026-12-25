@@ -1391,6 +1391,8 @@
     "openCoordinator": "開啟協調器",
     "openTask": "開啟",
     "retry": "重試",
+    "checkAgain": "重新檢查",
+    "accept": "仍然接受",
     "skip": "略過",
     "skipConfirm": "要略過此任務嗎？戰役會在沒有它的情況下繼續。",
     "stop": "停止",

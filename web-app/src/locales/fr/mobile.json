@@ -1409,6 +1409,8 @@
     "openCoordinator": "Ouvrir le coordinateur",
     "openTask": "Ouvrir",
     "retry": "Réessayer",
+    "checkAgain": "Vérifier de nouveau",
+    "accept": "Accepter quand même",
     "skip": "Passer",
     "skipConfirm": "Passer cette tâche ? La campagne continue sans elle.",
     "stop": "Arrêter",

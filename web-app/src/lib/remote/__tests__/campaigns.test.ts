@@ -55,6 +55,8 @@ describe('campaign handlers', () => {
     for (const params of [
       { id: 'c1', action: 'delete' },
       { id: 'c1', action: 'retry' },
+      { id: 'c1', action: 'accept' },
+      { id: 'c1', action: 'verify' },
       { action: 'pause' },
       { id: '', action: 'pause' },
     ]) {

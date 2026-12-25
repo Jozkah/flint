@@ -27,12 +27,14 @@ export const CAMPAIGN_ACTIONS: readonly CampaignActionWire[] = [
   'finalize',
   'apply',
   'retry',
+  'verify',
+  'accept',
   'skip',
   'stop',
 ]
 
 /** Actions that name a task. */
-const TASK_ACTIONS: readonly CampaignActionWire[] = ['retry', 'skip', 'stop']
+const TASK_ACTIONS: readonly CampaignActionWire[] = ['retry', 'verify', 'accept', 'skip', 'stop']
 
 const rec = (v: unknown): Record<string, unknown> =>
   typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {}
