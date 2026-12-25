@@ -70,6 +70,16 @@ pub(super) fn is_one(said: &str, status: Option<u16>) -> bool {
             && !says(&OF_THE_REQUEST))
 }
 
+/// What the log says of a failure. This one quotes what the model wrote, which is
+/// not for whoever gets to read the log.
+pub(super) fn for_the_log(said: &str) -> &str {
+    if is_one(said, None) {
+        "the reply could not be read"
+    } else {
+        said
+    }
+}
+
 /// Both ends of what the server says: the fault is named before or after what it
 /// quotes.
 pub(super) fn in_short(said: &str) -> String {
@@ -115,6 +125,13 @@ pub(super) fn tell(body: &mut Value, fault: &str, goes_on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_model_wrote_is_not_for_the_log() {
+        let quoted = r#"500: error parsing tool call: raw='{"text": "private"', err=unexpected end of JSON input"#;
+        assert_eq!(for_the_log(quoted), "the reply could not be read");
+        assert_eq!(for_the_log("503: overloaded"), "503: overloaded");
+    }
 
     #[test]
     fn the_words_tell_a_reply_from_a_request() {

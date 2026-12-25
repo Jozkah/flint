@@ -135,7 +135,7 @@ pub(super) async fn see_through<'a>(
         reply.broke_off(body);
         log::warn!(
             "agent: a reply broke off ({}) -- picking it up in {}ms ({tried}/{most})",
-            ended.error,
+            unreadable::for_the_log(&ended.error),
             delay.as_millis()
         );
         reply.fault = ended.unreadable;

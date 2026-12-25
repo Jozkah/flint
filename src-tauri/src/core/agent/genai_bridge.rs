@@ -1703,7 +1703,7 @@ async fn back_off(
     let (attempt, max_attempts) = (tried.attempts + 1, tried.attempts + (limit - count));
     log::warn!(
         "genai: {} -- retrying in {}ms (attempt {attempt}/{max_attempts})",
-        state.last_err,
+        unreadable::for_the_log(&state.last_err),
         delay.as_millis()
     );
     // The TUI mutes the log, so the warning above never
