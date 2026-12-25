@@ -174,6 +174,63 @@ describe('a reply that outlives the question', () => {
     expect(store().grantFor(SESSION)?.grantId).toBe('grant-second')
   })
 
+  // A session holds one grant, and a new one ends the old one. After a reload the
+  // campaign's runner and the page asked for the same right one after the other,
+  // and the run that had begun with the first could not write a single file.
+  it('is asked for once when the same right is wanted twice', async () => {
+    let answer = (_id: string) => {}
+    bindings.directEditAuthorize.mockReturnValueOnce(new Promise<string>((done) => (answer = done)))
+    const runner = store().authorize(SESSION, FOLDER, DATA, [])
+    const page = store().authorize(SESSION, FOLDER, DATA)
+    answer('grant-1')
+    const grant = { sessionId: SESSION, folder: FOLDER, grantId: 'grant-1' }
+    expect(await runner).toEqual({ ok: true, grant })
+    expect(await page).toEqual({ ok: true, grant })
+    expect(await store().authorize(SESSION, FOLDER, DATA, [])).toEqual({ ok: true, grant })
+    expect(bindings.directEditAuthorize).toHaveBeenCalledTimes(1)
+    expect(bindings.directEditRevoke).not.toHaveBeenCalled()
+
+    // Another folder, more folders or fewer rights are another question.
+    await store().authorize(SESSION, FOLDER, DATA, ['/extra'])
+    await store().authorize(SESSION, FOLDER, DATA, ['/extra'], false)
+    await store().authorize(SESSION, '/other', DATA)
+    expect(bindings.directEditAuthorize).toHaveBeenCalledTimes(4)
+  })
+
+  it('is asked for again while another question is on its way', async () => {
+    await store().authorize(SESSION, FOLDER, DATA)
+    let answer = (_id: string) => {}
+    bindings.directEditAuthorize.mockReturnValueOnce(new Promise<string>((done) => (answer = done)))
+    const less = store().authorize(SESSION, FOLDER, DATA, ['/extra'], false)
+    bindings.directEditAuthorize.mockResolvedValueOnce('grant-3')
+    const back = store().authorize(SESSION, FOLDER, DATA)
+    answer('grant-2')
+    expect(await less).toEqual({ ok: false, reason: 'superseded' })
+    expect(await back).toMatchObject({ grant: { grantId: 'grant-3' } })
+    expect(store().grantFor(SESSION)?.grantId).toBe('grant-3')
+  })
+
+  it('is asked for anew once it was taken back, also on its way', async () => {
+    let answer = (_id: string) => {}
+    bindings.directEditAuthorize.mockReturnValueOnce(new Promise<string>((done) => (answer = done)))
+    const first = store().authorize(SESSION, FOLDER, DATA)
+    await store().revokeSession(SESSION)
+    bindings.directEditAuthorize.mockResolvedValueOnce('grant-2')
+    expect(await store().authorize(SESSION, FOLDER, DATA)).toMatchObject({ grant: { grantId: 'grant-2' } })
+    answer('grant-1')
+    expect(await first).toEqual({ ok: false, reason: 'superseded' })
+    expect(bindings.directEditRevoke).toHaveBeenCalledWith('grant-1')
+
+    await store().revokeSession(SESSION)
+    bindings.directEditAuthorize.mockResolvedValueOnce('grant-3')
+    expect(await store().authorize(SESSION, FOLDER, DATA)).toMatchObject({ grant: { grantId: 'grant-3' } })
+    // One that was refused may be asked for again too.
+    store().forget(SESSION)
+    bindings.directEditAuthorize.mockRejectedValueOnce(new Error('busy')).mockResolvedValueOnce('grant-4')
+    expect(await store().authorize(SESSION, FOLDER, DATA)).toEqual({ ok: false, reason: 'busy' })
+    expect(await store().authorize(SESSION, FOLDER, DATA)).toMatchObject({ grant: { grantId: 'grant-4' } })
+  })
+
   it('is not superseded by another session asking', async () => {
     let releaseFirst: (id: string) => void = () => {}
     bindings.directEditAuthorize.mockReturnValueOnce(
