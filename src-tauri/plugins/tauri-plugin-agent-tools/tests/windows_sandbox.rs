@@ -20,7 +20,7 @@ use tauri_plugin_agent_tools::tools::appcontainer;
 /// The confined-spawn helper cargo built for this test run.
 const HELPER: &str = env!("CARGO_BIN_EXE_jan-sandbox-helper");
 
-/// A workspace and scratch for one scenario, under the system temp directory.
+/// A workspace and scratch for one scenario.
 struct Sandbox {
     root: PathBuf,
     workspace: PathBuf,
@@ -38,7 +38,11 @@ fn long_lower(path: &Path) -> String {
 
 impl Sandbox {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
+        Self::under(&std::env::temp_dir(), name)
+    }
+
+    fn under(folder: &Path, name: &str) -> Self {
+        let root = folder.join(format!(
             "jan-sandbox-test-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -754,6 +758,37 @@ fn node_starts_programs_and_finds_real_paths_in_the_sandbox() {
     ] {
         assert!(said.contains(part), "{part} is missing in {said}");
     }
+}
+
+/// The program itself is a linked one here, and the project is on another drive than
+/// the temp folder where the machine has two: no file of it is opened by a path
+/// without a link, by which the letter of the drive was learned. No package that a
+/// linked one needs was found then, and `vitest` of a pnpm project did not start.
+#[test]
+fn a_program_that_pnpm_linked_finds_its_packages_on_any_drive() {
+    let sandbox = Sandbox::under(Path::new(env!("CARGO_TARGET_TMPDIR")), "drive");
+    if !sandbox.cmd("node --version").status.success() {
+        eprintln!("skipped: no Node that the sandbox can start");
+        return;
+    }
+    let store = sandbox.workspace.join(r"node_modules\.pnpm\a@1\node_modules");
+    for (file, code) in [
+        ("a/main.js", "console.log('cjs a+' + require('b'), require('module').registerHooks ? 'hooks' : '')"),
+        ("a/main.mjs", "import './part.mjs'"),
+        ("a/part.mjs", "import b from 'b'; console.log('esm a+' + b)"),
+        ("b/index.js", "module.exports = 'b'"),
+    ] {
+        let file = store.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, code).unwrap();
+    }
+    let linked = sandbox.cmd(r"mklink /J node_modules\a node_modules\.pnpm\a@1\node_modules\a");
+    assert!(linked.status.success(), "{}", text(&linked));
+    let found = text(&sandbox.cmd(r"node node_modules\a\main.js & node node_modules\a\main.mjs"));
+    assert!(found.contains("cjs a+b"), "{found}");
+    assert!(!found.contains("hooks") || found.contains("esm a+b"), "{found}");
+    let real = text(&sandbox.cmd("node -p require('fs').realpathSync.native('node_modules/a')"));
+    assert!(real.trim().to_lowercase().ends_with(r"\.pnpm\a@1\node_modules\a"), "{real}");
 }
 
 /// Fix the permissions `path` has now on it, as Windows does with a file that is

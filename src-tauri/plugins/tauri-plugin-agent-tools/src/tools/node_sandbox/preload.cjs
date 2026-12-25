@@ -65,7 +65,7 @@ if (linked(process.cwd()) || (process.argv[1] && linked(path.dirname(path.resolv
   const { _findPath } = Module
   Module._findPath = function (request, paths, isMain) {
     const file = _findPath.call(this, request, paths, isMain)
-    return file && !isMain ? real(file) : file
+    return file && real(file)
   }
   if (Module.registerHooks) {
     const { fileURLToPath, pathToFileURL } = require('url')

@@ -32,6 +32,7 @@ extern "system" {
     fn VirtualProtect(at: Ptr, size: usize, new: u32, old: *mut u32) -> i32;
     fn GetLastError() -> u32;
     fn SetLastError(code: u32);
+    fn CloseHandle(handle: Ptr) -> i32;
     fn GetTempPathW(room: u32, to: *mut u16) -> u32;
     fn GetCurrentDirectoryW(room: u32, to: *mut u16) -> u32;
     fn GetTempFileNameW(dir: *const u16, prefix: *const u16, unique: u32, to: *mut u16) -> u32;
@@ -174,7 +175,7 @@ unsafe extern "system" fn create_file_w(
     let file = CreateFileW(name, access, share, sa, how, flags, like);
     let code = GetLastError();
     if file != INVALID_HANDLE {
-        learn_letter(name, file);
+        USED.fetch_or(letter_bit(name), Ordering::Relaxed);
     } else if code == ACCESS_DENIED && is_null_device(name) {
         let empty = empty_file(access, sa);
         if empty != INVALID_HANDLE {
@@ -225,10 +226,10 @@ unsafe fn empty_file(access: u32, sa: Ptr) -> Ptr {
     CreateFileW(file.as_ptr(), access | DELETE, SHARE_ALL, sa, OPEN_EXISTING, TEMPORARY_AND_GONE_ON_CLOSE, null_mut())
 }
 
-/// Which device a drive letter stands for: `\Device\HarddiskVolume3` for `C`.
+/// The letters of the drives that files were opened on, a bit for each.
+static USED: AtomicU32 = AtomicU32::new(0);
+/// Which device has which of them: `\Device\HarddiskVolume3` is `C`.
 static LETTERS: Mutex<Vec<(Vec<u16>, u8)>> = Mutex::new(Vec::new());
-/// The letters in there, a bit for each, to be asked without the lock.
-static KNOWN: AtomicU32 = AtomicU32::new(0);
 
 unsafe fn name_of(file: Ptr, how: u32) -> Vec<u16> {
     let mut name = vec![0u16; LONGEST];
@@ -237,34 +238,58 @@ unsafe fn name_of(file: Ptr, how: u32) -> Vec<u16> {
     name
 }
 
-/// The container is not told which letter a device has. A file that was opened by
-/// its letter shows it, as long as no link led to another drive.
-unsafe fn learn_letter(name: *const u16, file: Ptr) {
-    let Some(name) = text(name) else { return };
+/// The bit of the drive letter that `name` starts with, 0 for a name without one.
+unsafe fn letter_bit(name: *const u16) -> u32 {
+    let Some(name) = text(name) else { return 0 };
     let name = if starts(name, r"\\?\") { &name[4..] } else { name };
-    let [letter, colon, path @ .., _] = name else { return };
-    let letter = match u8::try_from(*letter) {
-        Ok(c) if c.is_ascii_alphabetic() && *colon == u16::from(b':') => c.to_ascii_uppercase(),
-        _ => return,
-    };
-    let bit = 1u32 << (letter - b'A');
-    if KNOWN.load(Ordering::Relaxed) & bit != 0 {
-        return;
+    match name {
+        [letter, colon, ..] if *colon == u16::from(b':') => {
+            let at = lower(u32::from(*letter)).wrapping_sub(u32::from(b'a'));
+            if at < 26 {
+                1 << at
+            } else {
+                0
+            }
+        }
+        _ => 0,
     }
-    let fold = |c: &u16| if *c == u16::from(b'/') { u32::from(b'\\') } else { lower(u32::from(*c)) };
-    let mut path: Vec<u32> = path.iter().map(fold).collect();
-    while path.len() > 1 && path.last() == Some(&u32::from(b'\\')) {
-        path.pop();
+}
+
+/// The container is not told which letter a device has. It is one of those that
+/// files were opened by, or that of the current folder: the one by which the same
+/// path leads to the same device.
+unsafe fn letter_of(device: &[u16], path: &[u16]) -> Option<u8> {
+    let volume = device.strip_suffix(path).filter(|v| !v.is_empty() && !path.is_empty())?;
+    let known = |letters: &Vec<(Vec<u16>, u8)>| letters.iter().find(|(v, _)| v == volume).map(|(_, l)| *l);
+    if let Some(letter) = LETTERS.lock().ok().as_deref().and_then(known) {
+        return Some(letter);
     }
-    let plain = name_of(file, NAME_WITHOUT_VOLUME);
-    let device = name_of(file, NAME_OF_DEVICE);
-    if plain.is_empty() || device.len() <= plain.len() || !plain.iter().map(fold).eq(path) {
-        return;
-    }
+    let mut here = vec![0u16; LONGEST];
+    GetCurrentDirectoryW(LONGEST as u32, here.as_mut_ptr());
+    let used = USED.load(Ordering::Relaxed) | letter_bit(here.as_ptr());
+    let letter = (0..26u8).filter(|at| used & (1 << at) != 0).map(|at| b'A' + at).find(|letter| {
+        let name = with_letter(*letter, path);
+        let flags = BACKUP_SEMANTICS;
+        let file = CreateFileW(name.as_ptr(), READ_ATTRIBUTES, SHARE_ALL, null_mut(), OPEN_EXISTING, flags, null_mut());
+        if file == INVALID_HANDLE {
+            return false;
+        }
+        let same = name_of(file, NAME_OF_DEVICE).strip_suffix(path) == Some(volume);
+        CloseHandle(file);
+        same
+    })?;
     if let Ok(mut letters) = LETTERS.lock() {
-        letters.push((device[..device.len() - plain.len()].to_vec(), letter));
-        KNOWN.fetch_or(bit, Ordering::Relaxed);
+        letters.push((volume.to_vec(), letter));
     }
+    Some(letter)
+}
+
+/// `path` on the drive `letter`, with its NUL.
+fn with_letter(letter: u8, path: &[u16]) -> Vec<u16> {
+    let mut name: Vec<u16> = r"\\?\".encode_utf16().chain([u16::from(letter), u16::from(b':')]).collect();
+    name.extend_from_slice(path);
+    name.push(0);
+    name
 }
 
 unsafe extern "system" fn get_final_path_name(file: Ptr, to: *mut u16, room: u32, how: u32) -> u32 {
@@ -273,26 +298,18 @@ unsafe extern "system" fn get_final_path_name(file: Ptr, to: *mut u16, room: u32
         return len;
     }
     let code = GetLastError();
-    let device = name_of(file, how | NAME_OF_DEVICE);
-    let found = LETTERS.lock().ok().and_then(|letters| {
-        letters.iter().find_map(|(dev, letter)| {
-            let path = device.strip_prefix(&dev[..]).filter(|p| p.first() == Some(&u16::from(b'\\')))?;
-            let mut name: Vec<u16> = r"\\?\".encode_utf16().chain([u16::from(*letter), u16::from(b':')]).collect();
-            name.extend_from_slice(path);
-            Some(name)
-        })
-    });
-    let Some(name) = found else {
+    let path = name_of(file, how | NAME_WITHOUT_VOLUME);
+    let Some(letter) = letter_of(&name_of(file, how | NAME_OF_DEVICE), &path) else {
         SetLastError(code);
         return 0;
     };
     // As the system does it: the room it takes with its NUL, or the length without.
-    if to.is_null() || (room as usize) <= name.len() {
-        return name.len() as u32 + 1;
+    let name = with_letter(letter, &path);
+    if to.is_null() || (room as usize) < name.len() {
+        return name.len() as u32;
     }
     copy_nonoverlapping(name.as_ptr(), to, name.len());
-    *to.add(name.len()) = 0;
-    name.len() as u32
+    name.len() as u32 - 1
 }
 
 fn answered_here(import: &[u8]) -> Option<usize> {
