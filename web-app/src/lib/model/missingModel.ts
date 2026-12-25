@@ -7,7 +7,7 @@ import { i18n } from '@/i18n/react-i18next-compat'
  */
 
 /** "model", and its name if that comes next: a word that is not only letters. */
-const MODEL = String.raw`\bmodel:? (?:\S*[^\sa-z]\S* )?`
+const MODEL = String.raw`\bmodel:? (?:(?=\S*[^\sa-z])\S+ )?`
 const SAYS_SO = [
   // OpenAI, Groq, xAI, Qwen, vLLM; DeepSeek.
   new RegExp(String.raw`${MODEL}(?:does not|doesn.t|not) exist`, 'i'),

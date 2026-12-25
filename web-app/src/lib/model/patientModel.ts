@@ -338,7 +338,9 @@ async function untilWorthTrying(
 
   const delay = nextDelay(facts, request, attempt, elapsedMs)
   if (delay == null) throw markRetried(facts.unreadable ? unreadableFor(failure) : failure)
-  console.warn(`[model] ${reason}; trying again in ${Math.round(delay / 1000)}s`)
+  // Such a failure quotes what the model wrote, which is not for the log.
+  const why = facts.unreadable ? 'the reply could not be read' : inShort(reason)
+  console.warn(`[model] ${why}; trying again in ${Math.round(delay / 1000)}s`)
   hooks.onWait?.({ reason, until: Date.now() + delay, attempt })
   if (!(await waitFor(delay, signal))) throw stopped(signal)
 }

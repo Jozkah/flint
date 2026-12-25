@@ -176,6 +176,21 @@ describe('a reply its own server could not read', () => {
     }
   })
 
+  // It is sent along when somebody is asked for help.
+  it.each<[string, Reply]>([
+    ['what the model wrote', httpError(500, RAW.replace('"x"', '"private"'))],
+    ['where it was sent', () => {
+      throw new Error('error sending request for url (http://localhost:11434/private?key=private)')
+    }],
+  ])('leaves %s out of the log', async (_, slip) => {
+    selects(ollama)
+    net.fetch = scripted([slip, answers(answer)]).fetch
+    expect(await new Chat().say('look it up')).toBe(answer)
+    const logged = JSON.stringify(vi.mocked(console.warn).mock.calls)
+    expect(logged).toMatch(/trying again/)
+    expect(logged).not.toContain('private')
+  })
+
   it('is told so after the results it was going on from', async () => {
     selects(ollama)
     const server = scripted([

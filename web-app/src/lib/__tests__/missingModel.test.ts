@@ -50,6 +50,15 @@ describe('what a missing model sounds like', () => {
   })
 })
 
+// A second for 40,000 digits, and four times that for twice as many.
+it('is looked for in no time, whatever the words are', () => {
+  const from = performance.now()
+  for (const long of ['1'.repeat(200_000), 'model 1'.repeat(30_000)]) {
+    expect(isMissingModel(`The model ${long}`)).toBe(false)
+  }
+  expect(performance.now() - from).toBeLessThan(1_000)
+})
+
 describe('a model its service has shut down', () => {
   const server = (refusal: Reply) => {
     selects(hosted)
