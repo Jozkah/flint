@@ -80,6 +80,7 @@ import { ReasoningLoopGuard } from './reasoningLoopGuard'
 import { recordMemoryUses } from './memoryUses'
 import { getServiceHub, useServiceStore } from '@/hooks/useServiceHub'
 import { DISPATCH_PARAM_KEY, ModelFactory } from './model-factory'
+import { resolveThreadModelSelection } from '@/hooks/useConversationPane'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useAssistant } from '@/hooks/useAssistant'
 import { useThreads } from '@/hooks/useThreads'
@@ -623,7 +624,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   /**
    * The provider and model this transport sends with.
    *
-   * The global picker for chat. A subclass bound to a run of its own -- a
+   * The chat's own model, else the global picker. A subclass bound to a run of its own -- a
    * Cowork session -- answers with the model that run captured, so a model
    * chosen elsewhere mid-run does not change a run already under way
    * (janhq/jan#8905).
@@ -685,6 +686,9 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   > {
     const scoped = this.modelSelectionResolver?.()
     if (scoped) return scoped
+    // A chat answers with its own model. The picker follows the chat on screen,
+    // and by the time this one sends that can be another.
+    if (this.checksProviderBinding && this.threadId) return resolveThreadModelSelection(this.threadId)
     const { selectedProvider, selectedModel } = useModelProvider.getState()
     return { selectedProvider, selectedModel }
   }
