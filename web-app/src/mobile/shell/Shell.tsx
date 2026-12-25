@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, type ComponentType } from 'react'
 import { FlintMark, Loading } from '../ui/bits'
 import { respond } from '../ui/respond'
-import { app, back, closeAll, closeSheet, go, useApp } from '../state/app'
+import { app, back, closeAll, closeSheet, go, openDrawer, useApp } from '../state/app'
+import { layout, useLayout } from '../state/layout'
 import type { Route } from '../state/router'
 import { LeftNav } from './LeftNav'
 import { IosTabBar } from './IosTabBar'
@@ -74,6 +75,9 @@ function Screen({ route }: { route: Route }) {
   }
 }
 
+/** The conversations: the pages with a side panel. */
+const hasPanel = (r: Route) => r.name === 'chat' || r.name === 'cowork' || r.name === 'room'
+
 /** Opens a drawer with a swipe in from the screen edge, closes it with a
  * swipe back (the design's gestures). */
 function useEdgeSwipe(ref: React.RefObject<HTMLDivElement | null>) {
@@ -92,11 +96,10 @@ function useEdgeSwipe(ref: React.RefObject<HTMLDivElement | null>) {
       const dy = Math.abs(e.changedTouches[0].clientY - sy)
       const w = el.clientWidth
       const { drawer, sheet, route } = app.get()
-      const hasPanel = route.name === 'chat' || route.name === 'cowork' || route.name === 'room'
       if (dy < 50 && !sheet) {
-        if (isIos() && !drawer && dx > 70 && sx < 30 && !isTabRoot(route)) back(backFallback(route))
-        else if (dx > 70 && sx < 30 && !drawer) app.set({ drawer: 'left' })
-        else if (dx < -70 && sx > w - 30 && !drawer && hasPanel) app.set({ drawer: 'right' })
+        if (isIos() && layout() === 'phone' && !drawer && dx > 70 && sx < 30 && !isTabRoot(route)) back(backFallback(route))
+        else if (dx > 70 && sx < 30 && !drawer) openDrawer('left')
+        else if (dx < -70 && sx > w - 30 && !drawer && hasPanel(route)) openDrawer('right')
         else if (dx < -70 && drawer === 'left') closeAll()
         else if (dx > 70 && drawer === 'right') closeAll()
       }
@@ -179,9 +182,23 @@ export function Shell() {
   const route = useApp((s) => s.route)
   const drawer = useApp((s) => s.drawer)
   const sheet = useApp((s) => s.sheet)
+  const navHidden = useApp((s) => s.navHidden)
+  const size = useLayout()
+  const wide = size !== 'phone'
+  const navOpen = wide ? !navHidden : drawer === 'left'
+  const panelOpen = drawer === 'right' && hasPanel(route)
+  const covered = wide ? panelOpen && size === 'tablet' : drawer !== null
   const ref = useRef<HTMLDivElement>(null)
   useEdgeSwipe(ref)
   const ios = isIos()
+
+  // A side that stood beside the page would cover it once the page is narrower.
+  const sized = useRef(size)
+  useEffect(() => {
+    if (sized.current === size) return
+    sized.current = size
+    app.set((s) => ({ drawer: s.drawer === 'right' && size === 'laptop' ? 'right' : null }))
+  }, [size])
 
   // Large titles collapse into the bar once the page scrolls.
   useEffect(() => {
@@ -209,7 +226,10 @@ export function Shell() {
   }, [])
 
   return (
-    <div className="app" ref={ref}>
+    <div className={`app ${size}`} ref={ref}>
+      <nav className={`drawer l${navOpen ? ' open' : ''}`} aria-label={t('shell.navigation')} aria-hidden={!navOpen} inert={!navOpen}>
+        <LeftNav />
+      </nav>
       <div id="views">
         <Suspense fallback={<Loading />}>
           <section className="view" key={routeKey(route)}>
@@ -217,13 +237,10 @@ export function Shell() {
           </section>
         </Suspense>
       </div>
-      {ios && <IosTabBar />}
-      <div className={`scrim${drawer ? ' on' : ''}`} onClick={closeAll} aria-hidden="true" />
-      <nav className={`drawer l${drawer === 'left' ? ' open' : ''}`} aria-label={t('shell.navigation')} aria-hidden={drawer !== 'left'} inert={drawer !== 'left'}>
-        <LeftNav />
-      </nav>
-      <aside className={`drawer r${drawer === 'right' ? ' open' : ''}`} aria-label={t('shell.panel')} aria-hidden={drawer !== 'right'} inert={drawer !== 'right'}>
-        {drawer === 'right' && (
+      {ios && !wide && <IosTabBar />}
+      <div className={`scrim${covered ? ' on' : ''}`} onClick={closeAll} aria-hidden="true" />
+      <aside className={`drawer r${panelOpen ? ' open' : ''}`} aria-label={t('shell.panel')} aria-hidden={!panelOpen} inert={!panelOpen}>
+        {panelOpen && (
           <Suspense fallback={null}>
             <RightPanel />
           </Suspense>

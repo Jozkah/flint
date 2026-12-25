@@ -4,7 +4,7 @@ import { Avatar, Empty, Kv } from '../ui/bits'
 import { compact, duration, speakerColor } from '../ui/format'
 import { I, type IconId } from '../ui/icons'
 import { Tx } from '../ui/trans'
-import { act, app, client, closeAll, openSheet, toast, useApp } from '../state/app'
+import { act, app, client, closeDrawer, openSheet, toast, useApp } from '../state/app'
 import { invalidate, useRpc } from '../state/rpc'
 import { accessLabel, modeLabel } from './labels'
 import { roomAct } from '../state/controls'
@@ -14,7 +14,7 @@ import { ScrubField } from '../ui/scrub-field'
 import { t } from '../i18n'
 
 function Header({ title }: { title: string }) {
-  return <><div className="dpad" /><div style={{ display: 'flex', alignItems: 'center', padding: '4px 8px 8px 14px', gap: 6 }}><b style={{ flex: 1, fontSize: 15 }}>{title}</b><button type="button" className="ib" onClick={closeAll} aria-label={t('rightpanel.close')}><I n="x" /></button></div></>
+  return <><div className="dpad" /><div style={{ display: 'flex', alignItems: 'center', padding: '4px 8px 8px 14px', gap: 6 }}><b style={{ flex: 1, fontSize: 15 }}>{title}</b><button type="button" className="ib" onClick={() => closeDrawer('right')} aria-label={t('rightpanel.close')}><I n="x" /></button></div></>
 }
 
 function Tabs({ tabs, current }: { tabs: [string, IconId, string][]; current: string }) {
