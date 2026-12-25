@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::core::agent::campaign;
+use crate::core::agent::{campaign, reminder};
 use crate::core::threads::{
     branching, constants::THREADS_FILE, helpers::read_messages_from_file, utils,
 };
@@ -229,6 +229,15 @@ fn message_text(content: Option<&Value>) -> String {
     }
 }
 
+/// A message's text without what was added for the model only; `None` for a
+/// question the person never asked, which holds nothing else.
+fn as_typed(role: &str, content: String) -> Option<String> {
+    if role != "user" {
+        return Some(content);
+    }
+    (!reminder::is_reminder_text(&content)).then(|| reminder::strip(&content))
+}
+
 /// Stored messages as the renderer's transcript rows.
 pub fn turns(messages: &[Value]) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
@@ -238,7 +247,11 @@ pub fn turns(messages: &[Value]) -> Vec<Value> {
         let role = message.get("role").and_then(Value::as_str).unwrap_or("");
         let content = message_text(message.get("content"));
         match role {
-            "user" => out.push(json!({ "role": "user", "content": content })),
+            "user" => {
+                if let Some(content) = as_typed(role, content) {
+                    out.push(json!({ "role": "user", "content": content }));
+                }
+            }
             "assistant" => {
                 if !content.is_empty() || message.get("tool_calls").is_none() {
                     out.push(json!({ "role": "assistant", "content": content }));
@@ -323,9 +336,11 @@ pub fn replay(data_folder: &Path, roots: &[PathBuf], id: &str, after: u64) -> Re
         active
             .iter()
             .enumerate()
-            .map(|(i, m)| {
+            .filter_map(|(i, m)| {
                 let seq = i as u64 + 1;
-                (
+                let role = m.get("role").and_then(Value::as_str).unwrap_or("");
+                let content = as_typed(role, message_text(m.get("content")))?;
+                Some((
                     seq,
                     json!({
                         "seq": seq,
@@ -334,12 +349,12 @@ pub fn replay(data_folder: &Path, roots: &[PathBuf], id: &str, after: u64) -> Re
                         "at": m.get("created_at"),
                         "payload": super::runner::scrub(json!({
                             "role": m.get("role"),
-                            "content": message_text(m.get("content")),
+                            "content": content,
                             "toolCalls": m.get("tool_calls"),
                             "callId": m.get("tool_call_id"),
                         })),
                     }),
-                )
+                ))
             })
             .collect()
     } else {
@@ -443,6 +458,23 @@ mod tests {
         assert_eq!(get(data.path(), std::slice::from_ref(&root), "out").unwrap_err().status, 403);
         assert_eq!(get(data.path(), std::slice::from_ref(&root), "nope").unwrap_err().status, 404);
         assert_eq!(get(data.path(), &[root], "../x").unwrap_err().status, 400);
+    }
+
+    #[test]
+    fn what_was_added_for_the_model_is_not_shown_as_typed() {
+        use crate::core::agent::reminder::wrap;
+        let user = |text: String| json!({ "role": "user", "content": [{ "type": "text", "text": { "value": text } }] });
+        let mut stored = msgs();
+        stored.push(user(format!("go on\n\n{}", wrap("Memory changes: + a"))));
+        stored.push(user(wrap("Keep the todo list current")));
+        let shown = turns(&stored);
+        assert_eq!(shown.len(), 4);
+        assert_eq!(shown[3], json!({ "role": "user", "content": "go on" }));
+
+        let (data, _work, root) = fixture();
+        write_thread(data.path(), "in", Some(&root.join("app")), &stored);
+        let page = replay(data.path(), std::slice::from_ref(&root), "in", 0).unwrap();
+        assert!(page.contains("go on") && !page.contains("Memory changes") && !page.contains("todo list"), "{page}");
     }
 
     #[test]
