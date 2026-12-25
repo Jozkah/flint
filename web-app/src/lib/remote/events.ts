@@ -11,8 +11,11 @@ import {
 import { useRoomsStore } from '@/lib/rooms/store'
 import { useMessageQueue } from '@/stores/message-queue-store'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
+import { useMessages } from '@/hooks/useMessages'
+import type { ThreadMessage } from '@janhq/core'
 import { watchChatRuns } from './chatRuns'
 import { coworkLiveReply, type LiveReply } from './live'
+import { watchChatReplies } from './chatReplies'
 import { reportLiveReply, setStreamSink } from './streams'
 import { threadTopic, type RemoteEvent, type SessionKind } from './protocol'
 import { asksIn } from './appAsks'
@@ -183,13 +186,23 @@ function watchPrompts(emit: RemoteEmit): (() => void)[] {
   ]
 }
 
+/** The id of the newest message a person wrote. */
+function lastQuestion(messages: ThreadMessage[] = []): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'user') return messages[i].id
+  return undefined
+}
+
 export function startRemoteEventForwarding(emit: RemoteEmit): () => void {
   notify = emit
   setStreamSink((event, topic) => emit(event, topic))
   const updated = (kind: SessionKind, id: string) =>
     emit({ type: 'thread.updated', kind, id }, threadTopic(id))
   let liveRoom: string | null = null
+  const questions = new Map(
+    Object.entries(useMessages.getState().messages).map(([id, list]) => [id, lastQuestion(list)])
+  )
   const stops = [
+    watchChatReplies(),
     // A Cowork run's live lane, per session.
     watchRecord(
       useCoworkRun,
@@ -215,6 +228,20 @@ export function startRemoteEventForwarding(emit: RemoteEmit): () => void {
       useMessageQueue,
       (s) => s.queues,
       (ids) => ids.forEach((id) => updated(kindOfConversation(id), id))
+    ),
+    // A question asked in a chat. The reply is followed as it is written, so
+    // its own saves are no news.
+    watchRecord(
+      useMessages,
+      (s) => s.messages,
+      (ids, s) => {
+        for (const id of ids) {
+          const question = lastQuestion(s.messages[id])
+          if (question === questions.get(id)) continue
+          questions.set(id, question)
+          updated('chat', id)
+        }
+      }
     ),
     // A Cowork session's stored messages (a run committed, a message sent).
     watchRecord(

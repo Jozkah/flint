@@ -17,7 +17,7 @@ import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
 import { formatChangeSummary } from '@/lib/coworkChangeSummary'
 import { runningChats } from './chatRuns'
 import { coworkReplyOf, roomReplyOf } from './events'
-import { streamSnapshot } from './streams'
+import { chatReplyOf } from './chatReplies'
 import { coworkToolStep } from './live'
 import { coworkDiffsOf, t } from './appExtrasShared'
 import {
@@ -150,7 +150,7 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
       ? snapshotOf(kind, id, coworkReplyOf(id))
       : kind === 'room'
         ? snapshotOf(kind, id, roomReplyOf(id))
-        : streamSnapshot(kind, id),
+        : snapshotOf(kind, id, chatReplyOf(id)),
   queue: (id) =>
     useMessageQueue
       .getState()

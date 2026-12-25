@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { UIMessage } from 'ai'
 import { chatLiveReply, coworkLiveReply, diffLiveReply, type LiveReply } from '../live'
 import { spliceAt } from '@/mobile/state/live'
-import { reportLiveReply, resetStreams, setStreamSink, streamSnapshot } from '../streams'
+import { reportLiveReply, resetStreams, setStreamSink } from '../streams'
 import { createIdempotencyCache } from '../idempotency'
 import { registerComposer, resetComposers, waitForComposer } from '../composer'
 import type { CoworkTurn } from '@/types/coworkSession'
@@ -192,14 +192,13 @@ describe('reportLiveReply', () => {
     vi.useRealTimers()
   })
 
-  it('coalesces text, sends endings at once, and keeps the snapshot', () => {
+  it('coalesces text and sends endings at once', () => {
     const sink = vi.fn()
     setStreamSink(sink)
     reportLiveReply('chat', 't1', reply({ text: 'H' }))
     reportLiveReply('chat', 't1', reply({ text: 'He' }))
     reportLiveReply('chat', 't1', reply({ text: 'Hel' }))
     expect(sink).not.toHaveBeenCalled()
-    expect(streamSnapshot('chat', 't1')).toMatchObject({ messageId: 'm1', text: 'Hel' })
     vi.advanceTimersByTime(200)
     expect(sink).toHaveBeenCalledTimes(1)
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({ type: 'stream.delta', offset: 0, text: 'Hel' }), 'thread:t1')
@@ -207,12 +206,15 @@ describe('reportLiveReply', () => {
     reportLiveReply('chat', 't1', null)
     expect(sink.mock.calls.map((c) => c[0].type)).toEqual(['stream.delta', 'stream.delta', 'stream.done'])
     expect(sink.mock.calls[1][0]).toMatchObject({ offset: 3, text: 'lo' })
-    expect(streamSnapshot('chat', 't1')).toBeNull()
   })
 
-  it('without a sink keeps snapshots and sends nothing', () => {
+  it('sends nothing without a sink, and only what is new once there is one', () => {
+    const sink = vi.fn()
     reportLiveReply('cowork', 'w1', reply({ text: 'x' }))
-    expect(streamSnapshot('cowork', 'w1')).toMatchObject({ text: 'x' })
+    setStreamSink(sink)
+    reportLiveReply('cowork', 'w1', reply({ text: 'xy' }))
+    vi.advanceTimersByTime(200)
+    expect(sink.mock.calls.map(([e]) => [e.offset, e.text])).toEqual([[1, 'y']])
   })
 })
 

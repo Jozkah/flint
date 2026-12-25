@@ -28,6 +28,16 @@ export function StreamingMessage({ s, model, timeline = true }: { s: LiveStream;
   )
 }
 
+/** A reply that has nothing to show yet. */
+export function ThinkingMessage() {
+  return (
+    <div className="msg" data-testid="chat-thinking" role="status">
+      <AssistantHeader name="Flint" />
+      <div className="muted" style={{ fontSize: 12.5 }}>{t('live.thinking')}</div>
+    </div>
+  )
+}
+
 const STATUS_WORD: Record<PendingSend['status'], string> = {
   sending: t('live.pending.sending'),
   waiting: t('live.pending.waiting'),
