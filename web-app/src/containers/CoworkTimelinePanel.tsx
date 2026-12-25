@@ -45,6 +45,7 @@ import {
   type RunRecording,
 } from '@/lib/runReplay'
 import { cn } from '@/lib/utils'
+import { isServedByFlint } from '@/lib/platform/utils'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { Select } from '@/components/ui/select'
 
@@ -92,7 +93,31 @@ const time = (at: string) => {
  * End; each carries its status in words for a screen reader. Long runs are
  * virtualized rather than drawn whole.
  */
-export function CoworkTimelinePanel({
+export function CoworkTimelinePanel(props: {
+  sessionId: string
+  /** The session runs on the server (`flint serve`), which keeps its log. */
+  sessionRemote?: boolean
+  running: boolean
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  // On a page the server serves, only the sessions the server runs are
+  // recorded: there is no log to ask for.
+  if (isServedByFlint() && !props.sessionRemote) {
+    return (
+      <CoworkSidePanel
+        title={t('common:timeline.title')}
+        onClose={props.onClose}
+        data-testid="timeline-panel"
+      >
+        <p className="px-3 py-4 text-xs text-muted-foreground">{t('common:timeline.empty')}</p>
+      </CoworkSidePanel>
+    )
+  }
+  return <SessionTimeline {...props} />
+}
+
+function SessionTimeline({
   sessionId,
   running,
   onClose,

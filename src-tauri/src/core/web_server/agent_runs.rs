@@ -59,6 +59,13 @@ pub(crate) struct Found {
     row: Value,
 }
 
+impl Found {
+    /// The folder the session worked in, as its thread names it.
+    pub(super) fn folder(&self) -> Option<&str> {
+        self.row.get("folder").and_then(Value::as_str)
+    }
+}
+
 pub(super) fn inside(roots: &[PathBuf], raw: &str) -> bool {
     if raw.is_empty() || raw.contains('\0') {
         return false;

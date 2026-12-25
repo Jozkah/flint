@@ -7,6 +7,8 @@
 //! - campaigns: list, read, context, event log, cancel, pause and resume;
 //! - proposals: list, apply, reject (the same stored, hash-approved path the
 //!   desktop uses);
+//! - one session's recorded events and the files of the folder it works in,
+//!   read by session id (`session_reads`);
 //! - `agent_server_info` and `agent_server_folders`, so a client can tell
 //!   whether any of this is on and browse the folders it may use.
 //!
@@ -110,6 +112,7 @@ pub fn handles(command: &str) -> bool {
             | "agent_proposal_apply"
             | "agent_proposal_reject"
     ) || is_project_read(command)
+        || super::session_reads::handles(command)
 }
 
 /// Read-only questions about a project under the agent roots: its trust, its
@@ -780,6 +783,9 @@ with campaign_decide, and tell the person how it went. Do not do the tasks' work
     pub fn call(&self, command: &str, args: &Value) -> Result<Value, Fail> {
         if is_project_read(command) {
             return self.project_read(command, args);
+        }
+        if super::session_reads::handles(command) {
+            return super::session_reads::call(&self.data_folder, &self.roots, command, args);
         }
         match command {
             "agent_server_info" => Ok(self.info()),

@@ -1528,6 +1528,7 @@ export function CoworkPage() {
         {rail?.kind === 'timeline' && session?.id && (
           <CoworkTimelinePanel
             sessionId={session.id}
+            sessionRemote={session.remote}
             running={running}
             onClose={closeRail}
           />
@@ -1535,6 +1536,7 @@ export function CoworkPage() {
         {rail?.kind === 'code' && session?.id && (
           <CoworkCodeRail
             sessionId={session.id}
+            sessionRemote={session.remote}
             codePanel={session.codePanel}
             turns={displayedTurns}
             folder={folder}
