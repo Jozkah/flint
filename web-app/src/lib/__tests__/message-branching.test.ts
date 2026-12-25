@@ -58,6 +58,58 @@ describe('message-branching', () => {
     expect(backfillParentIds(filled)).toEqual([])
   })
 
+  // A long reply is saved with its link while it is written, in a thread that
+  // was unlinked until then.
+  describe('a thread whose start is not linked', () => {
+    const start = () => [
+      msg('u1', 'user', 'q1'),
+      msg('a1', 'assistant', 'r1'),
+      msg('u2', 'user', 'q2'),
+      msg('a2', 'assistant', 'r2', { parentId: 'u2' }),
+    ]
+
+    it('shows one version of a regenerated reply', () => {
+      const m = [...start(), msg('a2b', 'assistant', 'again', { parentId: 'u2' })]
+      m[2] = withActiveChild(m[2], 'a2b')
+      expect(ids(computeActivePath(m))).toEqual(['u1', 'a1', 'u2', 'a2b'])
+      m[2] = withActiveChild(m[2], 'a2')
+      expect(ids(computeActivePath(m))).toEqual(['u1', 'a1', 'u2', 'a2'])
+      expect(computeActivePath(m)[0]).toBe(m[0])
+    })
+
+    it('goes on through questions the repair of its replies left unlinked', () => {
+      const m = [
+        msg('u1', 'user', 'q1'),
+        msg('a1', 'assistant', 'r1', { parentId: 'u1' }),
+        msg('u2', 'user', 'q2'),
+        msg('a2', 'assistant', 'r2', { parentId: 'u2' }),
+        msg('u3', 'user', 'q3', { parentId: 'a2' }),
+        msg('a3', 'assistant', 'r3', { parentId: 'u3' }),
+      ]
+      expect(ids(computeActivePath(m))).toEqual(['u1', 'a1', 'u2', 'a2', 'u3', 'a3'])
+    })
+
+    it('keeps replies that were linked to a message of another chat', () => {
+      const m = [
+        msg('u1', 'user', 'q1'),
+        msg('a1', 'assistant', 'r1', { parentId: 'elsewhere' }),
+        msg('u2', 'user', 'q2', { parentId: 'a1' }),
+        msg('a2', 'assistant', 'r2', { parentId: 'gone' }),
+      ]
+      expect(ids(computeActivePath(m))).toEqual(['u1', 'a1', 'u2', 'a2'])
+      expect(computeActivePath(m)[1]).toBe(m[1])
+    })
+
+    it('is linked whole before a fork, so an edited question has its versions', () => {
+      const filled = backfillParentIds(start())
+      expect(filled.map((x) => [x.id, getParentId(x)])).toEqual([
+        ['u1', null],
+        ['a1', 'u1'],
+        ['u2', 'a1'],
+      ])
+    })
+  })
+
   it('makeSibling shares the parent and clears active/error state', () => {
     const u = msg('a', 'user', 'orig', { parentId: null })
     const sib = makeSibling(u, { id: 'a2', createdAt: 5000, text: 'edited' })
@@ -249,13 +301,13 @@ describe('message-branching', () => {
 
   // janhq/jan#8495: replies present in messages.jsonl but missing from the UI.
   describe('removeFromTree', () => {
-    it('reproduces the loss: dropping a row strands everything below it', () => {
+    it('keeps what hung below a row that was only dropped', () => {
       const u1 = msg('u1', 'user', 'q1', { parentId: null })
       const a1 = msg('a1', 'assistant', 'r1', { parentId: 'u1' })
       const u2 = msg('u2', 'user', 'q2', { parentId: 'a1' })
       const a2 = msg('a2', 'assistant', 'r2', { parentId: 'u2' })
       const naive = [u1, u2, a2] // a1 deleted the old way
-      expect(ids(computeActivePath(naive))).toEqual(['u1'])
+      expect(ids(computeActivePath(naive))).toEqual(['u1', 'u2', 'a2'])
     })
 
     it('re-parents the children of a deleted message onto its parent', () => {
@@ -329,13 +381,24 @@ describe('message-branching', () => {
       const u2 = msg('u2', 'user', 'q2', { parentId: 'gone' })
       const a2 = msg('a2', 'assistant', 'r2', { parentId: 'u2' })
       const before = [u1, u2, a2]
-      expect(ids(computeActivePath(before))).toEqual(['u1'])
 
       const writes = repairDanglingParents(before)
       const fixed = before.map((m) => writes.find((w) => w.id === m.id) ?? m)
 
       expect(ids(computeActivePath(fixed))).toEqual(['u1', 'u2', 'a2'])
       expect(repairDanglingParents(fixed)).toEqual([])
+    })
+
+    it('puts a reply back before the question that was linked past it', () => {
+      const m = [
+        msg('u1', 'user', 'q1', { parentId: null }),
+        msg('a1', 'assistant', 'r1', { parentId: 'elsewhere' }),
+        msg('u2', 'user', 'q2', { parentId: 'u1' }),
+        msg('a2', 'assistant', 'r2', { parentId: 'gone' }),
+        msg('u3', 'user', 'q3', { parentId: 'u2' }),
+        msg('a3', 'assistant', 'r3', { parentId: 'u3' }),
+      ]
+      expect(ids(computeActivePath(m))).toEqual(['u1', 'a1', 'u2', 'a2', 'u3', 'a3'])
     })
 
     it('is a no-op on a healthy branched thread', () => {

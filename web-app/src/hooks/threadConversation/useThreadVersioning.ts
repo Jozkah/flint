@@ -15,7 +15,7 @@ import { useLatestCallback } from '@/hooks/useLatestCallback'
 import type { useChat } from '@/hooks/use-chat'
 import { generateId } from 'ai'
 import { convertThreadMessagesToUIMessages } from '@/lib/messages'
-import { resolveAssistantParentIn } from '@/lib/assistantReply'
+import { linkIn, resolveAssistantParentIn } from '@/lib/assistantReply'
 import { registerReplyContext } from '@/lib/persistInterruptedReplies'
 import {
   computeActivePath,
@@ -80,12 +80,10 @@ export function useThreadVersioning({
 }) {
   // Versioning helpers --------------------------------------------------------
 
-  // Assign parentId along the current linear path the first time a thread forks,
-  // so siblings and subtrees are well-defined. Idempotent. Returns the store.
+  // Assign the parentIds that are missing before a thread forks, so siblings
+  // and subtrees are well-defined. Idempotent. Returns the store.
   const ensureBranched = useCallback(() => {
-    const msgs = useMessages.getState().getMessages(threadId)
-    if (hasBranching(msgs)) return msgs
-    const filled = backfillParentIds(msgs)
+    const filled = backfillParentIds(useMessages.getState().getMessages(threadId))
     filled.forEach((m) => updateMessage(m))
     return useMessages.getState().getMessages(threadId)
   }, [threadId, updateMessage])
@@ -164,7 +162,10 @@ export function useThreadVersioning({
     return registerReplyContext(threadId, () => ({
       continueReplaceId: continueReplaceIdRef.current,
       parentId:
-        pendingAssistantParentId.current ?? resolveAssistantParent(undefined),
+        linkIn(
+          useMessages.getState().getMessages(threadId),
+          pendingAssistantParentId.current
+        ) ?? resolveAssistantParent(undefined),
     }))
   // Same dependencies as in ThreadConversation: the refs and setters it hands in are stable.
   // eslint-disable-next-line react-hooks/exhaustive-deps

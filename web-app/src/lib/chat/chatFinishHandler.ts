@@ -14,7 +14,7 @@ import {
   stoppedAtContextLimit,
 } from '@/lib/knownContextWindow'
 import { uiMessageHasMeaningfulContent } from '@/lib/messages'
-import { buildAssistantThreadMessage } from '@/lib/assistantReply'
+import { buildAssistantThreadMessage, linkIn } from '@/lib/assistantReply'
 import { wasPersistedOnQuit } from '@/lib/persistInterruptedReplies'
 import {
   getParentId,
@@ -130,6 +130,16 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
     skipContextRecovery = false
   ): void {
     const { message, messages: finishedMessages, isAbort, isError, isDisconnect } = info
+    const notedParent = () =>
+      linkIn(
+        useMessages.getState().getMessages(threadId),
+        pendingAssistantParentId.current
+      )
+    const takeNotedParent = () => {
+      const parent = notedParent()
+      if (parent) pendingAssistantParentId.current = null
+      return parent
+    }
     const msgMeta = message.metadata as Record<string, unknown> | undefined
     const finishReason = msgMeta?.finishReason as string | undefined
     // Consume once per generation so a skipped persist (error/empty) can't
@@ -212,8 +222,7 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
       isEmptyReply({ message, isAbort, isError, finishReason })
     ) {
       const userTurnId =
-        pendingAssistantParentId.current ?? resolveAssistantParent(undefined)
-      pendingAssistantParentId.current = null
+        takeNotedParent() ?? resolveAssistantParent(undefined)
       if (userTurnId) {
         // Say how the step ended (finish reason, tokens) when the provider
         // reported it, so an empty `stop` can be told from a cut-off.
@@ -237,7 +246,7 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
     // words that do not blame the key or the connection.
     if (!isAbort && !isDisconnect && isRefusal(finishReason)) {
       const userTurnId =
-        pendingAssistantParentId.current ?? resolveAssistantParent(undefined)
+        notedParent() ?? resolveAssistantParent(undefined)
       if (userTurnId) {
         useMessageErrors
           .getState()
@@ -301,9 +310,8 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
         useMessages.getState().getMessages(threadId),
         message.id,
         continueReplaceId,
-        pendingAssistantParentId.current
+        takeNotedParent()
       )
-      pendingAssistantParentId.current = null
 
       let parentForAssistant = continuation.parentId
 

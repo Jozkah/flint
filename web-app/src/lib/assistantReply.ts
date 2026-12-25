@@ -33,6 +33,16 @@ export function resolveAssistantParentIn(
 }
 
 /**
+ * The question a view noted for the reply under way, when it is one of these
+ * messages. A view goes on to other chats while a reply is written, and then
+ * holds the question of the chat it shows.
+ */
+export const linkIn = (
+  messages: ThreadMessage[],
+  noted: string | null
+): string | null => (messages.some((m) => m.id === noted) ? noted : null)
+
+/**
  * The ThreadMessage a finished (or interrupted) assistant reply is saved as.
  * The reply keeps the time it began with: every step of a tool turn finishes
  * into the same message, and each used to restamp it with the time that step
