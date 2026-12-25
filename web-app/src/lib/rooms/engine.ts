@@ -91,7 +91,10 @@ class RoomRun extends RoomRunTurns {
       kind: 'moderator-note',
       instruction: moderatorInstruction(this.room),
       finalize: (raw) => {
-        const parsed = parseDirective(raw)
+        const said = parseDirective(raw)
+        // What the room settled before does not answer what the user asks now.
+        const last = [...this.messages].reverse().find((m) => m.kind === 'user' || m.kind === 'speech')
+        const parsed = said && last?.kind === 'user' ? { ...said, converged: false } : said
         box.directive = parsed
         if (!parsed) {
           return {

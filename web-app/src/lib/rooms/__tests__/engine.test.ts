@@ -191,6 +191,32 @@ describe('engine: moderator fallback', () => {
       'synthesis',
     ])
   })
+
+  // The room closed on what was settled before, and voted on that instead.
+  it('has a new question answered before the moderator may close the room', async () => {
+    const p = await setup(
+      makeRoom({
+        mode: 'moderator-selected',
+        moderator: { enabled: true, name: 'Chair', model: { provider: 'provider-c', id: 'model-3' } },
+      })
+    )
+    await seedMessages(p, 'room-1', [
+      { author: { kind: 'participant', participantId: 'p-a', name: 'Alice' }, text: 'A bridge it is.' },
+      { author: { kind: 'user' }, text: 'What is 64 + 68?', kind: 'user' },
+    ])
+    const { fn } = scriptedStream((input) => {
+      if (isModeratorPrompt(input)) {
+        return lastContent(input).includes('Write a synthesis')
+          ? { text: 'The room agreed.' }
+          : { text: '{"next": "Bob", "converged": true, "reason": "agreement"}' }
+      }
+      return { text: '132.' }
+    })
+    await runRoom('room-1', engineDeps(p, fn), signal())
+    const after = messagesOf(p).slice(2).filter((m) => m.kind !== 'system')
+    expect(after.slice(0, 4).map((m) => m.kind)).toEqual(['moderator-note', 'speech', 'moderator-note', 'final-position'])
+    expect(after[1].author).toMatchObject({ name: 'Bob' })
+  })
 })
 
 describe('engine: permission separation', () => {
