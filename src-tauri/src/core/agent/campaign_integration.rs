@@ -809,19 +809,22 @@ fn task_diff_evidence(c: &Campaign, t: &CampaignTask, record: &WorktreeRecord) -
         merged.clear();
     }
     let without_merged = |names: &str| names.lines().filter(|p| !merged.contains(*p)).collect::<Vec<_>>().join("\n");
-    let excluded: Vec<String> = changed
-        .lines()
-        .filter(|p| cache(p) || merged.contains(*p))
-        .map(|p| format!(":(exclude,literal){p}"))
-        .collect();
+    let (excluded, shown): (Vec<&str>, Vec<&str>) =
+        changed.lines().partition(|p| cache(p) || merged.contains(*p));
+    // The shorter list: hundreds of names do not fit into a command line.
+    let paths: Vec<String> = if excluded.is_empty() {
+        Vec::new()
+    } else if shown.is_empty() || excluded.len() <= shown.len() {
+        let left_out = excluded.iter().map(|p| format!(":(exclude,literal){p}"));
+        std::iter::once(".".to_string()).chain(left_out).collect()
+    } else {
+        shown.iter().map(|p| format!(":(literal){p}")).collect()
+    };
     let (changed, fresh) = (without_merged(&changed), without_merged(&fresh));
     let mut stat_args: Vec<&str> = vec!["diff", "--no-color", "--stat", &base, "--"];
     let mut diff_args: Vec<&str> = vec!["diff", "--no-color", &base, "--"];
-    if !excluded.is_empty() {
-        for args in [&mut stat_args, &mut diff_args] {
-            args.push(".");
-            args.extend(excluded.iter().map(String::as_str));
-        }
+    for args in [&mut stat_args, &mut diff_args] {
+        args.extend(paths.iter().map(String::as_str));
     }
     let stat = git(&stat_args);
     let diff = git(&diff_args);
@@ -889,16 +892,28 @@ fn merged_already<'a>(
     let git = |args: &[&str]| worktree::run(dir, args).ok();
     let since = git(&["-c", "core.quotepath=false", "diff", "--name-only", "--no-renames", base, &tip, "--"]);
     let since: BTreeSet<&str> = since.as_deref().unwrap_or_default().lines().collect();
-    paths
-        // Git quotes a name with special characters, which is no name to look up.
-        .filter(|p| since.contains(p) && safe_rel(p) && !p.starts_with('"'))
-        .filter(|p| match git(&["rev-parse", "--verify", "--quiet", &format!("{tip}:{p}")]) {
-            Some(there) => git(&["hash-object", "--", p]).is_some_and(|here| here == there),
-            // Deleted by both.
-            None => std::fs::symlink_metadata(dir.join(p)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
-        })
-        .map(str::to_string)
-        .collect()
+    // Git quotes a name with special characters, which is no name to look up.
+    let both: Vec<&str> = paths.filter(|p| since.contains(p) && safe_rel(p) && !p.starts_with('"')).collect();
+    if both.is_empty() {
+        return BTreeSet::new();
+    }
+    let tree = git(&["-c", "core.quotepath=false", "ls-tree", "-r", &tip]).unwrap_or_default();
+    let there: BTreeMap<&str, &str> = tree
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(about, path)| (path, about.rsplit(' ').next().unwrap_or_default()))
+        .collect();
+    let gone = |p: &str| std::fs::symlink_metadata(dir.join(p)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let (deleted, here): (Vec<&str>, Vec<&str>) = both.into_iter().partition(|p| gone(p));
+    let mut same: BTreeSet<String> =
+        deleted.into_iter().filter(|p| !there.contains_key(p)).map(str::to_string).collect();
+    let here: Vec<&str> = here.into_iter().filter(|p| there.contains_key(p)).collect();
+    // As many at once as fit into a command line.
+    for some in here.chunks(60) {
+        let ids = git(&[&["hash-object", "--"], some].concat()).unwrap_or_default();
+        same.extend(ids.lines().zip(some).filter(|(id, p)| there.get(*p) == Some(id)).map(|(_, p)| p.to_string()));
+    }
+    same
 }
 
 /// Append the readable text of each wanted untracked file to `diffs`, within
@@ -3588,6 +3603,35 @@ two
         // A task with nothing else is shown with what it did.
         let seen = shown("c");
         assert!(seen.contains("repaired") && !seen.contains("has them already"), "{seen}");
+    }
+
+    /// To leave out hundreds of files took a longer command line than Windows has. Git
+    /// was not started, and the work seemed to have changed nothing.
+    #[test]
+    fn work_beside_very_many_merged_files_is_shown() {
+        let f = fixture("many", vec![plan("a", &[]), plan("b", &[])]);
+        start(&f);
+        let own = finished(&f, "b", None);
+        let write = |dir: &str| {
+            for i in 0..450 {
+                let name = format!("generated-from-the-schema-of-the-service-with-a-long-name-{i:04}.txt");
+                std::fs::write(Path::new(dir).join(name), "same\n").unwrap();
+            }
+            git(Path::new(dir), &["add", "-A"]);
+            git(Path::new(dir), &["commit", "-q", "-m", "many"]);
+        };
+        write(&own.path);
+        std::fs::write(Path::new(&own.path).join("own.txt"), "my own work\n").unwrap();
+        git(Path::new(&own.path), &["add", "-A"]);
+        git(Path::new(&own.path), &["commit", "-q", "-m", "own"]);
+        let merged = work(&f, "a", "a.txt", "a\n");
+        write(&merged.path);
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+
+        let req = verify_prepare(&f.data, &f.roots, &f.id, "b", "m", false).unwrap();
+        let seen = req.request["messages"][1]["content"].as_str().unwrap();
+        assert!(seen.contains("+my own work"), "{}", seen.chars().take(3_000).collect::<String>());
+        assert!(!seen.contains("+same"));
     }
 
     /// Seen live: the last task of a plan was to see that every helper is exported.
