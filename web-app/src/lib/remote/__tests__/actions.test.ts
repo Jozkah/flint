@@ -139,6 +139,44 @@ describe('chat.send', () => {
     expect(send).toHaveBeenCalledTimes(2)
   })
 
+  it('serves one conversation at a time: the window shows only one', async () => {
+    let mounted = () => {}
+    const log: string[] = []
+    setup({
+      chatExists: vi.fn(() => true),
+      open: vi.fn((_, id) => void log.push(`open ${id}`)),
+      sendViaComposer: vi.fn(async (_, id) => {
+        if (id === 'c1') await new Promise<void>((r) => (mounted = r))
+        log.push(`sent ${id}`)
+        return true
+      }),
+    })
+    const first = call('chat.send', { clientId: 'm-turn01', id: 'c1', text: 'one' })
+    const second = call('chat.send', { clientId: 'm-turn02', id: 'c2', text: 'two' })
+    await vi.waitFor(() => expect(log).toEqual(['open c1']))
+    mounted()
+    await Promise.all([first, second])
+    expect(log).toEqual(['open c1', 'sent c1', 'open c2', 'sent c2'])
+  })
+
+  it('queues the second of two messages sent to an idle chat at once', async () => {
+    let busy = false
+    setup({
+      chatBusy: vi.fn(() => busy),
+      sendViaComposer: vi.fn(async () => {
+        await new Promise((r) => setTimeout(r, 1))
+        return (busy = true)
+      }),
+    })
+    const both = await Promise.all([
+      call('chat.send', { clientId: 'm-race01', id: 'c1', text: 'one' }),
+      call('chat.send', { clientId: 'm-race02', id: 'c1', text: 'two' }),
+    ])
+    expect(both).toMatchObject([{ result: { delivery: 'sent' } }, { result: { delivery: 'queued' } }])
+    expect(a.sendViaComposer).toHaveBeenCalledTimes(1)
+    expect(a.enqueue).toHaveBeenCalledExactlyOnceWith('c1', 'two', false)
+  })
+
   it('refuses a missing clientId, empty text and an unknown chat', async () => {
     expect(await call('chat.send', { text: 'x', new: true })).toMatchObject({ error: { code: 'bad_params' } })
     expect(await call('chat.send', { clientId: 'm-000005', text: '   ', new: true })).toMatchObject({ error: { code: 'bad_params' } })
@@ -154,6 +192,19 @@ describe('cowork.send', () => {
     expect(r).toEqual({ result: { kind: 'cowork', id: 'w-new', delivery: 'sent' } })
     expect(a.createCowork).toHaveBeenCalledWith({ folder: '/home/jo/acme', mode: 'review', model: undefined })
     expect(a.sendViaComposer).toHaveBeenCalledWith('cowork', 'w-new', 'Fix it')
+  })
+
+  // Opening a session drops the ones that are still empty.
+  it('sends to each of two sessions started at once before the next one is made', async () => {
+    const steps: string[] = []
+    let n = 0
+    vi.mocked(a.createCowork).mockImplementation(() => (steps.push('make'), `w-${++n}`))
+    vi.mocked(a.sendViaComposer).mockImplementation(async (_, id) => (steps.push(`send ${id}`), true))
+    const sent = await Promise.all(
+      ['Fix it', 'Test it'].map((text, i) => call('cowork.send', { clientId: `m-cw001${i}`, text, new: true }))
+    )
+    expect(sent.map((r) => (r as { result: { id: string } }).result.id)).toEqual(['w-1', 'w-2'])
+    expect(steps).toEqual(['make', 'send w-1', 'make', 'send w-2'])
   })
 
   it('keeps folders and write access to the computer', async () => {

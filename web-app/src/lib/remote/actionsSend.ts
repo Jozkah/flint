@@ -23,6 +23,7 @@ import {
   ACCESS,
   desktopOnly,
 } from './actionParams'
+import { inWindowTurn } from './windowTurn'
 
 /** Sending: new messages, regenerating and editing. */
 export function sendHandlers(ctx: ActionContext): Pick<RemoteHandlers, 'chat.send' | 'cowork.send' | 'room.send' | 'chat.regenerate' | 'chat.edit'> {
@@ -76,11 +77,17 @@ export function sendHandlers(ctx: ActionContext): Pick<RemoteHandlers, 'chat.sen
       const model = modelOf(p.model)
       return cache.once(`${ctx.device.id}:cowork:${clientId}`, async () => {
         const att = await prepare(ctx.device.id, { kind: 'cowork', id: isNew ? null : id, model }, p, text)
-        const sid = isNew ? a.createCowork({ folder, mode, model }) : id
-        if (typeof p.webSearch === 'boolean') a.setSessionWebSearch('cowork', sid, p.webSearch)
-        if (!isNew && mode) a.setCoworkMode(sid, mode)
-        if (!isNew && p.resume === true && !a.coworkBusy(sid)) a.recoverInterrupted?.(sid)
-        return deliver('cowork', sid, textWith(text, att), p.steer === true, () => a.coworkBusy(sid), att)
+        const setWebSearch = (sid: string) => {
+          if (typeof p.webSearch === 'boolean') a.setSessionWebSearch('cowork', sid, p.webSearch)
+          return sid
+        }
+        if (!isNew) {
+          setWebSearch(id)
+          if (mode) a.setCoworkMode(id, mode)
+          if (p.resume === true && !a.coworkBusy(id)) a.recoverInterrupted?.(id)
+        }
+        const target = isNew ? () => setWebSearch(a.createCowork({ folder, mode, model })) : id
+        return deliver('cowork', target, textWith(text, att), p.steer === true, a.coworkBusy, att)
       })
     },
     'room.send': async (params, ctx) => {
@@ -97,7 +104,7 @@ export function sendHandlers(ctx: ActionContext): Pick<RemoteHandlers, 'chat.sen
             ? { kind: 'moderator' }
             : { kind: 'participant', participantId: String(p.to) }
       return cache.once(`${ctx.device.id}:room:${clientId}`, async () => {
-        a.open('room', id)
+        void inWindowTurn(() => a.open('room', id))
         await a.room.send(id, text, to)
         return { kind: 'room', id, delivery: 'sent' } satisfies SendResult
       })

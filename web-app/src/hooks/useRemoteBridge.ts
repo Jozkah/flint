@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { remoteApi, type RemotePairingRequest } from '@/lib/remote/api'
 import { dispatchRemoteRpc } from '@/lib/remote/bridge'
+import { waitForComposer } from '@/lib/remote/composer'
 import { createRemoteHandlers } from '@/lib/remote/handlers'
 import { appSources } from '@/lib/remote/sources'
 import { appActions } from '@/lib/remote/appActions'
@@ -11,6 +12,8 @@ import { appCampaigns } from '@/lib/remote/appCampaigns'
 import { appStudio, appVoice, startStudioForwarding } from '@/lib/remote/appStudio'
 import { startRemoteEventForwarding } from '@/lib/remote/events'
 import { startPushForwarding } from '@/lib/remote/push'
+import { sendPhoneQueues } from '@/lib/remote/phoneQueue'
+import { inWindowTurn } from '@/lib/remote/windowTurn'
 import { startPreviewForwarding } from '@/lib/remote/preview'
 import {
   REMOTE_EVENT_DEVICES_CHANGED,
@@ -32,9 +35,10 @@ export function useRemoteBridge() {
 
   useEffect(() => {
     if (!IS_TAURI) return
+    const actions = appActions((to) => navigate(to as Parameters<typeof navigate>[0]))
     const handlers = createRemoteHandlers(
       appSources,
-      appActions((to) => navigate(to as Parameters<typeof navigate>[0])),
+      actions,
       appExtras,
       appStudio,
       appVoice,
@@ -42,7 +46,14 @@ export function useRemoteBridge() {
       appCampaigns
     )
     let cancelled = false
-    const offs: (() => void)[] = []
+    const offs: (() => void)[] = [
+      sendPhoneQueues((kind, id) => {
+        void inWindowTurn(() => {
+          actions.open(kind, id)
+          return waitForComposer(kind, id)
+        })
+      }),
+    ]
     void (async () => {
       const { listen } = await import('@tauri-apps/api/event')
       // allSettled, not all: one failed subscription must not leak the ones

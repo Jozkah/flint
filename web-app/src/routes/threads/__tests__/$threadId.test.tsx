@@ -1414,7 +1414,7 @@ describe('ThreadDetail route', () => {
     const { unmount } = renderComponent()
     h.messageQueueState.holdQueue.mockClear()
     unmount()
-    expect(h.messageQueueState.holdQueue).toHaveBeenCalledWith('thread-1')
+    expect(h.messageQueueState.holdQueue).toHaveBeenCalledWith('thread-1', { leaving: true })
     expect(h.messageQueueState.clearQueue).not.toHaveBeenCalled()
   })
 

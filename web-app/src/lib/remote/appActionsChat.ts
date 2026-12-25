@@ -10,6 +10,8 @@ import { SESSION_STORAGE_PREFIX } from '@/constants/chat'
 import { route } from '@/constants/routes'
 import { RemoteRpcError } from './bridge'
 import { chatRunning } from './chatRuns'
+import { waitForComposer } from './composer'
+import { inWindowTurn } from './windowTurn'
 import type { RemoteActions } from './actions'
 import type { ModelRef } from './protocol'
 import { resolveReplyModel } from '@/lib/resolveReplyModel'
@@ -109,7 +111,11 @@ export function chatActions(ctx: AppActionContext): Pick<
         useThreads.getState().deleteThread(thread.id)
         throw new RemoteRpcError('unavailable', 'The attached files are too large to hand to a new chat')
       }
-      navigate({ to: route.threadsDetail, params: { threadId: thread.id } })
+      // The chat takes it over when it shows. Until then the window stays put.
+      void inWindowTurn(() => {
+        navigate({ to: route.threadsDetail, params: { threadId: thread.id } })
+        return waitForComposer('chat', thread.id)
+      })
       return thread.id
     },
 

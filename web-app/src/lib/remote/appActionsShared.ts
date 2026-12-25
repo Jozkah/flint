@@ -3,6 +3,7 @@
 import { useThreads } from '@/hooks/useThreads'
 import { route } from '@/constants/routes'
 import { composerFor, waitForComposer } from './composer'
+import { inWindowTurn } from './windowTurn'
 import type { ModelRef } from './protocol'
 
 export type Navigate = (to: { to: string; params?: Record<string, string> }) => unknown
@@ -19,8 +20,10 @@ export function appActionContext(navigate: Navigate) {
   const ensureChatComposer = async (id: string) => {
     const mounted = composerFor('chat', id)
     if (mounted) return mounted
-    navigate({ to: route.threadsDetail, params: { threadId: id } })
-    return waitForComposer('chat', id)
+    return inWindowTurn(() => {
+      navigate({ to: route.threadsDetail, params: { threadId: id } })
+      return waitForComposer('chat', id)
+    })
   }
 
   return { navigate, chatModelOf, ensureChatComposer }

@@ -970,7 +970,7 @@ export function ThreadConversation({
   // goes out on its own. A deleted thread's queue is cleared with the thread.
   useEffect(() => {
     return () => {
-      useMessageQueue.getState().holdQueue(threadId)
+      useMessageQueue.getState().holdQueue(threadId, { leaving: true })
     }
   }, [threadId])
 
