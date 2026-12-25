@@ -65,7 +65,7 @@ fn before(data_folder: &Path, c: &Campaign, roots: &Path, command: &str) -> Opti
         return known.clone();
     }
     let found = on_a_copy(source, &tip, |copy| {
-        let (run, undecided) = run_check(Path::new(&c.source_root), copy, command, TASK_CHECK_SECS).ok()?;
+        let (run, undecided) = run_check(c, copy, command, TASK_CHECK_SECS).ok()?;
         (!run.timed_out && undecided.is_none()).then(|| (run.exit_code, failures(&run.output, copy)))
     });
     seen().insert(key, found.clone());

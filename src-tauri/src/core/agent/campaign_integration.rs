@@ -227,6 +227,22 @@ fn integration_record(c: &Campaign, roots: &Path) -> Result<WorktreeRecord, Camp
 // Commands for the gate and for task checks
 // ---------------------------------------------------------------------------
 
+/// Where in its repository the campaign's folder lies, with a slash at the end:
+/// empty for the whole of it, `packages/kit/` for one package of many. A copy is
+/// always a checkout of the whole repository.
+fn part_of_repo(c: &Campaign) -> String {
+    let part = worktree::run(Path::new(&c.source_root), &["rev-parse", "--show-prefix"]).unwrap_or_default();
+    if part.is_empty() || !safe_rel(&part) {
+        return String::new();
+    }
+    format!("{}/", part.trim_end_matches('/'))
+}
+
+/// The check of the campaign's folder in `copy`, as the user's checkout has it.
+fn gate_choice(c: &Campaign, copy: &Path) -> GateChoice {
+    gate_command_with_checkout(&copy.join(part_of_repo(c)), Some(Path::new(&c.source_root)))
+}
+
 /// Which command checks a tree, and where that came from.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -593,20 +609,25 @@ pub fn run_command(dir: &Path, command: &str, seconds: u64) -> Result<CommandRun
 /// packages the user has installed. For a run that did not pass comes why that
 /// decides nothing, if so.
 fn run_check(
-    checkout: &Path,
+    c: &Campaign,
     copy: &Path,
     command: &str,
     seconds: u64,
 ) -> Result<(CommandRun, Option<String>), CampaignError> {
-    let changes = packages::changes_packages(copy, command);
+    let part = part_of_repo(c);
+    let own = Path::new(&part);
+    let project = copy.join(own);
+    let checkout = Path::new(&c.source_root).ancestors().nth(own.components().count());
+    let checkout = checkout.unwrap_or(Path::new(&c.source_root));
+    let changes = packages::changes_packages(&project, command);
     let _lent = changes.is_none().then(|| packages::lend(checkout, copy));
-    let run = run_command(copy, command, seconds)?;
+    let run = run_command(&project, command, seconds)?;
     let runs_node = command
         .split(|c: char| !c.is_ascii_alphanumeric())
         .any(|word| matches!(word, "npm" | "npx" | "yarn" | "pnpm" | "bun" | "bunx" | "node"));
     let missing = match run.exit_code {
         Some(0) => Vec::new(),
-        _ if runs_node => packages::missing(checkout, copy, &run.output),
+        _ if runs_node => packages::missing(checkout, copy, own, &run.output),
         _ => Vec::new(),
     };
     let undecided = (!missing.is_empty()).then(|| {
@@ -695,7 +716,7 @@ pub fn verify_prepare(
     };
     let dir = Path::new(&record.path);
     let mut evidence = task_diff_evidence(&c, &t, &record);
-    let described = described::files(dir, &task_spec(&t), &evidence);
+    let described = described::files(dir, &part_of_repo(&c), &task_spec(&t), &evidence);
     evidence.diffs.push_str(&described);
 
     // The objective check is evidence for the verifier and also a signal of
@@ -920,7 +941,7 @@ fn task_check_evidence(
     if !run_checks {
         return ("checks were not run for this verification".to_string(), None);
     }
-    match gate_command_with_checkout(Path::new(&record.path), Some(Path::new(&c.source_root))) {
+    match gate_choice(c, Path::new(&record.path)) {
         GateChoice { command: Some(command), source, blocked: Some(why) } => {
             let check = TaskCheck {
                 command: command.clone(),
@@ -938,9 +959,9 @@ fn task_check_evidence(
         GateChoice { command: Some(command), source, blocked: None } => {
             let copy = Path::new(&record.path);
             let failed = |run: &CommandRun| !run.timed_out && run.exit_code != Some(0);
-            let mut ran = run_check(Path::new(&c.source_root), copy, &command, TASK_CHECK_SECS);
+            let mut ran = run_check(c, copy, &command, TASK_CHECK_SECS);
             if ran.as_ref().is_ok_and(|(run, _)| failed(run)) && checks::catch_up(c, t, record, roots, &merge_message(t)) {
-                ran = run_check(Path::new(&c.source_root), copy, &command, TASK_CHECK_SECS);
+                ran = run_check(c, copy, &command, TASK_CHECK_SECS);
             }
             match ran {
                 Ok((run, undecided)) => {
@@ -2052,7 +2073,7 @@ pub struct FinalizeReport {
 pub fn gate_plan(data_folder: &Path, roots: &Path, id: &str) -> Result<GateChoice, CampaignError> {
     let c = campaign::get(data_folder, id)?;
     let rec = integration_record(&c, roots)?;
-    Ok(gate_command_with_checkout(Path::new(&rec.path), Some(Path::new(&c.source_root))))
+    Ok(gate_choice(&c, Path::new(&rec.path)))
 }
 
 /// Run the build and test gate on the integration worktree, and when it
@@ -2085,7 +2106,7 @@ pub fn finalize(data_folder: &Path, roots: &Path, id: &str, seconds: u64) -> Res
         });
     };
 
-    let choice = gate_command_with_checkout(Path::new(&integration.path), Some(Path::new(&c.source_root)));
+    let choice = gate_choice(&c, Path::new(&integration.path));
     let stamp = campaign::now();
     let report = match &choice.command {
         None => GateReport {
@@ -2108,7 +2129,7 @@ pub fn finalize(data_folder: &Path, roots: &Path, id: &str, seconds: u64) -> Res
             output: choice.blocked.clone().unwrap_or_default(),
             at: stamp,
         },
-        Some(command) => match run_check(Path::new(&c.source_root), Path::new(&integration.path), command, seconds) {
+        Some(command) => match run_check(&c, Path::new(&integration.path), command, seconds) {
             Ok((run, undecided)) => GateReport {
                 source: choice.source.clone(),
                 command: command.clone(),
@@ -3485,6 +3506,50 @@ two
         assert_eq!((out.verdict.as_str(), out.next), ("PASS", VerifyNext::Verified));
         assert!(merge_task(&f.data, &f.roots, &f.id, "b").unwrap().merged);
         assert_eq!(integration_file(&f, "late.txt").as_deref(), Some("late\n"));
+    }
+
+    /// Seen live in `packages/helpers` of a repository: its check ran at the top of
+    /// the copy, where there is no such package. "The agent-written tree changed
+    /// these package.json scripts", said every task, and none could be merged.
+    #[test]
+    fn a_campaign_in_a_part_of_a_repository_is_checked_there() {
+        let f = fixture("part", vec![plan("a", &[]), plan("b", &[])]);
+        let part = f.src.join("packages").join("kit");
+        std::fs::create_dir_all(&part).unwrap();
+        std::fs::write(part.join("package.json"), r#"{"scripts":{"test":"node --test"}}"#).unwrap();
+        std::fs::write(part.join("here.txt"), "the part\n").unwrap();
+        git(&f.src, &["add", "-A"]);
+        git(&f.src, &["commit", "-q", "-m", "part"]);
+        let copy = Path::new(&f.integration.path);
+        git(copy, &["merge", "-q", "main"]);
+        campaign::update(&f.data, &f.id, |c| {
+            c.source_root = part.to_string_lossy().to_string();
+            Ok(((), vec![]))
+        })
+        .unwrap();
+        start(&f);
+
+        let gate = gate_plan(&f.data, &f.roots, &f.id).unwrap();
+        assert_eq!((gate.command.as_deref(), gate.blocked), (Some("npm run test"), None));
+        // What the agent did change there is still seen.
+        std::fs::write(copy.join("packages/kit/package.json"), r#"{"scripts":{"test":"node other.js"}}"#).unwrap();
+        assert!(gate_plan(&f.data, &f.roots, &f.id).unwrap().blocked.is_some());
+        git(copy, &["checkout", "-q", "."]);
+
+        let agent = part.join(".jan").join("agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::write(agent.join("agent.toml"), "[campaign]\ngate = \"git hash-object here.txt\"\n").unwrap();
+        finished(&f, "a", Some(("a.txt", "a\n")));
+        verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
+        assert!(out.check.as_ref().unwrap().passed, "{:?}", out.check);
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+
+        // A document is shown with the files it names in the part.
+        finished(&f, "b", Some(("about.md", "What `here.txt` says.\n")));
+        let req = verify_prepare(&f.data, &f.roots, &f.id, "b", "m", false).unwrap();
+        let shown = req.request["messages"][1]["content"].as_str().unwrap();
+        assert!(shown.contains("--- packages/kit/here.txt ---\nthe part"), "{shown}");
     }
 
     /// Seen live: every task of a project with a broken test repairs it in its own

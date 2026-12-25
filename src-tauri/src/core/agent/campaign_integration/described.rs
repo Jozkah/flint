@@ -13,10 +13,10 @@ const MAX_ALL: usize = 16_000;
 const MAX_EACH: usize = 4_000;
 const MAX_FILES: usize = 24;
 
-/// The files of the project at `dir` that `spec` or the change names, as they are,
-/// where all that changed are documents. Empty for a change of code: its diff and
-/// its checks speak for that.
-pub(super) fn files(dir: &Path, spec: &str, evidence: &DiffEvidence) -> String {
+/// The files of the project that `spec` or the change names, as they are, where all
+/// that changed are documents. Empty for a change of code: its diff and its checks
+/// speak for that. The project is the folder `own` of the copy at `dir`.
+pub(super) fn files(dir: &Path, own: &str, spec: &str, evidence: &DiffEvidence) -> String {
     let changed: BTreeSet<&str> = evidence.changed.lines().chain(evidence.fresh.lines()).filter(|p| safe_rel(p)).collect();
     if changed.is_empty() || !changed.iter().all(|p| is_document(p)) {
         return String::new();
@@ -24,7 +24,8 @@ pub(super) fn files(dir: &Path, spec: &str, evidence: &DiffEvidence) -> String {
     let mut seen = BTreeSet::new();
     let mut shown = String::new();
     for name in names(spec).chain(names(&evidence.diffs)) {
-        for file in named_files(dir, name) {
+        let in_part = named_files(dir, &format!("{own}{name}"));
+        for file in if in_part.is_empty() { named_files(dir, name) } else { in_part } {
             if seen.len() >= MAX_FILES || shown.chars().count() >= MAX_ALL {
                 return shown;
             }

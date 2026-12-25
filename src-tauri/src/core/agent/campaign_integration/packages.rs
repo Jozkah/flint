@@ -67,9 +67,6 @@ fn is_left_behind(folder: &Path) -> bool {
 /// Take back from `copy` what a check that was cut off left there. The agent goes
 /// on working in it, and is not to work on the user's packages.
 pub(in crate::core::agent) fn tidy(copy: &Path) {
-    if !copy.join(PACKAGES).join(LENT_BY).exists() {
-        return;
-    }
     for folder in manifest_folders(copy) {
         let folder = copy.join(folder).join(PACKAGES);
         if is_left_behind(&folder) {
@@ -231,18 +228,18 @@ fn manifest_folders(copy: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Packages the copy asks for that are not there: any the project itself names,
-/// and in its other `package.json` files the ones the branch added. (A sample
-/// project kept for a test names packages that nobody ever installs.) In a file
-/// the branch added, those the check `said` something of.
-pub(super) fn missing(checkout: &Path, copy: &Path, said: &str) -> Vec<String> {
+/// Packages the copy asks for that are not there: any the project itself names, in
+/// its folder `own`, and in the other `package.json` files the ones the branch
+/// added. (A sample project kept for a test names packages that nobody ever
+/// installs.) In a file the branch added, those the check `said` something of.
+pub(super) fn missing(checkout: &Path, copy: &Path, own: &Path, said: &str) -> Vec<String> {
     // Yarn's Plug'n'Play keeps packages elsewhere.
     if copy.join(".pnp.cjs").is_file() {
         return Vec::new();
     }
     let mut missing = BTreeSet::new();
     for folder in manifest_folders(copy) {
-        let known = match folder.as_os_str().is_empty() {
+        let known = match folder == own {
             true => BTreeSet::new(),
             false => dependencies(&checkout.join(&folder)),
         };
@@ -382,6 +379,25 @@ mod tests {
         }
     }
 
+    /// The campaign's folder is one part of the repository, and what it uses is
+    /// installed there or further up.
+    #[test]
+    fn a_part_on_its_own_is_lent_what_it_uses_and_missed_by_what_it_names() {
+        let f = fixture();
+        fs::remove_dir_all(f.checkout.join(PACKAGES)).unwrap();
+        let there = f.copy.join("part").join(PACKAGES);
+        std::mem::forget(lend(&f.checkout, &f.copy));
+        assert_eq!(read(&there, "nested/index.js"), "nested");
+        assert!(missing(&f.checkout, &f.copy, Path::new("part"), "").is_empty());
+        // What a check that was cut off left is taken back, with nothing at the top.
+        tidy(&f.copy);
+        assert!(!there.exists());
+        assert_eq!(missing(&f.checkout, &f.copy, Path::new("part"), ""), ["nested"]);
+        // Further up counts as there.
+        fs::create_dir_all(f.copy.join(PACKAGES).join("nested")).unwrap();
+        assert!(missing(&f.checkout, &f.copy, Path::new("part"), "").is_empty());
+    }
+
     /// A part of the project that is not in the copy any more was checked as the
     /// user still has it, and passed.
     #[test]
@@ -399,7 +415,7 @@ mod tests {
         fs::remove_dir_all(f.copy.join("libs")).unwrap();
         let _lent = lend(&f.checkout, &f.copy);
         assert!(!place.exists(), "that is the user's");
-        assert_eq!(missing(&f.checkout, &f.copy, ""), ["@p/part"]);
+        assert_eq!(missing(&f.checkout, &f.copy, Path::new(""), ""), ["@p/part"]);
     }
 
     /// `npm ci` empties `node_modules` entry by entry; every one of them puts
@@ -452,7 +468,7 @@ mod tests {
         let f = fixture();
         let missing_now = || {
             let _lent = lend(&f.checkout, &f.copy);
-            missing(&f.checkout, &f.copy, "")
+            missing(&f.checkout, &f.copy, Path::new(""), "")
         };
         assert!(missing_now().is_empty(), "a sample's packages are nobody's loss: {:?}", missing_now());
         // One the user never installed, one the branch added to a part.
@@ -470,7 +486,7 @@ mod tests {
         let f = fixture();
         write(&f.copy, "templates/app/package.json", r#"{"dependencies":{"react":"1","@s/ui":"1"}}"#);
         let _lent = lend(&f.checkout, &f.copy);
-        let lacked = |said: &str| missing(&f.checkout, &f.copy, said);
+        let lacked = |said: &str| missing(&f.checkout, &f.copy, Path::new(""), said);
         assert!(lacked("AssertionError: 3 != 4 in reactor.test.js").is_empty());
         assert_eq!(lacked("Error: Cannot find module 'react'"), ["react"]);
         assert_eq!(lacked("Cannot find package '@s/ui' imported from templates/app/a.js"), ["@s/ui"]);
