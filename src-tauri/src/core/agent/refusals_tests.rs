@@ -637,6 +637,73 @@ async fn a_model_that_is_only_served_elsewhere_is_asked_there() {
     }
 }
 
+const ONLY_THERE: &str = "This model is only supported in v1/responses and not in v1/chat/completions.";
+
+/// A model that is only served over the Responses API, which says of a request
+/// what `next` does.
+async fn elsewhere(next: impl Fn(&Value) -> Refusal + Send + 'static) -> Fussy {
+    Fussy::new(move |body| {
+        if body.get("messages").is_some() { Some((404, openai(ONLY_THERE))) } else { next(body) }
+    })
+    .await
+}
+
+/// It is gone back to chat/completions only from a place that is not there. Any
+/// other trouble with the first request locked such a model out for good, with
+/// words that hid what had gone wrong.
+#[tokio::test]
+async fn trouble_with_the_first_request_there_is_no_sign_that_there_is_no_such_place() {
+    // A stumble is tried again.
+    let stumbled = AtomicBool::new(false);
+    let server = elsewhere(move |_| {
+        (!stumbled.swap(true, Ordering::Relaxed)).then(|| (502, openai("Bad gateway")))
+    })
+    .await;
+    server.answers(None, &step()).await;
+    server.answers(None, &step()).await;
+    assert_eq!(server.paths(), ["chat/completions", "responses", "responses", "responses"]);
+
+    // So is one without the effort, where that reads like the trouble.
+    let words = "Your organization must be verified to generate reasoning summaries. Please go to: https://platform.openai.com/settings";
+    let server = elsewhere(move |body| body.get("reasoning").map(|_| (400, openai(words)))).await;
+    server.answers(None, &step()).await;
+    server.answers(None, &step()).await;
+    assert_eq!(server.paths(), ["chat/completions", "responses", "responses", "responses"]);
+
+    // The rest is the user's to know.
+    for (status, words) in [
+        (400, "Invalid prompt: your prompt was flagged as potentially violating our usage policy."),
+        (404, "The model `house-model` does not exist or you do not have access to it."),
+    ] {
+        let server = elsewhere(move |body| {
+            body["input"].to_string().contains("LOUD").then(|| (status, openai(words)))
+        })
+        .await;
+        let mut loud = step();
+        loud["messages"][1]["content"] = json!("LOUD");
+        let error = server.asked(None, &loud).await.expect_err("refused");
+        assert!(error.contains(&words[..20]), "{error}");
+        server.answers(None, &step()).await;
+        assert_eq!(server.paths(), ["chat/completions", "responses", "responses"], "{words}");
+    }
+}
+
+/// A gateway can learn a new endpoint, or have one that comes and goes.
+#[tokio::test]
+async fn a_place_that_was_missing_is_looked_for_again_with_the_next_request() {
+    let missing = AtomicBool::new(true);
+    let server = elsewhere(move |_| {
+        missing.swap(false, Ordering::Relaxed).then(|| (404, json!({ "detail": "Not Found" })))
+    })
+    .await;
+    let error = server.asked(None, &step()).await.expect_err("refused");
+    assert!(error.contains(ONLY_THERE), "{error}");
+    server.answers(None, &step()).await;
+    server.answers(None, &step()).await;
+    let chat = "chat/completions";
+    assert_eq!(server.paths(), [chat, "responses", chat, chat, "responses", "responses"]);
+}
+
 /// What it says there is about the request, not about the place.
 #[tokio::test]
 async fn it_stays_there_once_it_has_answered() {
@@ -682,6 +749,30 @@ async fn a_model_with_one_endpoint_calls_tools_without_thinking() {
         server.answers(None, &without(&step(), "tools")).await;
         assert_eq!(server.sent()[4]["reasoning_effort"], "medium", "{status}");
     }
+}
+
+/// Whatever goes wrong with a later request.
+#[tokio::test]
+async fn a_model_that_calls_tools_without_thinking_goes_on_doing_so() {
+    let server = Fussy::new(|body| {
+        if body.get("messages").is_none() {
+            return Some((404, json!({ "detail": "Not Found" })));
+        }
+        if body["messages"][1]["content"] == "LOUD" {
+            return Some((400, openai("Invalid value: a message of this kind.")));
+        }
+        let both = body.get("tools").is_some() && body["reasoning_effort"] != "none";
+        both.then(|| (400, openai(NOT_BOTH)))
+    })
+    .await;
+    server.answers(None, &step()).await;
+    let mut loud = step();
+    loud["messages"][1]["content"] = json!("LOUD");
+    server.asked(None, &loud).await.expect_err("refused");
+    let before = server.sent().len();
+    server.answers(None, &step()).await;
+    assert_eq!(server.sent().len(), before + 1);
+    assert_eq!(server.paths().iter().filter(|path| *path == "responses").count(), 1);
 }
 
 #[tokio::test]

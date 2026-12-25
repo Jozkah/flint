@@ -82,7 +82,7 @@ impl Known {
         understood |= self.pictures.learn(complaint, refused.sent);
         understood |= self.past_calls.learn(complaint, refused.sent);
         understood = understood || self.definitions.learn(words, refused.sent);
-        if !understood && !self.beside_tools.turned_away(refused.sent) {
+        if !understood && !self.beside_tools.turned_away(refused, complaint) {
             self.settings.suspect(complaint, refused);
         }
     }
@@ -175,6 +175,7 @@ pub(super) fn answered(url: &str, sent: &Value, completion: &Value) {
 /// Notes that the server did not answer `sent`, whatever was left out of it.
 pub(super) fn gave_up(url: &str, sent: &Value) {
     if let Some(known) = known().get_mut(&(url.to_string(), model_of(sent).to_string())) {
+        known.beside_tools.gave_up();
         known.settings.gave_up();
     }
 }

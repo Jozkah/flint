@@ -7,7 +7,8 @@
 
 use serde_json::{json, Value};
 
-use super::{pattern, says, Pattern};
+use super::{pattern, says, Pattern, Refused};
+use crate::core::agent::missing_model;
 
 /// Marks a body for the Responses API. The request itself does not have it.
 const OVER_RESPONSES: &str = "over_responses";
@@ -25,6 +26,14 @@ static ONLY_THERE: Pattern = Pattern::new(|| {
 });
 static CANNOT_STOP: Pattern =
     Pattern::new(|| pattern(r#"(does not support|invalid value:?) ['"`]?none"#));
+/// What a service that has no Responses API says of it, as the app's
+/// `RESPONSES_MISSING_TEXT`.
+static NOT_THERE: Pattern = Pattern::new(|| {
+    pattern(concat!(
+        r"(unknown|unsupported|invalid) (endpoint|url|route|path)|no route|cannot (post|get)|method not allowed",
+        r"|not implemented|responses api (is )?(not|un) ?supported|does not (support|implement) (the )?responses",
+    ))
+});
 
 /// How one model at one address does both.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -34,7 +43,8 @@ pub(super) enum BesideTools {
     Here,
     /// Over the Responses API. Whether there is one shows when it answers.
     There { answered: bool },
-    WithoutThinking,
+    /// The same: whether that helps does.
+    WithoutThinking { answered: bool },
     Never,
 }
 
@@ -54,7 +64,7 @@ impl BesideTools {
             Self::There { .. } => {
                 body.insert(OVER_RESPONSES.to_string(), json!(true));
             }
-            Self::WithoutThinking if body.contains_key("tools") => {
+            Self::WithoutThinking { .. } if body.contains_key("tools") => {
                 body.insert("reasoning_effort".to_string(), json!("none"));
             }
             Self::Never if stopped => {
@@ -72,21 +82,25 @@ impl BesideTools {
             }
             return true;
         }
-        let cannot_stop = *self == Self::WithoutThinking && says(said, &CANNOT_STOP);
+        let cannot_stop = matches!(self, Self::WithoutThinking { .. }) && says(said, &CANNOT_STOP);
         if cannot_stop {
             *self = Self::Never;
         }
         cannot_stop
     }
 
-    /// The Responses API objected to `sent` for no reason that is known. True
-    /// when it has never answered: there is none, then, for this model.
-    pub(super) fn turned_away(&mut self, sent: &Value) -> bool {
-        if !goes_over_responses(sent) || *self == (Self::There { answered: true }) {
+    /// Whether there is no Responses API for this model: that is what the refusal
+    /// says, and it has never answered.
+    pub(super) fn turned_away(&mut self, refused: &Refused<'_>, said: &str) -> bool {
+        if !goes_over_responses(refused.sent) || *self == (Self::There { answered: true }) {
+            return false;
+        }
+        let missing = matches!(refused.status, Some(404 | 405 | 501)) && !missing_model::is_one(said);
+        if !missing && !says(said, &NOT_THERE) {
             return false;
         }
         if *self == (Self::There { answered: false }) {
-            *self = Self::WithoutThinking;
+            *self = Self::WithoutThinking { answered: false };
         }
         true
     }
@@ -94,6 +108,15 @@ impl BesideTools {
     pub(super) fn answered(&mut self, sent: &Value) {
         if goes_over_responses(sent) {
             *self = Self::There { answered: true };
+        } else if let Self::WithoutThinking { answered } = self {
+            *answered = true;
+        }
+    }
+
+    /// Neither helped: the next request finds out anew.
+    pub(super) fn gave_up(&mut self) {
+        if *self == (Self::WithoutThinking { answered: false }) {
+            *self = Self::Here;
         }
     }
 }
