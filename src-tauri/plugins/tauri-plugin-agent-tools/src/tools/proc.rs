@@ -851,7 +851,8 @@ fn powershell_core_prelude() -> String {
 ///   done before the script ends. PowerShell holds a table back for a moment
 ///   to see how wide its columns get, and `exit` drops what is held: a command
 ///   ending in `| Select-Object Name` returned nothing, its errors included.
-/// - What it and the programs it starts write is UTF-8 (see [`POWERSHELL_UTF8`]).
+/// - What it and the programs it starts write is UTF-8, and so are files (see
+///   [`POWERSHELL_UTF8`] and [`POWERSHELL_FILES_UTF8`]).
 pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String {
     match flavor {
         ShellFlavor::PowerShell => {
@@ -878,6 +879,7 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
                  Set-Location JanWorkspace:\\; $env:JAN_WORKSPACE = '{ws}'; $global:__JanOk = $true\n\
                  {constrained}\n\
                  {POWERSHELL_UTF8}\n\
+                 {POWERSHELL_FILES_UTF8}\n\
                  [Environment]::CurrentDirectory = '{ws}'; $global:__JanErrors = $Error.Count\n\
                  {web}\n\
                  {here}\n\
@@ -911,6 +913,61 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
 /// what PowerShell pipes into a program: ASCII in 5.1.
 const POWERSHELL_UTF8: &str = "try { [Console]::OutputEncoding = $OutputEncoding = \
      [Text.UTF8Encoding]::new($false) } catch { }";
+
+/// What PowerShell 5.1 takes for the encoding of a file that does not say it, and
+/// writes: UTF-8, as PowerShell 7 does. It was the old code page for `Get-Content`
+/// and `Set-Content`, UTF-16 for `>` and ASCII for `Export-Csv`: "Größe" was not
+/// found in a file that has it, and letters the code page lacks were written as `?`.
+///
+/// A file that is no UTF-8 is still read in the old code page, and what is written
+/// after that too if that can be, so `(Get-Content a.ini) -replace ... | Set-Content
+/// a.ini` leaves it as it was. The first letters that are not English decide. `$n`
+/// bytes that are UTF-8 give fewer characters and no more bytes back; one that is
+/// not becomes a replacement character, which has three.
+///
+/// PowerShell keeps its default in a field of its own; without that nothing changes.
+const POWERSHELL_FILES_UTF8: &str = r#"if ($PSVersionTable.PSVersion.Major -lt 6) { try {
+$__jf = [psobject].Assembly.GetType('System.Management.Automation.ClrFacade').GetField('_defaultEncoding', 'NonPublic, Static')
+$__jf.SetValue($null, (& ([scriptblock]::Create(@'
+class JanText : Text.UTF8Encoding {
+  static [Text.Encoding] $Old = [Text.Encoding]::Default
+  static [Text.Encoding] $Plain = [Text.UTF8Encoding]::new($false)
+  static [bool] $IsOld = $false
+  JanText() : base($false) { }
+  [Text.Decoder] GetDecoder() { return [JanTextDecoder]::new() }
+  [Text.Encoder] GetEncoder() { return [JanTextEncoder]::new() }
+}
+class JanTextEncoder : Text.Encoder {
+  [Text.Encoder] $By = [JanText]::Plain.GetEncoder()
+  [bool] $Sure = -not [JanText]::IsOld
+  [void] Judge([char[]]$c, [int]$i, [int]$n) {
+    if ($this.Sure -or [JanText]::Plain.GetByteCount($c, $i, $n) -eq $n) { return }
+    $this.Sure = $true
+    $t = [string]::new($c, $i, $n)
+    if ([string]::Equals([JanText]::Old.GetString([JanText]::Old.GetBytes($t)), $t, [StringComparison]::Ordinal)) { $this.By = [JanText]::Old.GetEncoder() }
+  }
+  [int] GetByteCount([char[]]$c, [int]$i, [int]$n, [bool]$end) { $this.Judge($c, $i, $n); return $this.By.GetByteCount($c, $i, $n, $end) }
+  [int] GetBytes([char[]]$c, [int]$i, [int]$n, [byte[]]$b, [int]$at, [bool]$end) { $this.Judge($c, $i, $n); return $this.By.GetBytes($c, $i, $n, $b, $at, $end) }
+}
+class JanTextDecoder : Text.Decoder {
+  [Text.Decoder] $By = [JanText]::Plain.GetDecoder()
+  [bool] $Sure = $false
+  [void] Judge([byte[]]$b, [int]$i, [int]$n) {
+    if ($this.Sure -or $n -eq 0) { return }
+    $c = [char[]]::new($n + 1)
+    $k = [JanText]::Plain.GetDecoder().GetChars($b, $i, $n, $c, 0, $false)
+    $old = [JanText]::Plain.GetByteCount($c, 0, $k) -gt $n
+    if (-not $old -and $k -eq $n) { return }
+    $this.Sure = $true; [JanText]::IsOld = $old
+    if ($old) { $this.By = [JanText]::Old.GetDecoder() }
+  }
+  [int] GetCharCount([byte[]]$b, [int]$i, [int]$n) { $this.Judge($b, $i, $n); return $this.By.GetCharCount($b, $i, $n) }
+  [int] GetChars([byte[]]$b, [int]$i, [int]$n, [char[]]$c, [int]$at) { $this.Judge($b, $i, $n); return $this.By.GetChars($b, $i, $n, $c, $at) }
+}
+[JanText]::new()
+'@))))
+foreach ($__jf in 'Out-File','Export-Csv','Import-Csv','Select-String') { $global:PSDefaultParameterValues["${__jf}:Encoding"] = 'Default' }
+} catch { } }"#;
 
 /// The same for `cmd`. `chcp` says something, and `>nul` is refused where the null
 /// device refuses the sandbox, so a loop that does nothing swallows it.
@@ -1380,6 +1437,47 @@ mod located_tests {
         // A supervised job starts without the prologue.
         let job = shell(ShellFlavor::PowerShell, "powershell", &["-NoProfile", "-Command"], "'Größe ✓'; exit 5", None);
         assert_eq!((job.0, job.1.trim()), (Some(5), "Größe ✓"));
+    }
+
+    /// PowerShell 5.1 reads a UTF-8 file as if it were in the old code page and
+    /// writes that, UTF-16 or ASCII: `Set-Content` made question marks of Cyrillic
+    /// text, and `-replace` did not find "Größe" in a file that has it.
+    #[cfg(windows)]
+    #[test]
+    fn files_are_read_and_written_as_utf8() {
+        // The letter is in the code page of a western Windows only; elsewhere that
+        // half says nothing.
+        let bytes = "([IO.File]::ReadAllBytes($p) | ForEach-Object { $_.ToString('x2') }) -join ''";
+        let show = |file: &str| format!("$p = Join-Path $env:JAN_WORKSPACE '{file}'; {bytes}");
+        let utf8 = |text: &str| text.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+        let put = "[IO.File]::WriteAllText((Join-Path $env:JAN_WORKSPACE 'a.txt'), \"Größe Привет`nzwei`n\")";
+        let ran = |command: String| {
+            let (code, out, err) = run_wrapped(&command);
+            assert_eq!((code, err.as_str()), (0, ""), "{command}: {out}");
+            out.replace("\r\n", "\n").trim().to_string()
+        };
+
+        assert_eq!(ran(format!("{put}; Get-Content a.txt; Get-Content a.txt -Tail 1; (Get-Content a.txt -Raw).Length")), "Größe Привет\nzwei\nzwei\n18");
+        assert_eq!(
+            ran(format!("{put}; (Get-Content a.txt) -replace 'Größe', 'Maß' | Set-Content a.txt; Add-Content a.txt 'ü'; {}", show("a.txt"))),
+            utf8("Maß Привет\r\nzwei\r\nü\r\n")
+        );
+        assert_eq!(ran(format!("'Größe ✓' > b.txt; 'ü' | Out-File b.txt -Append; {}", show("b.txt"))), utf8("Größe ✓\r\nü\r\n"));
+        assert_eq!(ran(format!("Set-Content c.txt 'plain'; {}", show("c.txt"))), utf8("plain\r\n"));
+        assert_eq!(
+            ran("[pscustomobject]@{ Name = 'Jörg Ж' } | Export-Csv d.csv -NoTypeInformation; (Import-Csv d.csv).Name; Get-Content d.csv | Select-String Ж".into()),
+            "Jörg Ж\n\n\"Jörg Ж\""
+        );
+        // What says its encoding is read by that, and one that is asked for is kept.
+        assert_eq!(ran("Set-Content e.txt 'Größe' -Encoding Unicode; Get-Content e.txt; (Get-Item e.txt).Length".into()), "Größe\n16");
+
+        // A file of the old code page stays one.
+        let old = "$o = [Text.Encoding]::Default; if ($o.IsSingleByte -and $o.GetString($o.GetBytes('ß')) -eq 'ß') { \
+                   $p = Join-Path $env:JAN_WORKSPACE 'f.txt'; [IO.File]::WriteAllBytes($p, $o.GetBytes('Straße' + \"`r`n\")); \
+                   Get-Content f.txt; (Get-Content f.txt) -replace 'Str', 'Tr' | Set-Content f.txt; $o.GetString([IO.File]::ReadAllBytes($p)); \
+                   Select-String -Path f.txt -Pattern 'aße' -Quiet; Set-Content g.txt 'Größe ✓'; Get-Content g.txt } else { 'other' }";
+        let said = ran(old.into());
+        assert!(said == "other" || said == "Straße\nTraße\n\nTrue\nGröße ✓", "{said}");
     }
 
     /// Where a policy locks PowerShell down (App Control, AppLocker), or its temp
