@@ -31,10 +31,12 @@ export function settingsHandlers(ctx: ActionContext): Pick<RemoteHandlers, 'sett
         const model = modelOf(p.model)
         if (model) a.setChatModel(id, model)
         if (REASONING.includes(p.reasoning as ReasoningMode)) a.setChatReasoning(id, p.reasoning as ReasoningMode)
+        if (typeof p.webSearch === 'boolean') a.setSessionWebSearch('chat', id, p.webSearch)
         return { ok: true }
       }
       if (p.scope === 'cowork' && id) {
         if (!a.coworkExists(id)) throw new RemoteRpcError('not_found', 'No such session')
+        if (typeof p.webSearch === 'boolean') a.setSessionWebSearch('cowork', id, p.webSearch)
         if (p.access !== undefined) {
           if (!ACCESS.includes(p.access as CoworkAccessId)) throw new RemoteRpcError('bad_params', 'Unknown access')
           if (p.access !== 'review-only') throw desktopOnly('Letting a session write to a worktree or the folder')

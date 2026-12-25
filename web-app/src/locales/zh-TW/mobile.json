@@ -1162,6 +1162,7 @@
     "commandsSkills": "指令與技能",
     "effort": "強度",
     "effortOwn": "此模型自行決定思考量。",
+    "effortDefault": "預設",
     "effortReset": "強度已重設",
     "reset": "重設",
     "faster": "較快",

@@ -1177,6 +1177,7 @@
     "commandsSkills": "Comandi e skill",
     "effort": "Impegno",
     "effortOwn": "Questo modello dimensiona da solo il proprio pensiero.",
+    "effortDefault": "Predefinito",
     "effortReset": "Impegno ripristinato",
     "reset": "Ripristina",
     "faster": "Più veloce",

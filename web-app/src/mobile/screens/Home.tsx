@@ -109,16 +109,27 @@ export default function Home() {
     if (mode === 'room') return createRoom(text)
     const model = composer.model ? { id: composer.model.id, provider: composer.model.provider } : undefined
     const r = mode === 'chat'
-      ? await sendMessage('chat.send', { text, new: true, model, webSearch: composer.web, reasoning: composer.reason })
+      ? await sendMessage('chat.send', {
+          text,
+          new: true,
+          model,
+          ...(composer.web !== undefined ? { webSearch: composer.web } : {}),
+          ...(composer.reason ? { reasoning: composer.reason } : {}),
+        })
       : await sendMessage('cowork.send', {
           text,
           new: true,
           model,
           mode: composer.cwMode,
+          ...(composer.web !== undefined ? { webSearch: composer.web } : {}),
           ...(folder ? { folder } : {}),
           ...(composer.access === 'review-only' ? { access: composer.access } : {}),
         })
-    if (r) go({ name: r.kind, id: r.id })
+    if (r) {
+      // The search choice went with that conversation; the next one starts fresh.
+      app.set((s) => ({ composer: { ...s.composer, web: undefined } }))
+      go({ name: r.kind, id: r.id })
+    }
     return r !== undefined
   }
 

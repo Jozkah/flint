@@ -1192,6 +1192,7 @@
     "commandsSkills": "Příkazy a dovednosti",
     "effort": "Úsilí",
     "effortOwn": "Tento model si míru přemýšlení určuje sám.",
+    "effortDefault": "Výchozí",
     "effortReset": "Úsilí obnoveno",
     "reset": "Obnovit",
     "faster": "Rychleji",

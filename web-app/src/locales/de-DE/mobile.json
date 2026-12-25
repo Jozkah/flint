@@ -1162,6 +1162,7 @@
     "commandsSkills": "Befehle & Skills",
     "effort": "Aufwand",
     "effortOwn": "Dieses Modell bestimmt sein Denken selbst.",
+    "effortDefault": "Standard",
     "effortReset": "Aufwand zurückgesetzt",
     "reset": "Zurücksetzen",
     "faster": "Schneller",

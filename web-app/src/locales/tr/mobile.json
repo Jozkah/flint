@@ -1162,6 +1162,7 @@
     "commandsSkills": "Komutlar ve beceriler",
     "effort": "Çaba",
     "effortOwn": "Bu model kendi düşünme miktarını belirler.",
+    "effortDefault": "Varsayılan",
     "effortReset": "Çaba sıfırlandı",
     "reset": "Sıfırla",
     "faster": "Daha hızlı",

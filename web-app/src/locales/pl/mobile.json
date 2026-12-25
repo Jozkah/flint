@@ -1192,6 +1192,7 @@
     "commandsSkills": "Polecenia i umiejętności",
     "effort": "Wysiłek",
     "effortOwn": "Ten model sam dobiera głębokość myślenia.",
+    "effortDefault": "Domyślny",
     "effortReset": "Zresetowano wysiłek",
     "reset": "Resetuj",
     "faster": "Szybciej",

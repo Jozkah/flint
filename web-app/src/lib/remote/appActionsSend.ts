@@ -1,6 +1,7 @@
 // `RemoteActions` for opening a conversation and sending into it: the
 // composer, attachments and the queue.
 
+import { currentDescriber } from '@/lib/imageDescription'
 import { useThreads } from '@/hooks/useThreads'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useModelProvider } from '@/hooks/useModelProvider'
@@ -78,7 +79,8 @@ export function sendActions(ctx: AppActionContext): Pick<
       const caps = model?.capabilities ?? []
       return planAttachments(
         uploads,
-        { vision: caps.includes('vision'), audio: caps.includes('audio'), video: caps.includes('video') },
+        // A model that cannot see gets its images described by one that can.
+        { vision: caps.includes('vision') || Boolean(currentDescriber()), audio: caps.includes('audio'), video: caps.includes('video') },
         (key) => i18n.t(key) as string,
         target.kind === 'cowork' ? 'inline' : useAttachments.getState().parseMode
       )

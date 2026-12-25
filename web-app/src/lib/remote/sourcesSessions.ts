@@ -1,5 +1,6 @@
 // `RemoteSources` for sessions: lists, what is running, and their messages.
 
+import { coworkWebSearchScope, webSearchOnFor } from '@/hooks/useWebSearchChoice'
 import { useThreads } from '@/hooks/useThreads'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
@@ -131,7 +132,12 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
     if (!session) return null
     const context = coworkContextOf(session)
     const ending = coworkEndingOf(session)
-    return { ...coworkDetailOf(session), ...(context ? { context } : {}), ...(ending ? { ending } : {}) }
+    return {
+      ...coworkDetailOf(session),
+      webSearch: webSearchOnFor(coworkWebSearchScope(id)),
+      ...(context ? { context } : {}),
+      ...(ending ? { ending } : {}),
+    }
   },
   streamSnapshot: (kind, id) =>
     kind === 'cowork'

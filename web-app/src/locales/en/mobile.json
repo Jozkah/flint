@@ -1246,6 +1246,7 @@
     "commandsSkills": "Commands & skills",
     "effort": "Effort",
     "effortOwn": "This model sizes its own thinking.",
+    "effortDefault": "Default",
     "effortReset": "Effort reset",
     "reset": "Reset",
     "faster": "Faster",
