@@ -40,9 +40,11 @@ describe('RichComposerEditor', () => {
     act(() => ref.current?.insertText('one\n\n\n\ntwo'))
     fireEvent.keyDown(input, { key: 'Enter' })
     const sent = onSend.mock.calls[0][0] as string
-    expect(sent).toMatch(/^one\n+two$/)
-    // Kept when the draft comes back into the box.
+    // Three empty lines make five paragraphs, each two line breaks after the last.
     const lines = input.querySelectorAll('p').length
+    expect(lines).toBe(5)
+    expect(sent).toBe(`one${'\n\n'.repeat(lines - 1)}two`)
+    // Kept when the draft comes back into the box.
     rerender(box(''))
     rerender(box(sent))
     await waitFor(() => expect(input.querySelectorAll('p')).toHaveLength(lines))
