@@ -327,6 +327,7 @@
     "web-app/src/lib/coworkParallel.ts (via useCoworkWorktrees)",
     "web-app/src/lib/coworkSessionLifecycle.ts (via useCoworkWorktrees)",
     "web-app/src/lib/hydrateStores.ts (via useCoworkWorktrees)",
+    "web-app/src/lib/remote/appExtrasCowork.ts (via useCoworkWorktrees)",
     "web-app/src/lib/remote/sourcesSessions.ts (via useCoworkWorktrees)",
     "web-app/src/lib/worktreeResume.ts (via useCoworkWorktrees)",
     "web-app/src/routes/cowork.tsx (via useCoworkWorktrees)",
@@ -356,6 +357,7 @@
     "web-app/src/lib/coworkParallel.ts (via useCoworkWorktrees)",
     "web-app/src/lib/coworkSessionLifecycle.ts (via useCoworkWorktrees)",
     "web-app/src/lib/hydrateStores.ts (via useCoworkWorktrees)",
+    "web-app/src/lib/remote/appExtrasCowork.ts (via useCoworkWorktrees)",
     "web-app/src/lib/remote/sourcesSessions.ts (via useCoworkWorktrees)",
     "web-app/src/lib/worktreeResume.ts (via useCoworkWorktrees)",
     "web-app/src/routes/cowork.tsx (via useCoworkWorktrees)",
@@ -667,6 +669,7 @@
     "web-app/src/lib/coworkParallel.ts (via useCoworkWorktrees)",
     "web-app/src/lib/coworkSessionLifecycle.ts (via useCoworkWorktrees)",
     "web-app/src/lib/hydrateStores.ts (via useCoworkWorktrees)",
+    "web-app/src/lib/remote/appExtrasCowork.ts (via useCoworkWorktrees)",
     "web-app/src/lib/remote/sourcesSessions.ts (via useCoworkWorktrees)",
     "web-app/src/lib/worktreeResume.ts (via useCoworkWorktrees)",
     "web-app/src/routes/cowork.tsx (via useCoworkWorktrees)",
@@ -695,6 +698,7 @@
     "web-app/src/lib/coworkParallel.ts (via useCoworkWorktrees)",
     "web-app/src/lib/coworkSessionLifecycle.ts (via useCoworkWorktrees)",
     "web-app/src/lib/hydrateStores.ts (via useCoworkWorktrees)",
+    "web-app/src/lib/remote/appExtrasCowork.ts (via useCoworkWorktrees)",
     "web-app/src/lib/remote/sourcesSessions.ts (via useCoworkWorktrees)",
     "web-app/src/lib/worktreeResume.ts (via useCoworkWorktrees)",
     "web-app/src/routes/cowork.tsx (via useCoworkWorktrees)",
@@ -719,6 +723,7 @@
     "web-app/src/lib/coworkParallel.ts (via useCoworkWorktrees)",
     "web-app/src/lib/coworkSessionLifecycle.ts (via useCoworkWorktrees)",
     "web-app/src/lib/hydrateStores.ts (via useCoworkWorktrees)",
+    "web-app/src/lib/remote/appExtrasCowork.ts (via useCoworkWorktrees)",
     "web-app/src/lib/remote/sourcesSessions.ts (via useCoworkWorktrees)",
     "web-app/src/lib/worktreeResume.ts (via useCoworkWorktrees)",
     "web-app/src/routes/cowork.tsx (via useCoworkWorktrees)",
@@ -903,6 +908,7 @@
     "web-app/src/lib/agentTools.ts (via closeBrowserSession)",
     "web-app/src/lib/browserTool.ts",
     "web-app/src/lib/chat/chatToolLoop.ts (via closeBrowserSession)",
+    "web-app/src/lib/chat/liveChat.ts (via closeBrowserSession)",
     "web-app/src/lib/cowork/run/runRequest.ts (via closeBrowserSession)",
     "web-app/src/lib/cowork/run/settleRun.ts (via closeBrowserSession)"
   ],
@@ -1508,6 +1514,7 @@
     "web-app/src/hooks/threadConversation/useChatCompaction.ts (via getCompactionPolicy)",
     "web-app/src/lib/chat/transport/overflowRecovery.ts (via getCompactionPolicy)",
     "web-app/src/lib/compactionPolicy.ts",
+    "web-app/src/lib/cowork/run/childCompaction.ts (via getCompactionPolicy)",
     "web-app/src/lib/cowork/run/runRequest.ts (via getCompactionPolicy)",
     "web-app/src/lib/custom-chat-transport.ts (via getCompactionPolicy)",
     "web-app/src/lib/remote/appExtrasChat.ts (via getCompactionPolicy)",
@@ -2107,7 +2114,8 @@
   ],
   "plugin:agent-tools|memory_record_get": [
     "src-tauri/plugins/tauri-plugin-agent-tools/guest-js/index.ts",
-    "web-app/src/containers/WhatJanIsUsing.tsx (via memoryRecordGet)"
+    "web-app/src/containers/WhatJanIsUsing.tsx (via memoryRecordGet)",
+    "web-app/src/lib/remote/appExtrasChat.ts (via memoryRecordGet)"
   ],
   "plugin:agent-tools|memory_record_move_scope": [
     "src-tauri/plugins/tauri-plugin-agent-tools/guest-js/index.ts"
@@ -2231,6 +2239,7 @@
   "plugin:agent-tools|session_workspace_path": [
     "src-tauri/plugins/tauri-plugin-agent-tools/guest-js/index.ts",
     "web-app/src/hooks/useSessionWorkspacePath.ts (via sessionWorkspacePath)",
+    "web-app/src/lib/remote/appExtrasShared.ts (via sessionWorkspacePath)",
     "web-app/src/routes/artifacts.tsx (via sessionWorkspacePath)"
   ],
   "plugin:agent-tools|session_workspace_sweep": [
@@ -2876,6 +2885,8 @@
     "web-app/src/routes/overview.tsx (via OtherAgentsUsage)"
   ],
   "utility_agent_record": [
+    "web-app/src/lib/rooms/engineRunBase.ts (via thinksFirst)",
+    "web-app/src/lib/rooms/engineTurns.ts (via thinksFirst)",
     "web-app/src/lib/utilityAgents.ts"
   ],
   "web_preview_back": [
