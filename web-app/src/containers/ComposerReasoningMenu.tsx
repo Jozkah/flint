@@ -15,9 +15,9 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 } from '@/components/ui/dropdown-menu'
+import { thinkingBudgetLabel } from '@/lib/effortLabels'
 import {
   THINKING_BUDGET_LEVELS,
-  thinkingBudgetLabel,
   DEFAULT_THINKING_BUDGET_LEVEL,
   tokensForThinkingBudgetLevel,
   isThinkingBudgetLevelKey,

@@ -11,7 +11,8 @@ import { Switch } from '@/components/ui/switch'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { RoomModelSelect } from './RoomModelSelect'
 import { Segmented } from '@/components/ui/segmented'
-import { EFFORT_LEVELS, effortLabel, type EffortLevel } from '@/lib/modelEffort'
+import { effortLabel } from '@/lib/effortLabels'
+import { EFFORT_LEVELS, type EffortLevel } from '@/lib/modelEffort'
 import { MODES, COMPARE_RUNS, LOCAL_PROVIDERS, CompareIsolationNote } from './roomEditorHelpers'
 
 export function RoomDiscussionTab({

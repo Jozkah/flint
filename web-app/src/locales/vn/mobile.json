@@ -639,7 +639,25 @@
     "dark": "Tối",
     "light": "Sáng"
   },
+  "effort": {
+    "low": "Thấp",
+    "medium": "Trung bình",
+    "high": "Cao",
+    "xhigh": "Rất cao"
+  },
+  "duration": {
+    "seconds": "{{count}} giây",
+    "minutes": "{{count}} phút"
+  },
   "studio": {
+    "phase": {
+      "queued": "Đang chờ",
+      "encoding": "Đang đọc prompt",
+      "sampling": "Đang vẽ",
+      "decoding": "Đang hoàn thiện",
+      "saving": "Đang lưu",
+      "working": "Đang xử lý"
+    },
     "status": {
       "making": "Đang tạo",
       "done": "Xong",

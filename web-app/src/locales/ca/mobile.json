@@ -639,7 +639,25 @@
     "dark": "Fosc",
     "light": "Clar"
   },
+  "effort": {
+    "low": "Baix",
+    "medium": "Mitjà",
+    "high": "Alt",
+    "xhigh": "Molt alt"
+  },
+  "duration": {
+    "seconds": "{{count}} s",
+    "minutes": "{{count}} min"
+  },
   "studio": {
+    "phase": {
+      "queued": "Esperant",
+      "encoding": "Llegint el prompt",
+      "sampling": "Dibuixant",
+      "decoding": "Acabant",
+      "saving": "Desant",
+      "working": "Treballant"
+    },
     "status": {
       "making": "Generant",
       "done": "Fet",

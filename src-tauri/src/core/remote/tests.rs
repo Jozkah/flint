@@ -874,6 +874,21 @@ fn listener_accepts_the_custom_host_name_and_nothing_else() {
     assert!(!l.hosts.contains("flint.example.com"));
 }
 
+#[test]
+fn gzip_is_used_only_when_the_browser_takes_it() {
+    for (header, yes) in [
+        ("gzip, deflate, br", true),
+        ("br;q=1.0, GZIP;q=0.8", true),
+        ("", false),
+        ("br, deflate", false),
+        ("gzip;q=0", false),
+        ("gzip; q=0.0, br", false),
+        ("x-gzip-like", false),
+    ] {
+        assert_eq!(static_files::accepts_gzip(header), yes, "{header:?}");
+    }
+}
+
 // -- HTTP server --------------------------------------------------------------
 
 async fn serve(hub: Arc<RemoteHub>) -> (server::RunningServer, SocketAddr) {
@@ -986,6 +1001,86 @@ async fn http_requires_a_token_and_the_right_host_and_origin() {
             .status(),
         401
     );
+    srv.stop();
+}
+
+#[tokio::test]
+async fn page_files_are_packed_and_kept_by_the_browser() {
+    use std::io::Read;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("mobile");
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::create_dir_all(root.join("images")).unwrap();
+    let script = "export const word = 'lighthouse';\n".repeat(500);
+    std::fs::write(root.join("index.html"), "<!doctype html>".repeat(200)).unwrap();
+    std::fs::write(root.join("sw.js"), &script).unwrap();
+    std::fs::write(root.join("assets/app-Ab12Cd34.js"), &script).unwrap();
+    std::fs::write(root.join("assets/tiny-Ab12Cd34.js"), "1").unwrap();
+    std::fs::write(root.join("assets/font-Ab12Cd34.woff2"), vec![7u8; 4000]).unwrap();
+    std::fs::write(root.join("images/mark.png"), vec![7u8; 4000]).unwrap();
+    let (cfg, rec) = (RemoteConfig::default(), Arc::new(Recorder::default()));
+    let hub = Arc::new(
+        RemoteHub::new(cfg, DeviceStore::in_memory(), rec, None).with_static_dirs(vec![root]),
+    );
+    let (srv, addr) = serve(hub).await;
+    let get = |path: &str, encoding: &'static str| {
+        let req = client()
+            .get(format!("http://{addr}/m/{path}"))
+            .header("accept-encoding", encoding);
+        async move { req.send().await.unwrap() }
+    };
+    let head = |r: &reqwest::Response, name: &str| {
+        r.headers()
+            .get(name)
+            .map(|v| v.to_str().unwrap().to_string())
+    };
+
+    // Text is packed for a browser that takes it, and is the same file.
+    let r = get("assets/app-Ab12Cd34.js", "gzip, deflate, br").await;
+    assert_eq!(head(&r, "content-encoding").as_deref(), Some("gzip"));
+    assert_eq!(head(&r, "vary").as_deref(), Some("accept-encoding"));
+    assert!(head(&r, "content-type")
+        .unwrap()
+        .starts_with("text/javascript"));
+    // Its name changes with its content, so the browser never asks again.
+    assert_eq!(
+        head(&r, "cache-control").as_deref(),
+        Some("public, max-age=31536000, immutable")
+    );
+    let packed = r.bytes().await.unwrap();
+    assert!(packed.len() < script.len() / 10, "{}", packed.len());
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(&packed[..])
+        .read_to_string(&mut text)
+        .unwrap();
+    assert_eq!(text, script);
+
+    // Anyone else gets it as it is, and a cache in between is told so.
+    let r = get("assets/app-Ab12Cd34.js", "identity").await;
+    assert_eq!(head(&r, "content-encoding"), None);
+    assert_eq!(head(&r, "vary").as_deref(), Some("accept-encoding"));
+    assert_eq!(r.text().await.unwrap(), script);
+
+    // Nothing to win: too small, or packed already.
+    for path in [
+        "assets/tiny-Ab12Cd34.js",
+        "assets/font-Ab12Cd34.woff2",
+        "images/mark.png",
+    ] {
+        let r = get(path, "gzip").await;
+        assert_eq!(head(&r, "content-encoding"), None, "{path}");
+    }
+
+    // Same name, new content after an update: these are asked for again.
+    for (path, kept) in [
+        ("", "no-store"),
+        ("chat/12", "no-store"),
+        ("sw.js", "no-store"),
+        ("images/mark.png", "public, max-age=3600"),
+    ] {
+        let r = get(path, "gzip").await;
+        assert_eq!(head(&r, "cache-control").as_deref(), Some(kept), "{path}");
+    }
     srv.stop();
 }
 

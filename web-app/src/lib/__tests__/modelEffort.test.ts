@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { effortLabel } from '@/lib/effortLabels'
 import {
   EFFORT_LEVELS,
   EFFORT_SETTING_KEY,
   clampEffort,
-  effortLabel,
   effortOf,
   effortProfile,
   isEffortLevel,

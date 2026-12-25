@@ -721,7 +721,25 @@
     "dark": "Dark",
     "light": "Light"
   },
+  "effort": {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "XHigh"
+  },
+  "duration": {
+    "seconds": "{{count}}s",
+    "minutes": "{{count}}m"
+  },
   "studio": {
+    "phase": {
+      "queued": "Waiting",
+      "encoding": "Reading the prompt",
+      "sampling": "Drawing",
+      "decoding": "Finishing",
+      "saving": "Saving",
+      "working": "Working"
+    },
     "status": {
       "making": "Making",
       "done": "Done",

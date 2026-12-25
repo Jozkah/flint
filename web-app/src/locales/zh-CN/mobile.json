@@ -633,7 +633,25 @@
     "dark": "深色",
     "light": "浅色"
   },
+  "effort": {
+    "low": "低",
+    "medium": "中",
+    "high": "高",
+    "xhigh": "极高"
+  },
+  "duration": {
+    "seconds": "{{count}}秒",
+    "minutes": "{{count}}分"
+  },
   "studio": {
+    "phase": {
+      "queued": "等待中",
+      "encoding": "正在读取提示词",
+      "sampling": "正在绘制",
+      "decoding": "正在收尾",
+      "saving": "正在保存",
+      "working": "处理中"
+    },
     "status": {
       "making": "生成中",
       "done": "已完成",

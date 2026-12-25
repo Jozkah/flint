@@ -633,7 +633,25 @@
     "dark": "Koyu",
     "light": "Açık"
   },
+  "effort": {
+    "low": "Düşük",
+    "medium": "Orta",
+    "high": "Yüksek",
+    "xhigh": "Çok yüksek"
+  },
+  "duration": {
+    "seconds": "{{count}}sn",
+    "minutes": "{{count}}dk"
+  },
   "studio": {
+    "phase": {
+      "queued": "Bekliyor",
+      "encoding": "İstem okunuyor",
+      "sampling": "Çiziliyor",
+      "decoding": "Tamamlanıyor",
+      "saving": "Kaydediliyor",
+      "working": "Çalışıyor"
+    },
     "status": {
       "making": "Üretiliyor",
       "done": "Bitti",

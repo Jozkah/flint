@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { StudioKindWire } from '@/lib/remote/protocol'
-import { durationText, phaseLabel } from '@/lib/studio/helpers'
+import { durationText, phaseLabel } from '../ui/words'
 import { TopMain } from '../shell/TopBar'
 import { I } from '../ui/icons'
 import { Empty, Kv, Loading } from '../ui/bits'

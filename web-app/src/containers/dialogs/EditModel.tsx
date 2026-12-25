@@ -16,10 +16,10 @@ import { getModelDisplayName } from '@/lib/utils'
 import { modelContextWindow, modelMaxOutputTokens } from '@/lib/modelLimits'
 import { lookupModelsDev } from '@/lib/modelsDev'
 import { Select } from '@/components/ui/select'
+import { effortLabel } from '@/lib/effortLabels'
 import {
   EFFORT_LEVELS,
   defaultEffort,
-  effortLabel,
   effortProfile,
   isEffortLevel,
   type EffortLevel,

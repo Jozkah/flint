@@ -633,7 +633,25 @@
     "dark": "Dunkel",
     "light": "Hell"
   },
+  "effort": {
+    "low": "Niedrig",
+    "medium": "Mittel",
+    "high": "Hoch",
+    "xhigh": "Sehr hoch"
+  },
+  "duration": {
+    "seconds": "{{count}} s",
+    "minutes": "{{count}} min"
+  },
   "studio": {
+    "phase": {
+      "queued": "Wartet",
+      "encoding": "Prompt wird gelesen",
+      "sampling": "Wird gezeichnet",
+      "decoding": "Wird abgeschlossen",
+      "saving": "Wird gespeichert",
+      "working": "In Arbeit"
+    },
     "status": {
       "making": "Wird erstellt",
       "done": "Fertig",

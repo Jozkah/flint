@@ -1,6 +1,6 @@
 // The effort bar's stops, as ReasoningEffortSlider computes them.
 import type { ChatDetails, EffortChoiceWire } from '@/lib/remote/protocol'
-import { clampEffort, effortLabel, type EffortLevel } from '@/lib/modelEffort'
+import { clampEffort, type EffortLevel } from '@/lib/modelEffort'
 import { t } from '../i18n'
 
 /** The bar's stops and the one shown, as ReasoningEffortSlider computes them. */
@@ -15,4 +15,4 @@ export function effortStops(e: NonNullable<ChatDetails['effort']>) {
 }
 
 export const stopLabel = (s: EffortChoiceWire | null) =>
-  s === null ? t('sheets.effortDefault') : s === 'off' ? t('common.off') : effortLabel(s as EffortLevel)
+  s === null ? t('sheets.effortDefault') : s === 'off' ? t('common.off') : t(`effort.${s}`)

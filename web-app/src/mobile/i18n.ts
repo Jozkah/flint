@@ -1,10 +1,14 @@
 // The phone app's words. Same locale folders as the desktop app
-// (src/locales/<language>/), but only the `mobile` namespace is bundled: the
+// (src/locales/<language>/), but only the `mobile` namespace is used: the
 // phone page must not carry every desktop string. Plain functions, no React
 // context, so the service worker (no React, no DOM) uses the very same `t`.
 //
-// The language is fixed per page load, which is why module-level label tables
-// may call `t` while they are built. Where it comes from, in order:
+// English is part of the page, since it stands in for whatever a translation
+// lacks. Any other language is its own file, fetched when it is the one to show.
+//
+// The language is fixed per page load and ready before the app's modules are
+// read (start.ts), which is why module-level label tables may call `t` while
+// they are built. Where it comes from, in order:
 //   1. the language the app saved (the desktop's general-settings key, in this
 //      origin's storage; the phone never shares storage with the desktop),
 //   2. the phone's own language (`navigator.languages`),
@@ -16,14 +20,18 @@ import en from '../locales/en/mobile.json'
 
 type Tree = { [key: string]: string | Tree }
 
-const bundles = import.meta.glob('../locales/*/mobile.json', { eager: true, import: 'default' }) as Record<string, Tree>
+const files = import.meta.glob(['../locales/*/mobile.json', '!../locales/en/mobile.json'], { import: 'default' }) as Record<
+  string,
+  () => Promise<Tree>
+>
 
-const resources: Record<string, Tree> = {}
-for (const [path, tree] of Object.entries(bundles)) {
+const resources: Record<string, Tree> = { en }
+const loaders: Record<string, () => Promise<Tree>> = {}
+for (const [path, load] of Object.entries(files)) {
   const code = path.match(/locales\/([^/]+)\/mobile\.json$/)?.[1]
-  if (code) resources[code] = tree
+  if (code) loaders[code] = load
 }
-resources.en = en as Tree
+const languages = ['en', ...Object.keys(loaders)]
 
 export const FALLBACK_LANGUAGE = 'en'
 /** Where the app mirrors its language for the service worker (see api/idb.ts). */
@@ -41,7 +49,7 @@ const ALIASES: Record<string, string> = {
 }
 
 /** The locale folder that serves `tag` ("de", "pt-br", "vi-VN"), or null. */
-export function matchLanguage(tag: unknown, available: readonly string[] = Object.keys(resources)): string | null {
+export function matchLanguage(tag: unknown, available: readonly string[] = languages): string | null {
   if (typeof tag !== 'string' || !tag) return null
   const lower = tag.toLowerCase().replace(/_/g, '-')
   const exact = available.find((a) => a.toLowerCase() === lower)
@@ -73,7 +81,7 @@ export function resolveLanguage(): string {
   return FALLBACK_LANGUAGE
 }
 
-let language = resolveLanguage()
+let language = FALLBACK_LANGUAGE
 const listeners = new Set<(language: string) => void>()
 
 export const getLanguage = () => language
@@ -90,17 +98,20 @@ function change(next: string) {
   for (const fn of listeners) fn(next)
 }
 
-/** Switches language (a locale folder name). Unknown ones are ignored. */
-export function setLanguage(next: string | null | undefined): void {
+/** Loads a language (a locale folder name) and switches to it. Unknown ones
+ * are ignored; one that cannot be loaded rejects and changes nothing. */
+export async function setLanguage(next: string | null | undefined): Promise<void> {
   const found = matchLanguage(next)
-  if (found) change(found)
+  if (!found) return
+  resources[found] ??= await loaders[found]()
+  change(found)
 }
 
 /** Remembers `next` where the app keeps its language, and switches to it. */
-export function saveLanguage(next: string): void {
+export async function saveLanguage(next: string): Promise<void> {
   const found = matchLanguage(next)
   if (!found) return
-  change(found)
+  await setLanguage(found)
   try {
     const raw = globalThis.localStorage?.getItem(localStorageKey.settingGeneral)
     const parsed = raw ? JSON.parse(raw) : {}

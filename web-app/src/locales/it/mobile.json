@@ -639,7 +639,25 @@
     "dark": "Scuro",
     "light": "Chiaro"
   },
+  "effort": {
+    "low": "Basso",
+    "medium": "Medio",
+    "high": "Alto",
+    "xhigh": "Molto alto"
+  },
+  "duration": {
+    "seconds": "{{count}} s",
+    "minutes": "{{count}} min"
+  },
   "studio": {
+    "phase": {
+      "queued": "In attesa",
+      "encoding": "Lettura del prompt",
+      "sampling": "Disegno",
+      "decoding": "Rifinitura",
+      "saving": "Salvataggio",
+      "working": "In lavorazione"
+    },
     "status": {
       "making": "In creazione",
       "done": "Fatto",

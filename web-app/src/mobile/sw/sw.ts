@@ -4,13 +4,14 @@
 // needs the computer anyway.
 
 import { idbGet, TOKEN_KEY } from '../api/idb'
-import { LANGUAGE_KEY, setLanguage } from '../i18n'
+import { LANGUAGE_KEY, matchLanguage, resolveLanguage, setLanguage } from '../i18n'
 import { notificationFor, openApp, planClick, respondFromNotification, resultText } from './logic'
 
 /** The worker has no localStorage: the page mirrors its language into
  * IndexedDB (main.tsx). Without a mirror the worker uses the browser's. */
 async function loadLanguage() {
-  setLanguage(await idbGet<string>(LANGUAGE_KEY))
+  const saved = await idbGet<string>(LANGUAGE_KEY)
+  await setLanguage(matchLanguage(saved) ?? resolveLanguage())
 }
 
 // Worker types, declared here rather than with `lib: webworker`, which

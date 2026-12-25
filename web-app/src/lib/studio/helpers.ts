@@ -1,6 +1,5 @@
 import type { StudioFile } from '@/lib/studio/studio'
 import { i18n } from '@/i18n/react-i18next-compat'
-import { formatDuration } from '@/lib/time'
 
 /** Pure pieces of the Studio page, kept out of the component so they can be tested. */
 
@@ -180,19 +179,4 @@ export function estimateVideoMs(
   const work = (w: Workload) => w.width * w.height * Math.max(1, w.frames ?? 1) * Math.max(1, w.steps)
   const ratio = work(next) / work(previous)
   return Number.isFinite(ratio) && ratio > 0 ? Math.round(previous.durationMs * ratio) : null
-}
-
-const PHASES = ['queued', 'encoding', 'sampling', 'decoding', 'saving']
-
-export function phaseLabel(phase: string): string {
-  return i18n.t(`studio:phase.${PHASES.includes(phase) ? phase : 'working'}`)
-}
-
-/** `3s`, `1m 20s`: how long a generation took (the desktop Studio's wording). */
-export function durationText(ms: number): string {
-  return formatDuration(ms, {
-    style: 'words',
-    t: (key, options) => i18n.t(key, options),
-    largest: 'minute',
-  })
 }

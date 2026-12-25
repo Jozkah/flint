@@ -645,7 +645,25 @@
     "dark": "Ciemny",
     "light": "Jasny"
   },
+  "effort": {
+    "low": "Niski",
+    "medium": "Średni",
+    "high": "Wysoki",
+    "xhigh": "Bardzo wysoki"
+  },
+  "duration": {
+    "seconds": "{{count}} s",
+    "minutes": "{{count}} min"
+  },
   "studio": {
+    "phase": {
+      "queued": "Oczekiwanie",
+      "encoding": "Czytanie promptu",
+      "sampling": "Rysowanie",
+      "decoding": "Kończenie",
+      "saving": "Zapisywanie",
+      "working": "Praca w toku"
+    },
     "status": {
       "making": "Tworzenie",
       "done": "Gotowe",

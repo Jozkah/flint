@@ -633,7 +633,25 @@
     "dark": "गहरा",
     "light": "हल्का"
   },
+  "effort": {
+    "low": "कम",
+    "medium": "मध्यम",
+    "high": "उच्च",
+    "xhigh": "बहुत उच्च"
+  },
+  "duration": {
+    "seconds": "{{count}}से",
+    "minutes": "{{count}}मि"
+  },
   "studio": {
+    "phase": {
+      "queued": "प्रतीक्षा में",
+      "encoding": "प्रॉम्प्ट पढ़ रहा है",
+      "sampling": "चित्र बना रहा है",
+      "decoding": "अंतिम रूप दे रहा है",
+      "saving": "सेव हो रहा है",
+      "working": "काम चल रहा है"
+    },
     "status": {
       "making": "बन रहा है",
       "done": "पूरा हुआ",

@@ -1,4 +1,4 @@
-// Entry of the phone app (mobile.html). Runs in a phone's browser against the
+// The phone app, loaded by start.ts. Runs in a phone's browser against the
 // desktop's remote-access server, or inside the iOS shell against that
 // server through the shell's pinned-TLS proxy (./shell.ts). Nothing here may
 // import Tauri.
@@ -17,7 +17,6 @@ import { EventSocket, eventsUrl } from './api/events'
 import { localPairingStore, mirrorToken } from './api/storage'
 import { idbSet, TOKEN_KEY } from './api/idb'
 import { registerServiceWorker } from './sw/register'
-import { startInstallCapture } from './state/install'
 import { app, handleEvent, installRuntime } from './state/app'
 import { invalidate, reconnected } from './state/rpc'
 import { startKeeping } from './state/keep'
@@ -39,8 +38,6 @@ import {
 } from './shell'
 
 applyIosClass()
-// Before any await: Chrome may offer the install dialog right after load.
-startInstallCapture()
 applyTheme()
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme)
 const root = createRoot(document.getElementById('root')!)

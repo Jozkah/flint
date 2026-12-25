@@ -627,7 +627,25 @@
     "dark": "ダーク",
     "light": "ライト"
   },
+  "effort": {
+    "low": "低",
+    "medium": "中",
+    "high": "高",
+    "xhigh": "最高"
+  },
+  "duration": {
+    "seconds": "{{count}}秒",
+    "minutes": "{{count}}分"
+  },
   "studio": {
+    "phase": {
+      "queued": "待機中",
+      "encoding": "プロンプトを読み取り中",
+      "sampling": "描画中",
+      "decoding": "仕上げ中",
+      "saving": "保存中",
+      "working": "処理中"
+    },
     "status": {
       "making": "作成中",
       "done": "完了",

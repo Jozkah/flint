@@ -645,7 +645,25 @@
     "dark": "Tmavý",
     "light": "Světlý"
   },
+  "effort": {
+    "low": "Nízká",
+    "medium": "Střední",
+    "high": "Vysoká",
+    "xhigh": "Velmi vysoká"
+  },
+  "duration": {
+    "seconds": "{{count}} s",
+    "minutes": "{{count}} min"
+  },
   "studio": {
+    "phase": {
+      "queued": "Čekání",
+      "encoding": "Čtení promptu",
+      "sampling": "Kreslení",
+      "decoding": "Dokončování",
+      "saving": "Ukládání",
+      "working": "Pracuje se"
+    },
     "status": {
       "making": "Vytváření",
       "done": "Hotovo",
