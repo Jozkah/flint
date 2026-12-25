@@ -389,6 +389,18 @@ describe('message-branching', () => {
       expect(repairDanglingParents(fixed)).toEqual([])
     })
 
+    it('puts a reply back before the question that was linked past it', () => {
+      const m = [
+        msg('u1', 'user', 'q1', { parentId: null }),
+        msg('a1', 'assistant', 'r1', { parentId: 'elsewhere' }),
+        msg('u2', 'user', 'q2', { parentId: 'u1' }),
+        msg('a2', 'assistant', 'r2', { parentId: 'gone' }),
+        msg('u3', 'user', 'q3', { parentId: 'u2' }),
+        msg('a3', 'assistant', 'r3', { parentId: 'u3' }),
+      ]
+      expect(ids(computeActivePath(m))).toEqual(['u1', 'a1', 'u2', 'a2', 'u3', 'a3'])
+    })
+
     it('is a no-op on a healthy branched thread', () => {
       const u1 = msg('u1', 'user', 'q1', { parentId: null })
       const a1 = msg('a1', 'assistant', 'r1', { parentId: 'u1' })

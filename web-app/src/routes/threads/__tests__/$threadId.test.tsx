@@ -1546,6 +1546,30 @@ describe('ThreadDetail route', () => {
       }
     )
 
+    it('keeps an edited first question as a version when only its reply was linked', async () => {
+      const { chatActionsFor } = await import('@/lib/remote/composer')
+      const saved = (id: string, role: string, at: number, metadata: object) => ({
+        id,
+        role,
+        thread_id: 'thread-1',
+        created_at: at,
+        content: [{ type: 'text', text: { value: id, annotations: [] } }],
+        metadata,
+      })
+      h.messagesState.getMessages = vi.fn(() => [
+        saved('u1', 'user', 1, {}),
+        saved('a1', 'assistant', 2, { parentId: 'u1' }),
+      ])
+      renderComponent()
+      await waitFor(() => expect(chatActionsFor('thread-1')).not.toBeNull())
+      act(() => chatActionsFor('thread-1')!.edit('u1', 'asked differently'))
+      // Both questions start the chat: the first gets the link it never had.
+      expect(h.messagesState.updateMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'u1', metadata: expect.objectContaining({ parentId: null }) })
+      )
+      expect(h.messagesState.addMessage.mock.calls[0][0].metadata.parentId).toBeNull()
+    })
+
     it('waits while the turn still has tools to settle', () => {
       h.appStateState.busyThreads = { 'thread-1': true }
       h.messageQueueState.dequeueReady = vi.fn(() => ({ text: 'later' }))

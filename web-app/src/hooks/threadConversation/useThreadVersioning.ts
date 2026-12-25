@@ -77,12 +77,10 @@ export function useThreadVersioning({
 }) {
   // Versioning helpers --------------------------------------------------------
 
-  // Assign parentId along the current linear path the first time a thread forks,
-  // so siblings and subtrees are well-defined. Idempotent. Returns the store.
+  // Assign the parentIds that are missing before a thread forks, so siblings
+  // and subtrees are well-defined. Idempotent. Returns the store.
   const ensureBranched = useCallback(() => {
-    const msgs = useMessages.getState().getMessages(threadId)
-    if (hasBranching(msgs)) return msgs
-    const filled = backfillParentIds(msgs)
+    const filled = backfillParentIds(useMessages.getState().getMessages(threadId))
     filled.forEach((m) => updateMessage(m))
     return useMessages.getState().getMessages(threadId)
   }, [threadId, updateMessage])

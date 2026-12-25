@@ -351,6 +351,13 @@ export const repairDanglingParents = (
     if (active === undefined || !present.has(active)) {
       writes.set(previous.id, withActiveChild(current(previous), m.id))
     }
+    // While the reply was out of the conversation, the next question was linked
+    // to the question before it.
+    if (m.role !== ChatCompletionRole.Assistant || previous.role !== ChatCompletionRole.User) return
+    const next = ordered
+      .slice(i + 1)
+      .find((c) => c.role === ChatCompletionRole.User && rawParent(current(c)) === previous.id)
+    if (next) writes.set(next.id, withParentId(current(next), m.id))
   })
 
   return [...writes.values()]
