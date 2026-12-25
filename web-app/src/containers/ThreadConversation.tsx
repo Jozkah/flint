@@ -3,8 +3,6 @@ import { useModelToolsEnabled } from '@/hooks/useThreadToolGrants'
 import { recordChatDispatch } from '@/lib/chatRun'
 import { markConversationOpened } from '@/lib/messageEntry'
 import { useRemoteComposer } from '@/lib/remote/composer'
-import { chatLiveReply } from '@/lib/remote/live'
-import { reportLiveReply } from '@/lib/remote/streams'
 import { addSnapshotSink } from '@/lib/providerFetch'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
@@ -839,13 +837,8 @@ export function ThreadConversation({
     [processAndSendMessage, clearBannerErrors, currentHistoryError]
   )
 
-  // A paired phone's message goes through this same submit, and the reply
-  // it streams is followed from here (lib/remote).
+  // A paired phone's message goes through this same submit.
   useRemoteComposer('chat', threadId, handleSubmit, stop)
-  useEffect(() => {
-    reportLiveReply('chat', threadId, chatLiveReply(chatMessages, status))
-  }, [threadId, chatMessages, status])
-  useEffect(() => () => reportLiveReply('chat', threadId, null), [threadId])
 
   // Versioning: switching, regenerating, continuing, editing, deleting, forking.
   const {

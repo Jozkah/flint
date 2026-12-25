@@ -5,7 +5,7 @@ import { Composer } from '../shell/Composer'
 import { I } from '../ui/icons'
 import { Empty, Loading } from '../ui/bits'
 import { AssistantMessage, Notes, UserBubble, VersionNav } from '../ui/messages'
-import { PendingBubble, QueueBar, ResolvedLine, StreamingMessage } from '../ui/live'
+import { PendingBubble, QueueBar, ResolvedLine, StreamingMessage, ThinkingMessage } from '../ui/live'
 import { ApprovalCard } from '../ui/ApprovalCard'
 import { PromptCard } from '../ui/PromptCard'
 import { client, openSheet, postMessage, toast } from '../state/app'
@@ -89,7 +89,12 @@ export default function Chat({ id }: { id: string }) {
     }
   }, [id, data, olderStart])
 
-  const ref = useStickToBottom(messages.length + pending.length + mine.length + (streamShown?.text.length ?? 0))
+  // The question is out and nothing of the answer is here. A reply that is
+  // already stored rules it out: the end of a run is told a moment later.
+  const thinking = stream
+    ? !stream.done && !stream.text && !stream.reasoning && !stream.tools.length
+    : session?.status === 'running' && (pending.length > 0 || allMessages[allMessages.length - 1]?.role === 'user')
+  const ref = useStickToBottom(messages.length + pending.length + mine.length + (streamShown?.text.length ?? 0) + Number(thinking))
   const running = session?.status === 'running' || Boolean(stream && !stream.done)
   const earlier = olderStart ?? data?.start ?? 0
 
@@ -202,7 +207,7 @@ export default function Chat({ id }: { id: string }) {
         {pending.map((p) => (
           <PendingBubble key={p.clientId} p={p} />
         ))}
-        {streamShown && <StreamingMessage s={streamShown} />}
+        {thinking ? <ThinkingMessage /> : streamShown && <StreamingMessage s={streamShown} />}
         {mine.map((a) => (
           <ApprovalCard key={a.requestId} a={a} />
         ))}

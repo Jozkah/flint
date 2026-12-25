@@ -1,10 +1,10 @@
-// Replies in flight, per conversation: what `stream.get` answers, and the
-// `stream.*` events phones follow. Each surface reports its live reply here
-// (see `reportLiveReply`); events are coalesced to a few per second so a
-// fast model does not become an IPC call per token.
+// Replies in flight, per conversation: the `stream.*` events phones follow.
+// Each surface reports its live reply here (see `reportLiveReply`); events are
+// coalesced to a few per second so a fast model does not become an IPC call
+// per token.
 
 import { diffLiveReply, type LiveReply } from './live'
-import { threadTopic, type RemoteEvent, type SessionKind, type StreamSnapshot } from './protocol'
+import { threadTopic, type RemoteEvent, type SessionKind } from './protocol'
 
 export type StreamSink = (event: RemoteEvent, topic: string) => void
 
@@ -22,8 +22,7 @@ type Slot = {
 const slots = new Map<string, Slot>()
 let sink: StreamSink | null = null
 
-/** Where events go while forwarding is on; null stops sending (snapshots
- * are still kept, so `stream.get` answers). */
+/** Where events go while forwarding is on; null stops sending. */
 export function setStreamSink(next: StreamSink | null) {
   sink = next
   if (!next) {
@@ -68,21 +67,6 @@ export function reportLiveReply(kind: SessionKind, id: string, reply: LiveReply 
     return
   }
   if (!slot.timer) slot.timer = setTimeout(() => flush(id), FLUSH_MS)
-}
-
-/** The reply being written in `id` right now. */
-export function streamSnapshot(kind: SessionKind, id: string): StreamSnapshot | null {
-  const reply = slots.get(id)?.current
-  if (!reply) return null
-  return {
-    kind,
-    id,
-    messageId: reply.messageId,
-    text: reply.text,
-    reasoning: reply.reasoning,
-    tools: reply.tools,
-    ...(reply.author ? { author: reply.author } : {}),
-  }
 }
 
 /** Test helper. */
