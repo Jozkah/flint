@@ -996,9 +996,13 @@ for ($__i = 0; $__i -lt $args.Count; $__i++) {
 /// PowerShell prefers npm.ps1/npx.ps1 over their .cmd launchers. AppContainer
 /// rejects those scripts during AuthorizationManager checks; the .cmd launchers
 /// invoke the same Node CLI without PowerShell's script policy.
+///
+/// Aliases, not functions: `$?` is true after any function, so a failed
+/// `npm test` came back as `[exit 0]`, and a function never sees the `--` of
+/// `npm run build -- --mode x`.
 pub(crate) const POWERSHELL_CMD_SHIMS: &str = "foreach ($__jn in 'npm','npx','corepack','pnpm','yarn') { \
      if (Get-Command ($__jn + '.cmd') -CommandType Application -ErrorAction SilentlyContinue) { \
-     Set-Item -Path ('Function:global:' + $__jn) -Value ([scriptblock]::Create('& ' + $__jn + '.cmd @args')) } }";
+     Set-Alias -Name $__jn -Value ($__jn + '.cmd') -Scope Global -Force } }";
 
 /// A canonicalized Windows path without its verbatim `\\?\` prefix.
 ///
@@ -1163,6 +1167,47 @@ mod located_tests {
         for name in ["npm", "npx", "corepack", "pnpm", "yarn"] {
             assert!(POWERSHELL_CMD_SHIMS.contains(&format!("'{name}'")), "{name}");
         }
+    }
+
+    /// `npm` is `npm.cmd` as if that had been typed: a failing script fails the
+    /// command, and `--` arrives with what follows it.
+    #[cfg(windows)]
+    #[test]
+    fn a_failing_package_script_fails_the_command() {
+        let dir = std::env::temp_dir().join(format!("jan-npm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["npm", "npx", "corepack", "pnpm", "yarn"] {
+            std::fs::write(dir.join(format!("{name}.cmd")), "@echo got %*\r\n@exit /b 3\r\n").unwrap();
+        }
+        let path = format!("{};{}", dir.display(), std::env::var("PATH").unwrap());
+        let run = |command: &str| {
+            let out = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command"])
+                .arg(located(ShellFlavor::PowerShell, command, &dir))
+                .env("PATH", &path)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).trim().replace("\r\n", "|"))
+        };
+        let ran = [
+            run("npm test"),
+            run("npm run build -- --mode 'a b'"),
+            run("yarn build; pnpm lint"),
+            // The last statement decides, as it does after any program.
+            run("npx tsc; 'done'"),
+            run("npm test; if ($?) { 'passed' } else { \"failed: $LASTEXITCODE\" }"),
+        ];
+        let _ = std::fs::remove_dir_all(&dir);
+        let told = |code: i32, text: &str| (Some(code), text.to_string());
+        assert_eq!(ran, [
+            told(3, "got test"),
+            told(3, "got run build -- --mode \"a b\""),
+            told(3, "got build|got lint"),
+            told(0, "got tsc|done"),
+            told(0, "got test|failed: 3"),
+        ]);
     }
 
     /// `curl` in Windows PowerShell reaches the real curl.exe, not the

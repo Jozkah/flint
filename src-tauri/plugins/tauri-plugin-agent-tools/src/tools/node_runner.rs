@@ -11,9 +11,8 @@
 //!
 //! Two defences, both here so the wording lives in one place:
 //!
-//! - the PowerShell prologue wraps `node` so `node --test ...` runs without
-//!   per-file child processes (`--test-isolation=none`) when the shell is
-//!   confined, and
+//! - the PowerShell prologue has Node run its tests without per-file child
+//!   processes (`--test-isolation=none`) when the shell is confined, and
 //! - a timed-out run that looks like a test runner says why and what to do
 //!   instead of the generic "re-run with a larger timeout", which is the one
 //!   advice that cannot work.
@@ -22,10 +21,17 @@ use super::proc::ShellFlavor;
 
 /// Prologue for the PowerShell shell: `node --test` without child isolation
 /// inside the container. A no-op everywhere else (the marker is only set by
-/// `win_env::build`). The flag is spelled `--test-isolation=none` from Node
-/// 23.6 and `--experimental-test-isolation=none` from 22.8; older Node gets
-/// no rewrite and the timeout note.
-pub(crate) const POWERSHELL_NODE_TEST_SHIM: &str = r##"if ($env:FLINT_SANDBOX -eq 'appcontainer' -and (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue)) { foreach ($__jn in 'node','node.exe') { Set-Item -Path "Function:global:$__jn" -Value ([scriptblock]::Create(@'
+/// `win_env::build`).
+///
+/// From Node 23.6 on the option goes into the environment, where the runner
+/// finds it also when a package script calls it (`npm test`). An option Node
+/// does not take from there keeps it from starting at all, so its version is
+/// read off the program first. From 22.8 on it is
+/// `--experimental-test-isolation=none` and only taken as an argument: `node`
+/// is wrapped, which covers what is typed. Older Node gets the timeout note.
+pub(crate) const POWERSHELL_NODE_TEST_SHIM: &str = r##"$__jv = if ($env:FLINT_SANDBOX -eq 'appcontainer') { (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).FileVersionInfo }
+if ($__jv -and $__jv.ProductName -eq 'Node.js' -and ($__jv.FileMajorPart -gt 23 -or ($__jv.FileMajorPart -eq 23 -and $__jv.FileMinorPart -ge 6))) { if ($env:NODE_OPTIONS -notmatch '--(experimental-)?test-isolation') { $env:NODE_OPTIONS = "$env:NODE_OPTIONS --test-isolation=none".Trim() } }
+elseif ($__jv) { foreach ($__jn in 'node','node.exe') { Set-Item -Path "Function:global:$__jn" -Value ([scriptblock]::Create(@'
 $__real = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
 $__a = @($args)
 if (($__a -contains '--test') -and -not @($__a | Where-Object { "$_" -match '^--(experimental-)?test-isolation' })) {
@@ -138,7 +144,7 @@ mod tests {
     /// in this process (no per-file child) there. Skipped when Node is absent.
     #[cfg(windows)]
     #[test]
-    fn the_shim_replaces_node_only_inside_the_container() {
+    fn the_shim_is_live_only_inside_the_container() {
         let has_node = std::process::Command::new("node").arg("--version").output().is_ok();
         if !has_node {
             return;
@@ -165,7 +171,6 @@ mod tests {
             String::from_utf8_lossy(&out.stdout).to_string()
         };
         let kind = "(Get-Command node).CommandType";
-        let inside = run(true, kind);
         let outside = run(false, kind);
         let ran = run(true, "node --test a.test.js; \"code=$LASTEXITCODE\"");
         // RQA-009: a failing run through the wrapper is not reported as exit 0.
@@ -179,9 +184,77 @@ mod tests {
             .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert_ne!(failed.status.code(), Some(0), "{}", String::from_utf8_lossy(&failed.stdout));
-        assert!(inside.trim().ends_with("Function"), "inside: {inside}");
         assert!(outside.trim().ends_with("Application"), "outside: {outside}");
         assert!(ran.contains("code=0"), "ran: {ran}");
+    }
+
+    /// A package script calls the runner out of sight of the shell: `npm test`
+    /// waited for its deadline and failed. Node reads the option from the
+    /// environment, so whatever starts it starts it right.
+    #[cfg(windows)]
+    #[test]
+    fn a_runner_started_by_a_script_gets_it_too() {
+        let version = std::process::Command::new("node").arg("--version").output();
+        let version = version.map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string()).unwrap_or_default();
+        let mut numbers = version.trim_start_matches('v').split('.').map_while(|n| n.parse::<u32>().ok());
+        if (numbers.next(), numbers.next()) < (Some(23), Some(6)) {
+            return;
+        }
+        let dir = std::env::temp_dir();
+        let run = |marker: bool, options: &str, command: &str| {
+            let mut cmd = std::process::Command::new("powershell.exe");
+            cmd.args(["-NoProfile", "-NonInteractive", "-Command"])
+                .arg(super::super::proc::located(ShellFlavor::PowerShell, command, &dir))
+                .env("NODE_OPTIONS", options)
+                .current_dir(&dir);
+            match marker {
+                true => cmd.env("FLINT_SANDBOX", "appcontainer"),
+                false => cmd.env_remove("FLINT_SANDBOX"),
+            };
+            String::from_utf8_lossy(&cmd.output().unwrap().stdout).trim().to_string()
+        };
+        let told = "cmd /c 'node -p process.env.NODE_OPTIONS'";
+        assert_eq!(run(true, "--preserve-symlinks", told), "--preserve-symlinks --test-isolation=none");
+        assert_eq!(run(true, "--test-isolation=process", told), "--test-isolation=process");
+        assert_eq!(run(false, "--preserve-symlinks", told), "--preserve-symlinks");
+        // Nothing stands in front of Node then: what it is given arrives whole.
+        let given = "node -p 'process.argv.slice(1).join()' a -- b";
+        assert_eq!(run(true, "", given), "a,--,b");
+    }
+
+    /// What goes by the name of Node may be a version manager's starter, with a
+    /// version of its own. It gets no option it might pass to an older Node,
+    /// only the wrapper, which asks for the version.
+    #[cfg(windows)]
+    #[test]
+    fn only_node_itself_is_told_by_the_environment() {
+        let dir = std::env::temp_dir().join(format!("jan-nodename-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let starter = "[assembly: System.Reflection.AssemblyFileVersion(\"2026.1.2.0\")] \
+                       [assembly: System.Reflection.AssemblyProduct(\"A starter\")] \
+                       class P { static void Main() { } }";
+        let made = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(format!("Add-Type -TypeDefinition '{starter}' -OutputAssembly node.exe -OutputType ConsoleApplication"))
+            .current_dir(&dir)
+            .status()
+            .unwrap();
+        assert!(made.success() && dir.join("node.exe").exists());
+        let out = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(super::super::proc::located(
+                ShellFlavor::PowerShell,
+                "\"$((Get-Command node).CommandType) [$env:NODE_OPTIONS]\"",
+                &dir,
+            ))
+            .env("PATH", format!("{};{}", dir.display(), std::env::var("PATH").unwrap()))
+            .env("FLINT_SANDBOX", "appcontainer")
+            .env_remove("NODE_OPTIONS")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "Function []");
     }
 
     #[test]
