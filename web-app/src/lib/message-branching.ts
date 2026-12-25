@@ -98,9 +98,13 @@ export const computeActivePath = (
 ): ThreadMessage[] => {
   if (!hasBranching(messages)) return messages
 
+  // Links that are missing, or lead out of this thread, must not cut it short.
   const stored = new Map(messages.map((m) => [m.id, m]))
-  const links = new Map(backfillParentIds(messages).map((m) => [m.id, m]))
-  const linked = links.size ? messages.map((m) => links.get(m.id) ?? m) : messages
+  let linked = messages
+  for (const repair of [backfillParentIds, repairDanglingParents]) {
+    const writes = new Map(repair(linked).map((m) => [m.id, m]))
+    if (writes.size) linked = linked.map((m) => writes.get(m.id) ?? m)
+  }
   const roots = childrenOf(linked, null)
   if (roots.length === 0) return messages
 

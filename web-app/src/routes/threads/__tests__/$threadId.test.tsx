@@ -1510,6 +1510,7 @@ describe('ThreadDetail route', () => {
           saved('u1', 'user', 1, { parentId: null, activeChildId: 'a2' }),
           saved('a1', 'assistant', 2, { parentId: 'u1' }),
           saved('a2', 'assistant', 3, { parentId: 'u1' }),
+          ...h.messagesState.addMessage.mock.calls.map((c: any[]) => c[0]),
         ])
         if (how === 'steered') {
           h.messageQueueState.takeSteering = vi

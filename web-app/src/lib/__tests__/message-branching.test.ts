@@ -89,6 +89,17 @@ describe('message-branching', () => {
       expect(ids(computeActivePath(m))).toEqual(['u1', 'a1', 'u2', 'a2', 'u3', 'a3'])
     })
 
+    it('keeps replies that were linked to a message of another chat', () => {
+      const m = [
+        msg('u1', 'user', 'q1'),
+        msg('a1', 'assistant', 'r1', { parentId: 'elsewhere' }),
+        msg('u2', 'user', 'q2', { parentId: 'a1' }),
+        msg('a2', 'assistant', 'r2', { parentId: 'gone' }),
+      ]
+      expect(ids(computeActivePath(m))).toEqual(['u1', 'a1', 'u2', 'a2'])
+      expect(computeActivePath(m)[1]).toBe(m[1])
+    })
+
     it('is linked whole before a fork, so an edited question has its versions', () => {
       const filled = backfillParentIds(start())
       expect(filled.map((x) => [x.id, getParentId(x)])).toEqual([
@@ -290,13 +301,13 @@ describe('message-branching', () => {
 
   // janhq/jan#8495: replies present in messages.jsonl but missing from the UI.
   describe('removeFromTree', () => {
-    it('reproduces the loss: dropping a row strands everything below it', () => {
+    it('keeps what hung below a row that was only dropped', () => {
       const u1 = msg('u1', 'user', 'q1', { parentId: null })
       const a1 = msg('a1', 'assistant', 'r1', { parentId: 'u1' })
       const u2 = msg('u2', 'user', 'q2', { parentId: 'a1' })
       const a2 = msg('a2', 'assistant', 'r2', { parentId: 'u2' })
       const naive = [u1, u2, a2] // a1 deleted the old way
-      expect(ids(computeActivePath(naive))).toEqual(['u1'])
+      expect(ids(computeActivePath(naive))).toEqual(['u1', 'u2', 'a2'])
     })
 
     it('re-parents the children of a deleted message onto its parent', () => {
@@ -370,7 +381,6 @@ describe('message-branching', () => {
       const u2 = msg('u2', 'user', 'q2', { parentId: 'gone' })
       const a2 = msg('a2', 'assistant', 'r2', { parentId: 'u2' })
       const before = [u1, u2, a2]
-      expect(ids(computeActivePath(before))).toEqual(['u1'])
 
       const writes = repairDanglingParents(before)
       const fixed = before.map((m) => writes.find((w) => w.id === m.id) ?? m)

@@ -15,7 +15,7 @@ import { useLatestCallback } from '@/hooks/useLatestCallback'
 import type { useChat } from '@/hooks/use-chat'
 import { generateId } from 'ai'
 import { convertThreadMessagesToUIMessages } from '@/lib/messages'
-import { resolveAssistantParentIn } from '@/lib/assistantReply'
+import { linkIn, resolveAssistantParentIn } from '@/lib/assistantReply'
 import { registerReplyContext } from '@/lib/persistInterruptedReplies'
 import {
   computeActivePath,
@@ -161,7 +161,10 @@ export function useThreadVersioning({
     return registerReplyContext(threadId, () => ({
       continueReplaceId: continueReplaceIdRef.current,
       parentId:
-        pendingAssistantParentId.current ?? resolveAssistantParent(undefined),
+        linkIn(
+          useMessages.getState().getMessages(threadId),
+          pendingAssistantParentId.current
+        ) ?? resolveAssistantParent(undefined),
     }))
   // Same dependencies as in ThreadConversation: the refs and setters it hands in are stable.
   // eslint-disable-next-line react-hooks/exhaustive-deps
