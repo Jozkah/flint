@@ -121,6 +121,20 @@ export const messagesOf = (journal: RoomJournalRecord[]): RoomMessage[] =>
     .flatMap((r) => (r.type === 'message' ? [r.message] : []))
     .sort((a, b) => a.seq - b.seq)
 
+/**
+ * The messages the transcript shows. A participant that only ended the
+ * discussion said nothing, and the note right after it says so.
+ */
+export const shownMessages = (messages: RoomMessage[]): RoomMessage[] =>
+  messages.filter(
+    (m, i) =>
+      m.kind !== 'speech' ||
+      m.status !== 'complete' ||
+      !!m.text.trim() ||
+      !!m.toolCalls?.length ||
+      messages[i + 1]?.note?.key !== 'objectiveMet'
+  )
+
 export type TranscriptItem =
   | { kind: 'message'; message: RoomMessage }
   /**

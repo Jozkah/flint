@@ -84,6 +84,21 @@ describe('a turn that wrote no answer', () => {
     expect(screen.getByTestId('empty-reply')).toHaveTextContent('model-errors:refusal')
   })
 
+  // "No text reply." stood there like a failure, above the line that says that
+  // a participant ended the discussion.
+  it('leaves out a turn that only ended the discussion', () => {
+    const said = makeMessage({ text: 'The bridge stays open.' })
+    const ended = makeMessage({ text: '' })
+    const agreed = makeMessage({ text: 'Agreed.' })
+    const note = makeMessage({ author: { kind: 'system' }, kind: 'system', text: 'A participant concluded the discussion.', note: { key: 'objectiveMet' } })
+    const { rerender } = render(<RoomTranscript room={makeRoom()} journal={asJournal([said, ended, note])} liveTurn={null} />)
+    expect(screen.queryByTestId('empty-reply')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('room-message')).toHaveLength(2)
+    // Any other empty turn is still explained.
+    rerender(<RoomTranscript room={makeRoom()} journal={asJournal([said, ended, agreed, note])} liveTurn={null} />)
+    expect(screen.getByTestId('empty-reply')).toBeInTheDocument()
+  })
+
   it('stays out of an answered turn', () => {
     render(<RoomTranscript room={makeRoom()} journal={asJournal([makeMessage({ text: 'Done.' })])} liveTurn={null} />)
     expect(screen.queryByTestId('empty-reply')).not.toBeInTheDocument()

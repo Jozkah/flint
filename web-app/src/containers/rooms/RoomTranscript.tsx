@@ -33,6 +33,7 @@ import {
   compareLayout,
   findParticipant,
   messagesOf,
+  shownMessages,
   participantAttribution,
   participantColor,
   participantColorsByName,
@@ -1101,7 +1102,7 @@ function liveStatusLabel(status: ReturnType<typeof liveStatus>, t: T): string {
 
 export function RoomTranscript({ room, journal, liveTurn, liveTurns }: RoomTranscriptProps) {
   const { t } = useTranslation()
-  const messages = useMemo(() => messagesOf(journal), [journal])
+  const messages = useMemo(() => shownMessages(messagesOf(journal)), [journal])
   const compare = isCompareRoom(room)
   const items = useMemo(() => (compare ? compareLayout(messages) : null), [compare, messages])
   const tallies = useMemo(() => voteTallies(messages), [messages])
