@@ -22,6 +22,13 @@ export function stageComposerDocs(id: string, docs: Attachment[]): void {
   ])
 }
 
+/** The documents a phone staged for the message it sends now. */
+export function docsFromPhone(id: string): Attachment[] {
+  const staged = phoneStaged.get(id)
+  const all = useChatAttachments.getState().getAttachments(id)
+  return all.filter((a) => a.path && staged?.has(a.path))
+}
+
 /**
  * After the send: Cowork's submit reads staged documents but does not clear
  * them (its composer does); take back what the phone staged so it is not

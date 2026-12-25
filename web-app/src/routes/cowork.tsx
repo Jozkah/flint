@@ -2,6 +2,7 @@ import { promptReplaceModels } from '@/hooks/useModelReplacePrompt'
 import { modelKey, unavailableModels } from '@/lib/modelReplace'
 import { markConversationOpened } from '@/lib/messageEntry'
 import { useRemoteComposer } from '@/lib/remote/composer'
+import { docsFromPhone } from '@/lib/remote/queuedSend'
 import { AgentBrowserWindow } from '@/containers/AgentBrowserWindow'
 import { BrowserVerifyPanel } from '@/containers/BrowserVerifyPanel'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -923,15 +924,17 @@ export function CoworkPage() {
   // A paired phone's message to the session in view takes the same path. It has
   // no composer to go back to when it is refused, so it waits in the queue then:
   // behind a run that is in the way, else for the user.
-  useRemoteComposer('cowork', session?.id, (text, files) => {
+  useRemoteComposer('cowork', session?.id, (text, files = []) => {
     if (!session) return
+    // Taken back as soon as this returns.
+    const docs = docsFromPhone(session.id)
     const queue = (held: boolean) =>
       useMessageQueue.getState().enqueue(session.id, {
         id: crypto.randomUUID(),
         text,
         createdAt: Date.now(),
         held,
-        ...(files?.length ? { attachments: { files, docs: [] } } : {}),
+        ...(files.length + docs.length > 0 ? { attachments: { files, docs } } : {}),
       })
     if (awaitsAccess) queue(false)
     else handleSubmit(text, files, () => queue(!useCoworkRun.getState().runs[session.id]))

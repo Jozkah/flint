@@ -250,6 +250,8 @@ import { useMessageQueue } from '@/stores/message-queue-store'
 import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
 import { useDirectEditGrants } from '@/hooks/useDirectEditGrants'
 import { composerFor } from '@/lib/remote/composer'
+import { stageComposerDocs, unstageComposerDocs } from '@/lib/remote/queuedSend'
+import { useChatAttachments } from '@/hooks/useChatAttachments'
 
 const CoworkPage = (Route as any).component as () => React.ReactElement
 
@@ -654,6 +656,21 @@ describe('a message that waits in the queue', () => {
     await waitFor(() => expect(h.runs).toHaveLength(1))
     expect(JSON.stringify(h.runs[0].opts.messages)).toContain('your task')
     expect(queued('C')).toEqual([['from the phone', false]])
+  })
+
+  it('keeps the documents a phone sent with it', async () => {
+    await inItsOwnCopy({ known: false, reason: 'loading' })
+    const plan = { type: 'document', path: '/up/plan.md', name: 'plan.md' } as never
+    const own = { type: 'document', path: '/mine.md', name: 'mine.md' } as never
+    act(() => useChatAttachments.getState().setAttachments('C', () => [own]))
+    // As the phone's request does it: staged, sent, taken back.
+    stageComposerDocs('C', [plan])
+    await act(async () => composerFor('cowork', 'C')!.send('read this'))
+    unstageComposerDocs('cowork', 'C')
+    const [waiting] = useMessageQueue.getState().getQueue('C')
+    expect(waiting.attachments).toEqual({ files: [], docs: [plan] })
+    expect(useChatAttachments.getState().getAttachments('C')).toEqual([own])
+    act(() => useChatAttachments.getState().setAttachments('C', () => []))
   })
 
   it('goes behind a run that began in the same moment', async () => {
