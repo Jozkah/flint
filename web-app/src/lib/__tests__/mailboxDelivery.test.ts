@@ -199,6 +199,7 @@ describe('mailbox delivery', () => {
         { kind: 'cowork', refId: 'B' },
       ])
       expect(useCoworkSessions.getState().currentId).toBe('A')
+      expect(useSplitConversation.getState().activePane).toBe('primary')
       expect(q('B')[0].held).toBe(false)
       expect(useSessionMessaging.getState().pendingWake.B).toBe(true)
       await flush()

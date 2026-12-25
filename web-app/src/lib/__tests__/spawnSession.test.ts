@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSessionMessaging } from '@/hooks/useSessionMessaging'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
+import { useSplitConversation } from '@/hooks/useSplitConversation'
 import { useMessageQueue } from '@/stores/message-queue-store'
 import {
   MAX_NESTED_CHILDREN,
@@ -71,6 +72,8 @@ describe('spawn_session', () => {
     expect(useMessageQueue.getState().getQueue(child.id)[0].text).toBe('do the thing')
     // The user's current chat is not switched away from.
     expect(useCoworkSessions.getState().currentId).not.toBe(child.id)
+    expect(useSplitConversation.getState().panes.at(-1)?.refId).toBe(child.id)
+    expect(useSplitConversation.getState().activePane).toBe('primary')
   })
 
   it('refuses a nested chat that tries to spawn another', async () => {

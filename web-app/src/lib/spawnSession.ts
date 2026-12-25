@@ -327,7 +327,7 @@ export async function runSpawnSession(
   // A pane makes it run now; with none free it waits, queued, until opened.
   const pane = useSplitConversation
     .getState()
-    .addPane({ kind: 'cowork', refId: id })
+    .addPane({ kind: 'cowork', refId: id }, { behind: true })
   const started = pane !== 'full'
 
   return {

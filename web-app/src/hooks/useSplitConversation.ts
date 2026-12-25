@@ -121,8 +121,11 @@ type SplitConversationState = {
    * Show `target` in a pane. An empty pane (a picker) takes it first; a pane
    * already showing it becomes the active one; otherwise a new pane opens,
    * unless the cap is reached. With no target, a new empty pane opens.
+   *
+   * `behind`: Flint opens it by itself, for a run that nobody asked for just now.
+   * The person stays in the pane they are in.
    */
-  addPane: (target?: SplitTarget) => AddPaneResult
+  addPane: (target?: SplitTarget, options?: { behind?: boolean }) => AddPaneResult
   closePane: (id: SplitPaneId) => void
   /** Back to one conversation: the main pane stays. */
   closeAll: () => void
@@ -196,12 +199,13 @@ export const useSplitConversation = create<SplitConversationState>()(
       activePane: PRIMARY_PANE,
       maxPanes: SPLIT_DEFAULT_MAX_PANES,
 
-      addPane: (target) => {
+      addPane: (target, options) => {
         const { panes, maxPanes } = get()
+        const active = (id: SplitPaneId) => (options?.behind ? {} : { activePane: id })
         if (target?.refId) {
           const shown = panes.find((p) => sameTarget(p, target))
           if (shown) {
-            set({ activePane: shown.id })
+            set(active(shown.id))
             return 'shown'
           }
           if (SINGLE_INSTANCE_KINDS.includes(target.kind)) {
@@ -211,7 +215,7 @@ export const useSplitConversation = create<SplitConversationState>()(
                 panes: panes.map((p) =>
                   p.id === same.id ? { ...p, refId: target.refId } : p
                 ),
-                activePane: same.id,
+                ...active(same.id),
               })
               return 'filled'
             }
@@ -222,7 +226,7 @@ export const useSplitConversation = create<SplitConversationState>()(
               panes: panes.map((p) =>
                 p.id === empty.id ? { ...p, ...target } : p
               ),
-              activePane: empty.id,
+              ...active(empty.id),
             })
             return 'filled'
           }
@@ -237,7 +241,7 @@ export const useSplitConversation = create<SplitConversationState>()(
         set({
           panes: next,
           sizes: equalSizes(next.length + 1),
-          activePane: pane.id,
+          ...active(pane.id),
         })
         return 'added'
       },

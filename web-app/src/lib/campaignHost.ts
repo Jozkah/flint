@@ -118,13 +118,16 @@ export function createRunnerHost(): RunnerHost {
     openPane: (sid) => {
       const split = useSplitConversation.getState()
       const target = { kind: 'cowork' as const, refId: sid }
-      let result = split.addPane(target)
+      const behind = { behind: true }
+      let result = split.addPane(target, behind)
       if (result === 'full') {
-        // Recycle a pane that only shows a finished campaign task, then retry.
-        const victim = paneAccounting().recyclable[0]
+        // Recycle a pane that only shows a finished campaign task, then retry. The
+        // one that the person is in comes last.
+        const { recyclable } = paneAccounting()
+        const victim = recyclable.find((id) => id !== split.activePane) ?? recyclable[0]
         if (victim) {
           useSplitConversation.getState().closePane(victim)
-          result = useSplitConversation.getState().addPane(target)
+          result = useSplitConversation.getState().addPane(target, behind)
         }
       }
       if (result !== 'full') openedAt.set(sid, Date.now())

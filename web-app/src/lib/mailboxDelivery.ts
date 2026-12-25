@@ -346,7 +346,7 @@ export function createMailboxDelivery(
       if (wakeable(sid).length > 0) {
         useSplitConversation
           .getState()
-          .addPane({ kind: 'cowork', refId: sid })
+          .addPane({ kind: 'cowork', refId: sid }, { behind: true })
       }
       return
     }

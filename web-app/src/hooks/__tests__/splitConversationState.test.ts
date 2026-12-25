@@ -124,6 +124,21 @@ describe('split view store', () => {
     for (const share of sizes) expect(share).toBeCloseTo(0.25)
   })
 
+  // The next task of a campaign took the place of what the person was reading, and
+  // what they typed went to it.
+  it('leaves the person where they are when it opens a pane by itself', () => {
+    const behind = { behind: true }
+    expect(store().addPane({ kind: 'cowork', refId: 'task-1' }, behind)).toBe('added')
+    expect(store().activePane).toBe(PRIMARY_PANE)
+    expect(store().addPane({ kind: 'cowork', refId: 'task-1' }, behind)).toBe('shown')
+    expect(store().activePane).toBe(PRIMARY_PANE)
+    store().addPane()
+    store().setActivePane(PRIMARY_PANE)
+    expect(store().addPane({ kind: 'cowork', refId: 'task-2' }, behind)).toBe('filled')
+    expect(store().activePane).toBe(PRIMARY_PANE)
+    expect(store().panes.map((p) => p.refId)).toEqual(['task-1', 'task-2'])
+  })
+
   it('stops at the cap, which counts the main pane', () => {
     store().addPane({ kind: 'chat', refId: 'b' })
     store().addPane({ kind: 'chat', refId: 'c' })
