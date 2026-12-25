@@ -215,7 +215,7 @@ export function Card({
             </h2>
           )}
           {aside && (
-            <div className="ml-auto flex shrink-0 items-center gap-2 text-base leading-none text-muted-foreground">
+            <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 text-base leading-none text-muted-foreground">
               {aside}
             </div>
           )}
