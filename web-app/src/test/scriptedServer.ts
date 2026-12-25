@@ -137,6 +137,32 @@ export const completes =
       { headers: { 'content-type': 'application/json' } }
     )
 
+/** What a model says to itself, never quite in the same order, when it finds no way out. */
+export const circlingThought = (at: number): string =>
+  `No, reading ${(at * 7) % 31} is not it, the line says uga, so I will put out number ${(at * at) % 29}. `
+
+/** A model that says `events` and then thinks in circles until the request is stopped. */
+export const circles =
+  (...events: unknown[]): Reply =>
+  ({ signal }) => {
+    const encoder = new TextEncoder()
+    let at = 0
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          signal?.addEventListener('abort', () => c.error(signal.reason), { once: true })
+          c.enqueue(encoder.encode(sse(events)))
+        },
+        async pull(c) {
+          await new Promise((read) => setTimeout(read, 1))
+          const more = Array.from({ length: 50 }, () => thinks(circlingThought(at++)))
+          if (!signal?.aborted) c.enqueue(encoder.encode(sse(more)))
+        },
+      }),
+      { headers }
+    )
+  }
+
 /** The same reply from a server that takes `ms` to come up with it. */
 export const slowly =
   (ms: number, reply: Reply): Reply =>
@@ -220,6 +246,10 @@ export const brief =
       ? sends(...begun, delta({}, 'length'), used(1024))
       : whole)(sent)
 
+/** So many tokens of thought, none like another. */
+export const thoughtsOf = (tokens: number): string =>
+  Array.from({ length: tokens }, (_, i) => `${i.toString(36).padStart(3, '0')} `).join('')
+
 /**
  * A model that thinks for `tokens` before it says `text`, on a server that counts
  * both toward the limit of the request, as nearly all do.
@@ -230,7 +260,7 @@ export const ponders =
     const room = (sent.limit ?? Infinity) * 4
     const said = text.slice(0, Math.max(0, room - tokens * 4))
     return sends(
-      thinks('hm, '.repeat(Math.min(tokens, room / 4))),
+      thinks(thoughtsOf(Math.min(tokens, room / 4))),
       ...(said ? [says(said)] : []),
       delta({}, said === text ? 'stop' : 'length')
     )(sent)

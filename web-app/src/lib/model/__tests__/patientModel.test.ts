@@ -5,6 +5,8 @@ import {
   answers,
   brief,
   calls,
+  circles,
+  circlingThought,
   completes,
   delta,
   drops,
@@ -21,6 +23,7 @@ import {
   used,
   type Reply,
 } from '@/test/scriptedServer'
+import { i18n } from '@/i18n/react-i18next-compat'
 import { continuePrompt } from '@/lib/chat/transport/continuation'
 import { isContextLengthError } from '@/lib/compaction'
 import { estimateTokens } from '@/lib/context-manager'
@@ -1183,6 +1186,59 @@ describe('a reply that ends where the window does', () => {
     await settled(Promise.resolve(streamText({ model, prompt: 'go', maxRetries: 0 }).text))
     const binding = { provider, baseUrl: at.base_url, model: (s.model as LanguageModelV3).modelId }
     expect(serverReportedLimit(binding)?.contextTokens).toBe(window)
+  })
+})
+
+// It thought for an hour and 43 minutes, until the page ran out of memory and
+// took every other chat with it.
+describe('a model that thinks in circles', () => {
+  const stopped = expect.stringMatching(/^user: go\s.*round in circles.*briefly/s)
+
+  it('is stopped, told so, and asked again', async () => {
+    let wasStopped: boolean | undefined
+    const s = serverOf([
+      circles(),
+      (sent) => {
+        wasStopped = s.sent[0].signal?.aborted
+        // What it said to itself before does not count against it now.
+        const thought = Array.from({ length: 20 }, (_, i) => circlingThought(i)).join('')
+        return sends(thinks(thought), says('uga'), delta({}, 'stop'))(sent)
+      },
+    ])
+    const out = await settled(read(patient(s.model)))
+    expect(out).toMatchObject({ text: 'uga', error: undefined, finishReason: 'stop' })
+    // The server is well: there is nothing to wait for.
+    expect(out.tookMs).toBeLessThan(200)
+    // First the old one: a server that does one thing at a time would wait for it.
+    expect(wasStopped).toBe(true)
+    expect(s.sent).toHaveLength(2)
+    expect(said(s.sent[1])).toEqual([stopped])
+  })
+
+  it('is given up on when it does so again and again, in words of use to a person', async () => {
+    const s = serverOf(repeat(9, circles()))
+    const out = await settled(read(patient(s.model)))
+    expect(s.sent).toHaveLength(3)
+    expect(s.sent.every((sent) => sent.signal?.aborted)).toBe(true)
+    expect(failureFacts(out.error)).toMatchObject({
+      message: i18n.t('chat:transport.reasoningLoop'),
+      retried: true,
+    })
+  })
+
+  it('goes on from what it had said before', async () => {
+    const s = serverOf([circles(says('I will look. ')), answers('It is uga.')])
+    const out = await settled(read(patient(s.model)))
+    expect(out).toMatchObject({ text: 'I will look. It is uga.', error: undefined })
+    // What it thought does not go back to it.
+    expect(JSON.stringify(s.sent[1].messages)).not.toContain('the line says uga')
+  })
+
+  it('has a call run that it made before', async () => {
+    const s = serverOf([circles(calls('c1', 'write', '{"path":"a.txt"}'))])
+    const out = await settled(read(patient(s.model)))
+    expect(out).toMatchObject({ toolCalls: [{ input: { path: 'a.txt' } }], finishReason: 'tool-calls', error: undefined })
+    expect(s.sent[0].signal?.aborted).toBe(true)
   })
 })
 

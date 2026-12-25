@@ -13,27 +13,80 @@ const MIN_REPEATS = 4
  */
 const MAX_PENDING = 1024
 
+/** How many words make a phrase. */
+const PHRASE = 5
+/** A phrase that was said this often is worn out. */
+const WORN = 10
+/** Of so many words on end, so many have to be worn phrases to call it a circle. */
+const STRETCH = 1000
+const WORN_WORDS = 800
+/** The phrases remembered; then it begins anew. */
+const MAX_PHRASES = 100_000
+/** Scripts written without spaces: each character counts as a word. */
+const UNSPACED = '\\u0e00-\\u0eff\\u1000-\\u109f\\u1780-\\u17ff\\u3040-\\u30ff\\u3400-\\u9fff'
+const WORDS = new RegExp(`[${UNSPACED}]|[^${UNSPACED}]+`, 'g')
+
+/**
+ * Tells thoughts that go round in circles from long ones. Such a model does not
+ * always repeat itself exactly: it says the same thirty sentences in ever
+ * another order, for hours. But then nearly all it says it has said many times.
+ * Of 87 long thoughts of one model the two that never ended came to 100 % of
+ * worn phrases within 8,000 words, one that just found its way out to 53 %, and
+ * all others to 12 % at most.
+ */
+class Circle {
+  private last: number[] = []
+  private readonly said = new Map<number, number>()
+  private readonly worn = new Uint8Array(STRETCH)
+  private at = 0
+  private wornWords = 0
+
+  /** Whether the thoughts go round in a circle, with this said. */
+  add(text: string): boolean {
+    return (text.match(WORDS) ?? []).some((word) => this.addWord(word))
+  }
+
+  private addWord(word: string): boolean {
+    let hash = 0
+    for (let i = 0; i < word.length; i++) hash = (Math.imul(hash, 31) + word.charCodeAt(i)) | 0
+    this.last = [...this.last.slice(1 - PHRASE), hash]
+    if (this.last.length < PHRASE) return false
+    const phrase = this.last.reduce((all, one) => (Math.imul(all, 0x01000193) ^ one) | 0, 0)
+    const times = this.said.get(phrase) ?? 0
+    if (times === 0 && this.said.size >= MAX_PHRASES) this.said.clear()
+    this.said.set(phrase, times + 1)
+    const isWorn = times >= WORN ? 1 : 0
+    this.wornWords += isWorn - this.worn[this.at]
+    this.worn[this.at] = isWorn
+    this.at = (this.at + 1) % STRETCH
+    return this.wornWords >= WORN_WORDS
+  }
+}
+
 /**
  * Detect a model stuck repeating the same reasoning, independent of stream
  * chunks. The repeating unit can be any length: a whole paragraph, or three
  * numbers over and over (`5228, 12804, 17892,` repeated through a process
- * list), which a fixed-size block check never saw.
+ * list), which a fixed-size block check never saw. What it says over and over
+ * without a fixed order is told by its phrases (`Circle`).
  */
 export class ReasoningLoopGuard {
   private pending = ''
   private tokens: string[] = []
+  private readonly circle = new Circle()
 
   add(delta: string): boolean {
     const joined = this.pending + delta
     const words = joined.split(/\s+/)
     this.pending = words.pop() ?? ''
-    this.tokens.push(...words.filter(Boolean))
     if (this.pending.length > MAX_PENDING) {
-      this.tokens.push(this.pending.slice(0, MAX_PENDING))
+      words.push(this.pending.slice(0, MAX_PENDING))
       this.pending = ''
     }
+    const said = words.filter(Boolean)
+    this.tokens.push(...said)
     if (this.tokens.length > WINDOW) this.tokens.splice(0, this.tokens.length - WINDOW)
-    return this.looping()
+    return said.filter((word) => this.circle.add(word)).length > 0 || this.looping()
   }
 
   private looping(): boolean {

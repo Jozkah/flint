@@ -33,6 +33,7 @@ import {
   type FailureFacts,
 } from '@/lib/runRetry'
 import { isWholeObject, recoverToolArgs } from '@/lib/toolCallRepair'
+import { ReasoningLoopGuard } from '@/lib/reasoningLoopGuard'
 import { affordableReply, tellOfLittleCredit } from './littleCredit'
 import { tellsOfAReply } from '@/lib/unreadableReply'
 
@@ -54,8 +55,8 @@ import { tellsOfAReply } from '@/lib/unreadableReply'
  *
  * The same is done about a reply the server ended itself, at a length nobody
  * asked for, only then the request says how long the rest may be; and about one
- * the server could not read, or that has nothing in it, only then the model is
- * told what was wrong with it.
+ * the server could not read, that has nothing in it, or in which the model thinks
+ * in circles, only then the model is told what was wrong with it.
  *
  * This is the one place that waits. A failure it lets through is marked
  * (`markRetried`), so no layer above starts the same wait again.
@@ -147,6 +148,8 @@ const MAX_DROPS = 3
 const MAX_SLIPS = 5
 /** Replies written again because there was nothing in them. */
 const MAX_SILENCES = 2
+/** Replies written again because the model thought in circles. */
+const MAX_ROUNDS = 2
 /** How much of what the server says about such a reply is passed on: it may quote all of it. */
 const LONGEST_REASON = 300
 /** How often a server that shows nothing of its work is said to be at it. */
@@ -193,6 +196,13 @@ const NO_USAGE = {
     cacheWrite: undefined,
   },
   outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+}
+
+/** The model goes round in circles while it thinks: nothing more will come of it. */
+class InCircles extends Error {
+  constructor() {
+    super(i18n.t('chat:transport.reasoningLoop'))
+  }
 }
 
 const unreadable = (error: unknown): boolean =>
@@ -298,8 +308,8 @@ type Request = {
   slips: number
   /** The most a reply may run to with the credit that is left. */
   most?: number
-  /** What was wrong with the last reply: it was empty, or what the server said of it. */
-  fault?: 'empty' | { unreadable: string }
+  /** What was wrong with the last reply, and what the server said of it. */
+  fault?: 'empty' | 'circles' | { unreadable: string }
 }
 
 /** A request that nothing has been heard of yet. */
@@ -431,6 +441,13 @@ function wordsFor(
 ): string {
   const mayCall = !!tools?.length && toolChoice?.type !== 'none'
   const wordsOnly = 'Answer in words, without calling a tool.'
+  if (fault === 'circles') {
+    return (
+      'You went round in circles while you were thinking, so you were stopped. ' +
+      'Think only briefly now, and settle for what is most likely. ' +
+      (mayCall ? 'Then answer, or call a tool.' : wordsOnly)
+    )
+  }
   if (fault === 'empty') {
     return (
       'Your last reply had no text and no tool call. ' +
@@ -537,6 +554,15 @@ async function patientStream(
   const release = () => options.abortSignal?.removeEventListener('abort', onStop)
 
   const request = fresh({ line, patience, hooks, signal: halt.signal })
+  /** Stops the request at hand, and nothing that comes after it. */
+  let leave = () => {}
+  const onLeash = (): AbortSignal => {
+    const leash = new AbortController()
+    leave = () => leash.abort(halt.signal.reason)
+    if (halt.signal.aborted) leave()
+    else halt.signal.addEventListener('abort', leave, { once: true })
+    return leash.signal
+  }
   const finisher = nameOf(patience, line.model)
   /** The limit with `extra` for thinking on top, or undefined where that is too little to help. */
   const raised = (limit: number, extra: number) =>
@@ -561,7 +587,7 @@ async function patientStream(
           ...toldOf(ask, request.fault, ask !== options),
           maxOutputTokens,
           includeRawChunks: true,
-          abortSignal: halt.signal,
+          abortSignal: onLeash(),
         })
       )
     }
@@ -621,6 +647,9 @@ async function patientStream(
   let wrote = 0
   /** Replies so far that had nothing in them. */
   let silences = 0
+  /** Replies so far in which the model thought in circles. */
+  let rounds = 0
+  let guard = new ReasoningLoopGuard()
 
   // What the reader has been given so far.
   let text = ''
@@ -731,6 +760,7 @@ async function patientStream(
 
   /** Makes what `askOn` brings join what the reader has. */
   const rejoin = () => {
+    guard = new ReasoningLoopGuard()
     garbled = undefined
     ending = null
     abandon()
@@ -846,10 +876,14 @@ async function patientStream(
   /** Carries on after `failure`, or returns the failure to report instead. */
   const recover = async (failure: unknown): Promise<{ failure: unknown } | null> => {
     const facts = failureFacts(failure)
+    const circles = failure instanceof InCircles
+    // Before anything is asked: a server that does one thing at a time would
+    // go on with this one first.
+    if (circles) leave()
     if (
       halt.signal.aborted ||
       isContextLengthError(failure) ||
-      !isRetryable(classifyFailure(facts))
+      !(circles || isRetryable(classifyFailure(facts)))
     ) {
       return { failure }
     }
@@ -875,15 +909,21 @@ async function patientStream(
       over = true
       return null
     }
-    if (facts.unreadable) {
+    if (facts.unreadable || circles) {
       // It was not cut off inside a word, and has to be told what was wrong.
       if (how) how = 'user-turn'
     } else drops++
-    if (ranItself || drops > MAX_DROPS || (begun() && !how)) {
+    if (circles) {
+      rounds++
+      request.fault = 'circles'
+    }
+    if (ranItself || drops > MAX_DROPS || rounds > MAX_ROUNDS || (begun() && !how)) {
       return { failure: markRetried(failure) }
     }
     try {
-      await untilWorthTrying(request, failure, sentTo, facts.unreadable ? 1 : drops, 0)
+      if (!circles) {
+        await untilWorthTrying(request, failure, sentTo, facts.unreadable ? 1 : drops, 0)
+      }
       await askOn()
     } catch (last) {
       return { failure: last }
@@ -1046,6 +1086,16 @@ async function patientStream(
           }
           const lost = await recover(failure)
           if (lost) report(lost.failure)
+          continue
+        }
+
+        if (part.type === 'reasoning-delta' && !failed && guard.add(part.delta)) {
+          console.warn('[model] thinks in circles; stopped')
+          const lost = await recover(new InCircles())
+          if (lost) {
+            report(lost.failure)
+            over = true
+          }
           continue
         }
 

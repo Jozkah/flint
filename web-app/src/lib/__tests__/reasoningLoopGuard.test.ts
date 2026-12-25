@@ -44,6 +44,37 @@ describe('ReasoningLoopGuard', () => {
     expect(guard.add(' ' + 'alpha beta gamma '.repeat(20))).toBe(true)
   })
 
+  // A model brooded for an hour and 43 minutes: 621,207 words, 298 different
+  // ones, some thirty sentences in ever another order.
+  it('stops thoughts that go round in circles without ever repeating exactly', () => {
+    const sentences = Array.from(
+      { length: 30 },
+      (_, i) => `Wait, reading number ${i} says the line is the word uga and I will put out ${i}. `
+    )
+    let seed = 7
+    const next = () => (seed = (seed * 16807) % 2147483647)
+    const guard = new ReasoningLoopGuard()
+    let words = 0
+    let stopped = false
+    while (!stopped && words < 20_000) {
+      const said = sentences[next() % sentences.length]
+      words += said.split(' ').length
+      stopped = (said.match(/.{1,11}/g) ?? []).some((piece) => guard.add(piece))
+    }
+    expect(stopped).toBe(true)
+    expect(words).toBeLessThan(9_000)
+  })
+
+  it('lets a long thought come back to what it said, and check it line by line', () => {
+    const guard = new ReasoningLoopGuard()
+    const line = (i: number, round: number) =>
+      `Row ${i} of the table has the value ${(i * 7919) % 997}, so the sum so far is ${i * round}. `
+    for (let round = 1; round <= 9; round++) {
+      for (let i = 0; i < 120; i++) expect(guard.add(line(i, 1))).toBe(false)
+    }
+    for (let i = 0; i < 3_000; i++) expect(guard.add(line(i, i % 13))).toBe(false)
+  })
+
   it('allows reasoning with changing content', () => {
     const guard = new ReasoningLoopGuard()
     for (let i = 0; i < 100; i++) {

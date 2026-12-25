@@ -78,7 +78,6 @@ import {
 import { repairToolArgs } from './toolCallRepair'
 import { streamCutOff } from './streamFinish'
 import { createIdleWatchdog, STREAM_IDLE_TIMEOUT_MS, streamIdleMessage } from './streamIdle'
-import { ReasoningLoopGuard } from './reasoningLoopGuard'
 import { recordMemoryUses } from './memoryUses'
 import { getServiceHub, useServiceStore } from '@/hooks/useServiceHub'
 import { DISPATCH_PARAM_KEY, ModelFactory } from './model-factory'
@@ -3156,7 +3155,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         this.chatShellWithheld()
     )
 
-    const reasoningGuard = new ReasoningLoopGuard()
     let idle: ReturnType<typeof createIdleWatchdog> | undefined
     const endIdle = () => {
       idle?.stop()
@@ -3172,16 +3170,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         },
         transform(chunk, controller) {
           idle?.touch()
-          if (chunk.type === 'reasoning-delta' && reasoningGuard.add(chunk.delta)) {
-            const loopError = new Error(i18n.t('chat:transport.reasoningLoop'))
-            endIdle()
-            // Stop the request too, as the idle watchdog does: erroring only the
-            // downstream stream leaves the model generating the same text on the
-            // engine, and the abort is what runs the run cleanup.
-            requestAbort.abort(loopError)
-            controller.error(loopError)
-            return
-          }
           if (chunk.type === 'finish' || chunk.type === 'error' || chunk.type === 'abort') endIdle()
           controller.enqueue(chunk)
         },
