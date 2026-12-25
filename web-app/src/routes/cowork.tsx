@@ -58,6 +58,7 @@ import { CoworkSessionDetails } from '@/containers/CoworkSessionDetails'
 import { usePrompt } from '@/hooks/usePrompt'
 import { type PromptSnapshotRef } from '@/lib/providerFetch'
 import { type SubmittedFile } from '@/lib/coworkAttachments'
+import type { Attachment } from '@/types/attachment'
 import { useChatAttachments } from '@/hooks/useChatAttachments'
 import {
   NO_SESSION,
@@ -156,6 +157,8 @@ function CoworkRoute() {
 
 /** A folder that cannot be read in this time does not hold a message up. */
 const FOLDER_READ_LIMIT_MS = 5_000
+/** Making a worktree takes a moment, and one that is gone never comes. */
+const WORKTREE_LIMIT_MS = 10_000
 
 /** Stable empty lane, so a session with no run does not re-render per write. */
 const NO_LIVE_TURNS: CoworkTurn[] = []
@@ -895,6 +898,38 @@ export function CoworkPage() {
   const runRequestRef = useRef(runRequest)
   runRequestRef.current = runRequest
 
+  // What is sent the moment the session opens waits for what a run needs: the right
+  // to edit, and what the folder, its skills and the saved agents say. The task of a
+  // campaign began without the project's own instructions otherwise, and a message
+  // typed at once was answered with "the folder is read-only".
+  const opened = `${session?.id} ${folder}`
+  const reading = useWaitAtMost(
+    awaitsFolder || awaitsScan || awaitsSkills,
+    FOLDER_READ_LIMIT_MS,
+    opened
+  )
+  // One that is not coming back by itself, as after a restart, is not waited for.
+  const awaitsWorktree = useWaitAtMost(
+    access === 'managed-worktree' && effective.destination !== 'managed',
+    WORKTREE_LIMIT_MS,
+    opened
+  )
+  const opening = reading || awaitsGrant || awaitsWorktree
+  /** Into the queue of this session, from where it is sent once it can be. */
+  const queueHere = (
+    sid: string,
+    text: string,
+    files: SubmittedFile[],
+    docs: Attachment[],
+    held = false
+  ) =>
+    useMessageQueue.getState().enqueue(sid, {
+      id: crypto.randomUUID(),
+      text,
+      createdAt: Date.now(),
+      held,
+      ...(files.length + docs.length > 0 ? { attachments: { files, docs } } : {}),
+    })
   const handleSubmit = (
     text: string,
     files?: SubmittedFile[],
@@ -909,6 +944,10 @@ export function CoworkPage() {
           .getAttachments(sid)
           .filter((a) => a.type === 'document')
       : []
+    if (sid && opening) {
+      queueHere(sid, text, files ?? [], docs)
+      return
+    }
     const hasFiles = docs.length > 0 || (files?.length ?? 0) > 0
     const body = text.trim() || !hasFiles ? text : 'Please look at the attached file(s).'
     void runRequest(
@@ -919,18 +958,6 @@ export function CoworkPage() {
       onRefused
     )
   }
-  // What sends itself the moment the session opens waits for what a run needs: the
-  // right to edit, and what the folder, its skills and the saved agents say. The
-  // task of a campaign began without the project's own instructions otherwise.
-  const reading = useWaitAtMost(
-    awaitsFolder || awaitsScan || awaitsSkills,
-    FOLDER_READ_LIMIT_MS,
-    `${session?.id} ${folder}`
-  )
-  const opening =
-    reading ||
-    awaitsGrant ||
-    (access === 'managed-worktree' && effective.destination !== 'managed')
   // A run ended to take the folder picked for it: carry on in a new one with it,
   // once that may be edited.
   useEffect(() => {
@@ -947,16 +974,12 @@ export function CoworkPage() {
     if (!session) return
     // Taken back as soon as this returns.
     const docs = docsFromPhone(session.id)
-    const queue = (held: boolean) =>
-      useMessageQueue.getState().enqueue(session.id, {
-        id: crypto.randomUUID(),
-        text,
-        createdAt: Date.now(),
-        held,
-        ...(files.length + docs.length > 0 ? { attachments: { files, docs } } : {}),
-      })
-    if (opening) queue(false)
-    else handleSubmit(text, files, () => queue(!useCoworkRun.getState().runs[session.id]))
+    if (opening) queueHere(session.id, text, files, docs)
+    else {
+      handleSubmit(text, files, () =>
+        queueHere(session.id, text, files, docs, !useCoworkRun.getState().runs[session.id])
+      )
+    }
   })
   // A widget's button sends its prompt as the user's next message, once the
   // run in view has ended.

@@ -811,6 +811,39 @@ describe('what a run carries, decided by the route', () => {
     h.runTurn.mockReset()
   })
 
+  // Seen live on a busy PC: the first message was typed before the right to edit
+  // was there, and the run was told that the folder is read-only.
+  it.each([
+    ['the platform', h.directEditCapability, true],
+    ['the grant', h.directEditAuthorize, 'grant-1'],
+  ])('waits for %s with a typed message too, and sends it once', async (_what, asked, answer) => {
+    seedSession({ access: 'edit-folder' })
+    let grant = () => {}
+    asked.mockImplementationOnce((async () => {
+      await new Promise<void>((r) => (grant = r))
+      return answer
+    }) as never)
+    let deps: any // eslint-disable-line @typescript-eslint/no-explicit-any
+    h.runTurn.mockImplementation(async (opts: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      deps = opts.deps
+    })
+    await renderRoute()
+    await userEvent.click(screen.getByTestId('submit'))
+    await act(() => new Promise((r) => setTimeout(r, 100)))
+    expect(h.runTurn).not.toHaveBeenCalled()
+    await act(async () => grant())
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    await deps.dispatch(call('write', { path: 'a.ts', content: 'x' }))
+    expect(h.executeAgentTool).toHaveBeenCalledWith(
+      'write',
+      expect.anything(),
+      SESSION,
+      expect.objectContaining({ readOnlyProject: FOLDER, writeGrant: 'grant-1' })
+    )
+    expect(useMessageQueue.getState().getQueue(SESSION)).toEqual([])
+    h.runTurn.mockReset()
+  })
+
   // The task of a campaign, a phone's message and mail are sent the moment the
   // session's page opens, which is also when the project's files are read.
   it('waits with a queued message until the folder has been read', async () => {
@@ -1585,10 +1618,7 @@ describe('a folder that is attached while a run is going', () => {
   })
 
   it('does not hold up what is sent after a run that began without the right to edit it', async () => {
-    seedSession({ access: 'edit-folder' })
-    // The platform answers late: the run is on its way by then.
-    let answer = (_can: boolean) => {}
-    h.directEditCapability.mockReturnValueOnce(new Promise<boolean>((done) => (answer = done)))
+    seedSession({ access: 'review-only' })
     let finish = () => {}
     h.runTurn.mockImplementation(async ({ deps }: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
       if (h.runTurn.mock.calls.length === 1) await new Promise<void>((done) => (finish = done))
@@ -1597,8 +1627,10 @@ describe('a folder that is attached while a run is going', () => {
     await renderRoute()
     await userEvent.click(screen.getByTestId('submit'))
     await soon(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
-    await act(async () => answer(true))
     act(() => {
+      useCoworkSessions.setState((s) => ({
+        sessions: s.sessions.map((x) => ({ ...x, access: 'edit-folder' as const })),
+      }))
       useMessageQueue.getState().enqueue(SESSION, { id: 'q', text: 'next', createdAt: 1 })
     })
     await act(async () => finish())
