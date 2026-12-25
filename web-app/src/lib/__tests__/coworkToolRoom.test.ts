@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { UIMessage } from 'ai'
 
 import { EVERYTHING, OWN_TOOLS, textOf } from '@/test/ownTools'
@@ -31,6 +31,7 @@ vi.mock('@/lib/agentTools', async (orig) => ({
 import { CoworkChatTransport } from '../coworkTransport'
 import { replyReserveFor } from '../coworkBudget'
 import { groupsToOffer } from '../coworkToolGroups'
+import { GIT_READ_TOOL_NAME, recordChildSchemas } from '../gitRead'
 import { ROOM_TO_WORK } from '../toolRoom'
 import { MCP_FIND_TOOLS_NAME, resetMcpDeck } from '../mcp-orchestrator/tool-budget'
 import { bumpMcpGeneration } from '../mcpLiveTools'
@@ -60,7 +61,7 @@ async function start(window: number, text: string, over: object = {}) {
   // The run plans with what it is about to send.
   expect(measured).toEqual(transport.measureContext([user(text)], window))
   const sent = prompt + JSON.stringify(tools)
-  return { names: Object.keys(tools), prompt, left: window - Math.ceil(sent.length / 4) }
+  return { transport, names: Object.keys(tools), prompt, left: window - Math.ceil(sent.length / 4) }
 }
 
 describe('what a small window has left for the work itself', () => {
@@ -117,6 +118,20 @@ describe('what a small window has left for the work itself', () => {
     // Only those whose tools are on offer need to say how to use them.
     for (const name of names)
       expect(prompt.includes(`server="${name}"`)).toBe(tools.includes(`${name}_ping`))
+  })
+
+  // Lent to a child that may change nothing. The run itself has `git`.
+  it.each([8192, 32_768, 65_536])('is not given to what only a subagent needs, at %i', async (window) => {
+    recordChildSchemas([
+      {
+        type: 'function',
+        function: { name: GIT_READ_TOOL_NAME, description: 'x', parameters: { type: 'object' } },
+      },
+    ] as never)
+    onTestFinished(() => recordChildSchemas([]))
+    const { names, transport } = await start(window, EVERYTHING)
+    expect(names).not.toContain(GIT_READ_TOOL_NAME)
+    expect(Object.keys(transport.childToolSet)).toContain(GIT_READ_TOOL_NAME)
   })
 
   it('has more of them the larger it is', async () => {

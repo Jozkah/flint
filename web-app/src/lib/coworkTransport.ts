@@ -336,7 +336,7 @@ export class CoworkChatTransport extends CustomChatTransport {
     ]
     this.config = { ...this.config, offerGroups: offer }
     this.fitted = { window: size, skills, prompt: 0 }
-    const all = this.childToolSet
+    const all = { ...withoutEnable(this.frozenTools), ...this.heldTools }
     // The instructions name the tools on offer: these are the longest they can get.
     this.advertise(all, offer, { ...rules(0)!, room: undefined })
     this.fitted.prompt = estimateTokens(this.buildSystemPrompt(messages))
