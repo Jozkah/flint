@@ -13,6 +13,7 @@ import {
 } from '@/lib/sseEventTypeFilter'
 import { refusesItsReply, wordsOf } from '@/lib/runRetry'
 import { callsIn } from './callIds'
+import { wholeWhenItSaysSo } from './wholeReplies'
 import { notifySamplingStripped } from './refusedSettings'
 import {
   cleanUpstreamErrorMessage,
@@ -62,21 +63,14 @@ export function createCustomFetch(
     // Opt-in only: Anthropic and the OpenAI Responses API use named SSE
     // events as their protocol, so filtering there blanks the whole stream.
     const contentType = res.headers.get('content-type') || ''
-    if (
-      filterNamedSseEvents &&
-      res.body &&
-      contentType.includes('text/event-stream')
-    ) {
-      return new Response(
-        sanitizeOpenAiToolCallSseEvents(filterDefaultSseEvents(res.body), callIds),
-        {
-          status: res.status,
-          statusText: res.statusText,
-          headers: res.headers,
-        }
-      )
-    }
-    return res
+    if (!res.body || !contentType.includes('text/event-stream')) return res
+    const body = wholeWhenItSaysSo(res.body)
+    return new Response(
+      filterNamedSseEvents
+        ? sanitizeOpenAiToolCallSseEvents(filterDefaultSseEvents(body), callIds)
+        : body,
+      { status: res.status, statusText: res.statusText, headers: res.headers }
+    )
   }
 
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {

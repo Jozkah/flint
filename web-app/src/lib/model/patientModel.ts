@@ -989,6 +989,11 @@ async function patientStream(
             : next.value
           ended ||= part.type === 'finish'
         } catch (failure) {
+          if (ended && !failed) {
+            hand(null)
+            over = true
+            continue
+          }
           const lost = failed ? { failure } : await recover(inItsOwnWords(failure))
           if (!lost) continue
           if (halt.signal.aborted) {

@@ -380,6 +380,45 @@ describe('a connection that drops', () => {
     expect(out.kinds).not.toContain('reasoning-start')
   })
 
+  it('once the reply is over leaves it as it is', async () => {
+    const said = serverOf([drops([says('All of it.'), delta({}, 'stop'), used(4)]), answers('And more.')])
+    const out = await settled(read(patient(said.model)))
+    expect(out).toMatchObject({ text: 'All of it.', finishReason: 'stop', error: undefined })
+    expect(said.sent).toHaveLength(1)
+
+    const called = serverOf([
+      drops([calls('call_1', 'write', '{"path":"a"}'), delta({}, 'tool_calls')]),
+      answers('And more.'),
+    ])
+    const tools = await settled(read(patient(called.model)))
+    expect(tools.toolCalls).toEqual([{ id: 'call_1', input: { path: 'a' } }])
+    expect(tools).toMatchObject({ finishReason: 'tool-calls', error: undefined })
+    expect(called.sent).toHaveLength(1)
+  })
+
+  // Claude's client says so before the connection is closed.
+  it('once the model has said the reply is over leaves it as it is, too', async () => {
+    const parts = [
+      { type: 'stream-start', warnings: [] },
+      { type: 'text-start', id: '0' },
+      { type: 'text-delta', id: '0', delta: 'All of it.' },
+      { type: 'text-end', id: '0' },
+      { type: 'finish', finishReason: { unified: 'stop', raw: 'end_turn' }, usage: { inputTokens: {}, outputTokens: {} } },
+    ]
+    const doStream = vi.fn(async () => {
+      const left = [...parts]
+      return {
+        stream: new ReadableStream({
+          pull: (c) => (left.length ? c.enqueue(left.shift()) : c.error(new Error('error decoding response body'))),
+        }),
+      }
+    })
+    const model = { specificationVersion: 'v3', provider: 'p', modelId: 'm', supportedUrls: {}, doStream }
+    const out = await settled(read(patient(model as never)))
+    expect(out).toMatchObject({ text: 'All of it.', finishReason: 'stop', error: undefined })
+    expect(doStream).toHaveBeenCalledTimes(1)
+  })
+
   it('again and again still loses nothing already written', async () => {
     const s = serverOf([
       drops([says('one,')]),
