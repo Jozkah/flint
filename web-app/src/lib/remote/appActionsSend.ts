@@ -93,6 +93,7 @@ export function sendActions(ctx: AppActionContext): Pick<
         id: crypto.randomUUID(),
         text,
         createdAt: Date.now(),
+        phone: true,
         ...(attachments && attachments.files.length + attachments.docs.length > 0
           ? { attachments }
           : steer

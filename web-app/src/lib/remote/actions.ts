@@ -9,6 +9,7 @@ import { createIdempotencyCache, type IdempotencyCache } from './idempotency'
 import type { CoworkModeId, ModelRef, SendResult } from './protocol'
 import type { RemoteActions, ActionMethods, ActionContext } from './actionTypes'
 import { NO_ATTACHMENTS, uploadIdsOf, desktopOnly } from './actionParams'
+import { inWindowTurn } from './windowTurn'
 import { sendHandlers } from './actionsSend'
 import { controlHandlers } from './actionsControl'
 import { approvalHandlers } from './actionsApprovals'
@@ -30,29 +31,36 @@ export function createActionHandlers(
     att: PlannedAttachments = NO_ATTACHMENTS
   ): Promise<SendResult> => {
     const attaching = att.files.length + att.docs.length > 0
-    if (busy() && attaching) {
-      // Queued with its attachments and sent with them once the run ends.
-      // The uploads are already taken on the desktop; refusing would make the
-      // phone upload them again.
-      a.enqueue(id, text, false, { files: att.files, docs: att.docs })
-      a.open(kind, id)
-      return { kind, id, delivery: 'queued', ...(att.rejected.length ? { rejected: att.rejected } : {}) }
-    }
-    if (busy()) {
+    const queue = (): SendResult => {
+      if (attaching) {
+        // Queued with its attachments and sent with them once the run ends.
+        // The uploads are already taken on the desktop; refusing would make the
+        // phone upload them again.
+        a.enqueue(id, text, false, { files: att.files, docs: att.docs })
+        return { kind, id, delivery: 'queued', ...(att.rejected.length ? { rejected: att.rejected } : {}) }
+      }
       a.enqueue(id, text, steer)
-      a.open(kind, id)
       return { kind, id, delivery: steer ? 'steered' : 'queued' }
     }
-    a.open(kind, id)
-    if (att.docs.length) a.stageDocs?.(id, att.docs)
-    // The desktop may have started a run while the view mounted.
-    const sent = att.files.length
-      ? await a.sendViaComposer(kind, id, text, att.files)
-      : await a.sendViaComposer(kind, id, text)
-    if (!sent) {
-      throw new RemoteRpcError('unavailable', "Flint's window didn't open that conversation in time")
+    if (busy()) {
+      const queued = queue()
+      void inWindowTurn(() => a.open(kind, id))
+      return queued
     }
-    return { kind, id, delivery: 'sent', ...(att.rejected.length ? { rejected: att.rejected } : {}) }
+    return inWindowTurn(async () => {
+      a.open(kind, id)
+      // A message sent just before this one may have started a run by now.
+      if (busy()) return queue()
+      if (att.docs.length) a.stageDocs?.(id, att.docs)
+      // The desktop may have started a run while the view mounted.
+      const sent = att.files.length
+        ? await a.sendViaComposer(kind, id, text, att.files)
+        : await a.sendViaComposer(kind, id, text)
+      if (!sent) {
+        throw new RemoteRpcError('unavailable', "Flint's window didn't open that conversation in time")
+      }
+      return { kind, id, delivery: 'sent', ...(att.rejected.length ? { rejected: att.rejected } : {}) }
+    })
   }
 
   /** Uploads named by a send, or nothing. Every file refused and no text:
@@ -81,11 +89,14 @@ export function createActionHandlers(
   const chatAct = async (id: string, action: Parameters<NonNullable<RemoteActions['chatAct']>>[1]) => {
     if (!a.chatAct) throw new RemoteRpcError('not_implemented', 'That is not available from phones yet')
     if (!a.chatExists(id)) throw new RemoteRpcError('not_found', 'No such chat')
-    if (a.chatBusy(id)) throw new RemoteRpcError('busy', 'Wait for the reply to finish')
-    a.open('chat', id)
-    if (!(await a.chatAct(id, action))) {
-      throw new RemoteRpcError('unavailable', "Flint's window didn't open that chat in time")
-    }
+    const { chatAct: act } = a
+    await inWindowTurn(async () => {
+      if (a.chatBusy(id)) throw new RemoteRpcError('busy', 'Wait for the reply to finish')
+      a.open('chat', id)
+      if (!(await act(id, action))) {
+        throw new RemoteRpcError('unavailable', "Flint's window didn't open that chat in time")
+      }
+    })
   }
   /**
    * A mode a phone may pick. `bypass` runs every tool without asking, so it is
