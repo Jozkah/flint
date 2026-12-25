@@ -345,6 +345,8 @@ export async function cowork(
     autoCompact?: boolean
     /** What a call comes back with. */
     result?: (call: PendingToolCall) => string
+    /** Whether it comes back as failed. */
+    fails?: boolean
   } = {}
 ) {
   const transport = new Cowork('s1', {
@@ -380,7 +382,7 @@ export async function cowork(
         preflightRefusal: () => transport.lastPreflightRefusal,
         dispatch: async (call) => {
           ran.push(call)
-          return { output: opts.result?.(call) ?? 'found' }
+          return { output: opts.result?.(call) ?? 'found', isError: opts.fails }
         },
         sink: quiet,
         onStep: () => {},

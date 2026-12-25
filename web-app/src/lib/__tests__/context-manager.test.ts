@@ -357,6 +357,19 @@ describe('clearStaleToolResults', () => {
     expect((result.messages[1].parts[0] as { input: unknown }).input).toEqual({ q: 1 })
   })
 
+  it('clears what a failed call came back with, too', () => {
+    const [ask, read, ...rest] = history()
+    Object.assign(read.parts[0], { state: 'output-error', output: undefined, errorText: big })
+    const options = { keepRecentResults: 1, protectedTurns: 2 }
+    const result = clearStaleToolResults([ask, read, ...rest], options)
+    expect(result.clearedCount).toBe(2)
+    expect(result.messages[1].parts[0]).toMatchObject({
+      state: 'output-error',
+      errorText: '[tool result cleared: read 2.0k chars]',
+    })
+    expect(clearStaleToolResults(result.messages, options).clearedCount).toBe(0)
+  })
+
   it('never clears the latest turn or the newest K results', () => {
     const result = clearStaleToolResults(history(), {
       keepRecentResults: 0,

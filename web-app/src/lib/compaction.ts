@@ -604,6 +604,13 @@ type ClippablePart = {
   type: string
   state?: string
   output?: unknown
+  errorText?: string
+}
+
+/** What a call came back with, whether it worked or not; undefined for one that has not. */
+const resultOf = (part: ClippablePart): unknown => {
+  if (!isToolPart(part)) return undefined
+  return part.state === 'output-error' ? part.errorText : part.output
 }
 
 /** What the note in a shortened result comes to, at the most. */
@@ -642,8 +649,10 @@ export function clipToolResultsToFit(
   const whole = { messages, clippedCount: 0 }
   if (estimateHistoryTokens(messages) <= maxTokens) return whole
 
-  const sizeOf = (part: ClippablePart) =>
-    isToolPart(part) && part.state === 'output-available' ? outputEstimateChars(part.output) : 0
+  const sizeOf = (part: ClippablePart) => {
+    const result = resultOf(part)
+    return result === undefined ? 0 : outputEstimateChars(result)
+  }
   /** Every result longer than `chars` cut down to that. */
   const clipTo = (chars: number) => {
     let clippedCount = 0
@@ -651,8 +660,9 @@ export function clipToolResultsToFit(
       const parts = message.parts.map((part) => {
         if (sizeOf(part) <= chars) return part
         clippedCount++
-        const text = outputTextWithoutImages((part as ClippablePart).output)
-        return { ...part, output: clipMiddle(text, chars) } as typeof part
+        const text = clipMiddle(outputTextWithoutImages(resultOf(part)), chars)
+        const failed = (part as ClippablePart).state === 'output-error'
+        return { ...part, [failed ? 'errorText' : 'output']: text } as typeof part
       })
       return parts.some((part, at) => part !== message.parts[at]) ? { ...message, parts } : message
     })

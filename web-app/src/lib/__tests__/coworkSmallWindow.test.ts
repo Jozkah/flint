@@ -90,6 +90,7 @@ async function run({
   counts = 1,
   cap,
   autoCompact = true,
+  fails = false,
   base_url = SERVICE.base_url,
 }: {
   room: number
@@ -102,6 +103,8 @@ async function run({
   /** The most the model may write in one reply. */
   cap?: number
   autoCompact?: boolean
+  /** Whether every call comes back as failed. */
+  fails?: boolean
   base_url?: string
 }) {
   const window = Math.ceil((await fixedTokens()) * counts) + room
@@ -123,6 +126,7 @@ async function run({
     window,
     autoCompact,
     result: (call) => `${call.toolCallId}: ${result}`,
+    fails,
   })
   const requests = server.sent.filter((sent) => !forSummary(sent))
   return {
@@ -178,6 +182,17 @@ describe('a Cowork run in a window its tools almost fill', () => {
     // Not before every step: each of them costs a request.
     expect(summaries).toBeGreaterThan(0)
     expect(summaries).toBeLessThan(8)
+  })
+
+  it('goes on after a command that failed with a long log', async () => {
+    const { outcome, ran } = await run({
+      room: 5_000,
+      steps: 3,
+      result: 'error: expected `;`, found `}` in src/main.rs\n'.repeat(1_400),
+      fails: true,
+    })
+    expect(outcome.stoppedBy).toBe('done')
+    expect(ran).toHaveLength(3)
   })
 
   it('asks for no longer a reply than there is room for', async () => {

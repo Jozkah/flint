@@ -607,6 +607,18 @@ describe('clipToolResultsToFit', () => {
     expect(output(out.messages[1])).toContain(`[... ${left.toLocaleString()} chars`)
   })
 
+  // A build or a test run that fails has the most to say.
+  it('shortens what a failed call came back with, too', () => {
+    const failed = bigResult('log', 0)
+    Object.assign(failed.parts[0], { state: 'output-error', output: undefined, errorText: 'e'.repeat(60_000) })
+    const out = clipToolResultsToFit([bigResult('small', 1_000), failed], 3_000)
+    expect(out.clippedCount).toBe(1)
+    expect(estimateHistoryTokens(out.messages)).toBeLessThanOrEqual(3_000)
+    const { errorText, state } = out.messages[1].parts[0] as { errorText: string; state: string }
+    expect(state).toBe('output-error')
+    expect(errorText).toMatch(/^e+\n\[\.\.\. .+ chars of this tool result left out .+\]\ne+$/)
+  })
+
   describe('with a picture', () => {
     const picture = { type: 'image', data: `data:image/png;base64,${'A'.repeat(400_000)}`, name: 'chart.png' }
     const seen = (chars: number) => {

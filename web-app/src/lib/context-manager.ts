@@ -354,6 +354,10 @@ function outputChars(output: unknown): number {
   return outputEstimateChars(output)
 }
 
+/** Whether a call has come back, with a result or with what went wrong. */
+const hasResult = (part: { state?: string }): boolean =>
+  part.state === 'output-available' || part.state === 'output-error'
+
 function formatSize(chars: number): string {
   return chars >= 1000 ? `${(chars / 1000).toFixed(1)}k chars` : `${chars} chars`
 }
@@ -390,7 +394,7 @@ export function clearStaleToolResults(
   const resultSlots: string[] = []
   messages.forEach((message, mi) => {
     message.parts.forEach((part, pi) => {
-      if (isToolPart(part) && part.state === 'output-available') {
+      if (isToolPart(part) && hasResult(part)) {
         resultSlots.push(`${mi}:${pi}`)
       }
     })
@@ -407,13 +411,15 @@ export function clearStaleToolResults(
     const parts = message.parts.map((part, pi) => {
       if (
         !isToolPart(part) ||
-        part.state !== 'output-available' ||
-        kept.has(`${mi}:${pi}`) ||
-        (typeof part.output === 'string' && part.output.startsWith(CLEARED_PREFIX))
+        !hasResult(part) ||
+        kept.has(`${mi}:${pi}`)
       ) {
         return part
       }
-      const chars = outputChars(part.output)
+      const failed = part.state === 'output-error'
+      const result = failed ? part.errorText : part.output
+      if (typeof result === 'string' && result.startsWith(CLEARED_PREFIX)) return part
+      const chars = outputChars(result)
       if (chars < minChars) return part
       const type: string = part.type
       const name =
@@ -423,7 +429,7 @@ export function clearStaleToolResults(
       clearedChars += chars
       return {
         ...part,
-        output: `${CLEARED_PREFIX} ${name} ${formatSize(chars)}]`,
+        [failed ? 'errorText' : 'output']: `${CLEARED_PREFIX} ${name} ${formatSize(chars)}]`,
       } as typeof part
     })
     return changed ? { ...message, parts } : message
