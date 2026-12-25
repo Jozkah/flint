@@ -1,7 +1,7 @@
 //! A Node add-on that lets Node work inside the Windows AppContainer.
 //!
 //! `build.rs` compiles this file on its own, into a DLL that Node loads: it is not
-//! a module of this crate. The container refuses three things that Node cannot do
+//! a module of this crate. The container refuses four things that Node cannot do
 //! without:
 //!
 //! * A pipe outside `\\.\pipe\LOCAL\`. libuv calls the pipes of a child process
@@ -10,6 +10,8 @@
 //! * The null device, where the machine's own does not admit app packages. A child
 //!   with ignored output failed with EPERM.
 //! * The drive letter of an open file, which `realpath` asks for.
+//! * The attributes of the folders above its own. Node looks at each of them from
+//!   the drive on to find a link, or a file named in full.
 //!
 //! The calls are answered in the process, at the place where `node.exe` imports
 //! them. That allows nothing the container does not: the pipes are its own, and
@@ -31,6 +33,7 @@ extern "system" {
     fn GetLastError() -> u32;
     fn SetLastError(code: u32);
     fn GetTempPathW(room: u32, to: *mut u16) -> u32;
+    fn GetCurrentDirectoryW(room: u32, to: *mut u16) -> u32;
     fn GetTempFileNameW(dir: *const u16, prefix: *const u16, unique: u32, to: *mut u16) -> u32;
     fn WaitNamedPipeW(name: *const u16, wait: u32) -> i32;
     fn GetFinalPathNameByHandleW(file: Ptr, to: *mut u16, room: u32, how: u32) -> u32;
@@ -65,6 +68,9 @@ const DELETE: u32 = 0x0001_0000;
 const SHARE_ALL: u32 = 7;
 const OPEN_EXISTING: u32 = 3;
 const TEMPORARY_AND_GONE_ON_CLOSE: u32 = 0x0400_0100;
+const READ_ATTRIBUTES: u32 = 0x80;
+/// Said when a folder is to be opened.
+const BACKUP_SEMANTICS: u32 = 0x0200_0000;
 /// `GetFinalPathNameByHandleW`: the form of the name. 0 is the one with the letter.
 const NAME_FORM: u32 = 7;
 const NAME_OF_DEVICE: u32 = 2;
@@ -174,9 +180,32 @@ unsafe extern "system" fn create_file_w(
         if empty != INVALID_HANDLE {
             return empty;
         }
+    } else if code == ACCESS_DENIED && access == READ_ATTRIBUTES && flags & BACKUP_SEMANTICS != 0 {
+        if let Some(own) = folder_under(name) {
+            return CreateFileW(own.as_ptr(), access, share, sa, how, flags, like);
+        }
     }
     SetLastError(code);
     file
+}
+
+/// The current or the temp folder when it lies in the folder `name`: asked for its
+/// attributes alone, that one is a folder like them.
+unsafe fn folder_under(name: *const u16) -> Option<Vec<u16>> {
+    let name = text(name)?;
+    let name = if starts(name, r"\\?\") { &name[4..] } else { name };
+    let fold = |c: &u16| if *c == u16::from(b'/') { u32::from(b'\\') } else { lower(u32::from(*c)) };
+    let mut above: Vec<u32> = name[..name.len() - 1].iter().map(fold).collect();
+    if above.last() != Some(&u32::from(b'\\')) {
+        above.push(u32::from(b'\\'));
+    }
+    let ask: [unsafe extern "system" fn(u32, *mut u16) -> u32; 2] = [GetCurrentDirectoryW, GetTempPathW];
+    ask.into_iter().find_map(|ask| {
+        let mut own = vec![0u16; LONGEST];
+        let len = ask(LONGEST as u32, own.as_mut_ptr()) as usize;
+        own.truncate(if len < LONGEST { len + 1 } else { 0 });
+        (own.len() > above.len() && own.iter().map(fold).take(above.len()).eq(above.iter().copied())).then_some(own)
+    })
 }
 
 unsafe fn is_null_device(name: *const u16) -> bool {

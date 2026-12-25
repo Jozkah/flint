@@ -190,6 +190,37 @@ async fn a_git_read_in_a_named_folder_runs_there_when_the_run_may_read_it() {
     }
 }
 
+/// A file that was moved into the project keeps its old permissions. One that the
+/// command names is opened before it runs, one it comes across after it failed.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_file_moved_into_the_project_is_opened_to_the_shell() {
+    use crate::tools::jail;
+    if jail::backend() != jail::Backend::AppContainer {
+        return;
+    }
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    let ctx = ToolContext::new(&root, &root, &[]);
+    let first = bash(&json!({"command": "echo ready"}), &ctx).await;
+    assert!(first.contains("ready"), "{first}");
+    for (name, content) in [("named one.txt", "read at once"), ("met.txt", "read again")] {
+        let file = base.path().join(name);
+        std::fs::write(&file, content).unwrap();
+        let fixed = std::process::Command::new("icacls").arg(&file).arg("/inheritance:d").output().unwrap();
+        assert!(fixed.status.success());
+        std::fs::rename(&file, root.join(name)).unwrap();
+    }
+    let out = bash(&json!({"command": "Get-Content '.\\named one.txt'"}), &ctx).await;
+    assert!(out.contains("read at once"), "{out}");
+    let all = json!({"command": "foreach ($f in Get-ChildItem -Filter m*) { Get-Content -LiteralPath $f.FullName }"});
+    let out = bash(&all, &ctx).await;
+    assert!(!out.contains("read again") && out.contains("met.txt is open now") && out.contains("again"), "{out}");
+    let out = bash(&all, &ctx).await;
+    assert!(out.contains("read again"), "{out}");
+}
+
 /// The whole call, where the machine's null device refuses the sandbox: a
 /// plain read no longer raises the question, a write still does.
 #[tokio::test]

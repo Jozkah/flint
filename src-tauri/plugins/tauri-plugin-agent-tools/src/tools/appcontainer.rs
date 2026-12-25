@@ -674,6 +674,34 @@ pub fn sddl_admits_app_packages(sddl: &str) -> bool {
     })
 }
 
+/// Open `path` to the container of `workspace` where it lies in `root`, one of the
+/// folders that container was given, and yet does not have the folder's
+/// permissions. `true` when that changed something.
+///
+/// The entry for the container reaches what is made in the folder. A file moved
+/// there from the same drive keeps the permissions of where it came from, and one
+/// linked there, as pnpm links its packages, those of its store.
+#[cfg(windows)]
+pub fn reopen(workspace: &Path, root: &Path, path: &Path) -> Result<bool, String> {
+    let (Ok(root), Ok(path)) = (root.canonicalize(), path.canonicalize()) else { return Ok(false) };
+    let Ok(inside) = path.strip_prefix(&root) else { return Ok(false) };
+    // Closed on purpose: Git's own files and the project's agent settings.
+    let closed = |c: std::path::Component| {
+        let name = c.as_os_str();
+        name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case(crate::tools::sandbox::JAN_DIR)
+    };
+    if inside.as_os_str().is_empty() || inside.components().any(closed) {
+        return Ok(false);
+    }
+    let sid = win::derive_sid(&moniker(workspace))?;
+    win::reopen(&root, inside, &sid)
+}
+
+#[cfg(not(windows))]
+pub fn reopen(_workspace: &Path, _root: &Path, _path: &Path) -> Result<bool, String> {
+    Ok(false)
+}
+
 /// Whether a process in the sandbox can open the NUL device on this machine.
 ///
 /// `Some(false)` means `\Device\Null`'s DACL grants `Everyone` but not `ALL
@@ -1234,6 +1262,7 @@ mod win {
         WinCapabilityPrivateNetworkClientServerSid, WELL_KNOWN_SID_TYPE, ACL, CONTAINER_INHERIT_ACE,
         DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE, PSECURITY_DESCRIPTOR, PSID,
         SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
+        UNPROTECTED_DACL_SECURITY_INFORMATION,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ALL_ACCESS, FILE_DELETE_CHILD, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ,
@@ -1399,9 +1428,8 @@ mod win {
     }
 
     /// Run `f` on `path`'s own DACL, freeing the descriptor afterwards on every
-    /// path (including a panic in `f`). Test support.
-    #[cfg(test)]
-    fn with_dacl<T>(path: &Path, f: impl FnOnce(*mut ACL) -> T) -> T {
+    /// path (including a panic in `f`).
+    fn with_dacl<T>(path: &Path, f: impl FnOnce(*mut ACL) -> T) -> Result<T, String> {
         struct Free(PSECURITY_DESCRIPTOR);
         impl Drop for Free {
             fn drop(&mut self) {
@@ -1428,15 +1456,20 @@ mod win {
             )
         };
         let _free = Free(descriptor);
-        assert_eq!(status, ERROR_SUCCESS, "GetNamedSecurityInfoW");
-        f(acl)
+        if status != ERROR_SUCCESS {
+            return Err(format!("{}: {}", path.display(), std::io::Error::from_raw_os_error(status as i32)));
+        }
+        Ok(f(acl))
+    }
+
+    /// Whether `path`'s own DACL says anything about `sid`.
+    fn names_sid(path: &Path, sid: PSID) -> Result<bool, String> {
+        entries_for(path, sid).map(|entries| !entries.is_empty())
     }
 
     /// The ACEs on `path`'s own DACL naming `sid`, as `(ace type, flags,
     /// mask)`: type 0 is allow, 1 is deny; flag 0x10 marks an inherited ACE.
-    /// Test support.
-    #[cfg(test)]
-    pub(super) fn aces_for(path: &Path, sid: PSID) -> Vec<(u8, u8, u32)> {
+    fn entries_for(path: &Path, sid: PSID) -> Result<Vec<(u8, u8, u32)>, String> {
         use windows_sys::Win32::Security::{
             AclSizeInformation, EqualSid, GetAce, GetAclInformation, ACCESS_ALLOWED_ACE,
             ACL_SIZE_INFORMATION,
@@ -1453,17 +1486,24 @@ mod win {
                     AclSizeInformation,
                 )
             };
-            assert_ne!(ok, 0, "GetAclInformation");
             let mut out = Vec::new();
+            if ok == 0 {
+                return out;
+            }
             for i in 0..info.AceCount {
                 let mut ace: *mut c_void = std::ptr::null_mut();
                 // SAFETY: `i` is below AceCount and `ace` is a local out-pointer.
                 if unsafe { GetAce(acl, i, &mut ace) } == 0 {
                     continue;
                 }
-                // Allowed and denied ACEs share this layout: header, mask, SID.
+                // Allowed, denied, audit and alarm ACEs (types 0-3) share this
+                // layout: header, mask, SID. No other kind names a container.
                 let entry = ace as *const ACCESS_ALLOWED_ACE;
-                // SAFETY: test-only: GetAce succeeded, and the folders these tests make hold only basic allow/deny ACEs, which have this layout; addr_of! takes the field address without reading.
+                // SAFETY: GetAce succeeded, so `ace` points at an ACE, which starts with its header.
+                if unsafe { (*entry).Header.AceType } > 3 {
+                    continue;
+                }
+                // SAFETY: a basic ACE has ACCESS_ALLOWED_ACE's layout; addr_of! takes the field address without reading.
                 let ace_sid = unsafe { std::ptr::addr_of!((*entry).SidStart) } as PSID;
                 // SAFETY: `ace_sid` points at the SID inside the ACE and `sid` is a valid SID from the caller.
                 if unsafe { EqualSid(ace_sid, sid) } != 0 {
@@ -1474,6 +1514,12 @@ mod win {
             }
             out
         })
+    }
+
+    /// [`entries_for`]. Test support.
+    #[cfg(test)]
+    pub(super) fn aces_for(path: &Path, sid: PSID) -> Vec<(u8, u8, u32)> {
+        entries_for(path, sid).unwrap()
     }
 
     /// Whether `path`'s own DACL holds an ACE naming `sid`. Test support.
@@ -1501,6 +1547,7 @@ mod win {
             assert_eq!(status, ERROR_SUCCESS, "GetEffectiveRightsFromAclW");
             mask
         })
+        .unwrap()
     }
 
     /// Grant `path` the pre-#124 way (FILE_ALL_ACCESS, merged). Test support.
@@ -1995,6 +2042,143 @@ mod win {
             set_access_one(path, sid, SET_ACCESS, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE)?;
         }
         Ok(())
+    }
+
+    /// See [`super::reopen`]. From the root down, as a folder on the way may have
+    /// been moved as well.
+    pub(super) fn reopen(root: &Path, inside: &Path, sid: &ContainerSid) -> Result<bool, String> {
+        let mut changed = false;
+        let mut path = root.to_path_buf();
+        for part in inside {
+            path.push(part);
+            if names_sid(&path, sid.0)? {
+                continue;
+            }
+            if link_count(&path) > 1 {
+                let packages = path.ancestors().take_while(|a| *a != root).find(|a| a.ends_with(r"node_modules\.pnpm"));
+                return open_linked(packages.unwrap_or(&path)).map(|opened| changed || opened > 0);
+            }
+            inherit_again(&path)?;
+            changed |= names_sid(&path, sid.0)?;
+        }
+        Ok(changed)
+    }
+
+    /// Have `path` inherit from the folder it is in, next to the entries of its own,
+    /// so that a later change of the folder's reaches it too.
+    fn inherit_again(path: &Path) -> Result<(), String> {
+        with_dacl(path, |acl| {
+            let mut object = wide(path.as_os_str());
+            // SAFETY: `object` is a NUL-terminated wide string alive for the call and `acl` is `path`'s own DACL, kept alive by `with_dacl`.
+            let status = unsafe {
+                SetNamedSecurityInfoW(
+                    object.as_mut_ptr(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    acl,
+                    std::ptr::null_mut(),
+                )
+            };
+            if status == ERROR_SUCCESS {
+                return Ok(());
+            }
+            Err(format!("{}: {}", path.display(), std::io::Error::from_raw_os_error(status as i32)))
+        })?
+    }
+
+    /// How many names a file has. 1 for a folder and where it cannot be told.
+    fn link_count(path: &Path) -> u32 {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+        let Ok(file) = std::fs::File::open(path) else { return 1 };
+        // SAFETY: BY_HANDLE_FILE_INFORMATION is a plain C struct of integers; all-zero is valid as an out-parameter.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: the handle belongs to `file`, open until the end of this function; `info` is a local out-pointer.
+        let known = unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut info) } != 0;
+        if known { info.nNumberOfLinks } else { 1 }
+    }
+
+    /// Let every Flint container read the linked files at `path` or under it. How
+    /// many were not open yet. They keep all other entries of theirs, and none
+    /// comes from the project's folder: that one would let a command write to the
+    /// store.
+    fn open_linked(path: &Path) -> Result<usize, String> {
+        let sid = linked_files_sid()?;
+        let open = |file: &Path| -> Result<bool, String> {
+            let sid = sid.as_ptr() as PSID;
+            if link_count(file) < 2 || names_sid(file, sid)? {
+                return Ok(false);
+            }
+            isolate_path(file, sid)?;
+            set_entry(file, sid, GRANT_ACCESS, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, 0).map(|()| true)
+        };
+        if path.is_file() {
+            return open(path).map(usize::from);
+        }
+        // A large project has tens of thousands of them.
+        let folders = std::sync::Mutex::new(vec![path.to_path_buf()]);
+        let (opened, busy) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+        let next = || folders.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        use std::sync::atomic::Ordering::SeqCst;
+        std::thread::scope(|threads| {
+            for _ in 0..8 {
+                threads.spawn(|| loop {
+                    busy.fetch_add(1, SeqCst);
+                    let folder = next();
+                    for entry in folder.iter().filter_map(|f| std::fs::read_dir(f).ok()).flatten().flatten() {
+                        let Ok(kind) = entry.file_type() else { continue };
+                        if kind.is_dir() && !is_reparse_point(&entry.path()) {
+                            folders.lock().unwrap_or_else(|e| e.into_inner()).push(entry.path());
+                        } else if kind.is_file() && open(&entry.path()).unwrap_or(false) {
+                            opened.fetch_add(1, SeqCst);
+                        }
+                    }
+                    let others = busy.fetch_sub(1, SeqCst) > 1;
+                    if folder.is_none() {
+                        // Nobody is left who could still find a folder.
+                        if !others {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                });
+            }
+        });
+        Ok(opened.into_inner())
+    }
+
+    /// The capability that every container of Flint has and no other app: linked
+    /// files are opened to it, once and for all of them, not to one container.
+    fn linked_files_sid() -> Result<Vec<u8>, String> {
+        use windows_sys::Win32::Security::{CopySid, DeriveCapabilitySidsFromName, GetLengthSid};
+        let name = wide(OsStr::new("flint.linkedFiles"));
+        let (mut groups, mut sids) = (std::ptr::null_mut::<PSID>(), std::ptr::null_mut::<PSID>());
+        let (mut group_count, mut count) = (0u32, 0u32);
+        // SAFETY: `name` is a NUL-terminated wide string alive for the call; the four out-pointers are locals.
+        let ok = unsafe {
+            DeriveCapabilitySidsFromName(name.as_ptr(), &mut groups, &mut group_count, &mut sids, &mut count)
+        };
+        if ok == 0 || count == 0 {
+            return Err(format!("could not derive a capability: {}", last_error()));
+        }
+        // SAFETY: the call succeeded, so `sids` holds `count` valid SIDs; the buffer has the length the first one reports. Every SID and both arrays are LocalAlloc'd and freed once.
+        unsafe {
+            let sid = *sids;
+            let mut own = vec![0u8; GetLengthSid(sid) as usize];
+            let copied = CopySid(own.len() as u32, own.as_mut_ptr() as PSID, sid);
+            for (list, len) in [(groups, group_count), (sids, count)] {
+                for i in 0..len as usize {
+                    LocalFree(*list.add(i));
+                }
+                LocalFree(list as *mut c_void);
+            }
+            if copied == 0 {
+                return Err(format!("could not copy a capability: {}", last_error()));
+            }
+            Ok(own)
+        }
     }
 
     /// Remove the container's ACEs from what [`guard_git`] protected.
@@ -2623,7 +2807,14 @@ mod win {
         // Each SID buffer must outlive the spawn: `capabilities` points into them.
         let mut internet_sid = Vec::new();
         let mut private_sid = Vec::new();
+        let mut linked_sid = linked_files_sid().unwrap_or_default();
         let mut capabilities = Vec::new();
+        if !linked_sid.is_empty() {
+            capabilities.push(SID_AND_ATTRIBUTES {
+                Sid: linked_sid.as_mut_ptr() as PSID,
+                Attributes: SE_GROUP_ENABLED,
+            });
+        }
         if req.allow_network {
             let policy_failure = |detail: String| {
                 LaunchFailure::new(Stage::SandboxPolicy, "CreateWellKnownSid", detail)

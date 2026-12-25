@@ -1,6 +1,6 @@
 //! Node inside the Windows AppContainer.
 //!
-//! The container refuses three things Node cannot do without; which, and how they
+//! The container refuses four things Node cannot do without; which, and how they
 //! are answered instead, is in `node_sandbox/addon.rs`, the add-on that `build.rs`
 //! compiles. Every Node program in the container loads it first, by way of
 //! `NODE_OPTIONS`, also the ones a package script or another program starts.

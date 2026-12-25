@@ -245,6 +245,9 @@ pub(super) async fn bash(args: &serde_json::Value, ctx: &ToolContext<'_>) -> Str
         Err(text) => return text,
     };
 
+    if ctx.sandbox {
+        jail::reopen_named(&policy, &start, command);
+    }
     let sandbox_tmp = if ctx.sandbox {
         jail::scratch_env_path(jail::backend(), &policy)
     } else {

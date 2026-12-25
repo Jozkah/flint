@@ -1554,6 +1554,36 @@ fn shell_writable(policy: &Policy, path: &Path) -> bool {
     })
 }
 
+/// Open what `text` names, a command or what one said, where the sandbox may use
+/// it and yet cannot open it ([`super::appcontainer::reopen`]). Returns the names
+/// of the files that this was needed for.
+pub(crate) fn reopen_named(policy: &Policy, start: &Path, text: &str) -> Vec<String> {
+    if backend() != Backend::AppContainer {
+        return Vec::new();
+    }
+    // An error names a path in quotes, and a console breaks it at its width.
+    let quoted = ['\'', '"', '`'].into_iter().flat_map(|quote| text.split(quote));
+    let quoted = quoted.map(|part| part.replace(['\r', '\n'], ""));
+    let words = text.split_whitespace().map(|w| w.trim_matches(|c| "'\"`:,;()[]{}".contains(c)).to_string());
+    let mut seen = std::collections::BTreeSet::new();
+    let mut opened = Vec::new();
+    let names = quoted
+        .chain(words)
+        .filter(|name| !name.is_empty() && name.len() < 1024 && !name.contains(['*', '?', '<', '>', '|']))
+        .filter(|name| seen.insert(name.clone()));
+    for name in names.take(300) {
+        let path = start.join(&name);
+        if path.symlink_metadata().is_err() {
+            continue;
+        }
+        let roots = std::iter::once(&policy.workspace).chain(&policy.write_roots).chain(&policy.read_roots);
+        if roots.into_iter().any(|r| super::appcontainer::reopen(&policy.workspace, r, &path) == Ok(true)) {
+            opened.push(name);
+        }
+    }
+    opened
+}
+
 /// Absolute paths a failure message names, best effort: quoted or bare tokens
 /// that start like a Windows drive path or a Unix root.
 fn named_paths(output: &str) -> Vec<PathBuf> {

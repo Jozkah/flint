@@ -712,6 +712,11 @@ fn node_starts_programs_and_finds_real_paths_in_the_sandbox() {
     assert!(found.contains("cjs a+b"), "{found}");
     // Node 22.15 is the first that lets the search of `import` be put right.
     assert!(!found.contains("hooks") || found.contains("esm a+b"), "{found}");
+    // Its test runner looks for a file from the drive on when it is named in full.
+    let test = sandbox.workspace.join("a.test.js");
+    std::fs::write(&test, "require('node:test')('found', () => {})").unwrap();
+    let ran = text(&sandbox.cmd(&format!("node --test {}", test.display())));
+    assert!(ran.contains("found") && !ran.contains("EPERM"), "{ran}");
     let argv = appcontainer::helper_args(
         &sandbox.workspace,
         Some(&sandbox.scratch),
@@ -749,4 +754,71 @@ fn node_starts_programs_and_finds_real_paths_in_the_sandbox() {
     ] {
         assert!(said.contains(part), "{part} is missing in {said}");
     }
+}
+
+/// Fix the permissions `path` has now on it, as Windows does with a file that is
+/// moved to a folder with others, and pnpm's store with its files.
+fn fix_permissions(path: &Path) {
+    let done = Command::new("icacls").arg(path).arg("/inheritance:d").output().unwrap();
+    assert!(done.status.success(), "{}", text(&done));
+}
+
+/// A file moved into the project from the same drive keeps the permissions of
+/// where it came from: the shell was told "Access is denied" for the user's own file.
+#[test]
+fn a_file_moved_into_the_workspace_can_be_opened_to_the_sandbox() {
+    let sandbox = Sandbox::new("moved");
+    let ws = &sandbox.workspace;
+    assert!(sandbox.cmd("ver").status.success());
+    let outside = sandbox.root.join("downloads");
+    std::fs::create_dir_all(outside.join("folder")).unwrap();
+    std::fs::write(outside.join("moved.txt"), "moved here").unwrap();
+    std::fs::write(outside.join("folder").join("inner.txt"), "came along").unwrap();
+    for name in ["moved.txt", "folder"] {
+        fix_permissions(&outside.join(name));
+        std::fs::rename(outside.join(name), ws.join(name)).unwrap();
+    }
+    assert!(!text(&sandbox.cmd("type moved.txt")).contains("moved here"), "nothing to open again on this system");
+    assert!(appcontainer::reopen(ws, ws, &ws.join("moved.txt")).unwrap());
+    // A folder on the way may be open already, or be opened with its file.
+    appcontainer::reopen(ws, ws, &ws.join("folder").join("inner.txt")).unwrap();
+    let read = text(&sandbox.cmd(r"type moved.txt & type folder\inner.txt & echo more>> moved.txt"));
+    assert!(read.contains("moved here") && read.contains("came along"), "{read}");
+    assert!(std::fs::read_to_string(ws.join("moved.txt")).unwrap().contains("more"));
+    assert!(!appcontainer::reopen(ws, ws, &ws.join("moved.txt")).unwrap(), "it is open already");
+
+    // What the sandbox is kept out of on purpose stays closed, and so does all outside.
+    std::fs::create_dir_all(ws.join(".jan")).unwrap();
+    std::fs::write(ws.join(".jan").join("agent.toml"), "x").unwrap();
+    std::fs::write(outside.join("other.txt"), "x").unwrap();
+    for closed in [ws.join(".jan").join("agent.toml"), outside.join("other.txt"), ws.join("missing.txt")] {
+        assert!(!appcontainer::reopen(ws, ws, &closed).unwrap(), "{}", closed.display());
+    }
+}
+
+/// pnpm links every package file from its store, permissions included: no package
+/// of such a project could be read. The store is other projects' as well, so the
+/// sandbox gets to read them and not to change them.
+#[test]
+fn packages_that_pnpm_linked_can_be_read_and_not_changed() {
+    let sandbox = Sandbox::new("linked");
+    let ws = &sandbox.workspace;
+    assert!(sandbox.cmd("ver").status.success());
+    let store = sandbox.root.join("store");
+    let package = ws.join(r"node_modules\.pnpm\p@1\node_modules\p");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::create_dir_all(&package).unwrap();
+    for name in ["index.js", "other.js"] {
+        std::fs::write(store.join(name), format!("content of {name}")).unwrap();
+        fix_permissions(&store.join(name));
+        std::fs::hard_link(store.join(name), package.join(name)).unwrap();
+    }
+    let read = || text(&sandbox.cmd(r"type node_modules\.pnpm\p@1\node_modules\p\*.js"));
+    assert!(!read().contains("content of"), "{}", read());
+    // One that a command tripped over opens them all.
+    assert!(appcontainer::reopen(ws, ws, &package.join("index.js")).unwrap());
+    assert!(read().contains("content of index.js") && read().contains("content of other.js"), "{}", read());
+    let wrote = sandbox.cmd(r"echo changed> node_modules\.pnpm\p@1\node_modules\p\index.js");
+    assert!(!wrote.status.success(), "{}", text(&wrote));
+    assert_eq!(std::fs::read_to_string(store.join("index.js")).unwrap(), "content of index.js");
 }

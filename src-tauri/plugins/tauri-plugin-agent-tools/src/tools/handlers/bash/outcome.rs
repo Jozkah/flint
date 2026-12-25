@@ -69,6 +69,14 @@ impl OutputNotes {
                 {
                     None
                 }
+                crate::tools::shell_diag::FailureClass::FileAccessDenied => {
+                    let opened = jail::reopen_named(policy, Path::new(cwd_display), &out);
+                    if opened.is_empty() {
+                        jail::failure_hint(policy, &class, &out)
+                    } else {
+                        Some(opened_note(&opened))
+                    }
+                }
                 ref c => jail::failure_hint(policy, c, &out),
             };
             if let Some(hint) = hint {
@@ -250,6 +258,20 @@ pub(crate) fn background_job_started_text(job_id: &str, timeout_secs: u64) -> St
          command) to wait for and collect its output once it finishes, \
          {{\"job_id\": \"{job_id}\", \"action\": \"status\"}} to check on it without \
          waiting, or {{\"job_id\": \"{job_id}\", \"action\": \"cancel\"}} to stop it."
+    )
+}
+
+/// What to do after a file of the project was refused that keeps the permissions of
+/// another folder, once it is open.
+fn opened_note(opened: &[String]) -> String {
+    let more = match opened.len() {
+        1 => String::new(),
+        n => format!(" and {} more", n - 1),
+    };
+    format!(
+        "\n[sandbox: {}{more} is open now. It had kept the permissions of the folder it was moved from, or of the \
+         package store it is linked from, so this command was refused. Run it again.]",
+        opened[0]
     )
 }
 
