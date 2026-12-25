@@ -995,6 +995,40 @@ pub struct PlannedFile {
     pub current: Option<Vec<u8>>,
 }
 
+/// Text with LF where it had CRLF, as Git stores it.
+pub fn with_lf(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for (i, byte) in text.iter().enumerate() {
+        if *byte != b'\r' || text.get(i + 1) != Some(&b'\n') {
+            out.push(*byte);
+        }
+    }
+    out
+}
+
+fn with_crlf(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for byte in with_lf(text) {
+        if byte == b'\n' {
+            out.push(b'\r');
+        }
+        out.push(byte);
+    }
+    out
+}
+
+/// Every line of `text` ends in CRLF.
+fn is_crlf(text: &[u8]) -> bool {
+    let lines = text.iter().filter(|b| **b == b'\n').count();
+    lines > 0 && text.windows(2).filter(|w| w == b"\r\n").count() == lines
+}
+
+/// Whether the destination is a checkout with CRLF of a base with LF: Git for
+/// Windows makes one, and that is no edit of the user's.
+fn checked_out_with_crlf(base: Option<&[u8]>, current: Option<&[u8]>) -> bool {
+    matches!((base, current), (Some(b), Some(c)) if is_crlf(c) && !b.windows(2).any(|w| w == b"\r\n"))
+}
+
 fn split_keep(text: &str) -> Vec<&str> {
     text.split_inclusive('\n').collect()
 }
@@ -1151,7 +1185,10 @@ pub fn plan(
             unacknowledged.push(file.path.clone());
             continue;
         }
-        let current = read_current(dest_root, &file.path)?;
+        let on_disk = read_current(dest_root, &file.path)?;
+        // Compared and merged with LF; what is written keeps the file's CRLF.
+        let crlf = !file.binary && checked_out_with_crlf(base.as_deref(), on_disk.as_deref());
+        let current = if crlf { on_disk.as_deref().map(with_lf) } else { on_disk.clone() };
 
         // Whole-file changes: the destination must still be the base.
         let whole = file.binary || file.oversized || file.change != Change::Modified;
@@ -1161,7 +1198,13 @@ pub fn plan(
             plan_text_file(file, &chosen, base, proposed, current)
         };
         match result {
-            Ok(p) => planned.push(p),
+            Ok(mut p) => {
+                if crlf {
+                    p.content = p.content.map(|text| with_crlf(&text));
+                    p.current = on_disk;
+                }
+                planned.push(p)
+            }
             Err(mut c) => conflicts.append(&mut c),
         }
     }
@@ -1753,6 +1796,39 @@ mod tests {
         assert_eq!(report.state, ProposalState::Applied);
         assert!(dest.join("__init__.py").is_file(), "the empty file was not created");
         assert!(!dest.join("gone.txt").exists(), "the empty file was not deleted");
+    }
+
+    /// The base comes from Git with LF; Git for Windows checks out CRLF. That
+    /// is no edit of the user's, and the file keeps its endings.
+    #[test]
+    fn a_checkout_with_crlf_takes_the_proposal_and_keeps_its_endings() {
+        let crlf = |text: &str| text.replace('\n', "\r\n");
+        let (data, dest) = dirs("crlf");
+        let record = two_hunks(&data, &dest);
+        std::fs::write(dest.join("a.txt"), crlf(BASE).replace("four", "FOUR")).unwrap();
+        let report = apply(&data, &dest, &approve(&record, &dest, vec![all("a.txt")])).unwrap();
+        assert_eq!(report.state, ProposalState::Applied);
+        assert_eq!(
+            std::fs::read_to_string(dest.join("a.txt")).unwrap(),
+            crlf(PROPOSED).replace("four", "FOUR")
+        );
+
+        // A deleted file is still the base, whatever its endings.
+        let (data, dest) = dirs("crlf-gone");
+        std::fs::write(dest.join("gone.txt"), "a\r\nb\r\n").unwrap();
+        let input = FileInput { path: "gone.txt".into(), base: Some(b"a\nb\n".to_vec()), proposed: None };
+        let record = create(&data, scope(&dest), "abc123", vec![input]).unwrap();
+        let mut approval = approve(&record, &dest, vec![all("gone.txt")]);
+        approval.acknowledged = vec!["gone.txt".into()];
+        apply(&data, &dest, &approval).unwrap();
+        assert!(!dest.join("gone.txt").exists());
+
+        // An edit of the user's in the same place still stops it.
+        let (data, dest) = dirs("crlf-conflict");
+        let record = two_hunks(&data, &dest);
+        std::fs::write(dest.join("a.txt"), crlf(BASE).replace("one", "uno")).unwrap();
+        let refused = apply(&data, &dest, &approve(&record, &dest, vec![all("a.txt")]));
+        assert!(matches!(refused, Err(ProposalError::Conflicts(_))), "{refused:?}");
     }
 
     #[test]
