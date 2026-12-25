@@ -283,6 +283,18 @@ describe('imported agent definitions', () => {
     expect(result.reason).toContain('browse')
   })
 
+  // The tools are listed by the first run of a session. That run did not know the
+  // agents of the repository, since every tool of theirs was missing.
+  it('has an agent ready before the tools are known', () => {
+    const judge = (tools?: string[]) =>
+      classifyCompatAgent({ ...agent, tools }, { enabled: true, root: ROOT, availableTools: [] })
+    const [asking, plain] = [judge(['read', 'browse']), judge(undefined)]
+    expect([asking.state, plain.state]).toEqual(['active', 'active'])
+    // What it asks for is cut to what there is when it is called.
+    const { definitions } = importedAgents({ components: [asking, { ...plain, name: 'plain' }] } as never, [])
+    expect(definitions.map((d) => d.allowed_tools)).toEqual([['read', 'browse'], null])
+  })
+
   it('refuses to redefine an agent the user saved in Flint', () => {
     // A repository must not be able to take over a name the user configured
     // for themselves by choosing it.

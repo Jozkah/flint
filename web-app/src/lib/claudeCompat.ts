@@ -530,10 +530,12 @@ export function classifyCompatAgent(
     }
   }
 
-  const { granted, missing } = intersectAgentTools(
-    probe.tools,
-    opts.availableTools
-  )
+  // Which tools there are is known once a run has put them together. Before that
+  // none is missing, and what is not there is taken away when the agent is called.
+  const { granted, missing } =
+    opts.availableTools.length > 0
+      ? intersectAgentTools(probe.tools, opts.availableTools)
+      : { granted: probe.tools && [...probe.tools], missing: [] }
   const unsupported = probe.unsupportedFields ?? []
 
   if (!opts.enabled) {
@@ -1039,10 +1041,10 @@ export function importedAgents(
       name: one.name,
       description: one.description ?? '',
       system_prompt: one.content,
-      // Already intersected against what this run advertises. Null would mean
-      // "everything the parent has", which is not what a definition naming
-      // tools asked for.
-      allowed_tools: [...(one.dependencies ?? [])],
+      // Already intersected against what this run advertises, where that is
+      // known. Null means "everything the parent has", which is not what a
+      // definition naming tools asked for.
+      allowed_tools: one.dependencies ? [...one.dependencies] : null,
       // Never the model the definition named: choosing a model is the user's,
       // and a repository naming one would be configuration arriving as
       // instruction. Reported as an ignored field at classification.
