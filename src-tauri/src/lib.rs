@@ -775,6 +775,55 @@ fn reload_on_web_process_crash(window: &tauri::WebviewWindow) {
         .unwrap_or_else(|e| log::warn!("could not watch the web process: {e}"));
 }
 
+/// What to do about a page whose process died just now.
+#[cfg(all(not(feature = "cli"), any(windows, target_os = "macos")))]
+fn page_died(crashes: &std::sync::Mutex<Vec<std::time::Instant>>) -> CrashAction {
+    let mut crashes = crashes.lock().unwrap_or_else(|e| e.into_inner());
+    let action = crash_action(&mut crashes, std::time::Instant::now());
+    if action == CrashAction::GiveUp {
+        log::error!("the page keeps dying; not reloading");
+    }
+    action
+}
+
+/// The same where the page runs in WebView2: a page that had run out of memory
+/// left a dead window, with every chat and run in it, until Flint was closed.
+/// Loaded again it offers to go on with what was cut off.
+#[cfg(all(not(feature = "cli"), windows))]
+fn reload_on_web_process_crash(window: &tauri::WebviewWindow) {
+    window
+        .with_webview(|webview| {
+            use webview2_com::Microsoft::Web::WebView2::Win32::{
+                COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+            };
+            use webview2_com::ProcessFailedEventHandler;
+            let crashes = std::sync::Mutex::new(Vec::new());
+            let handler = ProcessFailedEventHandler::create(Box::new(move |view, args| {
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                if let Some(args) = args {
+                    unsafe { args.ProcessFailedKind(&mut kind)? };
+                }
+                log::error!("web process failed (kind {})", kind.0);
+                // The others come back by themselves, or take the whole browser
+                // with them, which nothing here can load again.
+                if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                    return Ok(());
+                }
+                match view {
+                    Some(view) if page_died(&crashes) != CrashAction::GiveUp => unsafe { view.Reload() },
+                    _ => Ok(()),
+                }
+            }));
+            let watching = unsafe {
+                webview.controller().CoreWebView2().and_then(|core| core.add_ProcessFailed(&handler, &mut 0))
+            };
+            if let Err(e) = watching {
+                log::warn!("could not watch the web process: {e}");
+            }
+        })
+        .unwrap_or_else(|e| log::warn!("could not watch the web process: {e}"));
+}
+
 /// Auto-accept the WebView2 "Reload site?" beforeunload confirmation so it
 /// never interrupts the user. This desktop app has no page-level form state
 /// worth guarding; the dialog only blocks HMR reloads and extension operations.
@@ -984,6 +1033,18 @@ pub fn build_app() -> tauri::App {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let builder = builder.on_page_load(|_webview, payload| {
         log::info!("[page] {:?} {}", payload.event(), payload.url());
+    });
+    // A page whose process died is loaded again; the other desktops see to that
+    // window by window (`reload_on_web_process_crash`).
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        static CRASHES: std::sync::Mutex<Vec<std::time::Instant>> = std::sync::Mutex::new(Vec::new());
+        log::error!("web process of \"{}\" terminated", webview.label());
+        if page_died(&CRASHES) != CrashAction::GiveUp {
+            if let Err(e) = webview.reload() {
+                log::warn!("could not load the page again: {e}");
+            }
+        }
     });
     // Shadowed rather than mutated: under `cowork-smoke`/`e2e` the plugin below
     // is the only thing that touches `builder`, and a `mut` binding would then
@@ -1409,6 +1470,7 @@ pub fn build_app() -> tauri::App {
                 core::window_state::install(&window, data_folder);
                 core::webview_paint::install_repaint_nudge(&window);
                 suppress_beforeunload_dialog(&window);
+                reload_on_web_process_crash(&window);
             }
             #[cfg(all(
                 not(windows),
@@ -1878,6 +1940,7 @@ mod startup_guard_tests {
             "core::window_state::restore_and_show(",
             "core::window_state::install(",
             "suppress_beforeunload_dialog(&window);",
+            "reload_on_web_process_crash(&window);",
             "core::remote::commands::init(app.handle());",
             "for (level, text) in crash_notes {",
         ] {
