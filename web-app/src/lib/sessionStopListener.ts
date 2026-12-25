@@ -57,7 +57,7 @@ export function stopNoticeTurn(request: StopRequest, at = Date.now()): CoworkTur
 }
 
 /** Resolves once `sid` no longer has run `runId` in flight, or after `ms`. */
-function waitForRunEnd(sid: string, runId: string, ms: number): Promise<void> {
+export function waitForRunEnd(sid: string, runId: string, ms: number): Promise<void> {
   const over = () => useCoworkRun.getState().runs[sid]?.runId !== runId
   if (over()) return Promise.resolve()
   return new Promise<void>((resolve) => {

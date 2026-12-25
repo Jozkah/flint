@@ -3,6 +3,8 @@ import { useSubagentQuestions } from '@/lib/coworkSubagentQuestions'
 import { forgetSessionSubagents } from '@/lib/coworkSubagentHistory'
 import { forgetLaunchApprovals } from '@/lib/coworkSubagentLaunchGate'
 import { abortRun } from '@/lib/coworkRunner'
+import { holdQueueThenStop } from '@/lib/chatSteering'
+import { waitForRunEnd } from '@/lib/sessionStopListener'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { useCoworkSessions, type CoworkSession } from '@/hooks/useCoworkSessions'
 import { useCoworkActivity } from '@/hooks/useCoworkActivity'
@@ -81,6 +83,9 @@ export function deleteCoworkSession(
   useSessionMessaging.getState().forget(id)
 }
 
+/** The most an archive waits for a stopped run to save what it was at. */
+const RUN_ENDS_MS = 5_000
+
 /**
  * Archive a Cowork session, then tear it down (a failed archive leaves the
  * session where it is). What is kept: the session itself, and the worktree
@@ -100,6 +105,12 @@ export function archiveCoworkSession(
   return trackArchiveWork(
     (async () => {
       if (!(await archiveEnabled())) return false
+      // A run saves its question and its work when it ends, so it ends first.
+      const runId = useCoworkRun.getState().runs[id]?.runId
+      if (runId) {
+        holdQueueThenStop([id], () => abortRun(id))
+        await waitForRunEnd(id, runId, RUN_ENDS_MS)
+      }
       const session = useCoworkSessions.getState().sessions.find((s) => s.id === id)
       if (!session) return false
       const worktree = useCoworkWorktrees.getState().bySession[id] ?? null
