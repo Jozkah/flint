@@ -1171,6 +1171,11 @@ pub(crate) fn load_reconciled(data_folder: &Path, id: &str) -> Result<Campaign, 
         events.push(("campaign-interrupted".into(), None, format!("was {:?} when the app stopped", c.status)));
         c.status = status;
     }
+    // A check may have been cut off with the user's packages in a copy.
+    let copies = c.tasks.iter().filter_map(|t| t.worktree_path.as_deref());
+    for copy in copies.chain([c.integration_worktree.as_str()]) {
+        super::campaign_integration::tidy_copy(Path::new(copy));
+    }
     c.process_epoch = epoch();
     c.updated_at = now();
     save(data_folder, &c)?;

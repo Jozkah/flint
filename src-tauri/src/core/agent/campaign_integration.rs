@@ -28,6 +28,7 @@ use crate::core::agent::verification::{self, RepairBudget, Verdict, Verification
 use crate::core::agent::worktree::{self, EnsureOptions, RepoIdentity, WorktreeRecord, WorktreeState};
 
 mod packages;
+pub(in crate::core::agent) use packages::tidy as tidy_copy;
 mod ran;
 
 /// One verification may repair once; the retry cap of `campaign` bounds the rest.
@@ -595,22 +596,26 @@ fn run_check(
     command: &str,
     seconds: u64,
 ) -> Result<(CommandRun, Option<String>), CampaignError> {
-    let _lent = packages::lend(checkout, copy);
+    let changes = packages::changes_packages(copy, command);
+    let _lent = changes.is_none().then(|| packages::lend(checkout, copy));
     let run = run_command(copy, command, seconds)?;
     let runs_node = command
         .split(|c: char| !c.is_ascii_alphanumeric())
         .any(|word| matches!(word, "npm" | "npx" | "yarn" | "pnpm" | "bun" | "bunx" | "node"));
     let missing = match run.exit_code {
         Some(0) => Vec::new(),
-        _ if runs_node => packages::missing(checkout, copy),
+        _ if runs_node => packages::missing(checkout, copy, &run.output),
         _ => Vec::new(),
     };
     let undecided = (!missing.is_empty()).then(|| {
-        format!(
-            "it lacked packages the project names in package.json: `{}`. A check in a campaign's copy uses \
-what is installed in your checkout, so install them there and check again",
-            missing.join("`, `")
-        )
+        let missing = missing.join("`, `");
+        let why = match &changes {
+            Some(line) => format!(
+                "What is installed in your checkout was kept from it, because `{line}` could change that"
+            ),
+            None => "A check in a campaign's copy uses what is installed in your checkout, so install them there and check again".into(),
+        };
+        format!("it lacked packages the project names in package.json: `{missing}`. {why}")
     });
     Ok((run, undecided))
 }
@@ -3473,6 +3478,27 @@ two
         assert!(tiny.is_file(), "the user keeps them");
     }
 
+    /// The app was killed while a check ran. The agent goes on in that copy, and
+    /// would be working on the user's packages there.
+    #[test]
+    fn what_a_check_that_was_cut_off_lent_is_taken_back_at_the_next_start() {
+        let f = fixture("left", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        let tiny = installed(&f);
+        let copy = finished(&f, "a", Some(("package.json", NEEDS_TINY)));
+        std::mem::forget(packages::lend(&f.src, Path::new(&copy.path)));
+        let there = Path::new(&copy.path).join("node_modules");
+        campaign::get(&f.data, &f.id).unwrap();
+        assert!(there.exists(), "the check may be running");
+
+        let mut c = campaign::get(&f.data, &f.id).unwrap();
+        c.process_epoch = "an-earlier-process".into();
+        campaign::save(&f.data, &c).unwrap();
+        campaign::get(&f.data, &f.id).unwrap();
+        assert!(!there.exists());
+        assert!(tiny.is_file());
+    }
+
     /// A check that fails for want of a package says nothing about the work,
     /// and the worker cannot install one in the user's checkout.
     #[test]
@@ -3488,6 +3514,13 @@ two
         let out = verify_finish(&f.data, &f.id, "a", pass, None, 0).unwrap();
         assert_eq!((out.verdict.as_str(), out.next), ("BLOCKED", VerifyNext::Blocked));
         assert!(out.evidence.contains("`other`") && !out.evidence.contains("`tiny`"), "{}", out.evidence);
+
+        // One that would change what is installed is not lent it, and says so.
+        set_check(&f, "echo npm install; exit 3");
+        let shown = tests_shown(&f, "a", true);
+        assert!(shown.contains("`other`, `tiny`"), "{shown}");
+        assert!(shown.contains("`echo npm install; exit 3` could change that"), "{shown}");
+        verify_finish(&f.data, &f.id, "a", pass, None, 0).unwrap();
 
         // A check that passes without it passes.
         set_check(&f, "echo npm; exit 0");
