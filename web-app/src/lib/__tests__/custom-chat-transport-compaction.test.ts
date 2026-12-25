@@ -105,6 +105,70 @@ describe('Chat compaction on a tool loop', () => {
     expect(h.summarizer).not.toHaveBeenCalled()
   })
 
+  const thought = (id: string, body: string, chars: number) =>
+    ({
+      ...text(id, 'assistant', body),
+      parts: [
+        { type: 'reasoning', text: `thought ${id} `.padEnd(chars, 'hm ') },
+        { type: 'text', text: body },
+      ],
+    }) as UIMessage
+
+  // In an 8K window a story of 450 tokens was summed up, and its wording lost,
+  // because the model had thought for 2,500 tokens before it wrote it.
+  it('gives up what the model thought before what it said', async () => {
+    const messages = [
+      text('u0', 'user', 'write a story'),
+      thought('a0', 'the story, word for word', 12_000),
+      text('u1', 'user', 'and another'),
+      thought('a1', 'the other story', 12_000),
+      text('u2', 'user', 'make the first one shorter'),
+      thought('a2', 'I look something up', 900),
+    ]
+    const small = { window: 8_192, trimReserveTokens: 1_500, systemPromptTokens: 800 }
+    const out = await t.run(thread, messages, small)
+    expect(h.summarizer).not.toHaveBeenCalled()
+    expect(out.map((m) => m.id)).toEqual(messages.map((m) => m.id))
+    expect(JSON.stringify(out)).toContain('the story, word for word')
+    expect(JSON.stringify(out)).not.toMatch(/thought a[01]/)
+    // The turn under way goes on with its own thoughts.
+    expect(out[5]).toBe(messages[5])
+    // What is shown and saved stays whole.
+    expect(messages[1].parts).toHaveLength(2)
+  })
+
+  // Many a server never counted that thinking: without it the request is as long.
+  it('sums up what was refused, and aims well under it, thinking or not', async () => {
+    const messages = Array.from({ length: 10 }, (_, i) =>
+      i % 2 === 0
+        ? text(`m${i}`, 'user', `question ${i} `.padEnd(3_500, 'and so on '))
+        : thought(`m${i}`, `answer ${i} `.padEnd(3_500, 'and so on '), 3_500)
+    )
+    const out = await t.run(thread, messages, { force: true })
+    expect(h.summarizer).toHaveBeenCalled()
+    expect(isSummaryMessage(out[0])).toBe(true)
+    // Ten thousand tokens were said.
+    expect(sizeOf(out)).toBeLessThan(6_000)
+  })
+
+  it('prepares no summary while dropping the thinking will do', async () => {
+    const talk = (assistant: (id: string) => UIMessage) =>
+      Array.from({ length: 12 }, (_, i) => (i % 2 === 0 ? text(`m${i}`, 'user', 'go on') : assistant(`m${i}`)))
+    await t.run(thread, talk((id) => thought(id, 'said', 7_500)), {})
+    expect(h.summarizer).not.toHaveBeenCalled()
+    await t.run(thread, talk((id) => text(id, 'assistant', 'said '.repeat(1_500))), {})
+    expect(h.summarizer).toHaveBeenCalled()
+  })
+
+  it('leaves the thinking where there is room for it', async () => {
+    const messages = [
+      text('u0', 'user', 'hi'),
+      { ...text('a0', 'assistant', 'yo'), parts: [{ type: 'reasoning', text: 'hm' }, { type: 'text', text: 'yo' }] } as UIMessage,
+      text('u1', 'user', 'and?'),
+    ]
+    expect(await t.run(thread, messages, {})).toBe(messages)
+  })
+
   it('folds the middle of a long single-turn loop, not only earlier turns', async () => {
     // An earlier exchange, then one user turn that became 20 tool waves.
     const messages: UIMessage[] = [

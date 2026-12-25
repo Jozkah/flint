@@ -1468,7 +1468,7 @@ describe('dispatchCoworkTool: destructive commands and auto-approve limit', () =
   })
 
   // The shell runs in the sandbox or not at all, so code on the command line
-  // cannot leave the project: a quarter of the shell commands of an autonomous
+  // cannot leave the project: a third of the shell commands of an autonomous
   // run stood waiting for a person for that reason alone.
   it.each([
     ['node -e "console.log(require(\'./a.json\').x)"', false],

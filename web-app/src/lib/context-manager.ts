@@ -199,6 +199,29 @@ export function estimateMessageTokens(message: UIMessage): number {
   return estimateTokens(text) + 4
 }
 
+/**
+ * The conversation without what the model thought on the way to its earlier
+ * answers. That can be many times as long as the answers, and is the least
+ * useful part once they stand: it is given up before tool output, words and
+ * turns are. The turn under way keeps its own, and so does a reply that is
+ * nothing but thinking, for no message may be empty.
+ */
+export function withoutEarlierThinking(messages: UIMessage[]): UIMessage[] {
+  let turn = messages.length - 1
+  while (turn >= 0 && (messages[turn].role !== 'user' || isAppNote(messages[turn]))) turn--
+  let changed = false
+  const out = messages.map((message, i) => {
+    if (i > turn || message.role !== 'assistant') return message
+    const parts = message.parts.filter((part) => part.type !== 'reasoning')
+    if (parts.length === message.parts.length || parts.every((part) => part.type === 'step-start')) {
+      return message
+    }
+    changed = true
+    return { ...message, parts }
+  })
+  return changed ? out : messages
+}
+
 export interface ContextManagerConfig {
   maxContextTokens: number
   maxOutputTokens: number
@@ -218,16 +241,18 @@ export interface TrimResult {
  *
  * Strategy:
  * 1. Always keep the system prompt (counted separately) and the most recent message
- * 2. Walk backwards from the newest message, accumulating tokens
- * 3. Drop the oldest messages that don't fit
- * 4. Never drop the first user message if it would leave no context
+ * 2. When they don't all fit, drop what was thought on the way to earlier answers
+ * 3. Walk backwards from the newest message, accumulating tokens
+ * 4. Drop the oldest messages that don't fit
+ * 5. Never drop the first user message if it would leave no context
  */
 export function trimMessages(
-  messages: UIMessage[],
+  whole: UIMessage[],
   config: ContextManagerConfig,
   systemPromptTokens: number = 0
 ): TrimResult {
   const { maxContextTokens, maxOutputTokens, safetyMargin } = config
+  let messages = whole
 
   if (maxContextTokens <= 0) {
     return { messages, trimmedCount: 0 }
@@ -245,10 +270,13 @@ export function trimMessages(
   }
 
   // Estimate tokens for each message
-  const estimates = messages.map((msg) => ({
-    message: msg,
-    tokens: estimateMessageTokens(msg),
-  }))
+  const estimate = () =>
+    messages.map((message) => ({ message, tokens: estimateMessageTokens(message) }))
+  let estimates = estimate()
+  if (estimates.reduce((sum, { tokens }) => sum + tokens, 0) > inputBudget) {
+    messages = withoutEarlierThinking(whole)
+    if (messages !== whole) estimates = estimate()
+  }
 
   // Walk backwards, accumulating tokens
   let totalTokens = 0

@@ -11,7 +11,7 @@ import {
   type CompactionRecord,
   leastToSumUp,
 } from '@/lib/compaction'
-import { clearStaleToolResults } from '@/lib/context-manager'
+import { clearStaleToolResults, withoutEarlierThinking } from '@/lib/context-manager'
 import {
   CompactionLoopError,
   PRECOMPUTE_FRACTION,
@@ -119,22 +119,33 @@ export async function compactAtThreshold(
   )
   let projected = opts.systemPromptTokens + estimateHistoryTokens(history)
   // The provider just refused this request: whatever the estimate says, it
-  // did not fit, so aim well under what it measured.
+  // did not fit, so aim well under what it measured (below).
   const forced = opts.force === true
-  if (forced) trigger = Math.min(trigger, Math.floor(projected * 0.6))
   if (!forced && projected < trigger) {
     if (projected >= trigger * PRECOMPUTE_FRACTION) {
-      // When clearing old tool output alone will keep the request well under
-      // the trigger, the summary would never be used: don't write it.
+      // When clearing earlier thinking and old tool output alone will keep the
+      // request well under the trigger, the summary would never be used: don't
+      // write it.
       const afterClearing =
         opts.systemPromptTokens +
-        estimateHistoryTokens(clearStaleToolResults(history).messages)
+        estimateHistoryTokens(
+          clearStaleToolResults(withoutEarlierThinking(history)).messages
+        )
       if (afterClearing >= trigger * PRECOMPUTE_FRACTION) {
         precomputeSummary(host, threadId, history, opts)
       }
     }
     return history
   }
+
+  // Not all servers count it, so a refused request goes on to the summary.
+  const said = withoutEarlierThinking(history)
+  if (said !== history) {
+    history = said
+    projected = opts.systemPromptTokens + estimateHistoryTokens(history)
+    if (!forced && projected < trigger) return history
+  }
+  if (forced) trigger = Math.min(trigger, Math.floor(projected * 0.6))
 
   // Where the fixed part alone passes the trigger of a small window, every
   // message would be folded.

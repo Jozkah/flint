@@ -10,6 +10,7 @@ import {
   inputBudgetTokens,
   clearStaleToolResults,
   extractSummary,
+  withoutEarlierThinking,
   type ContextManagerConfig,
 } from '../context-manager'
 
@@ -180,6 +181,37 @@ describe('trimMessages', () => {
     }, 180) // leaves only 200-50-180 = negative → the last message, plus
     // the user message it answers: a request with no user turn is refused.
     expect(result.messages.map((m) => m.id)).toEqual(['1', '2'])
+  })
+
+  it('drops what was thought before it drops what was said', () => {
+    const thinking = (id: string, thought: string, said: string) =>
+      ({
+        ...makeMessage(id, 'assistant', said),
+        parts: [
+          { type: 'reasoning', text: thought },
+          ...(said ? [{ type: 'text', text: said }] : []),
+        ],
+      }) as UIMessage
+    const messages = [
+      makeMessage('1', 'user', 'one'),
+      thinking('2', 'hm '.repeat(2000), 'first answer'),
+      makeMessage('3', 'user', 'two'),
+      thinking('4', 'hm '.repeat(2000), 'second answer'),
+      makeMessage('5', 'user', 'three'),
+    ]
+    const config = { maxContextTokens: 2000, maxOutputTokens: 200, autoCompact: false }
+    const out = trimMessages(messages, config)
+    expect(out.trimmedCount).toBe(0)
+    expect(out.messages.map((m) => m.parts.length)).toEqual([1, 1, 1, 1, 1])
+    expect(JSON.stringify(out.messages)).toContain('first answer')
+    // Where all of it fits, nothing is touched.
+    expect(trimMessages(messages, { ...config, maxContextTokens: 20_000 }).messages[1]).toBe(messages[1])
+    // A reply without words keeps its thinking, or it would be empty.
+    const silent = [messages[0], thinking('2', 'hm', ''), messages[2]]
+    expect(withoutEarlierThinking(silent)).toBe(silent)
+    // The turn under way needs its own, also behind a note of the app.
+    const under = [...messages.slice(0, 4)]
+    expect(withoutEarlierThinking(under)[3]).toBe(messages[3])
   })
 
   it('should preserve message order', () => {
