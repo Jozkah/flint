@@ -202,7 +202,8 @@ describe('coordinatorDotOf', () => {
     expect(dot('running', [task('a', 'awaiting_approval')])).toBe('needs-you')
     expect(dot('running', [task('a', 'failed')])).toBe('needs-you')
     expect(dot('reviewing')).toBe('review')
-    expect(dot('merging')).toBe('verifying')
+    // It waits for the person to apply the changes; it said that it was working.
+    expect(dot('merging')).toBe('review')
     expect(dot('paused')).toBe('queued')
     expect(dot('done')).toBe('merged')
     expect(dot('failed')).toBe('failed')

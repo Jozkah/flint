@@ -325,10 +325,10 @@ export function coordinatorDotOf(
       return 'failed'
     case 'cancelled':
       return 'cancelled'
+    // `merging`: the changes are put together and wait to be applied.
     case 'reviewing':
-      return 'review'
     case 'merging':
-      return 'verifying'
+      return 'review'
     case 'paused':
     case 'interrupted':
       return 'queued'

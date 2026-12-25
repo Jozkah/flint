@@ -102,6 +102,11 @@ describe('CampaignBoard', () => {
     expect(screen.getByTestId('campaign-primary')).toHaveTextContent('Open coordinator')
   })
 
+  it('says that the changes wait to be applied', () => {
+    show(campaign([task('a', { status: 'merged' })], { status: 'merging', proposalId: 'p1' }))
+    expect(screen.getByTestId('campaign-headline')).toHaveTextContent('Waiting for the changes to be applied')
+  })
+
   it('shows no word of an approval once the plan runs', () => {
     show(campaign([task('a')], { status: 'running' }))
     expect(screen.queryByTestId('campaign-plan-waits')).toBeNull()
