@@ -11,6 +11,7 @@ import { replyMetaOf } from './replyMeta'
 import { activePathOf, getVersionInfo, hasBranching } from '@/lib/message-branching'
 import { messageExtrasOf, toolStepsOf } from './details'
 import { convertThreadMessageToUIMessage } from '@/lib/messages'
+import { flushPendingMessageWrites } from '@/lib/messageWriteQueue'
 import { isInterrupted } from '@/lib/coworkInflight'
 import type { CoworkEndingKind, RemoteMessage, SessionKind, StreamSnapshot } from './protocol'
 import { useAssistant } from '@/hooks/useAssistant'
@@ -19,6 +20,8 @@ import { serverReportedLimit } from '@/lib/contextLimitRecovery'
 import { modelMetadata, modelOverride } from '@/lib/modelLimits'
 import { coworkWindow } from '@/lib/coworkBudget'
 import type { LiveReply } from './live'
+import { useChatSessions } from '@/stores/chat-session-store'
+import { useMessageErrors } from '@/stores/message-errors'
 import { removeReasoningContent } from '@/utils/reasoning'
 
 /** A Cowork session's context window and how much of it the last request
@@ -79,29 +82,35 @@ export function coworkTurnsOf(id: string) {
   return {
     session,
     turns: [...(session.turns ?? []), ...live],
-    subagents: run.subagents[id] ?? [],
+    // Live ones while the app runs; a finished run's are kept on the session.
+    subagents: run.subagents[id] ?? session.subagents ?? [],
     running: Boolean(run.runs[id]),
   }
 }
 
 /** Why a chat reply failed, in the provider's words when it gave any. */
-export function chatErrorText(m: ThreadMessage): string {
-  const meta = (m.metadata ?? {}) as { error?: unknown; errorMessage?: unknown }
+export function chatErrorText(m: ThreadMessage, live?: string): string {
+  const meta = (m.metadata ?? {}) as { error?: unknown; errorMessage?: unknown; contextError?: unknown }
   const said =
-    typeof meta.error === 'string'
+    live ??
+    (typeof meta.error === 'string'
       ? meta.error
       : typeof meta.errorMessage === 'string'
         ? meta.errorMessage
         : typeof (meta.error as { message?: unknown } | undefined)?.message === 'string'
           ? ((meta.error as { message: string }).message)
-          : ''
+          : typeof meta.contextError === 'string'
+            ? meta.contextError
+            : '')
   const code = m.error_code ? String(m.error_code) : ''
   const text = said || code
-  return text ? `The reply failed: ${text.slice(0, 300)}` : 'The reply failed'
+  return text ? `The reply failed: ${text.slice(0, 2000)}` : 'The reply failed'
 }
 
+/** What the reply says. Its thinking travels on its own, as `reasoning`. */
 export function threadMessageText(m: ThreadMessage): string {
   return (m.content ?? [])
+    .filter((c) => c.type !== 'reasoning')
     .map((c) => removeReasoningContent(c.text?.value ?? ''))
     .filter(Boolean)
     .join('\n')
@@ -124,13 +133,31 @@ export function coworkEndingOf(session: CoworkSession): { by: CoworkEndingKind; 
   return { by, ...(message ? { message: message.slice(0, 500) } : {}) }
 }
 
+/**
+ * The reasons on the desktop's screen, by stored message. A reply that failed
+ * before it said anything is never stored, so its reason goes to the message
+ * it answers.
+ */
+function liveErrorsOf(id: string, messages: ThreadMessage[]): Record<string, string> {
+  const { errors } = useMessageErrors.getState()
+  const shown = useChatSessions.getState().sessions[id]?.chat.messages.at(-1)
+  const asked = messages.at(-1)
+  return shown?.role === 'assistant' && errors[shown.id] && asked?.role === 'user'
+    ? { ...errors, [asked.id]: errors[shown.id] }
+    : errors
+}
+
 /** A chat's conversation in force (not every edited or regenerated version)
  * and how one of its messages reads on a phone; null for no such chat. */
 export async function chatActivePath(id: string) {
   if (!useThreads.getState().threads[id]) return null
+  // A phone reads the chat the moment a reply ends, while the last version of
+  // it still waits to be written: the file holds only its latest checkpoint.
+  await flushPendingMessageWrites(id)
   const stored = await getServiceHub().messages().fetchMessages(id)
   const messages = activePathOf(stored, useThreads.getState().threads[id]?.metadata)
   const branched = hasBranching(stored)
+  const errors = liveErrorsOf(id, messages)
   const convert = (m: ThreadMessage): RemoteMessage => {
     const info = branched ? getVersionInfo(stored, m) : undefined
     // The message as the desktop draws it: its tool calls, its reasoning,
@@ -138,8 +165,10 @@ export async function chatActivePath(id: string) {
     const ui = convertThreadMessageToUIMessage(m)
     const tools = m.role === 'assistant' ? toolStepsOf(ui) : []
     const extras = messageExtrasOf(ui)
-    const failed = String(m.status) === 'error'
-    const notes = [...(extras.notes ?? []), ...(failed ? [{ kind: 'error' as const, text: chatErrorText(m) }] : [])]
+    // The desktop marks the message a failed reply answers, which is mostly
+    // the user's own; the status alone never says so.
+    const failed = String(m.status) === 'error' || Boolean(errors[m.id] || m.metadata?.error || m.metadata?.contextError)
+    const notes = [...(extras.notes ?? []), ...(failed ? [{ kind: 'error' as const, text: chatErrorText(m, errors[m.id]) }] : [])]
     return {
       id: m.id,
       role: m.role as RemoteMessage['role'],

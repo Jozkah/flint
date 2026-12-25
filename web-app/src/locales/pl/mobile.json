@@ -327,21 +327,24 @@
   "pairing": {
     "who": "„{{computer}}”",
     "declined": "Parowanie zostało odrzucone na: {{who}}.",
-    "expired": "Kod parowania wygasł. Wyświetl na komputerze nowy kod QR i zeskanuj go ponownie.",
-    "invalidCode": "Ten kod parowania jest nieprawidłowy, wygasł lub został już użyty. Wyświetl na komputerze nowy kod QR.",
+    "expired": "Kod parowania wygasł. Wyświetl na komputerze nowy.",
+    "invalidCode": "Ten kod jest nieprawidłowy, wygasł lub został już użyty. Sprawdź go albo wyświetl na komputerze nowy.",
+    "codeLabel": "Kod parowania",
+    "codeLocked": "Wpisano zbyt wiele błędnych kodów. Wybierz na komputerze Nowy kod i wpisz właśnie ten.",
+    "tooMany": "Zbyt wiele prób. Odczekaj kilka minut i spróbuj ponownie.",
     "unreachable": "Nie można połączyć się z Twoim komputerem.",
     "connect": "Połącz z Flint",
     "title": "Sparować z: {{who}}?",
     "checkNumber": "Sprawdź, czy ten numer zgadza się z numerem na komputerze, a następnie potwierdź tam.",
-    "nameFirst": "Nazwij ten telefon, a potem potwierdź na komputerze.",
+    "nameFirst": "Nazwij to urządzenie, a potem potwierdź na komputerze.",
     "confirmationNumber": "Numer potwierdzenia {{number}}",
-    "nameLabel": "Nazwa tego telefonu",
+    "nameLabel": "Nazwa tego urządzenia",
     "sending": "Wysyłanie…",
     "pair": "Sparuj",
     "waiting": "Czekam, aż potwierdzisz na komputerze…",
-    "removeHint": "Możesz w każdej chwili usunąć ten telefon w Ustawieniach › Dostęp zdalny na komputerze.",
-    "unpairedTitle": "Ten telefon nie jest sparowany",
-    "unpairedBody": "Mógł zostać usunięty na komputerze. Aby się połączyć, otwórz Flint na komputerze, przejdź do Ustawień › Dostęp zdalny, wybierz Sparuj telefon i zeskanuj kod QR aparatem tego telefonu.",
+    "removeHint": "Możesz w każdej chwili usunąć to urządzenie w Ustawieniach › Dostęp zdalny na komputerze.",
+    "unpairedTitle": "To urządzenie nie jest sparowane",
+    "unpairedBody": "Na komputerze otwórz Flint, przejdź do Ustawień › Dostęp zdalny i wybierz Sparuj urządzenie. Następnie wpisz wyświetlony kod.",
     "checkAgain": "Sprawdź ponownie"
   },
   "push": {
@@ -463,7 +466,7 @@
   },
   "settings": {
     "groups": {
-      "phone": "Ten telefon",
+      "phone": "To urządzenie",
       "general": "Ogólne",
       "models": "Modele i narzędzia",
       "advanced": "Zaawansowane"
@@ -510,19 +513,19 @@
       "foot": "Co pokazuje lista powiadomień, gdy Flint jest otwarty na tym telefonie."
     },
     "managed": "{{what}}: zarządzane na komputerze.",
-    "unpaired": "Ten telefon nie jest już sparowany",
+    "unpaired": "To urządzenie nie jest już sparowane",
     "remote": {
-      "foot": "Nasłuchiwanie, interfejs sieciowy i zasady zatwierdzania z telefonu to ustawienia bezpieczeństwa i pozostają na komputerze.",
-      "allowApprovals": "Zezwalaj na zatwierdzenia z telefonów",
-      "allowAlways": "Zezwalaj na „Zawsze zezwalaj” z telefonów",
+      "foot": "Nasłuchiwanie, interfejs sieciowy i zasady zatwierdzania ze sparowanych urządzeń to ustawienia bezpieczeństwa i pozostają na komputerze.",
+      "allowApprovals": "Zezwalaj na zatwierdzenia ze sparowanych urządzeń",
+      "allowAlways": "Zezwalaj na „Zawsze zezwalaj” ze sparowanych urządzeń",
       "nameFoot": "Nazwa sparowanego urządzenia należy do rekordu parowania na komputerze; zmiana nazwy nie jest dostępna zdalnie.",
       "paired": "Sparowano",
       "reachable": "Dostępny przez",
-      "unpairFoot": "Komputer zapomina ten telefon. Sparuj ponownie za pomocą nowego kodu QR.",
-      "unpair": "Rozparuj ten telefon"
+      "unpairFoot": "Komputer zapomina to urządzenie. Aby znów używać tu Flint, sparuj je ponownie.",
+      "unpair": "Rozparuj to urządzenie"
     },
     "name": "Nazwa",
-    "readOnlyPhone": "Tylko do odczytu na tym telefonie",
+    "readOnlyPhone": "Tylko do odczytu na tym urządzeniu",
     "loading": "Wczytywanie…",
     "hw": {
       "os": "System operacyjny",
@@ -1195,6 +1198,7 @@
     "commandsSkills": "Polecenia i umiejętności",
     "effort": "Wysiłek",
     "effortOwn": "Ten model sam dobiera głębokość myślenia.",
+    "effortDefault": "Domyślny",
     "effortReset": "Zresetowano wysiłek",
     "reset": "Resetuj",
     "faster": "Szybciej",
@@ -1365,7 +1369,8 @@
       "interrupted": "Przerwana: wznów, aby kontynuować",
       "done": "Wszystko gotowe",
       "failed": "Zatrzymana: coś się nie powiodło",
-      "cancelled": "Anulowana"
+      "cancelled": "Anulowana",
+      "gateFailed": "Końcowe kontrole nie przeszły: praca jest scalona, ale niezweryfikowana"
     },
     "group": {
       "needs-you": "Wymaga Ciebie",
@@ -1384,7 +1389,10 @@
       "waiting": "Czeka na: {{names}}",
       "queued": "W kolejce",
       "merged": "Scalone",
-      "skipped": "Pominięte"
+      "skipped": "Pominięte",
+      "verifyBlocked": "Zakończone, ale kontrola nie mogła rozstrzygnąć",
+      "resolving": "Rozwiązywanie konfliktu",
+      "waitingSkipped": "Czeka na: {{names}} (pominięte)"
     },
     "files_one": "Plików: {{count}}, +{{added}} -{{removed}}",
     "files_other": "Plików: {{count}}, +{{added}} -{{removed}}",

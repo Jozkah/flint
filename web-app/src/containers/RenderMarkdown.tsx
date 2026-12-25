@@ -37,29 +37,10 @@ import { MarkdownImage } from '@/components/MarkdownImage'
 import { rehypeSafeInlineHtml } from '@/lib/rehypeSafeInlineHtml'
 import { rehypeStripFlankingZwsp } from '@/lib/rehypeStripFlankingZwsp'
 import { rehypeBlockDir } from '@/lib/rehypeBlockDir'
-import { decodeWebCiteHref } from '@/lib/webUrl'
+import { decodeWebCiteHref, linkifyWebCitations } from '@/lib/webUrl'
+import { normalizeLatex } from '@/lib/normalizeLatex'
 import { mermaidConfigFor } from '@/lib/mermaidTheme'
 import { useTheme } from '@/hooks/useTheme'
-
-const WEB_CITE_MARKER = /\[\[cite:\s*([^\]\s]+?)\s*\]\]/g
-
-// Models sometimes drop the scheme (e.g. "example.com/x"); normalize to https.
-function normalizeCiteUrl(raw: string): string {
-  return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
-}
-
-// Convert model-emitted [[cite:URL]] markers into anchors the Anchor override
-// renders as circular favicon chips.
-function linkifyWebCitations(text: string, show = true): string {
-  if (!text.includes('[[cite:')) return text
-  // Off: the markers are dropped; the sources still list under the answer.
-  if (!show) return text.replace(WEB_CITE_MARKER, '')
-  return text.replace(
-    WEB_CITE_MARKER,
-    (_m, url: string) =>
-      `[cite](#webcite-${encodeURIComponent(normalizeCiteUrl(url))})`
-  )
-}
 
 interface MarkdownProps {
   content: string
@@ -136,198 +117,6 @@ function StreamingCode({ node, className, children, ...props }: CodeProps) {
   )
 }
 const STREAMING_COMPONENTS: Components = { code: StreamingCode }
-
-const ZWSP = '​'
-
-// "word**,**" is neither left- nor right-flanking per CommonMark, so the markers
-// render literally; a ZWSP just inside restores flanking (U+200B is treated as
-// non-punctuation). Runs after math/code are masked, so '_'/'*' subscripts never
-// get a ZWSP — that made KaTeX warn "Unrecognized Unicode character 8203".
-const fixEmphasisFlanking = (s: string): string =>
-  s.includes('*') || s.includes('_')
-    ? s
-        .replace(/([\p{L}\p{N}])(\*\*?|__?)(?=[^\s\p{L}\p{N}*_])/gu, `$1$2${ZWSP}`)
-        .replace(/([^\s\p{L}\p{N}*_])(\*\*?|__?)(?=[\p{L}\p{N}])/gu, `$1${ZWSP}$2`)
-    : s
-
-// Placeholder-protection pipeline (adapted from llama.cpp's webui / LibreChat):
-// remark-math only parses $…$/$$…$$, so brackets need converting — but converting,
-// escaping currency, and fixing emphasis would corrupt each other unless code and
-// math are first lifted out as opaque tokens. PUA-delimited tokens can't occur in
-// model output and are inert to every transform here.
-// A fence owns its contents through a matching (or longer) closing fence, or
-// EOF for an unfinished response; a shorter nested fence is literal code.
-// ~~~ fences, longer fences and multi-backtick spans are all kept verbatim
-// (janhq/jan#9364).
-function maskCode(input: string, store: string[]): string {
-  const save = (code: string) => tok('C', store.push(code) - 1)
-  const inline = (text: string): string => {
-    const runs = /`+/g
-    let result = ''
-    let cursor = 0
-    let open: RegExpExecArray | null
-    while ((open = runs.exec(text)) !== null) {
-      const endOfOpen = runs.lastIndex
-      let close: RegExpExecArray | null
-      while ((close = runs.exec(text)) !== null) {
-        if (close[0].length === open[0].length) break
-      }
-      if (!close) {
-        // An unmatched run is prose; a later run can still open a code span.
-        runs.lastIndex = endOfOpen
-        continue
-      }
-      result += text.slice(cursor, open.index)
-      result += save(text.slice(open.index, runs.lastIndex))
-      cursor = runs.lastIndex
-    }
-    return result + text.slice(cursor)
-  }
-
-  const fences = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)(?:\r?\n|$)/gm
-  let result = ''
-  let cursor = 0
-  let open: RegExpExecArray | null
-  while ((open = fences.exec(input)) !== null) {
-    const marker = open[1]
-    // Backticks in the info string do not form a CommonMark fence.
-    if (marker[0] === '`' && open[2].includes('`')) continue
-    const closing = new RegExp(
-      `^ {0,3}${marker[0]}{${marker.length},}[\\t ]*\\r?$`,
-      'gm'
-    )
-    closing.lastIndex = fences.lastIndex
-    const close = closing.exec(input)
-    const end = close ? closing.lastIndex : input.length
-    result += inline(input.slice(cursor, open.index))
-    result += save(input.slice(open.index, end))
-    cursor = end
-    fences.lastIndex = end
-    if (!close) break
-  }
-  return result + inline(input.slice(cursor))
-}
-const BRACKET_MATH =
-  /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\(.*?\\\))/g
-const tok = (kind: 'C' | 'L', n: number) => `\uE000${kind}${n}\uE000`
-
-// Lifts bracket math out as tokens. A bracket opener preceded by another
-// backslash is escaped and left alone; checked by hand because regex
-// lookbehind is a parse error on WebKit older than 16.4.
-const maskBracketMath = (input: string, store: string[]): string => {
-  const re = new RegExp(BRACKET_MATH.source, 'g')
-  let out = ''
-  let last = 0
-  let m: RegExpExecArray | null
-  while ((m = re.exec(input)) !== null) {
-    if (m[0][0] === '\\' && input[m.index - 1] === '\\') {
-      re.lastIndex = m.index + 1
-      continue
-    }
-    out += input.slice(last, m.index) + tok('L', store.push(m[0]) - 1)
-    last = m.index + m[0].length
-  }
-  return out + input.slice(last)
-}
-
-// Mask genuine inline $…$ math; leave currency/identifiers ($5, a$b) in place.
-// Per-line so a stray $ can't swallow the rest.
-const maskInlineMath = (content: string, store: string[]): string => {
-  if (!content.includes('$')) return content
-  return content
-    .split('\n')
-    .map((line) => {
-      if (!line.includes('$')) return line
-      let out = ''
-      let pos = 0
-      while (pos < line.length) {
-        const open = line.indexOf('$', pos)
-        if (open === -1) {
-          out += line.slice(pos)
-          break
-        }
-        const close = line.indexOf('$', open + 1)
-        if (close === -1) {
-          out += line.slice(pos)
-          break
-        }
-
-        const before = open > 0 ? line[open - 1] : ''
-        const afterOpen = line[open + 1]
-        const beforeClose = open + 1 < close ? line[close - 1] : ''
-        const afterClose = close + 1 < line.length ? line[close + 1] : ''
-
-        const empty = close === open + 1
-        const gluedLeft = /[A-Za-z0-9_$-]/.test(before)
-        const looksMoney =
-          /[0-9]/.test(afterOpen) &&
-          (/[A-Za-z0-9_$-]/.test(afterClose) || beforeClose === ' ')
-
-        if (empty || gluedLeft || looksMoney) {
-          out += line.slice(pos, open + 1)
-          pos = open + 1
-          continue
-        }
-
-        out += line.slice(pos, open)
-        store.push(line.slice(open, close + 1))
-        out += tok('L', store.length - 1)
-        pos = close + 1
-      }
-      return out
-    })
-    .join('\n')
-}
-
-// Inline math sets fractions in text style, which shrinks a quadratic formula
-// to unreadable. A leading \displaystyle gives them display size; it stays
-// inline, so the line is only as tall as the fraction needs.
-export const inlineFractions = (expr: string): string =>
-  /\\[dt]?frac(?![a-zA-Z])/.test(expr) && !/^\s*\\displaystyle(?![a-zA-Z])/.test(expr)
-    ? `\\displaystyle ${expr}`
-    : expr
-
-// Cache for normalized LaTeX content
-const latexCache = new Map<string, string>()
-
-export const normalizeLatex = (input: string): string => {
-  if (latexCache.has(input)) return latexCache.get(input)!
-
-  const code: string[] = []
-  const math: string[] = []
-
-  let s = maskBracketMath(maskCode(input, code), math)
-
-  s = maskInlineMath(s, math)
-  s = s.replace(/\$(?=\d)/g, '\\$') // leftover currency renders literally
-  s = fixEmphasisFlanking(s)
-
-  // A `$$...$$` that is alone on its line is display math. Left on one line,
-  // remark-math reads it as inline math, which shrinks fractions and sums.
-  s = s.replace(/^([ \t]*)\uE000L(\d+)\uE000[ \t]*$/gm, (whole, indent, n) => {
-    const expr = math[Number(n)]
-    if (!expr.startsWith('$$') || expr.includes('\n')) return whole
-    return `${indent}$$\n${expr.slice(2, -2).trim()}\n${indent}$$`
-  })
-
-  // Restore math, converting bracket delimiters to $… / $$… for remark-math.
-  s = s.replace(/\uE000L(\d+)\uE000/g, (_, n) => {
-    const expr = math[Number(n)]
-    if (expr.startsWith('\\[')) return `$$\n${expr.slice(2, -2).trim()}\n$$`
-    if (expr.startsWith('\\(')) return `$${inlineFractions(expr.slice(2, -2).trim())}$`
-    if (!expr.startsWith('$$') && expr.length > 2)
-      return `$${inlineFractions(expr.slice(1, -1))}$`
-    return expr
-  })
-  s = s.replace(/\uE000C(\d+)\uE000/g, (_, n) => code[Number(n)])
-
-  if (latexCache.size > 100) {
-    const firstKey = latexCache.keys().next().value || ''
-    latexCache.delete(firstKey)
-  }
-  latexCache.set(input, s)
-  return s
-}
 
 const CODE_BLOCK_SELECTOR = '[data-streamdown="code-block"]'
 const CODE_BODY_SELECTOR = '[data-streamdown="code-block-body"]'
@@ -545,9 +334,10 @@ function StreamdownViewComponent({
   isUser,
 }: StreamdownViewProps) {
   const isDark = useTheme((s) => s.isDark)
+  const isWarm = useTheme((s) => s.darkPalette === 'warm')
   const mermaidOptions = useMemo(
     () => ({
-      config: mermaidConfigFor(isDark),
+      config: mermaidConfigFor(isDark, isWarm),
       ...(messageId
         ? {
             errorComponent: (props: MermaidErrorComponentProps) => (
@@ -556,7 +346,7 @@ function StreamdownViewComponent({
           }
         : {}),
     }),
-    [messageId, isDark]
+    [messageId, isDark, isWarm]
   )
 
   const mergedClassName = useMemo(
@@ -586,7 +376,7 @@ function StreamdownViewComponent({
       // A diagram already drawn keeps the colours it was drawn with: toggling
       // light/dark left dark boxes with pale arrows on a light card until the
       // app was reloaded. A new key draws them again with the new theme.
-      key={isDark ? 'dark' : 'light'}
+      key={!isDark ? 'light' : isWarm ? 'dark-warm' : 'dark'}
       mode={isStreaming ? 'streaming' : 'static'}
       parseIncompleteMarkdown={isStreaming ?? false}
       animate={animate}

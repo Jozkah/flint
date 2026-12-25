@@ -1,0 +1,24 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "git_read",
+      "description": "Look at the project's Git state: uncommitted work, history, a commit, who changed a line. Read-only: a command that changes the repository or reaches a remote is refused, so do not try one. To review uncommitted work start with [\"status\"], then [\"diff\", \"HEAD\"] (add \"--stat\" first when it may be large, or \"--\", \"path\" for one file or folder); an untracked file is not in the diff, so `read` it. For a commit use [\"show\", \"<commit>\"], for history [\"log\", \"--oneline\", \"-20\"], for a file at a revision [\"show\", \"<commit>:path\"], for lines [\"blame\", \"path\"]. Paths are names, not patterns: `*` does not work. Use this instead of opening files inside `.git`. Output over 64KB is cut off, and says so.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "args": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "The Git arguments, one entry each, without `git` itself and without shell quoting, e.g. [\"diff\", \"HEAD\", \"--\", \"src/app.ts\"]."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Folder to run in: absolute, or relative to the default, which is the project folder. Only folders this run may read."
+          }
+        },
+        "required": ["args"]
+      }
+    }
+  }
+]

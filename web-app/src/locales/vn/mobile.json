@@ -322,21 +322,24 @@
   "pairing": {
     "who": "\"{{computer}}\"",
     "declined": "Việc ghép nối đã bị từ chối trên {{who}}.",
-    "expired": "Mã ghép nối đã hết hạn. Hãy hiển thị mã QR mới trên máy tính và quét lại.",
-    "invalidCode": "Mã ghép nối này sai, đã hết hạn hoặc đã được dùng. Hãy hiển thị mã QR mới trên máy tính.",
+    "expired": "Mã ghép nối đã hết hạn. Hãy hiển thị mã mới trên máy tính.",
+    "invalidCode": "Mã này sai, đã hết hạn hoặc đã được dùng. Hãy kiểm tra lại hoặc hiển thị mã mới trên máy tính.",
+    "codeLabel": "Mã ghép nối",
+    "codeLocked": "Đã nhập sai mã quá nhiều lần. Hãy chọn Mã mới trên máy tính rồi nhập mã đó.",
+    "tooMany": "Quá nhiều lần thử. Hãy đợi vài phút rồi thử lại.",
     "unreachable": "Không thể kết nối với máy tính của bạn.",
     "connect": "Kết nối với Flint",
     "title": "Ghép nối với {{who}}?",
     "checkNumber": "Hãy kiểm tra số này khớp với số trên máy tính của bạn, rồi xác nhận ở đó.",
-    "nameFirst": "Đặt tên cho điện thoại này, rồi xác nhận trên máy tính của bạn.",
+    "nameFirst": "Đặt tên cho thiết bị này, rồi xác nhận trên máy tính của bạn.",
     "confirmationNumber": "Số xác nhận {{number}}",
-    "nameLabel": "Đặt tên cho điện thoại này",
+    "nameLabel": "Đặt tên cho thiết bị này",
     "sending": "Đang gửi…",
     "pair": "Ghép nối",
     "waiting": "Đang chờ bạn xác nhận trên máy tính…",
-    "removeHint": "Bạn có thể gỡ điện thoại này bất cứ lúc nào trong Cài đặt › Truy cập từ xa trên máy tính.",
-    "unpairedTitle": "Điện thoại này chưa được ghép nối",
-    "unpairedBody": "Có thể nó đã bị gỡ trên máy tính. Để kết nối, hãy mở Flint trên máy tính, vào Cài đặt › Truy cập từ xa, chọn Ghép nối điện thoại và quét mã QR bằng camera của điện thoại này.",
+    "removeHint": "Bạn có thể gỡ thiết bị này bất cứ lúc nào trong Cài đặt › Truy cập từ xa trên máy tính.",
+    "unpairedTitle": "Thiết bị này chưa được ghép nối",
+    "unpairedBody": "Trên máy tính, hãy mở Flint, vào Cài đặt › Truy cập từ xa và chọn Ghép nối thiết bị. Sau đó nhập mã được hiển thị.",
     "checkAgain": "Kiểm tra lại"
   },
   "push": {
@@ -458,7 +461,7 @@
   },
   "settings": {
     "groups": {
-      "phone": "Điện thoại này",
+      "phone": "Thiết bị này",
       "general": "Chung",
       "models": "Mô hình và công cụ",
       "advanced": "Nâng cao"
@@ -504,19 +507,19 @@
       "foot": "Những gì danh sách Thông báo hiển thị khi Flint đang mở trên điện thoại này."
     },
     "managed": "{{what}} được quản lý trên máy tính.",
-    "unpaired": "Điện thoại này không còn được ghép nối",
+    "unpaired": "Thiết bị này không còn được ghép nối",
     "remote": {
-      "foot": "Việc lắng nghe, giao diện mạng và chính sách phê duyệt từ điện thoại là các cài đặt bảo mật và ở lại trên máy tính.",
-      "allowApprovals": "Cho phép phê duyệt từ điện thoại",
-      "allowAlways": "Cho phép \"Luôn cho phép\" từ điện thoại",
+      "foot": "Việc lắng nghe, giao diện mạng và chính sách phê duyệt từ thiết bị đã ghép nối là các cài đặt bảo mật và ở lại trên máy tính.",
+      "allowApprovals": "Cho phép phê duyệt từ thiết bị đã ghép nối",
+      "allowAlways": "Cho phép \"Luôn cho phép\" từ thiết bị đã ghép nối",
       "nameFoot": "Tên thiết bị đã ghép nối thuộc về bản ghi ghép nối của máy tính; việc đổi tên không được cung cấp từ xa.",
       "paired": "Đã ghép nối",
       "reachable": "Có thể truy cập qua",
-      "unpairFoot": "Máy tính quên điện thoại này. Hãy ghép nối lại bằng mã QR mới.",
-      "unpair": "Hủy ghép nối điện thoại này"
+      "unpairFoot": "Máy tính quên thiết bị này. Để dùng lại Flint ở đây, hãy ghép nối lại.",
+      "unpair": "Hủy ghép nối thiết bị này"
     },
     "name": "Tên",
-    "readOnlyPhone": "Chỉ đọc trên điện thoại này",
+    "readOnlyPhone": "Chỉ đọc trên thiết bị này",
     "loading": "Đang tải…",
     "hw": {
       "os": "Hệ điều hành",
@@ -1180,6 +1183,7 @@
     "commandsSkills": "Lệnh và kỹ năng",
     "effort": "Mức độ",
     "effortOwn": "Mô hình này tự quyết định lượng suy nghĩ.",
+    "effortDefault": "Mặc định",
     "effortReset": "Đã đặt lại mức độ",
     "reset": "Đặt lại",
     "faster": "Nhanh hơn",
@@ -1348,7 +1352,8 @@
       "interrupted": "Bị gián đoạn: hãy tiếp tục để chạy tiếp",
       "done": "Đã xong tất cả",
       "failed": "Đã dừng: có lỗi xảy ra",
-      "cancelled": "Đã hủy"
+      "cancelled": "Đã hủy",
+      "gateFailed": "Kiểm tra cuối cùng thất bại: công việc đã hợp nhất nhưng chưa được xác minh"
     },
     "group": {
       "needs-you": "Cần bạn",
@@ -1367,7 +1372,10 @@
       "waiting": "Đang chờ {{names}}",
       "queued": "Đang chờ",
       "merged": "Đã hợp nhất",
-      "skipped": "Đã bỏ qua"
+      "skipped": "Đã bỏ qua",
+      "verifyBlocked": "Đã xong, nhưng bước kiểm tra không thể quyết định",
+      "resolving": "Đang giải quyết xung đột",
+      "waitingSkipped": "Đang chờ {{names}}, tác vụ đã bị bỏ qua"
     },
     "files_one": "{{count}} tệp, +{{added}} -{{removed}}",
     "files_other": "{{count}} tệp, +{{added}} -{{removed}}",

@@ -306,7 +306,7 @@ export const ToolCallCard = memo(
               />
             ) : undefined
           }
-          input={bar ? undefined : part.input}
+          input={bar && !sentence ? undefined : part.input}
           badge={badge}
           failed={hardFailed}
         />

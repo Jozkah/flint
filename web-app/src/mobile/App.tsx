@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { Shell } from './shell/Shell'
-import { Pairing, Unpaired } from './screens/Pairing'
+import { Pairing } from './screens/Pairing'
 import { FlintMark } from './ui/bits'
 import type { RemoteClient } from './api/client'
 import type { PairingStore } from './api/storage'
@@ -42,11 +42,13 @@ export function App({ client, store }: { client: RemoteClient; store: PairingSto
     }
   }, [auth])
 
-  if (auth === 'pairing' && pairing) {
+  if (auth === 'pairing' || auth === 'unpaired') {
+    const link = auth === 'pairing' ? pairing : null
     return (
       <Pairing
-        code={pairing.code}
-        computer={pairing.computer}
+        key={link?.code}
+        code={link?.code}
+        computer={link?.computer}
         client={client}
         store={store}
         onPaired={() => {
@@ -57,7 +59,6 @@ export function App({ client, store }: { client: RemoteClient; store: PairingSto
       />
     )
   }
-  if (auth === 'unpaired') return <Unpaired />
   if (auth === 'checking') {
     return (
       <div className="app">

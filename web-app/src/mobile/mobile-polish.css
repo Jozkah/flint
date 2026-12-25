@@ -80,6 +80,12 @@
   padding: 12px 14px;
 }
 
+.pair .field .typed-code {
+  font: 600 22px/1.2 var(--mono);
+  letter-spacing: 0.12em;
+  text-align: center;
+}
+
 /* Avoid motion-heavy UI for users who explicitly request reduced motion. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

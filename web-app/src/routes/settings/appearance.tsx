@@ -22,7 +22,7 @@ import {
 } from '@/hooks/useInterfaceSettings'
 import { Slider } from '@/components/ui/slider'
 import { playCompletionSound } from '@/lib/completionSound'
-import { useTheme } from '@/hooks/useTheme'
+import { useTheme, type DarkPalette } from '@/hooks/useTheme'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
@@ -103,6 +103,62 @@ function ThemeSegmented() {
   )
 }
 
+/**
+ * The dark theme's colours, Warm or Classic, as the same segmented control as
+ * the theme. Light is unaffected, so the row stays enabled in light: the
+ * choice applies the next time the app is dark.
+ */
+function DarkPaletteSegmented() {
+  const { t } = useTranslation()
+  const darkPalette = useTheme((s) => s.darkPalette)
+  const setDarkPalette = useTheme((s) => s.setDarkPalette)
+  const options: { value: DarkPalette; label: string }[] = [
+    { value: 'warm', label: t('settings:appearance.darkWarm') },
+    { value: 'classic', label: t('settings:appearance.darkClassic') },
+  ]
+  const index = Math.max(
+    0,
+    options.findIndex((o) => o.value === darkPalette)
+  )
+  return (
+    <div
+      role="group"
+      aria-label={t('settings:appearance.darkColorsLabel')}
+      data-testid="dark-palette-segmented"
+      className="relative grid w-max max-w-full min-w-[260px] grid-cols-2 gap-2"
+    >
+      <span
+        aria-hidden
+        style={{ left: `calc((100% - 0.5rem) / 2 * ${index} + ${index} * 0.5rem)` }}
+        className="pointer-events-none absolute top-0 h-7 w-[calc((100%-0.5rem)/2)] rounded-lg border border-primary bg-grad transition-[left] duration-300 ease-expo pointer-coarse:h-11"
+      />
+      {options.map(({ value, label }, i) => {
+        const pressed = i === index
+        return (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={pressed}
+            data-state={pressed ? 'on' : 'off'}
+            data-testid={`dark-palette-option-${value}`}
+            onClick={() => {
+              if (!pressed) setDarkPalette(value)
+            }}
+            className={cn(
+              'relative z-10 inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border-[0.8px] px-2 text-xs font-medium transition-[color,background-color,border-color,transform] duration-200 ease-expo outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/40 active:scale-[.96] pointer-coarse:h-11',
+              pressed
+                ? 'border-transparent bg-transparent text-on-grad'
+                : 'border-border bg-card text-secondary-foreground hover:bg-hover-row'
+            )}
+          >
+            <span className="truncate">{label}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 function InterfaceSettings() {
   const { t } = useTranslation()
   const {
@@ -121,6 +177,7 @@ function InterfaceSettings() {
       label: t('settings:appearance.tabLook', { defaultValue: 'Look' }),
       anchors: [
         'settings-appearance-theme',
+        'settings-appearance-dark-colors',
         'settings-appearance-accent*',
         'settings-appearance-font-size',
         'settings-appearance-increase-contrast',
@@ -149,6 +206,13 @@ function InterfaceSettings() {
         title={t('settings:appearance.themeLabel')}
         description={t('settings:appearance.themeHint')}
         actions={<ThemeSegmented />}
+        classNameWrapperAction="sm:max-w-full"
+      />
+      <CardItem
+        anchor="settings-appearance-dark-colors"
+        title={t('settings:appearance.darkColorsLabel')}
+        description={t('settings:appearance.darkColorsHint')}
+        actions={<DarkPaletteSegmented />}
         classNameWrapperAction="sm:max-w-full"
       />
     </Card>

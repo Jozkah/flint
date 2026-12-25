@@ -32,6 +32,30 @@ describe('git tool classification (shared with tools/git_tool.rs)', () => {
   }
 })
 
+describe('a path glued to its dashes', () => {
+  const args = (input: string[]) => {
+    const result = planGitCall('git', input)
+    return result.ok ? result.plan.args : result.error
+  }
+
+  it('is split off', () => {
+    expect(args(['log', '--all', '--oneline', '-- src/logs'])).toEqual([
+      'log', '--all', '--oneline', '--', 'src/logs',
+    ])
+    expect(args(['diff', 'HEAD~1', '--  a.rs '])).toEqual(['diff', 'HEAD~1', '--', 'a.rs'])
+  })
+
+  it.each([
+    ['a message', ['commit', '-m', '-- wip']],
+    ['a search text', ['log', '-S', '-- x']],
+    ['a message to find', ['log', '--grep', '-- x']],
+    ['two possible paths', ['log', '-- a b']],
+    ['a path after its own dashes', ['log', '--', '-- a']],
+  ])('leaves %s alone', (_what, input) => {
+    expect(args(input)).toEqual(input)
+  })
+})
+
 describe('gitApproval', () => {
   it('runs reads and refused calls without a prompt', () => {
     expect(gitApproval({ args: ['status'] })).toBeNull()

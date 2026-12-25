@@ -1562,7 +1562,7 @@ impl Mailbox {
             check_text(text)?;
             // Same scrubber as the run-to-run mailbox (AH-103): a credential
             // pasted into a message never reaches disk or another session.
-            let text = crate::harness_error::scrub(text);
+            let text = crate::harness_error::redact(text);
             let (target, inbound) = Self::check_recipient(&registry, from_id, to_id)?;
             let (depth, parent_env) = self.reply_depth(from_id, to_id, reply_to)?;
             // An automatic reply is checked again here, under the same lock as

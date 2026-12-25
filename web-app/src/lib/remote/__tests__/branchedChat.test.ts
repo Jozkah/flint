@@ -6,8 +6,15 @@ vi.mock('@/hooks/useServiceHub', () => ({
   getServiceHub: () => ({
     messages: () => ({
       fetchMessages: async () => store.messages,
-      createMessage: async (m: ThreadMessage) => m,
-      modifyMessage: async (m: ThreadMessage) => m,
+      createMessage: async (m: ThreadMessage) => {
+        await new Promise((r) => setTimeout(r, 5))
+        store.messages = [...store.messages, m]
+        return m
+      },
+      modifyMessage: async (m: ThreadMessage) => {
+        store.messages = store.messages.map((x) => (x.id === m.id ? m : x))
+        return m
+      },
       deleteMessage: async () => undefined,
     }),
     threads: () => ({ updateThread: async () => undefined }),
@@ -19,6 +26,7 @@ import { useThreads } from '@/hooks/useThreads'
 import { useAppState } from '@/hooks/useAppState'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { BRANCH_CHANGED_EVENT } from '@/lib/branchSelect'
+import { cancelPendingMessageWrites } from '@/lib/messageWriteQueue'
 import { appSources } from '../sources'
 import { appExtras } from '../appExtras'
 
@@ -46,6 +54,7 @@ const branched = () => [
 ]
 
 beforeEach(() => {
+  cancelPendingMessageWrites('c1')
   store.messages = branched()
   useMessages.setState({ messages: { c1: store.messages } })
   useThreads.setState({
@@ -96,6 +105,40 @@ describe('a branched chat on the phone', () => {
 })
 
 describe('chat and Cowork messages on the phone', () => {
+  it("keeps a model's thinking out of the reply text", async () => {
+    store.messages = [
+      {
+        ...msg('a', 'assistant', null),
+        metadata: {},
+        content: [
+          { type: ContentType.Reasoning, text: { value: 'The user wants $$ a table', annotations: [] } },
+          { type: ContentType.Text, text: { value: '## Answer', annotations: [] } },
+        ],
+      },
+    ]
+    const [reply] = await appSources.chatMessages('c1')
+    expect(reply.text).toBe('## Answer')
+    expect(reply.reasoning).toBe('The user wants $$ a table')
+  })
+
+  it('sends the whole reply when a phone reads it the moment it ends', async () => {
+    const partial = msg('a', 'assistant', null)
+    store.messages = [partial]
+    useMessages.setState({ messages: { c1: [partial] } })
+    const whole = { ...partial, content: [{ type: ContentType.Text, text: { value: 'All of it.', annotations: [] } }] }
+    useMessages.getState().updateMessage(whole)
+    const [reply] = await appSources.chatMessages('c1')
+    expect(reply.text).toBe('All of it.')
+  })
+
+  it('sends a reply so short that its first save is still being written', async () => {
+    const question = msg('u', 'user', null)
+    store.messages = [question]
+    useMessages.setState({ messages: { c1: [question] } })
+    void useMessages.getState().addMessage(msg('quick', 'assistant', 'u'))
+    expect((await appSources.chatMessages('c1')).map((m) => m.text)).toEqual(['u', 'quick'])
+  })
+
   it('converts one page of a chat, the same as paging the whole chat', async () => {
     store.messages = Array.from({ length: 6 }, (_, i) => ({
       ...msg(`m${i}`, i % 2 ? 'assistant' : 'user', null),

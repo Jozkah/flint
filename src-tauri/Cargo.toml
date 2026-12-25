@@ -8,7 +8,7 @@ repository = "https://github.com/Jozkah/flint"
 edition = "2021"
 # 1.85 is the floor: `genai` (the OpenAI upstream client) is edition 2024.
 # Below that the previous floor was 1.82, for `Option::is_none_or` in agent/loop.rs.
-rust-version = "1.88"
+rust-version = "1.90"
 resolver = "2"
 default-run = "Flint-Desktop"
 # Every binary this package ships is declared explicitly below. Cargo otherwise
@@ -355,10 +355,10 @@ webkit2gtk = { version = "2.0", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 libc = "0.2.172"
-webview2-com = "0.38.2"
-windows-core = "0.61"
+webview2-com = "0.39.1"
+windows-core = "0.62"
 # IStream for the browser pane screenshot (WebView2 CapturePreview).
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage"] }
 windows-sys = { version = "0.60.2", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",

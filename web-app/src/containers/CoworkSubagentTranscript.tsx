@@ -3,6 +3,7 @@ import { useSecondClock } from '@/lib/sharedClock'
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, ArrowDown, Check, ChevronDown, Copy } from 'lucide-react'
 import { TOOL_CARD_CLASS, ToolKindTile, kindOfStep } from '@/components/ToolKindTile'
+import { ToolElapsed } from '@/components/ai-elements/tool-runtime'
 import { StatStrip, ToolChips } from '@/containers/SubagentStats'
 import { RenderMarkdown } from '@/containers/RenderMarkdown'
 import { useTranslation } from '@/i18n/react-i18next-compat'
@@ -156,7 +157,11 @@ function StepLine({ info }: { info: StepInfo }) {
   )
 }
 
-function StepCard({ turn, info }: { turn: CoworkTurn; info: StepInfo }) {
+const RUNNING_TIME_CLASS =
+  'text-[length:calc(var(--ui-font-base)*0.6875)] text-muted-foreground'
+
+/** `live`: the subagent is still going, so a step left open is really running. */
+function StepCard({ turn, info, live }: { turn: CoworkTurn; info: StepInfo; live: boolean }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const state = stepState(turn)
@@ -182,10 +187,14 @@ function StepCard({ turn, info }: { turn: CoworkTurn; info: StepInfo }) {
       >
         <ToolKindTile name={turn.name ?? ''} running={state === 'active'} />
         <StepLine info={info} />
-        {ms !== undefined && state !== 'active' && (
-          <span className="shrink-0 text-[length:calc(var(--ui-font-base)*0.6875)] text-muted-foreground tabular-nums">
-            {formatStepDuration(ms)}
-          </span>
+        {state === 'active' ? (
+          live && <ToolElapsed startedAt={turn.startedAt} className={RUNNING_TIME_CLASS} />
+        ) : (
+          ms !== undefined && (
+            <span className="shrink-0 text-[length:calc(var(--ui-font-base)*0.6875)] text-muted-foreground tabular-nums">
+              {formatStepDuration(ms)}
+            </span>
+          )
         )}
         <span className="shrink-0" aria-hidden>
           {state === 'active' ? null : state === 'failed' ? (
@@ -224,14 +233,17 @@ function StepCard({ turn, info }: { turn: CoworkTurn; info: StepInfo }) {
 function StepGroup({
   kind,
   steps,
+  live,
 }: {
   kind: StepKind
   steps: { turn: CoworkTurn; info: StepInfo; key: string }[]
+  live: boolean
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const failed = steps.filter((s) => stepState(s.turn) === 'failed').length
-  const active = steps.some((s) => stepState(s.turn) === 'active')
+  const running = steps.find((s) => stepState(s.turn) === 'active')
+  const active = running !== undefined
   const label =
     kind === 'read'
       ? t('common:tasks.groupRead', { count: steps.length })
@@ -257,7 +269,9 @@ function StepGroup({
             {t('common:tasks.toolCallsFailed', { count: failed })}
           </span>
         )}
-        {active ? null : (
+        {active ? (
+          live && <ToolElapsed startedAt={running.turn.startedAt} className={RUNNING_TIME_CLASS} />
+        ) : (
           <Check size={12} aria-hidden className="shrink-0 text-success" />
         )}
         <ChevronDown
@@ -269,7 +283,7 @@ function StepGroup({
       {open && (
         <div className="space-y-1 border-t border-dashed border-border p-1.5">
           {steps.map((s) => (
-            <StepCard key={s.key} turn={s.turn} info={s.info} />
+            <StepCard key={s.key} turn={s.turn} info={s.info} live={live} />
           ))}
         </div>
       )}
@@ -465,9 +479,9 @@ export function CoworkSubagentTranscript({
               )
             }
             if (item.type === 'group') {
-              return <StepGroup key={item.key} kind={item.kind} steps={item.steps} />
+              return <StepGroup key={item.key} kind={item.kind} steps={item.steps} live={!finished} />
             }
-            return <StepCard key={item.key} turn={item.turn} info={item.info} />
+            return <StepCard key={item.key} turn={item.turn} info={item.info} live={!finished} />
           })}
 
           {showFinal && task.output && finished && (

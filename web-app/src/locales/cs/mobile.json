@@ -327,21 +327,24 @@
   "pairing": {
     "who": "„{{computer}}“",
     "declined": "Spárování bylo zamítnuto na {{who}}.",
-    "expired": "Párovací kód vypršel. Zobrazte na počítači nový QR kód a naskenujte ho znovu.",
-    "invalidCode": "Tento párovací kód je chybný, vypršel nebo už byl použit. Zobrazte na počítači nový QR kód.",
+    "expired": "Párovací kód vypršel. Zobrazte na počítači nový.",
+    "invalidCode": "Tento kód je chybný, vypršel nebo už byl použit. Zkontrolujte ho, nebo na počítači zobrazte nový.",
+    "codeLabel": "Párovací kód",
+    "codeLocked": "Bylo zadáno příliš mnoho chybných kódů. Na počítači zvolte Nový kód a zadejte ten.",
+    "tooMany": "Příliš mnoho pokusů. Počkejte několik minut a zkuste to znovu.",
     "unreachable": "Počítač není dostupný.",
     "connect": "Připojit k Flintu",
     "title": "Spárovat s {{who}}?",
     "checkNumber": "Zkontrolujte, že toto číslo odpovídá číslu na počítači, a potvrďte tam.",
-    "nameFirst": "Pojmenujte tento telefon a potvrďte na počítači.",
+    "nameFirst": "Pojmenujte toto zařízení a potvrďte na počítači.",
     "confirmationNumber": "Potvrzovací číslo {{number}}",
-    "nameLabel": "Název tohoto telefonu",
+    "nameLabel": "Název tohoto zařízení",
     "sending": "Odesílání…",
     "pair": "Spárovat",
     "waiting": "Čekání na vaše potvrzení na počítači…",
-    "removeHint": "Tento telefon můžete kdykoli odebrat v Nastavení › Vzdálený přístup na počítači.",
-    "unpairedTitle": "Tento telefon není spárovaný",
-    "unpairedBody": "Možná byl odebrán na počítači. Pro připojení otevřete Flint na počítači, přejděte do Nastavení › Vzdálený přístup, zvolte Spárovat telefon a naskenujte QR kód kamerou tohoto telefonu.",
+    "removeHint": "Toto zařízení můžete kdykoli odebrat v Nastavení › Vzdálený přístup na počítači.",
+    "unpairedTitle": "Toto zařízení není spárované",
+    "unpairedBody": "Na počítači otevřete Flint, přejděte do Nastavení › Vzdálený přístup a zvolte Spárovat zařízení. Pak zadejte zobrazený kód.",
     "checkAgain": "Zkontrolovat znovu"
   },
   "push": {
@@ -463,7 +466,7 @@
   },
   "settings": {
     "groups": {
-      "phone": "Tento telefon",
+      "phone": "Toto zařízení",
       "general": "Obecné",
       "models": "Modely a nástroje",
       "advanced": "Pokročilé"
@@ -510,19 +513,19 @@
       "foot": "Co zobrazuje seznam oznámení, dokud je Flint na tomto telefonu otevřený."
     },
     "managed": "{{what}}: správa probíhá na počítači.",
-    "unpaired": "Tento telefon už není spárovaný",
+    "unpaired": "Toto zařízení už není spárované",
     "remote": {
-      "foot": "Naslouchání, síťové rozhraní a zásady schvalování z telefonu jsou bezpečnostní nastavení a zůstávají na počítači.",
-      "allowApprovals": "Povolit schvalování z telefonů",
-      "allowAlways": "Povolit „Vždy povolit“ z telefonů",
+      "foot": "Naslouchání, síťové rozhraní a zásady schvalování ze spárovaných zařízení jsou bezpečnostní nastavení a zůstávají na počítači.",
+      "allowApprovals": "Povolit schvalování ze spárovaných zařízení",
+      "allowAlways": "Povolit „Vždy povolit“ ze spárovaných zařízení",
       "nameFoot": "Název spárovaného zařízení patří do párovacího záznamu počítače; přejmenování na dálku není možné.",
       "paired": "Spárováno",
       "reachable": "Dostupné přes",
-      "unpairFoot": "Počítač na tento telefon zapomene. Spárujte znovu pomocí nového QR kódu.",
-      "unpair": "Zrušit spárování tohoto telefonu"
+      "unpairFoot": "Počítač na toto zařízení zapomene. Chcete-li tu Flint znovu používat, spárujte ho znovu.",
+      "unpair": "Zrušit spárování tohoto zařízení"
     },
     "name": "Název",
-    "readOnlyPhone": "Na tomto telefonu jen pro čtení",
+    "readOnlyPhone": "Na tomto zařízení jen pro čtení",
     "loading": "Načítání…",
     "hw": {
       "os": "Operační systém",
@@ -1195,6 +1198,7 @@
     "commandsSkills": "Příkazy a dovednosti",
     "effort": "Úsilí",
     "effortOwn": "Tento model si míru přemýšlení určuje sám.",
+    "effortDefault": "Výchozí",
     "effortReset": "Úsilí obnoveno",
     "reset": "Obnovit",
     "faster": "Rychleji",
@@ -1365,7 +1369,8 @@
       "interrupted": "Přerušeno: pokračujte obnovením",
       "done": "Vše hotovo",
       "failed": "Zastaveno: něco selhalo",
-      "cancelled": "Zrušeno"
+      "cancelled": "Zrušeno",
+      "gateFailed": "Závěrečné kontroly selhaly: práce je sloučená, ale neověřená"
     },
     "group": {
       "needs-you": "Potřebují vás",
@@ -1384,7 +1389,10 @@
       "waiting": "Čeká na {{names}}",
       "queued": "Ve frontě",
       "merged": "Sloučeno",
-      "skipped": "Přeskočeno"
+      "skipped": "Přeskočeno",
+      "verifyBlocked": "Dokončeno, ale kontrola nedokázala rozhodnout",
+      "resolving": "Řeší se kolize",
+      "waitingSkipped": "Čeká na {{names}}, což bylo přeskočeno"
     },
     "files_one": "{{count}} soubor, +{{added}} -{{removed}}",
     "files_few": "{{count}} soubory, +{{added}} -{{removed}}",

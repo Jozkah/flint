@@ -21,6 +21,7 @@ import { RemoteCallError, type Me, type RemoteClient } from '../api/client'
 import type { ConnectionState, EventSocket } from '../api/events'
 import { createStore } from './store'
 import { studioJob } from './studio'
+import { layout } from './layout'
 import { hashToRoute, routeToHash, type HomeMode, type Route } from './router'
 import { invalidate, peekAll, peekRpc, refresh } from './rpc'
 import {
@@ -64,6 +65,8 @@ export type AppState = {
   conn: ConnectionState
   route: Route
   drawer: 'left' | 'right' | null
+  /** The sidebar is put away where it would stay beside the page. */
+  navHidden: boolean
   rightTab: string | null
   sheet: { name: string; props?: Record<string, unknown> } | null
   toast: { id: number; text: string } | null
@@ -79,8 +82,9 @@ export type AppState = {
   code: Record<string, { open: string[]; active: string | null }>
   composer: {
     model: ComposerModel | null
-    web: boolean
-    reason: 'auto' | 'on' | 'off'
+    /** Choices for the next chat; undefined follows the computer. */
+    web?: boolean
+    reason?: 'auto' | 'on' | 'off'
     budget: string
     cwMode: 'review' | 'ask' | 'auto' | 'bypass'
     access: 'review-only' | 'managed-worktree' | 'edit-folder'
@@ -98,12 +102,27 @@ function readTheme(): ThemePref {
   }
 }
 
+const NAV_KEY = 'flint-remote-nav-hidden'
+
+function readNavHidden(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(NAV_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+/** What the start page is for: the address says so, else it stays as it was. */
+const homeModeOf = (route: Route, current: HomeMode): HomeMode =>
+  (route.name === 'home' && route.mode) || current
+
 export const initialState = (): AppState => ({
   auth: 'checking',
   pairing: null,
   conn: 'offline',
   route: typeof location !== 'undefined' ? hashToRoute(location.hash) : { name: 'home' },
   drawer: null,
+  navHidden: readNavHidden(),
   rightTab: null,
   sheet: null,
   toast: null,
@@ -112,13 +131,11 @@ export const initialState = (): AppState => ({
   me: null,
   computerName: null,
   theme: readTheme(),
-  homeMode: 'chat',
+  homeMode: homeModeOf(typeof location !== 'undefined' ? hashToRoute(location.hash) : { name: 'home' }, 'chat'),
   compacting: {},
   code: {},
   composer: {
     model: null,
-    web: true,
-    reason: 'auto',
     budget: 'Unlimited',
     cwMode: 'ask',
     // Other destinations need the computer's consent dialog.
@@ -161,9 +178,8 @@ function appDepth(): number {
 
 export function go(route: Route) {
   closeAll()
-  if (route.name === 'home' && route.mode) app.set({ homeMode: route.mode })
   const hash = routeToHash(route)
-  app.set({ route })
+  app.set((s) => ({ route, homeMode: homeModeOf(route, s.homeMode) }))
   if (typeof location !== 'undefined' && location.hash !== hash) {
     history.pushState({ d: appDepth() + 1 }, '', hash)
   }
@@ -184,15 +200,35 @@ export function back(fallback: Route = { name: 'home' }) {
 export function syncRouteFromHash() {
   if (typeof location === 'undefined') return
   if (location.hash.startsWith('#pair=')) return
-  app.set({ route: hashToRoute(location.hash), drawer: null, sheet: null })
+  const route = hashToRoute(location.hash)
+  closeAll()
+  app.set((s) => ({ route, homeMode: homeModeOf(route, s.homeMode) }))
+}
+
+function setNavHidden(navHidden: boolean) {
+  app.set({ navHidden })
+  try {
+    if (navHidden) globalThis.localStorage?.setItem(NAV_KEY, '1')
+    else globalThis.localStorage?.removeItem(NAV_KEY)
+  } catch {
+    // Storage refused: it lasts until the page is reloaded.
+  }
 }
 
 export function openDrawer(side: 'left' | 'right', tab?: string) {
+  if (side === 'left' && layout() !== 'phone') return setNavHidden(false)
   app.set({ drawer: side, sheet: null, ...(tab ? { rightTab: tab } : {}) })
 }
 
+/** Closes one side, whether it covers the page or stands beside it. */
+export function closeDrawer(side: 'left' | 'right') {
+  if (side === 'left' && layout() !== 'phone') setNavHidden(true)
+  else app.set({ drawer: null })
+}
+
+/** Closes whatever covers the page. A side panel beside it stays. */
 export function closeAll() {
-  app.set({ drawer: null, sheet: null })
+  app.set((s) => ({ drawer: s.drawer === 'right' && layout() === 'laptop' ? 'right' : null, sheet: null }))
 }
 
 export function openSheet(name: string, props?: Record<string, unknown>) {
@@ -469,13 +505,14 @@ export async function respondApproval(
   a: Pick<RemoteApproval, 'requestId' | 'threadId'>,
   decision: ApprovalRespondParams['decision'],
   scope: NonNullable<ApprovalRespondParams['scope']> = 'once',
-  label?: string
+  label?: string,
+  choice?: string
 ) {
   const words = label ?? (decision === 'deny' ? t('app.denied') : t('app.allowedOnce'))
   const r = await act('approvals.respond', {
     requestId: a.requestId,
     decision,
-    ...(decision === 'allow' ? { scope } : {}),
+    ...(decision === 'allow' ? { scope, ...(choice ? { choice } : {}) } : {}),
   })
   if (!r) return undefined
   if (r.status === 'gone') {
@@ -485,7 +522,7 @@ export async function respondApproval(
     markResolved(a.requestId, { by: 'phone', label: t('app.fromPhone', { words }), threadId: a.threadId })
     toast(t('app.fromPhone', { words }))
   }
-  invalidate(['approvals.list', 'status', 'cowork.get', 'sessions.list'])
+  invalidate(['approvals.list', 'status', 'cowork.get', 'rooms.get', 'sessions.list'])
   return r
 }
 
@@ -557,7 +594,16 @@ export function notYet(what = t('app.this')) {
 let noticeSeq = 0
 let pushTimer: ReturnType<typeof setTimeout> | null = null
 
+/** Whether a notice's conversation is the one being looked at. */
+function onScreen(to?: Route) {
+  const { route } = app.get()
+  if (!to || !('id' in to) || !('id' in route) || document.visibilityState === 'hidden') return false
+  return to.name === route.name && to.id === route.id
+}
+
 export function addNotice(n: Omit<Notice, 'id' | 'at' | 'unread'>, push = true) {
+  // The end of a run needs no word when its result is on the screen.
+  if ((n.kind === 'run' || n.kind === 'room') && onScreen(n.route)) return
   const notice: Notice = { ...n, id: `n${++noticeSeq}`, at: Date.now(), unread: true }
   app.set((s) => ({ notices: [notice, ...s.notices].slice(0, 100) }))
   if (push && app.get().route.name !== 'notifications') {
@@ -585,13 +631,14 @@ const kindOf = (id: string): SessionKind =>
 export function handleEvent(e: RemoteEvent) {
   switch (e.type) {
     case 'approval.requested':
-      invalidate(['approvals.list', 'status', 'sessions.list', 'cowork.get'])
+      invalidate(['approvals.list', 'status', 'sessions.list', 'cowork.get', 'rooms.get'])
       addNotice({
         kind: 'approval',
         title: t('notifications.approval'),
         body: t('app.wantsToUse', { tool: e.toolName }),
         route: { name: e.kind ?? kindOf(e.threadId), id: e.threadId },
-        requestId: e.requestId,
+        // The id puts Allow and Deny on the banner itself.
+        ...(e.openToAnswer ? {} : { requestId: e.requestId }),
       })
       break
     case 'ask.requested':
@@ -648,9 +695,11 @@ export function handleEvent(e: RemoteEvent) {
       if (e.type === 'stream.tool') invalidate([`cowork.changes`, 'cowork.activity'])
       if (out.finished) {
         const { id } = out.finished
-        void refresh([threadKey(id), 'cowork.get', 'cowork.changes', 'cowork.activity', 'thread.queue', 'rooms.get']).then(() =>
+        void refresh([threadKey(id), 'cowork.get', 'cowork.changes', 'cowork.activity', 'thread.queue', 'rooms.get']).then(() => {
           dropStream(id)
-        )
+          // The context and speed of the reply that is stored by now.
+          invalidate(['chat.details'])
+        })
       }
       break
     }
@@ -671,7 +720,8 @@ export function handleEvent(e: RemoteEvent) {
       invalidate(['status', 'sessions.list', `${e.kind === 'room' ? 'rooms' : e.kind}.get`])
       break
     case 'run.finished':
-      invalidate(['status', 'sessions.list', 'thread.messages', 'cowork.get', 'rooms.get'])
+      // What it asked for can no longer be allowed.
+      invalidate(['approvals.list', 'status', 'sessions.list', 'thread.messages', 'cowork.get', 'rooms.get'])
       addNotice(
         {
           kind: e.kind === 'room' ? 'room' : 'run',

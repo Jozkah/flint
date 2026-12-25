@@ -250,8 +250,8 @@ const SPECIAL_MENTION_COLORS: Record<string, string> = {
   // `--primary`), so @user always matches whatever accent is set.
   user: 'var(--primary)',
   you: 'var(--primary)',
-  moderator: '#64748b', // slate: the moderator model
-  mod: '#64748b',
+  moderator: 'var(--slate)', // slate: the moderator model
+  mod: 'var(--slate)',
 }
 
 /**

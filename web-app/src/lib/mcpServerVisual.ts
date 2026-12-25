@@ -7,7 +7,7 @@ const SERVER_COLORS = [
   '#2ead33',
   '#0891b2',
   '#f59e0b',
-  '#64748b',
+  'var(--slate)',
   '#ec4899',
   '#10b981',
 ]

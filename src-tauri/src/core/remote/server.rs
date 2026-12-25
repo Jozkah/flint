@@ -53,7 +53,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
 use super::auth::Device;
-use super::hub::{event_matches, ClaimError, RemoteHub, RpcReject};
+use super::hub::{computer_name, event_matches, ClaimError, RemoteHub, RpcReject};
 use super::preview;
 use super::static_files;
 use super::uploads::{UploadError, CHUNK_SIZE};
@@ -513,12 +513,23 @@ async fn route(
             match hub.claim_pairing(peer, &body.code, &body.device_name) {
                 Ok(c) => json_resp(
                     StatusCode::OK,
-                    json!({ "status": "pending", "pollId": c.poll_id, "confirmNumber": c.confirm_number }),
+                    json!({
+                        "status": "pending",
+                        "pollId": c.poll_id,
+                        "confirmNumber": c.confirm_number,
+                        // Only the link carries it; a typed code learns it here.
+                        "computerName": computer_name(),
+                    }),
                 ),
                 Err(ClaimError::RateLimited) => error(
                     StatusCode::TOO_MANY_REQUESTS,
                     "rate_limited",
                     "Too many attempts; try again later",
+                ),
+                Err(ClaimError::CodeLocked) => error(
+                    StatusCode::UNAUTHORIZED,
+                    "code_locked",
+                    "Too many wrong codes were typed; show a new one on the computer",
                 ),
                 Err(ClaimError::InvalidCode) => error(
                     StatusCode::UNAUTHORIZED,

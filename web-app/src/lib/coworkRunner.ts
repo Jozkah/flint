@@ -12,7 +12,11 @@ import {
 import {
   detectLoop,
   loopFinalTurnNote,
+  loopSteerNote,
   loopStopNotice,
+  newLoopRecovery,
+  takeLoopRecovery,
+  type LoopRecovery,
   type ObservedCall,
 } from '@/lib/runLoopGuard'
 import {
@@ -333,6 +337,12 @@ export type RunDeps = {
   /** Monotonic ids for the assistant messages this run appends. */
   nextMessageId: () => string
   /**
+   * A step's calls, before the first of them runs. They run one at a time, so
+   * the others wait. The returned function is called once none will run any
+   * more, whatever ended the step.
+   */
+  onCallsQueued?: (callIds: string[]) => () => void
+  /**
    * Input the user typed while this run was working, handed over at a safe
    * boundary: before a model call, after every tool result of the previous
    * step, and when the model is about to hand back its answer. Returns the
@@ -434,6 +444,8 @@ type RunState = {
   messages: UIMessage[]
   /** Every tool call this run made, for the loop guard. AH-029/AH-030. */
   observed: ObservedCall[]
+  /** How often the loop guard has already steered this run. */
+  loopRecovery: LoopRecovery
   step: number
   // Not a running sum of each step's `total_tokens`: every step replays the whole
   // conversation, so summing totals charges the same context once per step.
@@ -923,6 +935,7 @@ async function runToolCalls(
         error: outcome.output,
         path: pathOf(call.input),
         after: undefined,
+        step: st.step,
       })
       if (await yieldToSteering(index)) break
       continue
@@ -944,6 +957,7 @@ async function runToolCalls(
       after: outcome.diff,
       result:
         typeof outcome.output === 'string' ? outcome.output : undefined,
+      step: st.step,
     })
     if (await yieldToSteering(index)) break
   }
@@ -951,7 +965,11 @@ async function runToolCalls(
 }
 
 /**
- * Stop a run that has stopped getting anywhere. AH-029/AH-030.
+ * Steer, then stop, a run that has stopped getting anywhere. AH-029/AH-030.
+ *
+ * A trip first costs the run nothing but a note to change course, sent with the
+ * step's other harness notes; only a run that keeps looping after that is
+ * stopped.
  *
  * Counted from what happened rather than asked of the model: a model in a
  * loop is the one most likely to insist it is about to finish, so the
@@ -972,6 +990,18 @@ async function guardLoop(
   // not write.
   const last = result.toolCalls[result.toolCalls.length - 1]
   const lastOutcome = last ? outcomes.get(last.toolCallId) : undefined
+  if (
+    last &&
+    lastOutcome &&
+    takeLoopRecovery(st.loopRecovery, loop, st.observed)
+  ) {
+    st.observed = []
+    outcomes.set(last.toolCallId, {
+      ...lastOutcome,
+      note: [lastOutcome.note, loopSteerNote(loop)].filter(Boolean).join(' '),
+    })
+    return null
+  }
   if (last && lastOutcome) {
     outcomes.set(last.toolCallId, {
       ...lastOutcome,
@@ -1063,6 +1093,7 @@ export async function runTurn(opts: RunTurnOptions): Promise<RunOutcome> {
   const st: RunState = {
     messages: [...opts.messages],
     observed: [],
+    loopRecovery: newLoopRecovery(),
     step: 0,
     spend: newSpend(opts.sessionTokens ?? 0),
     usage: null,
@@ -1100,7 +1131,18 @@ export async function runTurn(opts: RunTurnOptions): Promise<RunOutcome> {
     if (duplicate) return duplicate
     for (const call of result.toolCalls) opts.seenCallIds?.add(call.toolCallId)
 
-    const { outcomes, steeringPending } = await runToolCalls(st, deps, signal, result)
+    // A refused call never runs, so it never waits either.
+    const waiting = result.toolCalls.filter((c) => c.invalid === undefined)
+    const release =
+      waiting.length > 0
+        ? deps.onCallsQueued?.(waiting.map((c) => c.toolCallId))
+        : undefined
+    const { outcomes, steeringPending } = await runToolCalls(
+      st,
+      deps,
+      signal,
+      result
+    ).finally(() => release?.())
     withAgentOutcomes(result, outcomes)
     if (result.toolCalls.length > 0 && !signal.aborted) {
       try {

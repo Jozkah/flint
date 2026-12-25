@@ -117,7 +117,7 @@ function AppearancePage() {
 function ReasoningPage() {
   const reason = useApp((st) => st.composer.reason)
   return <>
-    <Grp cap={t('settings.reasoning.newChats')}><IRow label={t('settings.reasoning.label')} val={reason === 'auto' ? t('chat.auto') : reason === 'on' ? t('common.on') : t('common.off')} onClick={() => openSheet('reason', { for: 'home' })} /></Grp>
+    <Grp cap={t('settings.reasoning.newChats')}><IRow label={t('settings.reasoning.label')} val={reason === 'on' ? t('common.on') : reason === 'off' ? t('common.off') : t('chat.auto')} onClick={() => openSheet('reason', { for: 'home' })} /></Grp>
     <Grp foot={t('settings.reasoning.foot')}>{readOnly(t('settings.reasoning.budget'), t('settings.reasoning.desktopSetting'), t('settings.readOnlyPhone'))}</Grp>
   </>
 }

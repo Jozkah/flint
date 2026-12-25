@@ -1,6 +1,7 @@
 //! OpenAI `tools` array entries for the built-in tools, one per BUILTIN_TOOLS
-//! entry. These are advertised to the model when a project is active; execution
-//! is dispatched by `handlers::execute_builtin` and gated by `gate`.
+//! entry, `git_read`'s in a list of its own. These are advertised to the model
+//! when a project is active; execution is dispatched by
+//! `handlers::execute_builtin` and gated by `gate`.
 //!
 //! The descriptions here are model instructions, not API documentation: they
 //! steer *when* to reach for each tool, when not to, the validation rules a call
@@ -45,6 +46,9 @@ const BROWSER_DESCRIPTION: &str = "Drive a real browser against a web app runnin
 /// there; theirs is filled in here (per platform for `bash`).
 const BUILTIN_SCHEMAS_JSON: &str = include_str!("schemas/builtin.json");
 
+/// The entries for tools only a subagent is given: `schemas/subagent.json`.
+const SUBAGENT_SCHEMAS_JSON: &str = include_str!("schemas/subagent.json");
+
 /// Tools that only work on Windows (each answers "works on Windows only"
 /// elsewhere). They are not advertised on other platforms, so a model there
 /// does not spend a turn finding that out.
@@ -80,6 +84,15 @@ pub fn builtin_tool_schemas() -> Vec<Value> {
         function["description"] = Value::String(description);
     }
     schemas.into_iter().chain(browser_tool_schemas()).collect()
+}
+
+/// Schemas a surface offers only to a subagent whose allowlist names them.
+///
+/// Kept out of [`builtin_tool_schemas`] because every surface advertises that
+/// whole list to its main agent, and `git_read` there would only repeat part
+/// of `git`.
+pub fn subagent_only_schemas() -> Vec<Value> {
+    serde_json::from_str(SUBAGENT_SCHEMAS_JSON).unwrap_or_default()
 }
 
 /// Said by every browser tool's description. Kept word for word in step with
@@ -151,6 +164,7 @@ mod tests {
         // rather than being silently unadvertised.
         // Per platform: the Windows-only tools are advertised on Windows only.
         assert_eq!(schemas.len(), if cfg!(windows) { 62 } else { 62 - WINDOWS_ONLY_TOOLS.len() });
+        let schemas: Vec<Value> = schemas.into_iter().chain(subagent_only_schemas()).collect();
         assert_eq!(WINDOWS_ONLY_TOOLS.len(), 9);
         for schema in &schemas {
             assert_eq!(schema["type"], "function");
@@ -170,6 +184,19 @@ mod tests {
         names.sort_unstable();
         expected.sort_unstable();
         assert_eq!(names, expected);
+    }
+
+    /// A run that holds `git` has no use for its read half, so `git_read` is
+    /// not in the list every surface advertises from: only a surface that asks
+    /// for the subagent list can hand it out.
+    #[test]
+    fn git_read_is_only_in_the_subagent_list() {
+        let names = |schemas: Vec<Value>| -> Vec<String> {
+            schemas.iter().map(|s| s["function"]["name"].as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(names(subagent_only_schemas()), ["git_read"]);
+        assert!(!names(builtin_tool_schemas()).contains(&"git_read".to_string()));
+        assert!(!names(search_tool_schemas()).contains(&"git_read".to_string()));
     }
 
     /// The Windows-only list is exactly the tools whose description says so.
@@ -217,7 +244,7 @@ mod tests {
     /// an empty or malformed shape.
     #[test]
     fn every_schema_is_well_formed() {
-        for schema in builtin_tool_schemas() {
+        for schema in builtin_tool_schemas().into_iter().chain(subagent_only_schemas()) {
             let f = &schema["function"];
             let name = f["name"].as_str().expect("name is a string");
             let desc = f["description"].as_str().expect("description is a string");

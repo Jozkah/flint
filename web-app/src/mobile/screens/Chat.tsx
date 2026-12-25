@@ -4,7 +4,7 @@ import { TopThread } from '../shell/TopBar'
 import { Composer } from '../shell/Composer'
 import { I } from '../ui/icons'
 import { Empty, Loading } from '../ui/bits'
-import { AssistantMessage, UserBubble, VersionNav } from '../ui/messages'
+import { AssistantMessage, Notes, UserBubble, VersionNav } from '../ui/messages'
 import { PendingBubble, QueueBar, ResolvedLine, StreamingMessage } from '../ui/live'
 import { ApprovalCard } from '../ui/ApprovalCard'
 import { PromptCard } from '../ui/PromptCard'
@@ -157,6 +157,7 @@ export default function Chat({ id }: { id: string }) {
           m.role === 'user' ? (
             <Fragment key={m.id}>
               <UserBubble text={m.text} attachments={m.attachments} />
+              <Notes items={m.notes} />
               <div className="macts user">
                 <button type="button" className="ib" aria-label={t('chat.messageActions')} onClick={() => openSheet('msgmenu', { id, messageId: m.id, text: m.text, role: 'user' })}>
                   <I n="more" />

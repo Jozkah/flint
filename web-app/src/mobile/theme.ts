@@ -1,10 +1,23 @@
 // Light and dark follow the phone (or the choice in Settings › Appearance);
-// the accent follows the computer's (`appearance.get`), applied as the same
-// inline variables the desktop writes (lib/accent.ts).
+// the accent and the dark colours follow the computer's (`appearance.get`):
+// the accent as the same inline variables the desktop writes (lib/accent.ts),
+// the colours as the `.warm` class (styles/tokens.css).
 import type { AppearanceResult } from '@/lib/remote/protocol'
 import { app, client } from './state/app'
 
 let accent: AppearanceResult['vars'] | null = null
+const WARM_KEY = 'flint-remote-warm'
+/** The computer's dark colours, remembered from its last answer so the phone
+ * opens in them; classic until a computer has said otherwise. */
+let warm = readWarm()
+
+function readWarm(): boolean {
+  try {
+    return localStorage.getItem(WARM_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 let applied: string[] = []
 
 /** Light or dark from the phone (or the saved choice). Exported so the first
@@ -14,6 +27,7 @@ export function apply() {
   const pref = app.get().theme
   const dark = pref === 'dark' || (pref === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
   root.classList.toggle('dark', dark)
+  root.classList.toggle('warm', warm)
   root.style.colorScheme = dark ? 'dark' : 'light'
   for (const k of applied) root.style.removeProperty(k)
   applied = []
@@ -31,7 +45,7 @@ export function apply() {
   }
   document
     .querySelectorAll('meta[name="theme-color"]')
-    .forEach((m) => m.setAttribute('content', dark ? '#0A0B0D' : '#F8F8F8'))
+    .forEach((m) => m.setAttribute('content', dark ? (warm ? '#1B1A19' : '#0A0B0D') : '#F8F8F8'))
 }
 
 export function startTheme() {
@@ -61,7 +75,14 @@ export function startTheme() {
 
 async function loadAccent() {
   try {
-    accent = (await client().rpc('appearance.get', {})).vars
+    const res = await client().rpc('appearance.get', {})
+    accent = res.vars
+    warm = res.darkPalette === 'warm'
+    try {
+      localStorage.setItem(WARM_KEY, warm ? '1' : '0')
+    } catch {
+      // Storage unavailable: the colours still apply for this visit.
+    }
     apply()
   } catch {
     // The default accent.

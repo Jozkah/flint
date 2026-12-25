@@ -6,7 +6,6 @@
 
 import { pt } from './text'
 import { truncate } from '../text'
-import { useAppState } from '@/hooks/useAppState'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useThreads } from '@/hooks/useThreads'
@@ -16,14 +15,17 @@ import {
 } from '@/hooks/useToolApprovalRequests'
 import { useRoomsStore } from '@/lib/rooms/store'
 import { usePrStatusStore } from '@/stores/pr-status-store'
+import { watchChatRuns } from './chatRuns'
 import type { PushNotice, RemoteEvent, SessionKind } from './protocol'
-import { watchIds } from './events'
+import { kindOfConversation, watchIds } from './events'
+import { openToAnswer } from './details'
 import { asksIn } from './appAsks'
 import { appPrompts } from './appPrompts'
 import { useAccessRequests } from '@/lib/accessRequests'
 import { useBrowserAgentPrompt } from '@/hooks/useBrowserAgentPrompt'
 import { useTeamConflictRequests } from '@/hooks/useTeamConflictRequests'
 import { useContextSizeApproval } from '@/hooks/useModelContextApproval'
+import { useChatSessions } from '@/stores/chat-session-store'
 
 export type PushEmit = (event: RemoteEvent) => void
 
@@ -32,14 +34,15 @@ export const pushUrl = (kind: SessionKind, id: string) => `/m/#/${kind}/${encode
 
 const clip = (s: string, n = 60) => truncate(s, n)
 
-export function approvalNotice(a: { requestId: string; toolName: string; threadId: string }, where: { kind: SessionKind; title?: string }): PushNotice {
+export function approvalNotice(a: { requestId: string; toolName: string; threadId: string } & Parameters<typeof openToAnswer>[0], where: { kind: SessionKind; title?: string }): PushNotice {
   return {
     category: 'approval',
     title: pt('approvalWaiting'),
     body: where.title ? `${clip(where.title)}: ${a.toolName}` : a.toolName,
     url: pushUrl(where.kind, a.threadId),
     tag: `approval-${a.requestId}`,
-    requestId: a.requestId,
+    // The id is what puts Allow and Deny on the notification itself.
+    ...(openToAnswer(a) ? {} : { requestId: a.requestId }),
   }
 }
 
@@ -83,7 +86,8 @@ export function runEndNotice(
   ending: { stoppedBy?: string | null; errorText?: string | null } | undefined
 ): PushNotice {
   const failed = !!ending?.errorText
-  const stopped = !failed && !!ending?.stoppedBy
+  // `done` is how a run that finished its work ends.
+  const stopped = !failed && !!ending?.stoppedBy && ending.stoppedBy !== 'done'
   const where = title ? clip(title) : kind === 'chat' ? 'Your chat' : 'Your Cowork session'
   if (failed || stopped) {
     return {
@@ -118,9 +122,14 @@ export function prNotice(prev: PrLike | undefined, next: PrLike, sessionId: stri
 }
 
 function sessionWhere(id: string): { kind: SessionKind; title?: string } {
-  const cw = useCoworkSessions.getState().sessions.find((s) => s.id === id)
-  if (cw) return { kind: 'cowork', title: cw.title }
-  return { kind: 'chat', title: useThreads.getState().threads[id]?.title }
+  const kind = kindOfConversation(id)
+  const title =
+    kind === 'cowork'
+      ? useCoworkSessions.getState().sessions.find((s) => s.id === id)?.title
+      : kind === 'room'
+        ? useRoomsStore.getState().summaries.find((r) => r.id === id)?.title
+        : useThreads.getState().threads[id]?.title
+  return { kind, title }
 }
 
 /** Starts asking for pushes; returns the function that stops it. */
@@ -172,11 +181,12 @@ export function startPushForwarding(emit: PushEmit): () => void {
         }
       }
     ),
-    watchIds(
-      useAppState,
-      (s) => new Set(Object.entries(s.busyThreads).filter(([, b]) => b).map(([id]) => id)),
-      ({ removed }) => removed.forEach((id) => send(runEndNotice('chat', id, sessionWhere(id).title, undefined)))
-    ),
+    watchChatRuns({
+      finished: (id) => {
+        const failed = useChatSessions.getState().sessions[id]?.status === 'error'
+        send(runEndNotice('chat', id, sessionWhere(id).title, failed ? { errorText: 'error' } : undefined))
+      },
+    }),
     useRoomsStore.subscribe((s) => {
       const room = s.room
       if (room && room.status !== roomStatus && room.status === 'awaiting-user') {

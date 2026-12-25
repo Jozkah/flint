@@ -4,7 +4,8 @@ import { Composer } from '../shell/Composer'
 import { accessLabel, modeLabel } from '../shell/labels'
 import { I } from '../ui/icons'
 import { Empty, Loading } from '../ui/bits'
-import { AssistantHeader, Notes, Prose, Reasoning, ToolTimeline, UserBubble } from '../ui/messages'
+import { Prose } from '../ui/markdown'
+import { AssistantHeader, Notes, Reasoning, ToolTimeline, UserBubble } from '../ui/messages'
 import { ApprovalCard } from '../ui/ApprovalCard'
 import { AskCard } from '../ui/AskCard'
 import { PromptCard } from '../ui/PromptCard'
@@ -85,7 +86,6 @@ export default function Cowork({ id }: { id: string }) {
   }, [id, msgs.data])
   const ref = useStickToBottom(messages.length + mine.length + questions.length + pending.length + (stream?.text.length ?? 0) + (stream?.tools.length ?? 0))
   const running = d?.status === 'running' || d?.status === 'waiting' || Boolean(stream && !stream.done)
-  const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')?.id
   const todos = d?.todos ?? []
   const done = todos.filter((t) => t.status === 'completed').length
   const mode = modeLabel(d?.mode ?? 'ask')
@@ -141,7 +141,6 @@ export default function Cowork({ id }: { id: string }) {
         {messages.map((m) => {
           if (m.role === 'user') return <UserBubble key={m.id} text={m.text} attachments={m.attachments} />
           if (m.role !== 'assistant') return null
-          const isLast = m.id === lastAssistant
           return (
             <div key={m.id} style={{ display: 'contents' }}>
               {(m.text || m.reasoning) && (
@@ -153,16 +152,17 @@ export default function Cowork({ id }: { id: string }) {
               )}
               {m.tools && m.tools.length > 0 && <ToolTimeline steps={m.tools} />}
               <Notes items={m.notes} />
-              {isLast && mine.map((a) => <ApprovalCard key={a.requestId} a={a} />)}
             </div>
           )
         })}
-        {!lastAssistant && mine.map((a) => <ApprovalCard key={a.requestId} a={a} />)}
         {pending.map((p) => (
           <PendingBubble key={p.clientId} p={p} />
         ))}
         {stream && <StreamingMessage s={stream} model={d?.model?.id} />}
-        {/* After the reply in flight: the question is what the run stopped on. */}
+        {/* After the reply in flight: these are what the run stopped on. */}
+        {mine.map((a) => (
+          <ApprovalCard key={a.requestId} a={a} />
+        ))}
         {questions.map((a) => (
           <AskCard key={a.requestId} a={a} />
         ))}

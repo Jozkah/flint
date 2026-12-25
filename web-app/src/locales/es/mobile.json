@@ -322,21 +322,24 @@
   "pairing": {
     "who": "«{{computer}}»",
     "declined": "El emparejamiento se rechazó en {{who}}.",
-    "expired": "El código de emparejamiento caducó. Muestra un código QR nuevo en el ordenador y escanéalo de nuevo.",
-    "invalidCode": "Este código de emparejamiento es incorrecto, ha caducado o ya se usó. Muestra un código QR nuevo en el ordenador.",
+    "expired": "El código de emparejamiento caducó. Muestra uno nuevo en el ordenador.",
+    "invalidCode": "Este código es incorrecto, ha caducado o ya se usó. Compruébalo o muestra uno nuevo en el ordenador.",
+    "codeLabel": "Código de emparejamiento",
+    "codeLocked": "Se han escrito demasiados códigos incorrectos. Elige «Código nuevo» en el ordenador y escribe ese.",
+    "tooMany": "Demasiados intentos. Espera unos minutos y vuelve a intentarlo.",
     "unreachable": "No se puede acceder a tu ordenador.",
     "connect": "Conectar con Flint",
     "title": "¿Emparejar con {{who}}?",
     "checkNumber": "Comprueba que este número coincide con el de tu ordenador y confirma allí.",
-    "nameFirst": "Ponle un nombre a este teléfono y confirma en tu ordenador.",
+    "nameFirst": "Ponle un nombre a este dispositivo y confirma en tu ordenador.",
     "confirmationNumber": "Número de confirmación {{number}}",
-    "nameLabel": "Nombre de este teléfono",
+    "nameLabel": "Nombre de este dispositivo",
     "sending": "Enviando…",
     "pair": "Emparejar",
     "waiting": "Esperando a que confirmes en el ordenador…",
-    "removeHint": "Puedes quitar este teléfono cuando quieras en Ajustes › Acceso remoto en tu ordenador.",
-    "unpairedTitle": "Este teléfono no está emparejado",
-    "unpairedBody": "Puede que se haya quitado en el ordenador. Para conectar, abre Flint en tu ordenador, ve a Ajustes › Acceso remoto, elige «Emparejar un teléfono» y escanea el código QR con la cámara de este teléfono.",
+    "removeHint": "Puedes quitar este dispositivo cuando quieras en Ajustes › Acceso remoto en tu ordenador.",
+    "unpairedTitle": "Este dispositivo no está emparejado",
+    "unpairedBody": "En tu ordenador, abre Flint, ve a Ajustes › Acceso remoto y elige «Emparejar un dispositivo». Después escribe el código que aparece.",
     "checkAgain": "Comprobar de nuevo"
   },
   "push": {
@@ -458,7 +461,7 @@
   },
   "settings": {
     "groups": {
-      "phone": "Este teléfono",
+      "phone": "Este dispositivo",
       "general": "General",
       "models": "Modelos y herramientas",
       "advanced": "Avanzado"
@@ -504,19 +507,19 @@
       "foot": "Lo que muestra la lista de notificaciones mientras Flint está abierto en este teléfono."
     },
     "managed": "{{what}} se gestionan en el ordenador.",
-    "unpaired": "Este teléfono ya no está emparejado",
+    "unpaired": "Este dispositivo ya no está emparejado",
     "remote": {
-      "foot": "La escucha, la interfaz de red y la política de aprobación desde teléfonos son ajustes de seguridad y se quedan en el ordenador.",
-      "allowApprovals": "Permitir aprobaciones desde teléfonos",
-      "allowAlways": "Permitir «Permitir siempre» desde teléfonos",
+      "foot": "La escucha, la interfaz de red y la política de aprobación desde dispositivos emparejados son ajustes de seguridad y se quedan en el ordenador.",
+      "allowApprovals": "Permitir aprobaciones desde dispositivos emparejados",
+      "allowAlways": "Permitir «Permitir siempre» desde dispositivos emparejados",
       "nameFoot": "El nombre del dispositivo emparejado pertenece al registro de emparejamiento del ordenador; cambiarlo no está disponible de forma remota.",
       "paired": "Emparejado",
       "reachable": "Accesible mediante",
-      "unpairFoot": "El ordenador olvida este teléfono. Vuelve a emparejar con un código QR nuevo.",
-      "unpair": "Desemparejar este teléfono"
+      "unpairFoot": "El ordenador olvida este dispositivo. Para volver a usar Flint aquí, emparéjalo de nuevo.",
+      "unpair": "Desemparejar este dispositivo"
     },
     "name": "Nombre",
-    "readOnlyPhone": "Solo lectura en este teléfono",
+    "readOnlyPhone": "Solo lectura en este dispositivo",
     "loading": "Cargando…",
     "hw": {
       "os": "Sistema operativo",
@@ -1180,6 +1183,7 @@
     "commandsSkills": "Comandos y skills",
     "effort": "Esfuerzo",
     "effortOwn": "Este modelo dimensiona su propio pensamiento.",
+    "effortDefault": "Predeterminado",
     "effortReset": "Esfuerzo restablecido",
     "reset": "Restablecer",
     "faster": "Más rápido",
@@ -1348,7 +1352,8 @@
       "interrupted": "Interrumpida: reanúdala para continuar",
       "done": "Todo hecho",
       "failed": "Detenida: algo falló",
-      "cancelled": "Cancelada"
+      "cancelled": "Cancelada",
+      "gateFailed": "Las comprobaciones finales fallaron: el trabajo está fusionado pero no verificado"
     },
     "group": {
       "needs-you": "Te necesitan",
@@ -1367,7 +1372,10 @@
       "waiting": "Esperando a {{names}}",
       "queued": "En cola",
       "merged": "Fusionada",
-      "skipped": "Omitida"
+      "skipped": "Omitida",
+      "verifyBlocked": "Terminada, pero la comprobación no pudo decidir",
+      "resolving": "Resolviendo un choque",
+      "waitingSkipped": "Esperando a {{names}}, que se omitió"
     },
     "files_one": "{{count}} archivo, +{{added}} -{{removed}}",
     "files_other": "{{count}} archivos, +{{added}} -{{removed}}",

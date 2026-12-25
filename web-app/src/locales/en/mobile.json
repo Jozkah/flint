@@ -47,7 +47,8 @@
       "interrupted": "Interrupted: resume to continue",
       "done": "All done",
       "failed": "Stopped: something failed",
-      "cancelled": "Cancelled"
+      "cancelled": "Cancelled",
+      "gateFailed": "Final checks failed: the work is merged but not verified"
     },
     "group": {
       "needs-you": "Needs you",
@@ -66,7 +67,10 @@
       "waiting": "Waiting for {{names}}",
       "queued": "Queued",
       "merged": "Merged",
-      "skipped": "Skipped"
+      "skipped": "Skipped",
+      "verifyBlocked": "Finished, but the check could not decide",
+      "resolving": "Resolving a clash",
+      "waitingSkipped": "Waiting for {{names}}, which was skipped"
     },
     "files_one": "{{count}} file, +{{added}} -{{removed}}",
     "files_other": "{{count}} files, +{{added}} -{{removed}}",
@@ -401,21 +405,24 @@
   "pairing": {
     "who": "“{{computer}}”",
     "declined": "Pairing was declined on {{who}}.",
-    "expired": "The pairing code expired. Show a new QR code on the computer and scan it again.",
-    "invalidCode": "This pairing code is wrong, expired or already used. Show a new QR code on the computer.",
+    "expired": "The pairing code expired. Show a new one on the computer.",
+    "invalidCode": "This code is wrong, expired or already used. Check it, or show a new one on the computer.",
+    "codeLabel": "Pairing code",
+    "codeLocked": "Too many wrong codes were typed. Choose New code on the computer and type that one.",
+    "tooMany": "Too many attempts. Wait a few minutes, then try again.",
     "unreachable": "Can't reach your computer.",
     "connect": "Connect to Flint",
     "title": "Pair with {{who}}?",
     "checkNumber": "Check that this number matches the one on your computer, then confirm there.",
-    "nameFirst": "Name this phone, then confirm on your computer.",
+    "nameFirst": "Name this device, then confirm on your computer.",
     "confirmationNumber": "Confirmation number {{number}}",
-    "nameLabel": "Name this phone",
+    "nameLabel": "Name this device",
     "sending": "Sending…",
     "pair": "Pair",
     "waiting": "Waiting for you to confirm on the computer…",
-    "removeHint": "You can remove this phone any time in Settings › Remote access on your computer.",
-    "unpairedTitle": "This phone isn't paired",
-    "unpairedBody": "It may have been removed on the computer. To connect, open Flint on your computer, go to Settings › Remote access, choose Pair a phone and scan the QR code with this phone's camera.",
+    "removeHint": "You can remove this device any time in Settings › Remote access on your computer.",
+    "unpairedTitle": "This device isn't paired",
+    "unpairedBody": "On your computer, open Flint, go to Settings › Remote access and choose Pair a device. Then type the code it shows.",
     "checkAgain": "Check again"
   },
   "push": {
@@ -537,7 +544,7 @@
   },
   "settings": {
     "groups": {
-      "phone": "This phone",
+      "phone": "This device",
       "general": "General",
       "models": "Models & tools",
       "advanced": "Advanced"
@@ -582,19 +589,19 @@
       "foot": "What the Notifications list shows while Flint is open on this phone."
     },
     "managed": "{{what}} are managed on the computer.",
-    "unpaired": "This phone is no longer paired",
+    "unpaired": "This device is no longer paired",
     "remote": {
-      "foot": "Listening, network interface and phone approval policy are security settings and stay on the computer.",
-      "allowApprovals": "Allow approvals from phones",
-      "allowAlways": "Allow “Always allow” from phones",
+      "foot": "Listening, network interface and the approval policy for paired devices are security settings and stay on the computer.",
+      "allowApprovals": "Allow approvals from paired devices",
+      "allowAlways": "Allow “Always allow” from paired devices",
       "nameFoot": "The paired-device name is owned by the computer’s pairing record; renaming it is not exposed remotely.",
       "paired": "Paired",
       "reachable": "Reachable through",
-      "unpairFoot": "The computer forgets this phone. Pair again with a new QR code.",
-      "unpair": "Unpair this phone"
+      "unpairFoot": "The computer forgets this device. To use Flint here again, pair it once more.",
+      "unpair": "Unpair this device"
     },
     "name": "Name",
-    "readOnlyPhone": "Read-only on this phone",
+    "readOnlyPhone": "Read-only on this device",
     "loading": "Loading…",
     "hw": {
       "os": "Operating System",
@@ -1249,6 +1256,7 @@
     "commandsSkills": "Commands & skills",
     "effort": "Effort",
     "effortOwn": "This model sizes its own thinking.",
+    "effortDefault": "Default",
     "effortReset": "Effort reset",
     "reset": "Reset",
     "faster": "Faster",

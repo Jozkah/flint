@@ -172,3 +172,30 @@ export function resolveInRoot(root: string, path: string): string | null {
 
 /** Guard before reading, so an oversized file fails fast instead of hanging. */
 export const MAX_PREVIEW_BYTES = 2 * 1024 * 1024
+
+/**
+ * The response body as text, or null once it passes `max` bytes. Reads the
+ * stream and cancels it at the cap, so a response without a content-length
+ * header never lands in memory whole.
+ */
+export async function readTextCapped(res: Response, max: number): Promise<string | null> {
+  const reader = res.body?.getReader?.()
+  if (!reader) {
+    const text = await res.text()
+    return text.length > max ? null : text
+  }
+  const decoder = new TextDecoder()
+  let received = 0
+  let out = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    received += value.byteLength
+    if (received > max) {
+      void reader.cancel().catch(() => undefined)
+      return null
+    }
+    out += decoder.decode(value, { stream: true })
+  }
+  return out + decoder.decode()
+}

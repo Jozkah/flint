@@ -2,7 +2,8 @@
 // (with the caret), messages on their way, answered approvals, the queue.
 import { useState } from 'react'
 import type { QueuedItem } from '@/lib/remote/protocol'
-import { AssistantHeader, Prose, ToolTimeline, UserBubble } from './messages'
+import { Prose } from './markdown'
+import { AssistantHeader, ToolTimeline, UserBubble } from './messages'
 import { I } from './icons'
 import { retrySend } from '../state/app'
 import { insertIntoComposer } from '../state/attachments'
@@ -22,7 +23,7 @@ export function StreamingMessage({ s, model, timeline = true }: { s: LiveStream;
       )}
       {thinking && s.reasoning && <div className="prose muted" style={{ fontSize: 12.5 }}>{s.reasoning}</div>}
       {timeline && s.tools.length > 0 && <ToolTimeline steps={s.tools} />}
-      <Prose text={s.text} tail={s.done ? undefined : <span className="caret" data-testid="caret" aria-hidden />} />
+      <Prose text={s.text} streaming={!s.done} />
     </div>
   )
 }

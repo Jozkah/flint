@@ -689,6 +689,24 @@ export const GIT_SUBCOMMANDS: Readonly<Record<string, GitSubHandler>> = {
   ...NETWORK,
 }
 
+const PATH_READERS = new Set([
+  'log', 'diff', 'show', 'status', 'ls-files', 'ls-tree', 'blame', 'rev-list', 'shortlog',
+])
+const TEXT_FLAGS = new Set([
+  '-S', '-G', '-O', '-L', '--grep', '--author', '--committer', '--format',
+])
+
+/**
+ * `['log', '-- src/logs']` means `['log', '--', 'src/logs']`. The same rule as
+ * `split_glued_path` in `tools/git_tool.rs`, which runs the call.
+ */
+function splitGluedPath(sub: string, args: string[]): void {
+  if (!PATH_READERS.has(sub) || args.includes('--') || args.length < 2) return
+  const path = /^-- \s*(\S+)\s*$/.exec(args[args.length - 1])?.[1]
+  if (!path || TEXT_FLAGS.has(args[args.length - 2])) return
+  args.splice(-1, 1, '--', path)
+}
+
 function gitPlan(input: string[]): GitPlanResult {
   const args = [...input]
   while (args[0] === '--no-pager') args.shift()
@@ -700,6 +718,7 @@ function gitPlan(input: string[]): GitPlanResult {
       error: `global options before the subcommand (\`${sub}\`) are not allowed`,
     }
   }
+  splitGluedPath(sub, args)
   const rest = args.slice(1)
   const denied = denyCommonGit(sub, rest)
   if (denied) return { ok: false, error: denied }

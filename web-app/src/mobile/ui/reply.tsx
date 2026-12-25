@@ -69,8 +69,8 @@ export function ContextCard({
       </div>
       <div className="sbar" aria-hidden>
         {c.segments.map((s) => <i key={s.id} style={{ width: `${pct(s.tokens)}%`, background: s.color }} />)}
-        {buffer > 0 && <i style={{ width: `${pct(buffer)}%`, background: '#71717a' }} />}
-        {win && <i style={{ flex: 1, background: '#3f3f46' }} />}
+        {buffer > 0 && <i style={{ width: `${pct(buffer)}%`, background: 'var(--color-zinc-500, #71717a)' }} />}
+        {win && <i style={{ flex: 1, background: 'var(--color-zinc-700, #3f3f46)' }} />}
       </div>
       <div className="kv">
         <span>{until !== null ? t('reply.untilCompact', { count: compact(until) }) : c.autoCompactOn ? '' : t('reply.compactOff')}</span>
@@ -90,10 +90,10 @@ export function ContextCard({
           </div>
         ))}
         {buffer > 0 && (
-          <div><span className="sq" style={{ background: '#71717a' }} />{t('reply.buffer')}<span className="muted" style={{ marginLeft: 'auto' }}>{compact(buffer)}</span><span className="muted" style={{ width: 40, textAlign: 'right' }}>{share(buffer)}</span></div>
+          <div><span className="sq" style={{ background: 'var(--color-zinc-500, #71717a)' }} />{t('reply.buffer')}<span className="muted" style={{ marginLeft: 'auto' }}>{compact(buffer)}</span><span className="muted" style={{ width: 40, textAlign: 'right' }}>{share(buffer)}</span></div>
         )}
         {win && (
-          <div><span className="sq" style={{ background: '#3f3f46' }} />{t('reply.free')}<span className="muted" style={{ marginLeft: 'auto' }}>{compact(free)}</span><span className="muted" style={{ width: 40, textAlign: 'right' }}>{share(free)}</span></div>
+          <div><span className="sq" style={{ background: 'var(--color-zinc-700, #3f3f46)' }} />{t('reply.free')}<span className="muted" style={{ marginLeft: 'auto' }}>{compact(free)}</span><span className="muted" style={{ width: 40, textAlign: 'right' }}>{share(free)}</span></div>
         )}
       </div>
       {speed?.last ? <Kv k={t('reply.last')} v={tps(speed.last)} /> : null}

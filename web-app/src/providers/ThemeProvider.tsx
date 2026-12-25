@@ -21,10 +21,13 @@ export function ThemeProvider() {
   const isDark = useTheme((s) => s.isDark)
   const setIsDark = useTheme((s) => s.setIsDark)
   const activeTheme = useTheme((s) => s.activeTheme)
+  const darkPalette = useTheme((s) => s.darkPalette)
 
   useEffect(() => {
     const root = document.documentElement
     root.classList.toggle('dark', isDark)
+    // Only matters under .dark; kept on in light so switching back is instant.
+    root.classList.toggle('warm', darkPalette === 'warm')
     // index.html paints the first frame with inline values; from here the
     // stylesheet's html background and .dark color-scheme take over.
     root.style.removeProperty('background')
@@ -44,7 +47,7 @@ export function ThemeProvider() {
       invokeCommand('set_gtk_prefer_dark', { dark: isDark })
         .catch((err) => console.error('set_gtk_prefer_dark failed:', err))
     }
-  }, [isDark])
+  }, [isDark, darkPalette])
 
   useEffect(() => {
     let cancelled = false

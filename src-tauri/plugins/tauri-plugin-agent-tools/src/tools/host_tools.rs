@@ -574,14 +574,16 @@ pub fn masked_failure(output: &str) -> Option<(i32, String)> {
         .find(|code| *code != 0);
     // Likewise an error record is the `+ CategoryInfo` / `+ FullyQualifiedErrorId`
     // line PowerShell prints, not a mention of the exception name in prose.
-    let native_error = output.lines().any(|line| {
+    // `NativeCommandError` is not one: a program that succeeded and wrote to
+    // stderr under `2>&1` prints it too. `proc::located` judges those by the
+    // program's exit code.
+    let error_record = output.lines().any(|line| {
         let line = line.trim_start();
         (line.starts_with("+ CategoryInfo") || line.starts_with("+ FullyQualifiedErrorId"))
-            && (line.contains("NativeCommandError")
-                || line.contains("UnauthorizedAccessException")
+            && (line.contains("UnauthorizedAccessException")
                 || line.contains("ItemNotFoundException"))
     });
-    let (code, what) = match (reported, native_error) {
+    let (code, what) = match (reported, error_record) {
         (Some(code), _) => (
             i32::try_from(code).unwrap_or(1),
             format!("a command inside it exited with {code}"),
@@ -1300,8 +1302,11 @@ mod missing_hint_tests {
         assert_eq!(code, 2);
         assert!(note.contains("[shell: reported exit 0, but"), "{note}");
         assert!(note.contains("carries exit 2"), "{note}");
-        let (code, _) = masked_failure("+ FullyQualifiedErrorId : NativeCommandError\n[exit 0]").unwrap();
+        let (code, _) =
+            masked_failure("+ CategoryInfo : ObjectNotFound: (a:b) [], ItemNotFoundException\n[exit 0]").unwrap();
         assert_eq!(code, 1);
+        // Text on stderr alone says nothing about the program's exit code.
+        assert!(masked_failure("+ FullyQualifiedErrorId : NativeCommandError\nOK\nexit=0\n[exit 0]").is_none());
 
         // Only the real marker line is rewritten: not an echoed one mid-line,
         // and a truncation note after it stays.

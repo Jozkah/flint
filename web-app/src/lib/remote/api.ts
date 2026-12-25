@@ -55,6 +55,8 @@ export type RemoteDevice = {
 
 export type RemotePairing = {
   code: string
+  /** Eight digits, to type in a browser instead of opening the link. */
+  typedCode: string
   expiresInMs: number
   url: string
 }

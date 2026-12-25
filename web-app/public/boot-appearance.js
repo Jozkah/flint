@@ -30,9 +30,12 @@
         : window.matchMedia
           ? window.matchMedia('(prefers-color-scheme: dark)').matches
           : !!(b && b.dark)))
+  // The dark theme's colours: warm charcoal unless the user chose classic.
+  var warm = !(b && b.darkPalette === 'classic')
   if (dark) d.classList.add('dark')
+  if (warm) d.classList.add('warm')
   d.style.colorScheme = dark ? 'dark' : 'light'
-  d.style.background = dark ? '#0a0b0d' : '#f8f8f8'
+  d.style.background = dark ? (warm ? '#1b1a19' : '#0a0b0d') : '#f8f8f8'
   if (!b) return
   var vars = b.vars && b.vars[dark ? 'dark' : 'light']
   if (vars)

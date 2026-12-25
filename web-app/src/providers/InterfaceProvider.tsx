@@ -32,6 +32,7 @@ export function InterfaceProvider() {
   const increaseContrast = useInterfaceSettings((s) => s.increaseContrast)
   const isDark = useTheme((s) => s.isDark)
   const activeTheme = useTheme((s) => s.activeTheme)
+  const darkPalette = useTheme((s) => s.darkPalette)
 
   // Apply interface settings on mount and when they change
   useEffect(() => {
@@ -78,13 +79,14 @@ export function InterfaceProvider() {
       buildBootAppearance({
         theme: activeTheme,
         isDark,
+        darkPalette,
         accent,
         fontSize,
         reduceMotion,
         increaseContrast,
       })
     )
-  }, [activeTheme, isDark, accent, fontSize, reduceMotion, increaseContrast])
+  }, [activeTheme, isDark, darkPalette, accent, fontSize, reduceMotion, increaseContrast])
 
   useEffect(() => {
     releasePreload()

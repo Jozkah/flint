@@ -817,7 +817,7 @@ pub fn staged(repo: &Path) -> Result<Staged, VcsError> {
             .unwrap_or(0)
     };
     let raw = git(repo, &["diff", "--no-ext-diff", "--no-textconv", "--cached"]).unwrap_or_default();
-    let scrubbed = tauri_plugin_agent_tools::harness_error::scrub(&raw);
+    let scrubbed = tauri_plugin_agent_tools::harness_error::redact(&raw);
     let kept: String = scrubbed.chars().take(MAX_DIFF_CHARS).collect();
     let truncated = kept.chars().count() < scrubbed.chars().count();
     let unstaged: Vec<String> = git(repo, &["diff", "--no-ext-diff", "--no-textconv", "--name-only"])
@@ -891,7 +891,7 @@ pub fn check_message(message: &str, staged: &Staged) -> Result<String, VcsError>
             ));
         }
     }
-    if tauri_plugin_agent_tools::harness_error::scrub(trimmed) != trimmed {
+    if tauri_plugin_agent_tools::harness_error::redact(trimmed) != trimmed {
         return Err(VcsError::new(
             VcsErrorKind::BadMessage,
             "the message carries something that looks like a credential",
@@ -1759,6 +1759,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// The writer sees the staged diff up to its own limit, not its first lines.
+    #[test]
+    fn a_staged_diff_longer_than_an_error_message_is_shown_whole() {
+        let (base, work) = pair("long-diff");
+        let lines: String = (0..200).map(|n| format!("line number {n}\n")).collect();
+        std::fs::write(work.join("file.txt"), lines).unwrap();
+        run(&work, &["add", "file.txt"]);
+        let change = staged(&work).unwrap();
+        assert!(change.diff.contains("line number 199"), "{}", change.diff);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// AH-159: the staged change is what the message describes, and a message
     /// about anything else is refused.
     #[test]
@@ -1785,6 +1797,10 @@ mod tests {
         let good = check_message("fix(file): keep the second line\n\nIt was dropped.", &change)
             .expect("a message about this change");
         assert!(good.starts_with("fix(file)"));
+
+        // However long its body is: length is not a credential.
+        let long = format!("fix(file): keep the second line\n\n{}", "It was dropped again. ".repeat(60));
+        assert_eq!(check_message(&long, &change).expect("a long body"), long.trim());
 
         // The ones that would be wrong about it are not.
         assert_eq!(check_message("", &change).unwrap_err().kind, VcsErrorKind::BadMessage);
