@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  projectListDir,
-  projectReadFile,
-} from '@janhq/tauri-plugin-agent-tools-api'
 import { useServiceHub } from '@/hooks/useServiceHub'
 import { toAssetUrl } from '@/lib/assetPath'
 import { readTextBounded } from '@/lib/boundedRead'
+import { desktopReads, serverReads } from '@/lib/codePanelReads'
 import { resolveInRoot } from '@/lib/coworkPreview'
 import { errorText } from '@/lib/errorText'
 import {
@@ -29,6 +26,8 @@ type Options = {
   /** The attached project root, or null. */
   folder: string | null
   sessionKey: string | null
+  /** The session runs on the server, which reads its files by session id. */
+  serverSession?: boolean
   /** The session sandbox; null while its lookup is still running. */
   workspacePath: string | null
   /** Where hand edits are saved; a Review only save lives in the sandbox. */
@@ -48,6 +47,7 @@ type Options = {
 export function useCodePanelFiles({
   folder,
   sessionKey,
+  serverSession = false,
   workspacePath,
   editDestination,
   userEdits,
@@ -57,6 +57,10 @@ export function useCodePanelFiles({
   t,
 }: Options) {
   const serviceHub = useServiceHub()
+  const reads = useMemo(
+    () => (serverSession && sessionKey ? serverReads(sessionKey) : desktopReads),
+    [serverSession, sessionKey]
+  )
   const [dataFolder, setDataFolder] = useState<string | null>(null)
   const [dirs, setDirs] = useState<Map<string, DirState>>(new Map())
   const [files, setFiles] = useState<Map<string, FileState>>(new Map())
@@ -135,7 +139,7 @@ export function useCodePanelFiles({
       const gen = currentGen.current
       setDir(gen, rel, { status: 'loading' })
       try {
-        const listing = await projectListDir(dataFolder, folder, rel)
+        const listing = await reads.listDir(dataFolder, folder, rel)
         setDir(gen, rel, {
           status: 'ready',
           entries: listing.entries,
@@ -145,7 +149,7 @@ export function useCodePanelFiles({
         setDir(gen, rel, dirErrorState(errorText(e)))
       }
     },
-    [folder, dataFolder, setDir]
+    [folder, dataFolder, reads, setDir]
   )
 
   /**
@@ -215,7 +219,7 @@ export function useCodePanelFiles({
 
       if (!folder || !dataFolder) return null
       try {
-        const file = await projectReadFile(
+        const file = await reads.readFile(
           dataFolder,
           folder,
           tab.path,
@@ -234,7 +238,7 @@ export function useCodePanelFiles({
         return projectReadErrorState(errorText(e))
       }
     },
-    [folder, projectKey, sessionKey, workspacePath, dataFolder, sandboxCopyOf, t]
+    [folder, projectKey, sessionKey, workspacePath, dataFolder, reads, sandboxCopyOf, t]
   )
 
   const loadFile = useCallback(

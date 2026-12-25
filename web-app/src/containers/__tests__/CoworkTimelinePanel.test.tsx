@@ -5,7 +5,12 @@ import type { EventEnvelope } from '@/lib/eventLog'
 const h = vi.hoisted(() => ({
   pages: new Map<string, EventEnvelope[]>(),
   fail: new Set<string>(),
+  served: false,
   diff: '--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,1 @@\n-# Old\n+# New\n',
+}))
+vi.mock('@/lib/platform/utils', async (original) => ({
+  ...(await original<typeof import('@/lib/platform/utils')>()),
+  isServedByFlint: () => h.served,
 }))
 vi.mock('@/lib/eventLog', () => ({
   listEvents: vi.fn(async (session: string, after: number) => {
@@ -32,6 +37,7 @@ vi.mock('@/containers/CoworkSidePanel', () => ({
 }))
 
 import { CoworkTimelinePanel } from '@/containers/CoworkTimelinePanel'
+import { listEvents } from '@/lib/eventLog'
 
 let seq = 0
 const env = (session: string, kind: string, payload: Record<string, unknown>, invocation = ''): EventEnvelope => ({
@@ -59,6 +65,7 @@ beforeEach(() => {
   seq = 0
   h.pages.clear()
   h.fail.clear()
+  h.served = false
   h.pages.set('s1', [
     env('s1', 'run.started', { model: 'm' }),
     env('s1', 'tool.requested', { call: 'c1', tool: 'read', phase: 'requested', agent: 'main', summary: 'a.txt' }, 'inv-1'),
@@ -83,6 +90,23 @@ const showAll = () => {
 }
 
 describe('CoworkTimelinePanel', () => {
+  it('reads a server session on a page the server serves', async () => {
+    h.served = true
+    render(<CoworkTimelinePanel sessionId="s1" sessionRemote running={false} onClose={() => {}} />)
+    showAll()
+    await waitFor(() => expect(rows()).toHaveLength(6))
+  })
+
+  it('asks for no log there for a session the server does not run', async () => {
+    h.served = true
+    vi.mocked(listEvents).mockClear()
+    render(<CoworkTimelinePanel sessionId="s1" running onClose={() => {}} />)
+    expect(screen.getByText('Nothing recorded for this session yet.')).toBeInTheDocument()
+    expect(screen.queryByTestId('timeline-replay')).toBeNull()
+    await Promise.resolve()
+    expect(listEvents).not.toHaveBeenCalled()
+  })
+
   it('lists the session\'s events in log order with their state in words', async () => {
     render(<CoworkTimelinePanel sessionId="s1" running={false} onClose={() => {}} />)
     showAll()

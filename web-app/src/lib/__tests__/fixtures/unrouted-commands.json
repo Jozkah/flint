@@ -1,14 +1,17 @@
 {
   "acp_cancel": [
+    "web-app/src/containers/AcpAgentsSettings.tsx (via agentConfigOf)",
     "web-app/src/lib/acp/acpStream.ts"
   ],
   "acp_close": [
     "web-app/src/lib/rooms/participantAgent.ts"
   ],
   "acp_host_tool_reply": [
+    "web-app/src/containers/AcpAgentsSettings.tsx (via agentConfigOf)",
     "web-app/src/lib/acp/acpStream.ts"
   ],
   "acp_permission_reply": [
+    "web-app/src/containers/AcpAgentsSettings.tsx (via agentConfigOf)",
     "web-app/src/lib/acp/acpStream.ts"
   ],
   "acp_probe": [
@@ -16,6 +19,7 @@
     "web-app/src/routes/settings/providers/index.tsx (via AcpAgentsSettings)"
   ],
   "acp_prompt": [
+    "web-app/src/containers/AcpAgentsSettings.tsx (via agentConfigOf)",
     "web-app/src/lib/acp/acpStream.ts"
   ],
   "activate_mcp_server": [
@@ -381,11 +385,6 @@
     "web-app/src/containers/CoworkEventExport.tsx (via inspectEventExport)",
     "web-app/src/lib/eventLog.ts"
   ],
-  "agent_events_list": [
-    "web-app/src/containers/CoworkTimelinePanel.tsx (via listEvents)",
-    "web-app/src/lib/eventLog.ts",
-    "web-app/src/lib/prClaimBackfill.ts (via listEvents)"
-  ],
   "agent_events_record": [
     "web-app/src/hooks/cowork/useCoworkViewState.ts (via recordEvents)",
     "web-app/src/lib/chatRun.ts (via recordEvents)",
@@ -394,14 +393,6 @@
     "web-app/src/lib/cowork/run/streamSink.ts (via recordEvents)",
     "web-app/src/lib/coworkChildRunner.ts (via recordEvents)",
     "web-app/src/lib/eventLog.ts"
-  ],
-  "agent_events_run": [
-    "web-app/src/containers/CoworkTimelinePanel.tsx (via loadRunRecording)",
-    "web-app/src/lib/runReplay.ts"
-  ],
-  "agent_events_runs": [
-    "web-app/src/containers/CoworkTimelinePanel.tsx (via listFinishedRuns)",
-    "web-app/src/lib/runReplay.ts"
   ],
   "agent_extensions_matrix_get": [
     "web-app/src/containers/extensions/EnablementGrid.tsx (via getMatrix)",
@@ -2170,8 +2161,8 @@
   "plugin:agent-tools|project_list_dir": [
     "src-tauri/plugins/tauri-plugin-agent-tools/guest-js/index.ts",
     "web-app/src/containers/CoworkDetailsBody.tsx (via projectListDir)",
-    "web-app/src/hooks/useCodePanelFiles.ts (via projectListDir)",
     "web-app/src/hooks/useCompatManifest.ts (via projectListDir)",
+    "web-app/src/lib/codePanelReads.ts (via projectListDir)",
     "web-app/src/lib/remote/appExtrasCowork.ts (via projectListDir)",
     "web-app/src/lib/safeReferences.ts (via projectListDir)"
   ],
@@ -2180,8 +2171,8 @@
     "web-app/src/containers/CoworkCodePanel.tsx (via projectReadFile)",
     "web-app/src/hooks/cowork/useCoworkFolderScans.ts (via projectReadFile)",
     "web-app/src/hooks/cowork/useCoworkPathActions.ts (via projectReadFile)",
-    "web-app/src/hooks/useCodePanelFiles.ts (via projectReadFile)",
     "web-app/src/hooks/useCompatManifest.ts (via projectReadFile)",
+    "web-app/src/lib/codePanelReads.ts (via projectReadFile)",
     "web-app/src/lib/remote/appExtrasCowork.ts (via projectReadFile)",
     "web-app/src/lib/safeReferences.ts (via projectReadFile)"
   ],
@@ -2830,10 +2821,6 @@
   "thin_client_forget": [
     "web-app/src/mobile/main.tsx (via forgetPin)",
     "web-app/src/mobile/shell.ts"
-  ],
-  "tool_activity_diff": [
-    "web-app/src/containers/CoworkTimelinePanel.tsx (via loadToolDiff)",
-    "web-app/src/lib/toolActivity.ts"
   ],
   "tool_activity_items": [
     "web-app/src/components/shell/nav/CoworkNav.tsx (via loadToolActivity)",

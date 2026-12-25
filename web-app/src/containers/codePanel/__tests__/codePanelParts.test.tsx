@@ -161,6 +161,20 @@ describe('CodeFileNotice', () => {
     expect(h.onReload).toHaveBeenCalledWith(true)
   })
 
+  it('offers no desktop action on a server session', () => {
+    const h = { ...handlers(), onOpenExternally: undefined, canOpenSensitive: false }
+    const { rerender } = render(
+      <CodeFileNotice file={{ status: 'sensitive' }} path="p" {...h} />
+    )
+    expect(screen.getByText('common:codePanel.sensitive')).toBeInTheDocument()
+    expect(screen.queryByText('common:codePanel.openAnyway')).toBeNull()
+    rerender(<CodeFileNotice file={{ status: 'binary' }} path="p" {...h} />)
+    expect(screen.queryByTestId('code-open-external')).toBeNull()
+    rerender(<CodeFileNotice file={{ status: 'oversized', size: 3e6 }} path="p" {...h} />)
+    expect(screen.queryByTestId('code-open-external')).toBeNull()
+    expect(screen.queryByText('common:codePanel.openExternally')).toBeNull()
+  })
+
   it('missing: retry and close', () => {
     const h = handlers()
     render(

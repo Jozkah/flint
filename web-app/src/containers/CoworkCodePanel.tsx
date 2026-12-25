@@ -120,6 +120,8 @@ type Props = {
   /** The session these tabs belong to. Part of the root identity, so a read
    * started for one session can never be applied to another. */
   sessionKey: string | null
+  /** The session runs on the server: read only, through the server. */
+  serverSession?: boolean
   state: CodePanelState | undefined
   /** The session transcript, read only to notice the agent writing an open
    * file. Absent means staleness is never reported, which is correct for a
@@ -176,6 +178,7 @@ export function CoworkCodePanel({
   projectName,
   workspacePath,
   sessionKey,
+  serverSession = false,
   state: stateProp,
   turns,
   onStateChange,
@@ -353,6 +356,7 @@ export function CoworkCodePanel({
   } = useCodePanelFiles({
     folder,
     sessionKey,
+    serverSession,
     workspacePath,
     editDestination: editAccess?.destination,
     userEdits,
@@ -823,7 +827,8 @@ export function CoworkCodePanel({
           onCloseTab={closeActive}
           onAttach={onAttach}
           onChooseAgain={chooseExternalAgain}
-          onOpenExternally={openActiveExternally}
+          onOpenExternally={serverSession ? undefined : openActiveExternally}
+          canOpenSensitive={!serverSession}
         />
       )
     ) : null

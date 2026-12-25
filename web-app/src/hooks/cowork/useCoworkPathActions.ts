@@ -123,10 +123,12 @@ export function useCoworkPathActions({
         treeRoot,
         workspacePath,
         extraFolders,
-        relativeIsProject,
+        // A session the server runs has no sandbox here: its paths are in the
+        // tree it works in, which the server reads for it.
+        relativeIsProject: relativeIsProject || !!session?.remote,
         hasSession: !!session?.id,
       }),
-    [treeRoot, workspacePath, extraFolders, relativeIsProject, session?.id]
+    [treeRoot, workspacePath, extraFolders, relativeIsProject, session?.id, session?.remote]
   )
   const openToolPath = useCallback(
     (path: string, options?: CodeOpenOptions) => {
