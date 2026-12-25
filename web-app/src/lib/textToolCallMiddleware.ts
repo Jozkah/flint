@@ -76,15 +76,20 @@ function convert(text: string, context: Context): (Found & { before: string }) |
     const bare = parseBareCalls(text)
     return bare && { before: '', ...bare }
   }
-  const call = findCall(text)
-  if (!call) return null
-  const { at, inCode } = call
-  const parsed = parseTextToolCalls(text.slice(at), context.types)
-  if (!parsed) return null
-  const rest = inCode ? parsed.rest.replace(/^`+\s*/, '') : parsed.rest
-  // An answer that shows what a call looks like goes on after it.
-  if (rest && (inCode || !parsed.calls.every((call) => runs(call, context)))) return null
-  return { before: inCode ? '' : text.slice(0, at), calls: parsed.calls, rest }
+  for (let place = findCall(text); place; place = findCall(text, place.at + 1)) {
+    const { at, within } = place
+    const parsed = parseTextToolCalls(text.slice(at), context.types)
+    const all = parsed?.calls.every((call) => runs(call, context))
+    if (within === 'words') {
+      // An answer that shows what a call looks like goes on after it.
+      return parsed && (all || !parsed.rest) ? { before: text.slice(0, at), ...parsed } : null
+    }
+    // One in code is shown where the block is closed after words, or words follow.
+    if (!parsed || (within === 'code' ? parsed.rest.replace(/^`+\s*/, '') : parsed.rest)) continue
+    if (within === 'code') return { before: '', calls: parsed.calls, rest: '' }
+    if (all) return { before: text.slice(0, at), calls: parsed.calls, rest: '' }
+  }
+  return null
 }
 
 /** The calls a reply without words ends its thoughts with. Some servers take them for a part of these. */
@@ -219,7 +224,7 @@ export function textToolCallMiddleware(): LanguageModelV3Middleware {
                 const call = findMarker(text) === -1 ? null : findCall(block.shown + text, length)
                 // What is around it goes with a call in code.
                 const from = call
-                  ? call.inCode
+                  ? call.within === 'code'
                     ? 0
                     : call.at - length
                   : text.length - partialMarkerLength(text)
@@ -238,9 +243,9 @@ export function textToolCallMiddleware(): LanguageModelV3Middleware {
                   return
                 }
                 const held = block.captured ?? ''
-                const found = held ? convert(held, context) : null
+                const found = held ? convert(block.shown + held, context) : null
                 if (found) {
-                  emitText(controller, part.id, found.rest)
+                  emitText(controller, part.id, found.before.slice(block.shown.length) + found.rest)
                   controller.enqueue(part)
                   deferred.push(...found.calls)
                 } else {

@@ -121,6 +121,30 @@ async fn an_answer_is_shown_as_it_comes() {
     }
 }
 
+/// A block that shows a call is closed after it. Where nothing follows the call,
+/// the model forgot to close the one before.
+#[tokio::test]
+async fn a_call_is_made_after_code_and_after_one_that_was_shown() {
+    let real = r#"<tool_call>{"name": "look", "arguments": {"q": "x"}}</tool_call>"#;
+    let example = real.replace("\"x\"", "\"for show\"");
+    for words in [
+        "So:\n```js\nlook()\n\n".to_string(),
+        format!("So:\n```\n{example}\n```\nNow:\n"),
+        format!("Like `{example}`. Now: "),
+    ] {
+        let text = format!("{words}{real}");
+        for reply in [in_one_piece(&text), letter_by_letter(&text)] {
+            let (completion, shown) = read(reply, None, &offers("look")).await;
+            assert_eq!(made(&completion), [json!({ "name": "look", "args": { "q": "x" } })], "{words}");
+            assert_eq!((text_of(&completion), &shown), (&json!(words.trim()), &words));
+        }
+    }
+    // One to a tool that is not there may as well be shown.
+    let text = format!("So:\n```\n{}", real.replace("look", "peek"));
+    let (completion, shown) = read(letter_by_letter(&text), None, &offers("look")).await;
+    assert_eq!((made(&completion).len(), shown), (0, text));
+}
+
 #[tokio::test]
 async fn the_words_around_a_call_stay() {
     let hermes = r#"<tool_call>{"name": "look", "arguments": {"q": "x"}}</tool_call>"#;

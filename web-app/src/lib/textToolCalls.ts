@@ -98,9 +98,11 @@ export function findMarker(text: string, from = 0): number {
   return best
 }
 
-/** Whether `text` ends inside of code, a block or a piece in a line. */
-function endsInCode(text: string): boolean {
-  if (text.split('```').length % 2 === 0) return true
+/** Whether `text` ends inside of a code block. */
+const endsInBlock = (text: string): boolean => text.split('```').length % 2 === 0
+
+/** Whether it ends inside of code within a line. */
+function endsInInlineCode(text: string): boolean {
   const line = text.slice(text.lastIndexOf('\n') + 1)
   return line.replace(/```/g, '').split('`').length % 2 === 0
 }
@@ -108,16 +110,20 @@ function endsInCode(text: string): boolean {
 /** How a reply begins that is nothing but code. */
 const CODE_OPENS = /^\s*`{1,3}[\w-]*\s*/
 
+/** A place where a call may begin: among words, in a reply that is nothing but code, or in a code block after words. */
+export type CallPlace = { at: number; within: 'words' | 'code' | 'block' }
+
 /**
- * Where the first call in `text` may begin, from `from` on, and whether it is
- * in code; null for none. One in code after other words is shown, not made: an
- * answer says what a call looks like.
+ * The first such place in `text` from `from` on, or null. A call in inline code
+ * is none: there an answer says what a call looks like.
  */
-export function findCall(text: string, from = 0): { at: number; inCode: boolean } | null {
+export function findCall(text: string, from = 0): CallPlace | null {
   for (let at = findMarker(text, from); at !== -1; at = findMarker(text, at + 1)) {
     const before = text.slice(0, at)
-    const inCode = endsInCode(before)
-    if (!inCode || CODE_OPENS.exec(before)?.[0] === before) return { at, inCode }
+    const inBlock = endsInBlock(before)
+    if (!inBlock && !endsInInlineCode(before)) return { at, within: 'words' }
+    if (CODE_OPENS.exec(before)?.[0] === before) return { at, within: 'code' }
+    if (inBlock) return { at, within: 'block' }
   }
   return null
 }

@@ -137,6 +137,38 @@ describe('textToolCallMiddleware stream', () => {
     }
   })
 
+  const real = '<tool_call>{"name": "look", "arguments": {"q": "x"}}</tool_call>'
+  const shown = real.replace('"x"', '"for show"')
+
+  // A block that shows a call is closed after it. Where nothing follows the call,
+  // the model forgot to close the one before.
+  it.each([
+    ['in a code block nobody closed', `So:\n\`\`\`js\nlook()\n\n${real}`, 'So:\n```js\nlook()\n\n'],
+    [
+      'after one that was shown in a code block',
+      `So:\n\`\`\`\n${shown}\n\`\`\`\nNow:\n${real}`,
+      `So:\n\`\`\`\n${shown}\n\`\`\`\nNow:\n`,
+    ],
+    ['after one that was shown in inline code', `Like \`${shown}\`. Now: ${real}`, `Like \`${shown}\`. Now: `],
+  ])('makes a call %s', async (_, text, words) => {
+    for (const pieces of [[...text], [text]]) {
+      const parts = await run(pieces, { asks: { tools: [look] } })
+      const calls = parts.flatMap((p) => (p.type === 'tool-call' ? [p.input] : []))
+      expect(calls).toEqual(['{"q":"x"}'])
+      expect(textOf(parts)).toBe(words)
+    }
+    const { content } = await whole([{ type: 'text', text }], { tools: [look] })
+    expect(content.flatMap((p) => (p.type === 'tool-call' ? [p.input] : []))).toEqual(['{"q":"x"}'])
+    expect(content.flatMap((p) => (p.type === 'text' ? [p.text] : []))).toEqual([words.trim()])
+  })
+
+  it('makes no call to an unknown tool of a code block nobody closed', async () => {
+    const text = `So:\n\`\`\`\n${unknown}`
+    const parts = await run([...text])
+    expect(textOf(parts)).toBe(text)
+    expect(parts.some((p) => p.type === 'tool-call')).toBe(false)
+  })
+
   it.each([...cases.run, ...cases.refuse, ...cases.leave])(
     '$name: is read the same when it comes letter by letter',
     async ({ text, ...rest }) => {

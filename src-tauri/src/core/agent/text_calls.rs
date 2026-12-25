@@ -94,11 +94,15 @@ fn find_marker(text: &str, from: usize) -> Option<usize> {
     MARKERS.iter().filter_map(|marker| rest.find(marker)).min().map(|at| from + at)
 }
 
-/// Whether `text` ends inside of code, a block or a piece in a line.
-fn ends_in_code(text: &str) -> bool {
-    let is_open = |text: &str, mark: &str| text.matches(mark).count() % 2 == 1;
+/// Whether `text` ends inside of a code block.
+fn ends_in_block(text: &str) -> bool {
+    text.matches("```").count() % 2 == 1
+}
+
+/// Whether it ends inside of code within a line.
+fn ends_in_inline_code(text: &str) -> bool {
     let line = text.rsplit('\n').next().unwrap_or_default();
-    is_open(text, "```") || is_open(&line.replace("```", ""), "`")
+    line.replace("```", "").matches('`').count() % 2 == 1
 }
 
 /// What opens the code a reply begins with.
@@ -107,16 +111,31 @@ fn opening(text: &str) -> Option<&str> {
     captures(&CODE, text)?.get(0).map(|code| code.as_str())
 }
 
-/// Where the first call in `text` may begin, from `from` on, and whether it is
-/// in code. One in code after other words is shown, not made: an answer says
-/// what a call looks like.
-fn find_call(text: &str, from: usize) -> Option<(usize, bool)> {
+/// Where a call may stand.
+#[derive(Clone, Copy, PartialEq)]
+enum Within {
+    Words,
+    /// In a reply that is nothing but code.
+    Code,
+    /// In a code block after words.
+    Block,
+}
+
+/// The first place in `text`, from `from` on, where a call may begin. A call in
+/// inline code is none: there an answer says what a call looks like.
+fn find_call(text: &str, from: usize) -> Option<(usize, Within)> {
     let mut at = find_marker(text, from)?;
     loop {
         let before = &text[..at];
-        let in_code = ends_in_code(before);
-        if !in_code || opening(before) == Some(before) {
-            return Some((at, in_code));
+        let in_block = ends_in_block(before);
+        if !in_block && !ends_in_inline_code(before) {
+            return Some((at, Within::Words));
+        }
+        if opening(before) == Some(before) {
+            return Some((at, Within::Code));
+        }
+        if in_block {
+            return Some((at, Within::Block));
         }
         at = find_marker(text, at + 1)?;
     }
@@ -462,15 +481,27 @@ fn convert(text: &str, tools: &Tools) -> Option<(String, Found)> {
     if begins_as_call(text, tools) == Some(true) {
         return bare_calls(text).map(|found| (String::new(), found));
     }
-    let (at, in_code) = find_call(text, 0)?;
-    let mut found = read(&text[at..], tools)?;
-    if in_code {
-        found.rest = found.rest.trim_start_matches('`').trim_start().to_string();
+    let mut from = 0;
+    loop {
+        let (at, within) = find_call(text, from)?;
+        from = at + 1;
+        let found = read(&text[at..], tools).filter(|found| !found.calls.is_empty());
+        let all_run = |found: &Found| found.calls.iter().all(|call| call.runs(tools));
+        if within == Within::Words {
+            // An answer that shows what a call looks like goes on after it.
+            let found = found.filter(|found| found.rest.is_empty() || all_run(found))?;
+            return Some((text[..at].to_string(), found));
+        }
+        // One in code is shown where the block is closed after words, or words follow.
+        let Some(mut found) = found else { continue };
+        if within == Within::Code {
+            found.rest = found.rest.trim_start_matches('`').trim_start().to_string();
+        }
+        if found.rest.is_empty() && (within == Within::Code || all_run(&found)) {
+            let words = if within == Within::Code { "" } else { &text[..at] };
+            return Some((words.to_string(), found));
+        }
     }
-    // An answer that shows what a call looks like goes on after it.
-    let shows = !found.rest.is_empty() && (in_code || !found.calls.iter().all(|call| call.runs(tools)));
-    let words = if in_code { "" } else { &text[..at] };
-    (!found.calls.is_empty() && !shows).then(|| (words.to_string(), found))
 }
 
 /// OpenAI, Anthropic and Google make sense of every call of their models: what
@@ -537,8 +568,8 @@ impl Reader {
         self.caught = call.is_some();
         let held = self.held.split_off(match call {
             // What is around it goes with a call in code.
-            Some((_, true)) => 0,
-            Some((at, false)) => at - self.shown.len(),
+            Some((_, Within::Code)) => 0,
+            Some((at, _)) => at - self.shown.len(),
             None => self.held.len() - half_marker(&self.held),
         });
         let shown = std::mem::replace(&mut self.held, held);
@@ -556,6 +587,7 @@ impl Reader {
 
     /// Makes the calls in the text of a whole reply. Returns what is left to show of it.
     pub(super) fn make_calls(&mut self, completion: &mut Value) -> String {
+        let shown = self.shown.clone();
         let held = self.give_up();
         let Some(message) = completion.pointer_mut("/choices/0/message") else {
             return held;
@@ -569,7 +601,10 @@ impl Reader {
         let (kept, calls, left) = if let Some((words, found)) = convert(said, &self.tools) {
             let gap = if words.is_empty() || found.rest.is_empty() { "" } else { "\n" };
             let kept = [thought, &words, gap, &found.rest].concat().trim().to_string();
-            (kept, found.calls, found.rest)
+            // One that was only shown may have held back words as well.
+            let before = [thought, &words].concat();
+            let left = [before.strip_prefix(&shown).unwrap_or_default(), &found.rest].concat();
+            (kept, found.calls, left)
         } else {
             // Some servers take a call for a part of the thoughts it ends.
             let thoughts = [text("reasoning_content"), thought.trim_end_matches("</think>")].concat();
