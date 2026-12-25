@@ -16,6 +16,7 @@ import { useToolApproval } from '@/hooks/useToolApproval'
 import type { useTranslation } from '@/i18n/react-i18next-compat'
 import {
   applyIngestionChoices,
+  ATTACHMENT_FAILED_NOTICE,
   describeAttachmentFailure,
   isMissingFileError,
   estimateAttachmentTokens,
@@ -268,6 +269,7 @@ export function useProcessAndSendMessage({
           setAttachmentsForThread(attachmentsKey, () => allAttachments)
           usePrompt.getState().setPrompt(text)
           toast.error(t('common:attachmentsProcessFailed'), {
+            id: ATTACHMENT_FAILED_NOTICE,
             description: isMissingFileError(error)
               ? t('common:attachmentMissingFile')
               : describeAttachmentFailure(error),

@@ -158,14 +158,32 @@ export const isMissingFileError = (err: unknown): boolean =>
     formatAttachmentError(err)
   )
 
-/** A readable line for a failure: the message, never a raw JSON object. */
+/** The one notice of a message whose files failed, whoever words it last. */
+export const ATTACHMENT_FAILED_NOTICE = 'attachments-failed'
+
+/** One of the documents of a message could not be read. */
+class DocumentError extends Error {
+  constructor(
+    readonly document: string,
+    cause: unknown
+  ) {
+    super(formatAttachmentError(cause))
+  }
+}
+
+/**
+ * A readable line for a failure: the message, never a raw JSON object, and which
+ * of the files it was where that is known.
+ */
 export const describeAttachmentFailure = (err: unknown): string => {
   const text = formatAttachmentError(err).trim()
-  return text.startsWith('{') || text.startsWith('[') || text === UNKNOWN_ATTACHMENT_ERROR
-    ? i18n.t('common:composerChip.unknownError', {
-        defaultValue: UNKNOWN_ATTACHMENT_ERROR,
-      })
-    : text
+  const why =
+    text.startsWith('{') || text.startsWith('[') || text === UNKNOWN_ATTACHMENT_ERROR
+      ? i18n.t('common:composerChip.unknownError', {
+          defaultValue: UNKNOWN_ATTACHMENT_ERROR,
+        })
+      : text
+  return err instanceof DocumentError && !why.includes(err.document) ? `${err.document}: ${why}` : why
 }
 
 type ParsePreference = AttachmentProcessingOptions['parsePreference']
@@ -603,11 +621,13 @@ export const processAttachmentsForSend = async (
     } catch (err) {
       console.error(`Failed to ingest ${doc.name}:`, err)
       notifyUpdate(doc.name, 'error')
-      const desc = formatAttachmentError(err)
-      if (!(err instanceof MissingAttachmentError)) {
-        toast.error(i18n.t('common:composerChip.ingestFailed'), { description: desc })
-      }
-      throw err instanceof Error ? err : new Error(desc)
+      if (err instanceof MissingAttachmentError) throw err
+      const failed = new DocumentError(doc.name, err)
+      toast.error(i18n.t('common:composerChip.ingestFailed'), {
+        id: ATTACHMENT_FAILED_NOTICE,
+        description: describeAttachmentFailure(failed),
+      })
+      throw failed
     }
   }
 
