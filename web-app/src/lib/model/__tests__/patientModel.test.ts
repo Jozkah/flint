@@ -419,6 +419,37 @@ describe('a connection that drops', () => {
     expect(doStream).toHaveBeenCalledTimes(1)
   })
 
+  // Claude counts the parts of each reply from nought: what one calls "0" can be
+  // "1" in the next.
+  it('twice, once in its text and once in a call after it, still shows every word', async () => {
+    const text = (id: string, words: string) => [
+      { type: 'text-start', id },
+      { type: 'text-delta', id, delta: words },
+    ]
+    const ends = { type: 'finish', finishReason: { unified: 'stop', raw: 'end_turn' }, usage: { inputTokens: {}, outputTokens: {} } }
+    const replies = [
+      [{ type: 'reasoning-start', id: '0' }, { type: 'reasoning-end', id: '0' }, ...text('1', 'One two, ')],
+      [...text('0', 'three four. '), { type: 'text-end', id: '0' }, { type: 'tool-input-start', id: 'c', toolName: 'write' }],
+      [...text('0', 'three four. Five six.'), { type: 'text-end', id: '0' }, ends],
+    ]
+    const doStream = vi.fn(async () => {
+      const left = [...(replies.shift() ?? [])] as { type: string }[]
+      const whole = left.at(-1)?.type === 'finish'
+      return {
+        stream: new ReadableStream({
+          pull(c) {
+            if (left.length) c.enqueue(left.shift())
+            else if (whole) c.close()
+            else c.error(new Error('error decoding response body'))
+          },
+        }),
+      }
+    })
+    const model = { specificationVersion: 'v3', provider: 'p', modelId: 'm', supportedUrls: {}, doStream }
+    const out = await settled(read(patient(model as never)))
+    expect(out).toMatchObject({ text: 'One two, three four. Five six.', finishReason: 'stop', error: undefined })
+  })
+
   it('again and again still loses nothing already written', async () => {
     const s = serverOf([
       drops([says('one,')]),
@@ -854,6 +885,22 @@ describe('a reply that ends at a length nobody asked for', () => {
     expect((await settled(read(patient(s.model)))).text).toBe('one two three')
     expect((await settled(read(patient(s.model)))).text).toBe('four')
     expect(s.sent.map((r) => r.limit)).toEqual([undefined, 32_000, 8_000, undefined, 8_000, undefined])
+  })
+
+  // Claude's API, asked for as much as it gives, once ended a reply there.
+  it('does not hold later replies to less than the server gives by itself', async () => {
+    const long = serverOf([cut(100_000, 10, says('one two')), answers('ok')])
+    await settled(read(patient(long.model)))
+    expect((await settled(read(patient(long.model)))).text).toBe('ok')
+    expect(long.sent.map((r) => r.limit)).toEqual([undefined, undefined])
+
+    forgetServers()
+    const full = httpError(400, 'max_tokens is more than this window has left')
+    const itself = (text: string) => cut(10_000, 10, says(text))
+    const small = serverOf([itself('one '), full, itself('two '), answers('three'), answers('ok')])
+    expect((await settled(read(patient(small.model)))).text).toBe('one two three')
+    await settled(read(patient(small.model)))
+    expect(small.sent.map((r) => r.limit)).toEqual([undefined, 32_000, undefined, undefined, undefined])
   })
 
   it('stays what it is when the rest cannot be had', async () => {

@@ -160,10 +160,10 @@ const MAX_PIECES = 8
 const answered = new Set<string>()
 const finishers = new Set<string>()
 /**
- * Models whose server ends a reply early unless it is told how long it may be,
- * and what it is told.
+ * Models whose server ends a reply early unless it is told how long it may be:
+ * what it is told, 0 for nothing, and how much it gave by itself.
  */
-const brief = new Map<string, number>()
+const brief = new Map<string, { room: number; itself: number }>()
 /** Models seen to think, and how far over a limit their server lets them run. */
 const thinkers = new Map<string, number>()
 
@@ -553,7 +553,8 @@ async function patientStream(
       )
     }
     const limit = ask.maxOutputTokens
-    let room = limit == null ? brief.get(finisher) : raised(limit, roomFor(ask, limit))
+    const { room: told, itself = 0 } = brief.get(finisher) ?? {}
+    let room = limit == null ? told : raised(limit, roomFor(ask, limit))
     let refused = false
     while (room) {
       try {
@@ -577,8 +578,10 @@ async function patientStream(
           room = raised(limit, (room - limit) / 2)
           continue
         }
-        room = room > LESS_ROOM && facts.status !== 402 ? LESS_ROOM : undefined
-        if (room) brief.set(finisher, room)
+        if (room > LESS_ROOM && facts.status !== 402) {
+          brief.set(finisher, { room: itself < LESS_ROOM ? LESS_ROOM : 0, itself })
+          room = brief.get(finisher)?.room
+        } else room = undefined
       }
     }
     mayThink = false
@@ -650,7 +653,8 @@ async function patientStream(
    * the reply adds to what was written.
    */
   let goingOn: {
-    part: string
+    /** None while the text that was written is closed: the rest opens one. */
+    part?: string
     as?: string
     begun: boolean
     rest: ReturnType<typeof withoutRepeats>
@@ -723,13 +727,16 @@ async function patientStream(
     const midWord = how === 'user-turn' && loose !== ''
     if (how !== 'user-turn') flush()
     loose = ''
-    if (begun() && part !== undefined) {
+    if (begun()) {
       const before = (prefilled(options, how)?.content ?? [])
         .map((p) => (p.type === 'text' ? p.text : ''))
         .join('')
       const rest = withoutRepeats(before + text, how === 'user-turn', midWord)
       goingOn = { part, begun: false, rest }
-    } else close(writing, 'text-end')
+    } else {
+      goingOn = null
+      close(writing, 'text-end')
+    }
   }
 
   /**
@@ -747,7 +754,8 @@ async function patientStream(
       return false
     }
     const hadRoom = brief.has(finisher)
-    if (!hadRoom) brief.set(finisher, ROOM)
+    const itself = end.usage.outputTokens.total ?? 0
+    if (!hadRoom && itself < ROOM) brief.set(finisher, { room: ROOM, itself })
     if (wholeCalls > 0) {
       abandon()
       hand({ ...end, finishReason: { ...end.finishReason, unified: 'tool-calls' } })
@@ -882,7 +890,7 @@ async function patientStream(
       case 'reasoning-start':
         // The rest of a reply belongs in the text it interrupted: thinking
         // about it again would split that text, and a code block, in two.
-        if (goingOn && !goingOn.begun) return null
+        if (goingOn?.part !== undefined && !goingOn.begun) return null
         thinking.add(part.id)
         return part
       case 'reasoning-delta':
@@ -895,7 +903,8 @@ async function patientStream(
       case 'text-start':
         if (goingOn && goingOn.as === undefined) {
           goingOn.as = part.id
-          return null
+          if (goingOn.part !== undefined) return null
+          goingOn.part = part.id
         }
         writing.add(part.id)
         return part
@@ -912,7 +921,7 @@ async function patientStream(
         return delta || part.providerMetadata ? { ...part, id: textPart, delta } : null
       }
       case 'text-end': {
-        const id = goingOn && part.id === goingOn.as ? goingOn.part : part.id
+        const id = (goingOn && part.id === goingOn.as && goingOn.part) || part.id
         writing.delete(id)
         return { ...part, id }
       }
