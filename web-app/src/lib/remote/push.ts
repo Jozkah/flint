@@ -6,7 +6,6 @@
 
 import { pt } from './text'
 import { truncate } from '../text'
-import { useAppState } from '@/hooks/useAppState'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useThreads } from '@/hooks/useThreads'
@@ -16,6 +15,7 @@ import {
 } from '@/hooks/useToolApprovalRequests'
 import { useRoomsStore } from '@/lib/rooms/store'
 import { usePrStatusStore } from '@/stores/pr-status-store'
+import { watchChatRuns } from './chatRuns'
 import type { PushNotice, RemoteEvent, SessionKind } from './protocol'
 import { watchIds } from './events'
 import { asksIn } from './appAsks'
@@ -24,6 +24,7 @@ import { useAccessRequests } from '@/lib/accessRequests'
 import { useBrowserAgentPrompt } from '@/hooks/useBrowserAgentPrompt'
 import { useTeamConflictRequests } from '@/hooks/useTeamConflictRequests'
 import { useContextSizeApproval } from '@/hooks/useModelContextApproval'
+import { useChatSessions } from '@/stores/chat-session-store'
 
 export type PushEmit = (event: RemoteEvent) => void
 
@@ -172,11 +173,12 @@ export function startPushForwarding(emit: PushEmit): () => void {
         }
       }
     ),
-    watchIds(
-      useAppState,
-      (s) => new Set(Object.entries(s.busyThreads).filter(([, b]) => b).map(([id]) => id)),
-      ({ removed }) => removed.forEach((id) => send(runEndNotice('chat', id, sessionWhere(id).title, undefined)))
-    ),
+    watchChatRuns({
+      finished: (id) => {
+        const failed = useChatSessions.getState().sessions[id]?.status === 'error'
+        send(runEndNotice('chat', id, sessionWhere(id).title, failed ? { errorText: 'error' } : undefined))
+      },
+    }),
     useRoomsStore.subscribe((s) => {
       const room = s.room
       if (room && room.status !== roomStatus && room.status === 'awaiting-user') {

@@ -36,6 +36,7 @@ import { regenerateTitle } from '@/lib/regenerateTitle'
 import { regenerateCoworkTitle, regenerateRoomTitle } from '@/lib/regenerateSessionTitle'
 import { canCompactChat, requestChatCompaction } from '@/lib/chatCompaction'
 import { JEV_ROUTABLE_ASSISTANT_IDS } from '@/lib/jevRouting'
+import { chatRunning } from './chatRuns'
 import type { RemoteExtras } from './extras'
 import type { ChatDetails, EffortLevelWire, UsingSection } from './protocol'
 import { t } from './appExtrasShared'
@@ -262,8 +263,7 @@ export const chatExtras: Pick<RemoteExtras, 'chatDetails' | 'setChatEffort' | 's
   selectVersion: (id, messageId, dir) => {
     // A reply being written is on the path; moving it under the stream would
     // attach the reply to the wrong version.
-    const app = useAppState.getState()
-    if (app.busyThreads[id] || app.currentStreamThreadId === id) return false
+    if (chatRunning(id) || useAppState.getState().currentStreamThreadId === id) return false
     if (!selectBranchVersion(id, messageId, dir)) return false
     window.dispatchEvent(
       new CustomEvent(BRANCH_CHANGED_EVENT, { detail: { threadId: id } })
