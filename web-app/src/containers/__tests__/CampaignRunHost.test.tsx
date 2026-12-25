@@ -36,6 +36,8 @@ import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useCampaignStore } from '@/hooks/useCampaigns'
 import { useHostedSessions, useRegisterHostedSession } from '@/lib/coworkHosting'
 import { isSessionInView } from '@/lib/mailboxDelivery'
+import { useMessageQueue } from '@/stores/message-queue-store'
+import { useCoworkRun } from '@/hooks/useCoworkRun'
 
 const campaigns = (over: Record<string, unknown> = {}) => [
   {
@@ -119,6 +121,37 @@ describe('CampaignRunHost', () => {
     expect(useHostedSessions.getState().counts).toEqual({})
     r.unmount()
     expect(isSessionInView('s1')).toBe(false)
+  })
+
+  // Typed the moment a session opened, it waits for the right to edit. The person
+  // went on to another page, and the message lay there until they came back.
+  it('hosts a session that someone left while a message waited for it to open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const queue = useMessageQueue.getState()
+    useCoworkSessions.setState({ sessions: [{ id: 's9' }] as never })
+    await mount([])
+    const hosted = () => screen.queryByTestId('pane-s9') !== null
+    act(() => queue.enqueue('s9', { id: 'later', text: 'x', createdAt: 1 }))
+    expect(hosted()).toBe(false)
+    act(() => queue.enqueue('s9', { id: 'm', text: 'do it', createdAt: 2, opening: true }))
+    expect(hosted()).toBe(true)
+    // The page that shows it goes first.
+    act(() => useHostedSessions.getState().add('s9'))
+    expect(hosted()).toBe(false)
+    act(() => useHostedSessions.getState().remove('s9'))
+    expect(hosted()).toBe(true)
+
+    // Sent: the page stays until the run is over.
+    act(() => {
+      useCoworkRun.setState({ runs: { s9: {} } as never })
+      queue.clearQueue('s9')
+    })
+    await act(async () => void (await vi.advanceTimersByTimeAsync(6_000)))
+    expect(hosted()).toBe(true)
+    act(() => useCoworkRun.setState({ runs: {} }))
+    await act(async () => void (await vi.advanceTimersByTimeAsync(6_000)))
+    expect(hosted()).toBe(false)
+    vi.useRealTimers()
   })
 
   it('unmounts its pages with the host', async () => {

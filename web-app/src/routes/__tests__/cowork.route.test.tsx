@@ -831,6 +831,7 @@ describe('what a run carries, decided by the route', () => {
     await userEvent.click(screen.getByTestId('submit'))
     await act(() => new Promise((r) => setTimeout(r, 100)))
     expect(h.runTurn).not.toHaveBeenCalled()
+    expect(useMessageQueue.getState().getQueue(SESSION)).toMatchObject([{ opening: true, held: false }])
     await act(async () => grant())
     await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
     await deps.dispatch(call('write', { path: 'a.ts', content: 'x' }))

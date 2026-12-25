@@ -929,6 +929,7 @@ export function CoworkPage() {
       createdAt: Date.now(),
       held,
       ...(files.length + docs.length > 0 ? { attachments: { files, docs } } : {}),
+      ...(opening && { opening }),
     })
   const handleSubmit = (
     text: string,
