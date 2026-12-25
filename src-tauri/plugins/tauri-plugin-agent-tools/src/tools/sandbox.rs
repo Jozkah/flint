@@ -669,7 +669,7 @@ fn scan_hidden(project_root: &Path, command: &str, deadline: Option<std::time::I
             if late() {
                 return None;
             }
-            if names(t) {
+            if names(t) && !piece_of_a_pattern(text, t) {
                 return Some(true);
             }
         }
@@ -687,6 +687,16 @@ fn scan_hidden(project_root: &Path, command: &str, deadline: Option<std::time::I
     }
     let substitutes = command.contains('$') || command.contains('`');
     Some(substitutes && (could_spell_jan(&dequoted) || builds_agent_dir(&dequoted)))
+}
+
+/// Whether `t`, a part of `text`, is the `.*?` of `<h2>.*?</h2>` or of `(.*?)`: only
+/// signs, with brackets right at both ends, where no shell takes it for a file.
+fn piece_of_a_pattern(text: &str, t: &str) -> bool {
+    let start = t.as_ptr() as usize - text.as_ptr() as usize;
+    let before = text[..start].chars().next_back();
+    let after = text[start + t.len()..].chars().next();
+    t.strip_prefix('.').is_some_and(|rest| rest.chars().all(|c| matches!(c, '*' | '?')))
+        && matches!((before, after), (Some('>'), Some('<')) | (Some('('), Some(')')))
 }
 
 /// True iff a shell command references a hidden path.
@@ -1289,6 +1299,34 @@ mod tests {
         std::fs::create_dir_all(root.join("sub")).unwrap();
         assert_eq!(escapes_project(&root, None, "sub/newfile.txt"), Ok(false));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `.*?` between the tags of a pattern was read as a glob that finds `.jan`:
+    /// scripts that only look at a page's HTML were refused for a folder they do
+    /// not name.
+    #[test]
+    fn a_piece_of_a_pattern_is_no_glob() {
+        let root = std::env::temp_dir();
+        for harmless in [
+            "[regex]::Matches($text, '<h2>.*?</h2>').Count",
+            "[regex]::Match($c, '(?s)<nav>.*</nav>')",
+            r#"node -e "/<title>.*<\/title>/.test(s)""#,
+            "sed -n 's/^version: (.*)$/x/p' a.txt",
+            "$c -match 'name: (.*?)'",
+        ] {
+            assert!(!command_touches_hidden_jan_path(&root, harmless), "{harmless}");
+        }
+        for reaching in [
+            "ls .*",
+            "Get-ChildItem '.*'",
+            "(ls .*)",
+            "echo x >.* ; ls",
+            "cat <.*/agent/agent.toml>x",
+            "cat (.*/agent)",
+            "ls .ja?",
+        ] {
+            assert!(command_touches_hidden_jan_path(&root, reaching), "{reaching}");
+        }
     }
 
     #[test]
