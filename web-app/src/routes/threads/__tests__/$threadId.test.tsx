@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
 import { render, screen, act, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import React from 'react'
+import { forgetAllServerLimits, serverReportedLimit } from '@/lib/contextLimitRecovery'
 
 // -----------------------------------------------------------------------------
 // Hoisted shared state + mocks (needed because vi.mock factory runs first)
@@ -1283,6 +1284,35 @@ describe('ThreadDetail route', () => {
       h.modelProviderState.selectedProvider = 'llamacpp'
       renderComponent()
       expect(screen.getByText(increaseLabel)).toBeInTheDocument()
+    } finally {
+      delete h.messagesState.messages
+    }
+  })
+
+  // Stored with the reply, it is shown again after a restart, and still stands
+  // there when another model is picked. Whose window it names, nobody knows.
+  it('does not take the window in an old refusal for that of the model picked now', () => {
+    forgetAllServerLimits()
+    h.messagesState.messages = {
+      'thread-1': [
+        {
+          id: 'a1',
+          role: 'assistant',
+          content: [],
+          metadata: {
+            contextError:
+              "This model's maximum context length is 4096 tokens. However, you requested 5000 tokens.",
+          },
+        },
+      ],
+    }
+    try {
+      renderComponent()
+      const { selectedProvider: provider, selectedModel } = h.modelProviderState
+      const baseUrl = h.modelProviderState.getProviderByName(provider)?.base_url ?? ''
+      expect(
+        serverReportedLimit({ provider, baseUrl, model: selectedModel.id })
+      ).toBeFalsy()
     } finally {
       delete h.messagesState.messages
     }

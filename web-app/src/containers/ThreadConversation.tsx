@@ -59,8 +59,6 @@ import { useStreamQuiet } from '@/hooks/useStreamQuiet'
 import { isLocalContextOverflowMessage, parseContextOverflow } from '@/utils/error'
 import { PREFLIGHT_CONTEXT_ERROR_PREFIX } from '@/lib/contextEstimate'
 import { useTranslation } from '@/i18n/react-i18next-compat'
-import { parseServerContextLimit } from '@/lib/contextLimitRecovery'
-import { learnServerLimit } from '@/lib/runningWindow'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { useThreadStatus } from '@/containers/ThreadStatusMark'
 import { notifyToolBatch } from '@/lib/agentTools'
@@ -284,24 +282,6 @@ export function ThreadConversation({
   // `sessionData.tools`, so the queue drains once they settle.
   const threadBusy = useAppState((s) => !!s.busyThreads[threadId])
   const { t } = useTranslation()
-
-  useEffect(() => {
-    const raw = contextLimitError?.message
-    // A refusal is the one moment a server names its own window without being
-    // asked. Recorded against this exact provider/endpoint/model before the
-    // message is turned into prose, so the next turn plans against the real
-    // number instead of the same guess that just failed.
-    if (!raw || !selectedModel?.id) return
-    const provider = getProviderByName(selectedProvider)
-    learnServerLimit(
-      {
-        provider: selectedProvider ?? '',
-        baseUrl: (provider?.base_url as string) ?? '',
-        model: selectedModel.id,
-      },
-      parseServerContextLimit(contextLimitError, raw)
-    )
-  }, [contextLimitError, selectedModel?.id, selectedProvider, getProviderByName])
 
   // llama-server's overflow string is raw English; localize it, interpolating
   // the parsed request/context token counts when available.
