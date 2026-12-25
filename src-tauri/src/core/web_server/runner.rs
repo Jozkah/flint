@@ -214,6 +214,19 @@ struct Feed {
     last_turn: Option<TurnEnd>,
 }
 
+impl Feed {
+    /// A turn's status by what it waits for, if anything. A campaign reads it
+    /// to say whom a task waits for, and to give up on an answer in the end.
+    fn status_of_turn(&mut self) -> &'static str {
+        self.status = match (self.pending.is_empty(), self.asks.is_empty()) {
+            (false, _) => "awaiting_approval",
+            (true, false) => "awaiting_answer",
+            (true, true) => "running",
+        };
+        self.status
+    }
+}
+
 /// How a session's last turn ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnEnd {
@@ -1881,14 +1894,8 @@ impl SessionActor {
                             "approval.resolved",
                             json!({ "requestId": request_id, "decision": word, "by": by }),
                         );
-                        let waiting = self.shared.with(|f| {
-                            f.pending.retain(|p| p["request_id"] != json!(request_id));
-                            f.pending.len()
-                        });
-                        if waiting == 0 && self.active.is_some() {
-                            self.shared.with(|f| f.status = "running");
-                            self.ping("running");
-                        }
+                        self.shared.with(|f| f.pending.retain(|p| p["request_id"] != json!(request_id)));
+                        self.answered();
                         Ok(json!({}))
                     }
                 }
@@ -1898,6 +1905,17 @@ impl SessionActor {
             let _ = reply.send(answer);
         }
         Flow::Continue
+    }
+
+    /// Something the turn waited for was answered: it goes on, unless it waits
+    /// for something else as well.
+    fn answered(&self) {
+        if self.active.is_some() {
+            let (before, now) = self.shared.with(|f| (f.status, f.status_of_turn()));
+            if now != before {
+                self.ping(now);
+            }
+        }
     }
 
     async fn on_answer_ask(&mut self, request_id: String, results: Vec<crate::core::agent::interaction::QuestionResult>, reply: Reply) -> Flow {
@@ -1912,6 +1930,7 @@ impl SessionActor {
                         self.ask_requests.remove(&request_id);
                         self.shared.with(|f| f.asks.retain(|a| a["request_id"] != json!(request_id)));
                         self.shared.publish("ask.answered", json!({ "requestId": request_id }));
+                        self.answered();
                         Ok(json!({}))
                     }
                 },
@@ -2131,7 +2150,7 @@ impl SessionActor {
                         }
                         self.shared.with(|f| {
                             f.pending.push(scrub(wire));
-                            f.status = "awaiting_approval";
+                            f.status_of_turn();
                         });
                         self.runner.bus.publish(
                             "agent-approval-pending",
@@ -2160,12 +2179,16 @@ impl SessionActor {
                     StreamEvent::AskRequest { request_id, request, .. } => {
                         self.ask_requests.insert(request_id.clone(), request.clone());
                         let wire = serde_json::to_value(&event).unwrap_or(Value::Null);
-                        self.shared.with(|f| f.asks.push(scrub(wire)));
-                        self.ping("awaiting_answer");
+                        let status = self.shared.with(|f| {
+                            f.asks.push(scrub(wire));
+                            f.status_of_turn()
+                        });
+                        self.ping(status);
                     }
                     StreamEvent::AskResolved { request_id } => {
                         self.ask_requests.remove(request_id);
                         self.shared.with(|f| f.asks.retain(|a| a["request_id"] != json!(request_id)));
+                        self.answered();
                     }
                     StreamEvent::TurnUsage { usage, .. } => {
                         let used = usage
