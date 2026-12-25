@@ -304,7 +304,8 @@ fn needs_earlier(text: &str, begins: &str, earlier: &str) -> bool {
         "new-alias", "sal", "nal", "set-variable", "new-variable", "sv", "nv", "set-strictmode",
         "set-psdebug", "new-psdrive", "trap", "exit", "return", "throw", "break", "continue", "alias", "eval",
     ];
-    const SETTINGS: &[&str] = &["preference", "$global:", "$script:", "$psdefaultparametervalues", "encoding"];
+    const SETTINGS: &[&str] =
+        &["preference", "$global:", "$script:", "$psdefaultparametervalues", "outputencoding", "inputencoding"];
     let lower = earlier.to_ascii_lowercase();
     let lasts = cut(earlier, true).is_none_or(|parts| {
         parts.into_iter().any(|p| {
@@ -627,6 +628,8 @@ mod tests {
         assert_eq!(cut_up("git status; $n = 5; Write-Output $n"), [git("status", None), shell("$n = 5; Write-Output $n")]);
         let block = "if (Test-Path src) {\n  Get-ChildItem src # it's here\n}";
         assert_eq!(cut_up(&format!("{block}\ngit status")), [shell(block), git("status", None)]);
+        let wrote = "Set-Content a.txt 'x' -Encoding utf8";
+        assert_eq!(cut_up(&format!("{wrote}; git status; Get-Content a.txt")), [shell(wrote), git("status", None), shell("Get-Content a.txt")]);
         let last = "npm test; exit $LASTEXITCODE";
         assert_eq!(cut_up(&format!("git status; {last}")), [git("status", None), shell(last)]);
     }
