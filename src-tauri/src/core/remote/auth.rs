@@ -13,12 +13,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use rand::RngCore;
+use rand::{Rng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// How long a pairing code shown on the desktop stays usable.
 pub const PAIRING_TTL: Duration = Duration::from_secs(5 * 60);
+/// Digits of the code a person types into a browser that has no link to open.
+pub const TYPED_CODE_DIGITS: usize = 8;
+/// Wrong typed codes, from any address, before the typed code stops working.
+/// The limits per address do not cover this: one machine can have many. Five
+/// tries in 10^8 leave a guess a 1 in 20 million chance, and the person at the
+/// computer still has to confirm it.
+pub const TYPED_CODE_TRIES: u32 = 5;
 /// How long a claimed code waits for the user to click Confirm, and then for
 /// the phone to collect its token.
 pub const CONFIRM_TTL: Duration = Duration::from_secs(2 * 60);
@@ -71,6 +78,24 @@ pub fn confirmation_number() -> String {
     // number that is compared by eye, not a secret.
     let n = rand::thread_rng().next_u32() % 1_000_000;
     format!("{n:06}")
+}
+
+/// A fresh code to type. Digits, because they are typed alike on every
+/// keyboard layout and on a phone's number pad.
+fn typed_code() -> String {
+    let n = rand::thread_rng().gen_range(0..10u32.pow(TYPED_CODE_DIGITS as u32));
+    format!("{n:0width$}", width = TYPED_CODE_DIGITS)
+}
+
+/// The digits of a typed code, however they were spaced. `None` for anything
+/// that cannot be one.
+fn read_typed_code(raw: &str) -> Option<String> {
+    let digits: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    (digits.len() == TYPED_CODE_DIGITS && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(digits)
 }
 
 /// Trims, drops control characters and caps the length. An empty result gets
@@ -356,7 +381,11 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// code is ever valid.
 #[derive(Debug)]
 struct Pairing {
+    /// In the QR code and the link.
     code: String,
+    /// The short way in, with its own limit on wrong tries.
+    typed_code: String,
+    typed_misses: u32,
     expires_at: Instant,
     stage: Stage,
 }
@@ -377,15 +406,14 @@ enum Stage {
         device_id: String,
         token: String,
     },
-    Rejected {
-        poll_id: String,
-    },
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PairingStart {
     pub code: String,
+    /// [`TYPED_CODE_DIGITS`] digits, to type instead of opening the link.
+    pub typed_code: String,
     pub expires_in_ms: u64,
 }
 
@@ -417,6 +445,8 @@ pub enum PollResult {
 pub enum PairError {
     /// Wrong, expired or already-used code: one answer for all three.
     InvalidCode,
+    /// The typed code was guessed at too often; only a new one helps.
+    CodeLocked,
     NoSuchRequest,
     /// [`MAX_DEVICES`] phones are already paired.
     TooManyDevices,
@@ -425,6 +455,9 @@ pub enum PairError {
 #[derive(Debug, Default)]
 pub struct PairingBook {
     current: Option<Pairing>,
+    /// The request last refused, and until when its device may hear so. Kept
+    /// apart because the desktop shows the next code right after a refusal.
+    refused: Option<(String, Instant)>,
 }
 
 impl PairingBook {
@@ -432,13 +465,17 @@ impl PairingBook {
         // 16 bytes: unguessable within five minutes at any rate the limiter
         // lets through, and short enough for a QR code a phone reads easily.
         let code = random_b64(16);
+        let typed_code = typed_code();
         self.current = Some(Pairing {
             code: code.clone(),
+            typed_code: typed_code.clone(),
+            typed_misses: 0,
             expires_at: now + PAIRING_TTL,
             stage: Stage::Waiting,
         });
         PairingStart {
             code,
+            typed_code,
             expires_in_ms: PAIRING_TTL.as_millis() as u64,
         }
     }
@@ -454,8 +491,9 @@ impl PairingBook {
         self.current.as_mut()
     }
 
-    /// A phone presents the code. Single use: the first valid claim moves the
-    /// pairing on, and any later claim with the same code fails.
+    /// A device presents the code, from the link or typed. Single use: the
+    /// first valid claim moves the pairing on, and any later claim with the
+    /// same code fails.
     pub fn claim(
         &mut self,
         code: &str,
@@ -465,10 +503,22 @@ impl PairingBook {
         let Some(p) = self.live(now) else {
             return Err(PairError::InvalidCode);
         };
-        if !matches!(p.stage, Stage::Waiting)
-            || !constant_time_eq(code.as_bytes(), p.code.as_bytes())
-        {
+        if !matches!(p.stage, Stage::Waiting) {
             return Err(PairError::InvalidCode);
+        }
+        if !constant_time_eq(code.as_bytes(), p.code.as_bytes()) {
+            let typed = read_typed_code(code).ok_or(PairError::InvalidCode)?;
+            if p.typed_misses >= TYPED_CODE_TRIES {
+                return Err(PairError::CodeLocked);
+            }
+            if !constant_time_eq(typed.as_bytes(), p.typed_code.as_bytes()) {
+                p.typed_misses += 1;
+                return Err(if p.typed_misses >= TYPED_CODE_TRIES {
+                    PairError::CodeLocked
+                } else {
+                    PairError::InvalidCode
+                });
+            }
         }
         let claim = PairingClaim {
             request_id: uuid::Uuid::new_v4().to_string(),
@@ -509,9 +559,9 @@ impl PairingBook {
             return Err(PairError::NoSuchRequest);
         }
         let poll_id = poll_id.clone();
-        p.expires_at = now + CONFIRM_TTL;
         if approve {
             let (device, token) = add_device(device_name);
+            p.expires_at = now + CONFIRM_TTL;
             p.stage = Stage::Approved {
                 poll_id,
                 device_id: device.id.clone(),
@@ -519,7 +569,8 @@ impl PairingBook {
             };
             Ok(Some(device))
         } else {
-            p.stage = Stage::Rejected { poll_id };
+            self.refused = Some((poll_id, now + CONFIRM_TTL));
+            self.current = None;
             Ok(None)
         }
     }
@@ -530,12 +581,20 @@ impl PairingBook {
     /// link must not leave a paired device whose token nobody holds. After the
     /// grace the pairing is gone.
     pub fn poll(&mut self, poll_id: &str, now: Instant) -> PollResult {
+        let matches = |id: &str| constant_time_eq(id.as_bytes(), poll_id.as_bytes());
+        if self
+            .refused
+            .as_ref()
+            .is_some_and(|(id, until)| now < *until && matches(id))
+        {
+            self.refused = None;
+            return PollResult::Rejected;
+        }
         let Some(p) = self.live(now) else {
             return PollResult::Expired;
         };
-        let matches = |id: &str| constant_time_eq(id.as_bytes(), poll_id.as_bytes());
-        let result = match &p.stage {
-            Stage::Claimed { poll_id: id, .. } if matches(id) => return PollResult::Pending,
+        match &p.stage {
+            Stage::Claimed { poll_id: id, .. } if matches(id) => PollResult::Pending,
             Stage::Approved {
                 poll_id: id,
                 device_id,
@@ -546,13 +605,10 @@ impl PairingBook {
                     device_id: device_id.clone(),
                 };
                 p.expires_at = now + APPROVED_POLL_GRACE;
-                return result;
+                result
             }
-            Stage::Rejected { poll_id: id } if matches(id) => PollResult::Rejected,
-            _ => return PollResult::Expired,
-        };
-        self.current = None;
-        result
+            _ => PollResult::Expired,
+        }
     }
 
     /// Whether any pairing (in any stage) is still live. A poll that comes in

@@ -76,7 +76,12 @@ export type RemoteClientMessage =
 // ---------------------------------------------------------------------------
 
 export type PairRequest = { code: string; deviceName: string }
-export type PairResponse = { status: 'pending'; pollId: string; confirmNumber: string }
+export type PairResponse = {
+  status: 'pending'
+  pollId: string
+  confirmNumber: string
+  computerName?: string | null
+}
 export type PairStatus =
   | { status: 'pending' }
   | { status: 'approved'; token: string; deviceId: string }

@@ -321,21 +321,24 @@
   "pairing": {
     "who": "“{{computer}}”",
     "declined": "O pareamento foi recusado em {{who}}.",
-    "expired": "O código de pareamento expirou. Mostre um novo QR code no computador e escaneie novamente.",
-    "invalidCode": "Este código de pareamento está errado, expirou ou já foi usado. Mostre um novo QR code no computador.",
+    "expired": "O código de pareamento expirou. Mostre um novo no computador.",
+    "invalidCode": "Este código está errado, expirou ou já foi usado. Confira o código ou mostre um novo no computador.",
+    "codeLabel": "Código de pareamento",
+    "codeLocked": "Foram digitados códigos errados demais. Escolha Novo código no computador e digite esse.",
+    "tooMany": "Tentativas demais. Espere alguns minutos e tente de novo.",
     "unreachable": "Não foi possível acessar seu computador.",
     "connect": "Conectar ao Flint",
     "title": "Parear com {{who}}?",
     "checkNumber": "Confira se este número é igual ao do seu computador e confirme lá.",
-    "nameFirst": "Dê um nome a este celular e confirme no seu computador.",
+    "nameFirst": "Dê um nome a este dispositivo e confirme no seu computador.",
     "confirmationNumber": "Número de confirmação {{number}}",
-    "nameLabel": "Nome deste celular",
+    "nameLabel": "Nome deste dispositivo",
     "sending": "Enviando…",
     "pair": "Parear",
     "waiting": "Aguardando você confirmar no computador…",
-    "removeHint": "Você pode remover este celular a qualquer momento em Configurações › Acesso remoto no seu computador.",
-    "unpairedTitle": "Este celular não está pareado",
-    "unpairedBody": "Ele pode ter sido removido no computador. Para conectar, abra o Flint no computador, vá em Configurações › Acesso remoto, escolha Parear um celular e escaneie o QR code com a câmera deste celular.",
+    "removeHint": "Você pode remover este dispositivo a qualquer momento em Configurações › Acesso remoto no seu computador.",
+    "unpairedTitle": "Este dispositivo não está pareado",
+    "unpairedBody": "No computador, abra o Flint, vá em Configurações › Acesso remoto e escolha Parear um dispositivo. Depois digite o código mostrado.",
     "checkAgain": "Verificar novamente"
   },
   "push": {
@@ -457,7 +460,7 @@
   },
   "settings": {
     "groups": {
-      "phone": "Este celular",
+      "phone": "Este dispositivo",
       "general": "Geral",
       "models": "Modelos e ferramentas",
       "advanced": "Avançado"
@@ -503,19 +506,19 @@
       "foot": "O que a lista de notificações mostra enquanto o Flint está aberto neste celular."
     },
     "managed": "{{what}} são gerenciados no computador.",
-    "unpaired": "Este celular não está mais pareado",
+    "unpaired": "Este dispositivo não está mais pareado",
     "remote": {
-      "foot": "A escuta, a interface de rede e a política de aprovação por celular são configurações de segurança e ficam no computador.",
-      "allowApprovals": "Permitir aprovações por celulares",
-      "allowAlways": "Permitir “Sempre permitir” por celulares",
+      "foot": "A escuta, a interface de rede e a política de aprovação por dispositivos pareados são configurações de segurança e ficam no computador.",
+      "allowApprovals": "Permitir aprovações por dispositivos pareados",
+      "allowAlways": "Permitir “Sempre permitir” por dispositivos pareados",
       "nameFoot": "O nome do dispositivo pareado pertence ao registro de pareamento do computador; renomeá-lo não está disponível remotamente.",
       "paired": "Pareado",
       "reachable": "Acessível por",
-      "unpairFoot": "O computador esquece este celular. Pareie novamente com um novo QR code.",
-      "unpair": "Desparear este celular"
+      "unpairFoot": "O computador esquece este dispositivo. Para usar o Flint aqui de novo, pareie outra vez.",
+      "unpair": "Desparear este dispositivo"
     },
     "name": "Nome",
-    "readOnlyPhone": "Somente leitura neste celular",
+    "readOnlyPhone": "Somente leitura neste dispositivo",
     "loading": "Carregando…",
     "hw": {
       "os": "Sistema operacional",

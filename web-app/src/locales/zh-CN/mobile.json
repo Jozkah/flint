@@ -316,21 +316,24 @@
   "pairing": {
     "who": "“{{computer}}”",
     "declined": "配对在 {{who}} 上被拒绝。",
-    "expired": "配对码已过期。请在电脑上显示新的二维码并重新扫描。",
-    "invalidCode": "此配对码有误、已过期或已被使用。请在电脑上显示新的二维码。",
+    "expired": "配对码已过期。请在电脑上显示新的配对码。",
+    "invalidCode": "此配对码有误、已过期或已被使用。请检查，或在电脑上显示新的配对码。",
+    "codeLabel": "配对码",
+    "codeLocked": "输入的错误配对码过多。请在电脑上选择“新代码”，然后输入新的配对码。",
+    "tooMany": "尝试次数过多。请等待几分钟后重试。",
     "unreachable": "无法连接到你的电脑。",
     "connect": "连接到 Flint",
     "title": "与 {{who}} 配对？",
     "checkNumber": "请检查此数字是否与你电脑上的数字一致，然后在那里确认。",
-    "nameFirst": "为这部手机命名，然后在你的电脑上确认。",
+    "nameFirst": "为此设备命名，然后在你的电脑上确认。",
     "confirmationNumber": "确认数字 {{number}}",
-    "nameLabel": "为这部手机命名",
+    "nameLabel": "为此设备命名",
     "sending": "正在发送…",
     "pair": "配对",
     "waiting": "正在等待你在电脑上确认…",
-    "removeHint": "你可以随时在电脑上的“设置”›“远程访问”中移除这部手机。",
-    "unpairedTitle": "这部手机未配对",
-    "unpairedBody": "它可能已在电脑上被移除。要连接，请在电脑上打开 Flint，进入“设置”›“远程访问”，选择“配对手机”，然后用这部手机的相机扫描二维码。",
+    "removeHint": "你可以随时在电脑上的“设置”›“远程访问”中移除此设备。",
+    "unpairedTitle": "此设备未配对",
+    "unpairedBody": "请在电脑上打开 Flint，进入“设置”›“远程访问”，选择“配对设备”，然后在此输入显示的配对码。",
     "checkAgain": "再次检查"
   },
   "push": {
@@ -452,7 +455,7 @@
   },
   "settings": {
     "groups": {
-      "phone": "这部手机",
+      "phone": "此设备",
       "general": "常规",
       "models": "模型和工具",
       "advanced": "高级"
@@ -497,19 +500,19 @@
       "foot": "Flint 在这部手机上打开时通知列表所显示的内容。"
     },
     "managed": "{{what}}在电脑上管理。",
-    "unpaired": "这部手机已不再配对",
+    "unpaired": "此设备已不再配对",
     "remote": {
-      "foot": "监听、网络接口和手机批准策略属于安全设置，保留在电脑上。",
-      "allowApprovals": "允许从手机批准",
-      "allowAlways": "允许从手机选择“始终允许”",
+      "foot": "监听、网络接口和已配对设备的批准策略属于安全设置，保留在电脑上。",
+      "allowApprovals": "允许从已配对的设备批准",
+      "allowAlways": "允许从已配对的设备选择“始终允许”",
       "nameFoot": "已配对设备的名称归电脑的配对记录所有；不提供远程重命名。",
       "paired": "已配对",
       "reachable": "可通过以下方式访问",
-      "unpairFoot": "电脑会忘记这部手机。请用新的二维码重新配对。",
-      "unpair": "取消配对这部手机"
+      "unpairFoot": "电脑会忘记此设备。要在这里再次使用 Flint，请重新配对。",
+      "unpair": "取消配对此设备"
     },
     "name": "名称",
-    "readOnlyPhone": "在这部手机上只读",
+    "readOnlyPhone": "在此设备上只读",
     "loading": "加载中…",
     "hw": {
       "os": "操作系统",

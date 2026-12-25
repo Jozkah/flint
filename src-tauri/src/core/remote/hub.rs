@@ -496,9 +496,12 @@ impl RemoteHub {
         }
         let claim = lock(&self.pairing)
             .claim(code, device_name, Instant::now())
-            .map_err(|_| {
+            .map_err(|e| {
                 self.note_failure(ip);
-                ClaimError::InvalidCode
+                match e {
+                    PairError::CodeLocked => ClaimError::CodeLocked,
+                    _ => ClaimError::InvalidCode,
+                }
             })?;
         log::info!(
             "remote: phone '{}' asked to pair from {ip}",
@@ -894,10 +897,21 @@ impl RemoteHub {
     }
 }
 
+/// This computer's name, for the phone's "Pair with <computer>?".
+pub fn computer_name() -> Option<String> {
+    hostname::get()
+        .ok()
+        .and_then(|h| h.into_string().ok())
+        .map(|h| h.split('.').next().unwrap_or_default().trim().to_string())
+        .filter(|h| !h.is_empty())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClaimError {
     RateLimited,
     InvalidCode,
+    /// The code to type was guessed at too often.
+    CodeLocked,
 }
 
 /// Whether a socket subscribed to `topics` receives `event`.
