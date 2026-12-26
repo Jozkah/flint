@@ -8,6 +8,8 @@
   "contextOverflowDetail": "This request needed {{request}} tokens, but the model’s context window holds only {{context}}.",
   "contextOverflowGeneric": "The request exceeds the available context size.",
   "refusal": "The model declined to answer this. Try rewording the request.",
+  "unreadableReply": "The model kept writing replies that its server could not read. Try again or switch model.",
+  "modelNotOffered": "This service doesn't offer {{model}} (any more), or your key has no access to it. Pick another model, or refresh the model list in Settings > Model Providers.",
   "emptyReply": "The model finished without returning a reply. Try regenerating, or check the provider settings.",
   "emptyReplyDetail": "The model finished without returning a reply (finish reason \"{{reason}}\", {{tokens}} output tokens). Try regenerating, or check the provider settings.",
   "engine": {

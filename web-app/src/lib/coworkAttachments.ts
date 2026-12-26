@@ -18,6 +18,9 @@ import { i18n } from '@/i18n/react-i18next-compat'
  * of the message.
  */
 
+/** What a message says that is only files. */
+export const ATTACHMENTS_ONLY = 'Please look at the attached file(s).'
+
 /** A media file as the composer hands it to `onSubmit`. */
 export type SubmittedFile = { type: string; mediaType: string; url: string }
 

@@ -329,22 +329,24 @@
   },
   "rawToolCallNotice": "Der Tool-Aufruf wurde als Text ausgegeben. Es wurde kein Tool ausgeführt. Prüfe die Tool-Unterstützung dieses Modells und versuche es erneut.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} kann auf diesem Server nicht gleichzeitig nachdenken und Werkzeuge nutzen und antwortet daher ohne Nachdenken, solange Werkzeuge an sind.",
+    "littleCredit": "Das restliche Guthaben bei diesem Anbieter reicht für Antworten von {{model}} bis etwa {{tokens}} Token. Längere brechen ab.",
     "noUserMessage": "Diese Unterhaltung enthält keine Nutzernachricht, auf die geantwortet werden kann. Füge eine Nachricht hinzu oder generiere ab einer Runde neu, die deine Frage enthält.",
     "promptHooksStopped": "Der Durchlauf wurde angehalten, während seine Prompt-Hooks liefen, daher wurde der Prompt nicht gesendet.",
     "reasoningLoop": "Das Denken wurde gestoppt, weil derselbe Text wiederholt wurde. Probiere ein anderes Modell oder ein niedrigeres Denkbudget.",
+    "replyLoop": "Die Antwort wurde gestoppt, weil sie immer wieder denselben Text wiederholte. Versuche es noch einmal oder nimm ein anderes Modell.",
     "serviceUnavailable": "Der Modelldienst ist nicht bereit, oder es ist kein Modell oder Anbieter ausgewählt.",
     "contextUsed": "({{used}} von {{total}} Kontext-Tokens verwendet.)",
-    "imageOmitted": "(Bild ausgelassen: Das Modell kann keine Bilder verarbeiten)"
+    "imageOmitted": "(Bild ausgelassen: Das Modell kann keine Bilder verarbeiten)",
+    "toolLeftOut": "{{model}} nimmt das Tool {{tool}} auf diesem Server nicht an und antwortet daher ohne es.",
+    "toolsLeftOut": "{{model}} nimmt auf diesem Server keine Tools an und antwortet daher ohne sie."
   },
   "chainOfThought": {
     "fallbackTool": "tool"
   },
   "turnRecovery": {
     "restarting": "Die Modell-Engine wurde beendet. Das Modell wird neu geladen…",
-    "retrying": "Modell neu geladen. Deine Nachricht wird erneut gesendet…",
-    "recovered": "Wiederhergestellt: Die Modell-Engine wurde beendet und neu gestartet, und deine Nachricht wurde beantwortet.",
-    "retryFailed": "Die Modell-Engine wurde erneut beendet. Flint hat es einmal erneut versucht; nutze „Neu generieren“ für einen weiteren Versuch.",
-    "restartFailed": "Das Modell konnte nicht automatisch neu geladen werden. Nutze „Neu generieren“ oder wähle das Modell erneut aus."
+    "retryFailed": "Die Modell-Engine wurde erneut beendet. Flint hat es einmal erneut versucht; nutze „Neu generieren“ für einen weiteren Versuch."
   },
   "guest": {
     "share": "Mit Gast teilen",

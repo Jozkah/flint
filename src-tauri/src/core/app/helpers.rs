@@ -7,12 +7,12 @@ use std::{
 /// matched against top-level entries of `src` only, so a user folder that
 /// happens to share a name deeper in the tree is still copied.
 pub fn copy_dir_recursive(
-    src: &PathBuf,
-    dst: &PathBuf,
+    src: &Path,
+    dst: &Path,
     exclude_dirs: &[&str],
 ) -> Result<(), io::Error> {
     let skips = CopySkips { top: exclude_dirs, ..CopySkips::default() };
-    copy_tree(src, dst, &skips, true, false)
+    copy_tree(src, dst, &skips, false)
 }
 
 /// Like `copy_dir_recursive`, but a file is copied only when the destination
@@ -20,12 +20,12 @@ pub fn copy_dir_recursive(
 /// delta pass that picks up files written during the first copy.
 #[cfg_attr(feature = "cli", allow(dead_code))]
 pub fn copy_dir_newer(
-    src: &PathBuf,
-    dst: &PathBuf,
+    src: &Path,
+    dst: &Path,
     exclude_dirs: &[&str],
 ) -> Result<(), io::Error> {
     let skips = CopySkips { top: exclude_dirs, ..CopySkips::default() };
-    copy_tree(src, dst, &skips, true, true)
+    copy_tree(src, dst, &skips, true)
 }
 
 /// What a tree copy leaves out. Directory links are never followed, whatever
@@ -44,7 +44,7 @@ pub struct CopySkips<'a> {
 /// Copy the tree at `src` into `dst` (created), leaving out what `skips`
 /// names.
 pub fn copy_dir_skipping(src: &Path, dst: &Path, skips: &CopySkips) -> Result<(), io::Error> {
-    copy_tree(&src.to_path_buf(), &dst.to_path_buf(), skips, true, false)
+    copy_tree(src, dst, skips, false)
 }
 
 /// True for a Windows reparse point (junction or symlink); always false elsewhere.
@@ -64,12 +64,24 @@ fn is_reparse_point(path: &std::path::Path) -> bool {
     }
 }
 
-fn copy_tree(
-    src: &PathBuf,
-    dst: &PathBuf,
+/// Goes by a list of folders: calling itself for each overflowed the stack on
+/// one that was copied into itself.
+fn copy_tree(from: &Path, to: &Path, skips: &CopySkips, only_newer: bool) -> Result<(), io::Error> {
+    let mut left = vec![(from.to_path_buf(), to.to_path_buf())];
+    while let Some((src, dst)) = left.pop() {
+        copy_folder(&src, &dst, skips, src == from, only_newer, &mut left)?;
+    }
+    Ok(())
+}
+
+/// One folder's files. The folders in it are put on the list.
+fn copy_folder(
+    src: &Path,
+    dst: &Path,
     skips: &CopySkips,
     top: bool,
     only_newer: bool,
+    left: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Result<(), io::Error> {
     if !dst.exists() {
         fs::create_dir_all(dst)?;
@@ -100,12 +112,12 @@ fn copy_tree(
             continue;
         }
         // The destination may sit inside the source; never copy it into itself.
-        if file_type.is_dir() && &src_path == dst {
+        if file_type.is_dir() && src_path == dst {
             continue;
         }
 
         if file_type.is_dir() {
-            copy_tree(&src_path, &dst_path, skips, false, only_newer)?;
+            left.push((src_path, dst_path));
         } else if file_type.is_file() || file_type.is_symlink() {
             if only_newer {
                 let src_time = fs::metadata(&src_path).and_then(|m| m.modified());
@@ -240,6 +252,16 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(path, contents).unwrap();
+    }
+
+    #[test]
+    fn a_folder_copied_into_itself_does_not_end_the_program() {
+        use crate::core::migration::fsutil::{count_files, deep};
+        let tmp = TempDir::new().unwrap();
+        let (src, dst) = (tmp.path().join("a"), tmp.path().join("c"));
+        let files = deep::copied_into_itself(&src);
+        deep::on_a_small_stack(|| copy_dir_recursive(&src, &dst, &[]).unwrap());
+        assert_eq!(count_files(&dst), files);
     }
 
     #[test]

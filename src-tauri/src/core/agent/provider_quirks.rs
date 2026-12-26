@@ -440,7 +440,7 @@ async fn every_quirk_reassembles_over_the_genai_wire() {
             None,
             &body,
             &tx,
-            None,
+            Default::default(),
         )
         .await
         .unwrap_or_else(|e| panic!("quirk `{}` failed the stream: {e}", row.name));

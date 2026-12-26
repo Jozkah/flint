@@ -3,7 +3,10 @@ import { cleanReply } from './cleanReply'
 import { participantSampling } from './persona'
 import { estimateTokens } from '@/lib/context-manager'
 import { isAbortLike } from '@/lib/coworkRunner'
-import { decideRetry, waitFor } from '@/lib/runRetry'
+import { explainMissingModel } from '@/lib/model/missingModel'
+import { noteToolsRefused, refusesTools } from '@/lib/model/refusedTools'
+import { decideRetry, isOutage, waitFor } from '@/lib/runRetry'
+import { thinksFirst } from '@/lib/utilityAgents'
 import {
   CONSECUTIVE_ERRORS_TO_SUSPEND,
   checkModel,
@@ -33,7 +36,7 @@ import {
   measureCall,
   pricingForModel,
 } from './limits'
-import { toRoomCallError } from './callError'
+import { NO_TOOL_ROOM, RoomCallError, toRoomCallError } from './callError'
 import { isRoomPersistenceError, toRoomPersistenceError } from './persistence'
 import { stripConclusion } from './consensus'
 import { changesFromToolCalls } from './turnChanges'
@@ -113,7 +116,8 @@ export class RoomRunTurns extends RoomRunBase {
         })
       }
       const window = this.contextWindow(model)
-      const maxOut = Math.min(wanted, this.maxOutputTokens(model))
+      const length = Math.min(wanted, this.maxOutputTokens(model))
+      const maxOut = this.summaryCap(model, wanted)
       const system =
         'You summarise discussions faithfully and neutrally. Keep every participant\'s distinct position and any disagreement, ' +
         'what the user asked for or decided, votes and their outcome, open questions and who was asked to act. ' +
@@ -123,7 +127,7 @@ export class RoomRunTurns extends RoomRunBase {
       // instructions, and the summary so far that is read back in. A small
       // window therefore reads the history in several passes instead of being
       // sent all of it at once.
-      const baseTokens = hint?.base ? estimateTokens(hint.base.text) + maxOut : maxOut
+      const baseTokens = hint?.base ? estimateTokens(hint.base.text) + length : length
       const passTokens = Math.max(
         256,
         Math.floor(
@@ -145,15 +149,25 @@ export class RoomRunTurns extends RoomRunBase {
         const lead = summary
           ? `Summary of the discussion so far:\n${summary}\n\nNew messages since then:\n\n`
           : `Summarise this earlier part of the discussion${i === 0 && omitted ? ' (the first part was too long to include and is left out)' : ''}:\n\n`
-        const ask = `\n\nWrite the ${summary ? 'updated ' : ''}summary in at most ${Math.floor(maxOut * 0.75)} tokens.`
+        const ask = `\n\nWrite the ${summary ? 'updated ' : ''}summary in at most ${Math.floor(length * 0.75)} tokens.`
         const prompt = `${lead}${chunks[i]}${summary ? ask : ''}`
         const res = await this.deps.streamReply({
           model,
           system,
           messages: [{ role: 'user', content: prompt }],
           maxOutputTokens: maxOut,
+          contextBudget: { window },
           signal: this.signal,
+          ...this.patienceFor(model),
           onText: () => {},
+          onWait: (wait) => {
+            if (!forLive) return
+            this.emit({
+              type: 'live',
+              roomId: this.roomId,
+              live: { ...forLive, text: '', compacting: true, waiting: wait ?? undefined },
+            })
+          },
         })
         this.room = {
           ...this.room,
@@ -163,16 +177,22 @@ export class RoomRunTurns extends RoomRunBase {
             pricingForModel(this.room.participants, model)
           ),
         }
-        summary = res.text.trim()
-        if (!summary) return null
+        summary = res.text.trim().slice(0, length * 4)
+        if (!summary) {
+          if (res.finishReason !== 'length' || thinksFirst.has(model.id)) return null
+          thinksFirst.add(model.id)
+          return await this.summarizeOlder(older, speakerModel, hint, forLive)
+        }
       }
       return summary || null
     } catch (e) {
       if (isAbortLike(e, this.signal)) throw new RunAborted()
       const err = toRoomCallError(e, this.signal)
-      // A summariser refused for length gives the window it really has, for the
-      // next one; the history is then left out rather than summarised.
-      if (err.kind === 'overflow') this.learnWindow(model, err.contextLimit)
+      // A summariser refused for length names the window it really has: the
+      // history is read again, in pieces that fit it.
+      if (err.kind === 'overflow' && this.learnWindow(model, err.contextLimit)) {
+        return this.summarizeOlder(older, speakerModel, hint, forLive)
+      }
       return null
     }
   }
@@ -202,7 +222,7 @@ export class RoomRunTurns extends RoomRunBase {
         : {}),
       instruction,
       contextWindow: window,
-      maxOutputTokens: this.maxOutputTokens(model),
+      maxOutputTokens: this.maxOutputTokens(model, !!tools),
       shrink,
       threshold: compaction.threshold,
       headroomTokens: tools ? this.growthHeadroom(tools.id, tools.access, window) : 0,
@@ -268,10 +288,35 @@ export class RoomRunTurns extends RoomRunBase {
   }
 
   /**
+   * The turn as the participant's model takes it. Where that is without tools
+   * its prompt tells of none, and the room is told why, once.
+   */
+  private async withToolsItTakes(args: ModelTurnArgs): Promise<ModelTurnArgs> {
+    const { participant, speaker } = args
+    const note =
+      participant &&
+      (this.noToolRoom.has(participant.id)
+        ? rt('noToolRoom', { name: participant.name })
+        : effectiveToolAccess(participant, this.lookup).note)
+    if (!participant || !note) return args
+    if (!this.toolNoted.has(participant.id)) {
+      this.toolNoted.add(participant.id)
+      await this.system(note)
+    }
+    const without = { ...participant, toolAccess: 'none' as const }
+    return {
+      ...args,
+      participant: without,
+      speaker: speaker.kind === 'participant' ? { ...speaker, participant: without } : speaker,
+    }
+  }
+
+  /**
    * One model turn: turn-start record, streamed call with retries, then
    * exactly one message closing the turn.
    */
-  async modelTurn(args: ModelTurnArgs): Promise<TurnOutcome> {
+  async modelTurn(turn: ModelTurnArgs): Promise<TurnOutcome> {
+    let args = turn
     const turnId = this.deps.newId()
     const round = this.room.round
     await this.append({ type: 'turn-start', turnId, speaker: args.author, round, at: this.deps.now() })
@@ -290,22 +335,15 @@ export class RoomRunTurns extends RoomRunBase {
     const base = { turnId, author: args.author, kind: args.kind, round }
 
     try {
-      if (args.participant) {
-        const tools = effectiveToolAccess(args.participant, this.lookup)
-        if (tools.note && !this.toolNoted.has(args.participant.id)) {
-          this.toolNoted.add(args.participant.id)
-          await this.system(tools.note)
-        }
-      }
+      await this.askWindow(args.model)
+      args = await this.withToolsItTakes(args)
 
       // Read-only tools for this turn, when the participant has tool access.
       // File tools need the room's folder; web tools do not, so a participant
       // can research even with no folder attached. With no access the context
       // is absent and the turn behaves exactly as before.
       const workspace =
-        args.participant &&
-        args.participant.toolAccess !== 'none' &&
-        modelSupportsTools(args.participant.model, this.lookup)
+        args.participant && args.participant.toolAccess !== 'none'
           ? await this.workspaceFor(args.participant)
           : null
       // The turn's starting point, so its change card shows this turn alone.
@@ -316,8 +354,8 @@ export class RoomRunTurns extends RoomRunBase {
           // The card then shows everything since the workspace was made.
         }
       }
-      const toolContext = this.buildToolContext(args.participant, workspace)
-      const toolsInfo =
+      let toolContext = this.buildToolContext(args.participant, workspace)
+      let toolsInfo =
         toolContext && args.participant
           ? { id: args.participant.id, access: toolContext.access }
           : null
@@ -356,8 +394,9 @@ export class RoomRunTurns extends RoomRunBase {
         st.priorTools = [...st.priorTools, ...(((live as LiveTurn).tools ?? []) as ToolRun[])]
         live.tools = undefined
         live.activity = undefined
+        const planned = this.contextWindow(args.model)
         try {
-          const { res, streamedMs } = await this.streamOnce(args, st.built, live, toolContext)
+          const { res, streamedMs, chars } = await this.streamOnce(args, st.built, live, toolContext)
           if (this.signal.aborted) throw new RunAborted()
           const raw = cleanReply(typeof res.text === 'string' ? res.text : live.text)
           const usage = measureCall({
@@ -366,16 +405,26 @@ export class RoomRunTurns extends RoomRunBase {
             replyText: raw,
           })
           this.room = { ...this.room, usage: addCallUsage(this.room.usage, usage, pricing) }
+          // It broke off where the window ends, which is sooner than was thought.
+          if (res.finishReason === 'length' && this.contextWindow(args.model) < planned) {
+            await this.planAgain({ args, live, toolsInfo, st })
+            continue
+          }
           if (args.participant) this.errorStreaks.set(args.participant.id, 0)
+          this.downProviders.delete(args.model.provider)
           // What a tool turn grew past its prompt (definitions and results), as
           // the provider counted it, sizes the room left for the next one.
+          if (args.participant && res.toolTokens !== undefined) {
+            this.toolSizes.set(args.participant.id, res.toolTokens)
+          }
           if (args.participant && res.toolActivity?.length && !usage.estimated) {
-            const sample = Math.max(0, usage.inputTokens - estimateTokens(st.built.promptText))
+            const sent = estimateTokens(st.built.promptText) + (res.toolTokens ?? 0)
+            const sample = Math.max(0, usage.inputTokens - sent)
             const samples = this.toolGrowth.get(args.participant.id) ?? []
             this.toolGrowth.set(args.participant.id, [...samples, sample].slice(-GROWTH_SAMPLES))
           }
           const extra = args.finalize ? args.finalize(raw) : {}
-          const speed = writingSpeed(usage.outputTokens, streamedMs)
+          const speed = writingSpeed(usage.outputTokens, streamedMs, chars)
           const message = this.message({
             ...base,
             text: raw,
@@ -402,6 +451,22 @@ export class RoomRunTurns extends RoomRunBase {
           // error, never a provider error to classify or retry.
           completed = { raw, message }
         } catch (e) {
+          // The server refused the tools, or its window has no room for any: not the turn.
+          const cramped = e instanceof RoomCallError && e.code === NO_TOOL_ROOM
+          if (toolContext && !live.text && (cramped || refusesTools(e))) {
+            if (cramped && args.participant) this.noToolRoom.add(args.participant.id)
+            else {
+              noteToolsRefused({
+                baseUrl: this.lookup(args.model.provider)?.base_url,
+                modelId: args.model.id,
+              })
+            }
+            args = await this.withToolsItTakes(args)
+            toolContext = undefined
+            toolsInfo = null
+            st.built = await this.prompt(args.speaker, args.model, st.instruction, st.shrink, null, live)
+            continue
+          }
           const next = await this.handleTurnError(e, { args, base, live, pricing, toolsInfo, st })
           if (next === 'retry') continue
           return next
@@ -482,21 +547,25 @@ export class RoomRunTurns extends RoomRunBase {
   /**
    * One streamed call for the turn. Returns the reply and the time spent
    * actually writing: the gaps between streamed pieces of text, not the waits
-   * for a tool or an approval in between.
+   * for a tool or an approval in between, and how much arrived in it.
    */
   async streamOnce(
     args: ModelTurnArgs,
     built: BuiltPrompt,
     live: LiveTurn,
     toolContext: ReturnType<RoomRunTurns['buildToolContext']>
-  ): Promise<{ res: StreamReplyResult; streamedMs: number }> {
+  ): Promise<{ res: StreamReplyResult; streamedMs: number; chars: number }> {
     let lastDeltaAt = 0
     let streamedMs = 0
-    const tick = () => {
+    let chars = 0
+    const tick = (arrived = 0) => {
       const at = this.deps.now()
+      chars += arrived
       if (lastDeltaAt && at - lastDeltaAt < STREAM_GAP_MS) streamedMs += at - lastDeltaAt
       lastDeltaAt = at
     }
+    // Neither tools nor words are held back for the sake of a window nobody knows.
+    const window = this.statedWindow(args.model) ?? 0
     const res = await this.deps.streamReply({
       model: args.model,
       ...(args.participant &&
@@ -518,12 +587,15 @@ export class RoomRunTurns extends RoomRunBase {
         : {}),
       system: built.system,
       messages: built.messages,
-      maxOutputTokens: this.maxOutputTokens(args.model),
-      ...(toolContext
-        ? { contextBudget: { window: this.contextWindow(args.model) } }
-        : {}),
+      maxOutputTokens: this.maxOutputTokens(args.model, !!toolContext, window),
+      contextBudget: { window },
       signal: this.signal,
+      ...this.patienceFor(args.model),
       onStreamActivity: tick,
+      onWait: (wait) => {
+        live.waiting = wait ?? undefined
+        this.emit({ type: 'live', roomId: this.roomId, live: { ...live } })
+      },
       onText: (delta) => {
         tick()
         live.text += delta
@@ -540,7 +612,7 @@ export class RoomRunTurns extends RoomRunBase {
         this.emit({ type: 'live', roomId: this.roomId, live: { ...live } })
       },
     })
-    return { res, streamedMs }
+    return { res, streamedMs, chars }
   }
 
   /** Attach the turn's change card: the isolated workspace's diff, or the files its tools wrote. */
@@ -598,23 +670,15 @@ export class RoomRunTurns extends RoomRunBase {
       throw new RunAborted()
     }
     const err = toRoomCallError(e, this.signal)
+    err.message = explainMissingModel(err.message, args.model.id)
+    if (err.facts.retried && isOutage(err.facts)) this.downProviders.add(args.model.provider)
 
     if (err.kind === 'overflow' && !st.shrink) {
       // The provider refused the request for length: compact harder and
       // send it once more, planning against the window it named.
       st.shrink = true
       this.learnWindow(args.model, err.contextLimit)
-      // Tools that already ran lost their results with the request. Say
-      // so, so the retry does not repeat work that changed something.
-      const ranTools = [...st.priorTools, ...(((live as LiveTurn).tools ?? []) as ToolRun[])]
-      if (ranTools.length) {
-        st.instruction = ranToolsInstruction(
-          st.instruction,
-          ranTools,
-          rt('ranToolsDropped')
-        )
-      }
-      st.built = await this.prompt(args.speaker, args.model, st.instruction, true, toolsInfo, live)
+      await this.planAgain(t)
       return 'retry'
     }
 
@@ -624,7 +688,7 @@ export class RoomRunTurns extends RoomRunBase {
       // happened, so it does not count toward the ceiling.
       this.calls--
       const delay = Math.min(BUSY_BACKOFF_MAX_MS, BUSY_BACKOFF_START_MS * 2 ** st.busyTries++)
-      if (st.busyWaitedMs + delay <= BUSY_WAIT_MAX_MS) {
+      if (!err.facts.retried && st.busyWaitedMs + delay <= BUSY_WAIT_MAX_MS) {
         st.busyWaitedMs += delay
         const sleep = this.deps.sleep ?? waitFor
         const waited = await sleep(delay, this.signal)
@@ -714,6 +778,27 @@ export class RoomRunTurns extends RoomRunBase {
     )
     await this.noteError(args.participant)
     return { kind: 'failed', message }
+  }
+
+  /** Plan the turn's request afresh, for the window as it is known now. */
+  async planAgain({
+    args,
+    live,
+    toolsInfo,
+    st,
+  }: {
+    args: ModelTurnArgs
+    live: LiveTurn
+    toolsInfo: { id: string; access: ToolAccess } | null
+    st: TurnAttempts
+  }) {
+    // Tools that already ran lost their results with the request. Say so, so
+    // the retry does not repeat work that changed something.
+    const ranTools = [...st.priorTools, ...((live.tools ?? []) as ToolRun[])]
+    if (ranTools.length) {
+      st.instruction = ranToolsInstruction(st.instruction, ranTools, rt('ranToolsDropped'))
+    }
+    st.built = await this.prompt(args.speaker, args.model, st.instruction, st.shrink, toolsInfo, live)
   }
 
   recordPartialUsage(built: BuiltPrompt, text: string, pricing: Participant['pricing']) {

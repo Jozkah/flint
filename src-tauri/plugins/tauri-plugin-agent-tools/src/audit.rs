@@ -246,10 +246,8 @@ fn names_a_secret(key: &str) -> bool {
     // `{"command":"PGPASSWORD=` (a command quoted inside JSON). A destructuring
     // pattern -- `const {user,pass}=JSON.parse(...)` -- ends in `}`, so it has
     // no name there and is not a secret assignment.
-    let name_start = key
-        .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
-        .map_or(0, |i| i + 1);
-    let raw = key[name_start..].trim_start_matches('-');
+    let before_name = |c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    let raw = key.rsplit(before_name).next().unwrap_or_default().trim_start_matches('-');
     let k = raw.to_ascii_lowercase();
     if k.is_empty() {
         return false;
@@ -478,6 +476,16 @@ mod tests {
         for key in ["author", "authority", "oauth_scope", "authors"] {
             assert!(!names_a_secret(key), "{key} does not");
         }
+    }
+
+    /// `größe=5` in a command brought the whole agent down.
+    #[test]
+    fn a_name_is_read_in_any_script() {
+        for text in ["größe=5", "имя=Иван", "名前=x", "€=1", "“x”=2", "\u{3000}a=1", "straße=Hauptstr. 5", "=ü"] {
+            assert_eq!(redact(text), text);
+        }
+        assert_eq!(redact("ü-password=geheim"), "ü-password=[redacted]");
+        assert_eq!(redact("прод.api_key=geheim"), "прод.api_key=[redacted]");
     }
 
     #[test]

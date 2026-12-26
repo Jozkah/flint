@@ -25,6 +25,7 @@ import {
   type HeadlineKind,
 } from '@/lib/campaignStory'
 import {
+  checkFindingsOf,
   conflictFilesOf,
   isResolving,
   taskCheckOf,
@@ -33,6 +34,7 @@ import {
   recoveryOf,
   taskActionsOf,
   wordOf,
+  whyNotStarted,
 } from '@/lib/campaignView'
 import { RecheckNotice, StrandedNotice } from '@/components/campaign/TaskNotices'
 import { TaskDetailsPanel, TaskStoryPanel, TaskStuckBox } from '@/components/campaign/TaskRowPanels'
@@ -114,6 +116,7 @@ export function TaskRow({
   all,
   recordedFiles,
   lastActivity,
+  planned,
   busy,
   note,
   events,
@@ -129,6 +132,8 @@ export function TaskRow({
   /** Distinct files the session's tool activity recorded (fallback count). */
   recordedFiles: number
   lastActivity?: number
+  /** The plan is not approved yet, so nothing of it starts by itself. */
+  planned?: boolean
   busy?: boolean
   note?: 'sent' | 'delivered'
   /** The campaign's event log, for how long the task took. */
@@ -155,7 +160,7 @@ export function TaskRow({
   const blockedTitles = (recovery?.blocks ?? [])
     .map((id) => all.find((x) => x.id === id)?.title)
     .filter((x): x is string => !!x)
-  const can = taskActionsOf(task)
+  const can = taskActionsOf(task, all)
   const conflictFiles = conflictFilesOf(task)
   const resolving = isResolving(task)
   const check = taskCheckOf(task)
@@ -186,16 +191,20 @@ export function TaskRow({
     counted: totals !== null,
     steps,
   })
-  const wordText = wordTextOf(t, word, waitingFor)
+  const waitsForPlan = planned && word === 'queued'
+  const wordText = waitsForPlan ? '' : wordTextOf(t, word, waitingFor)
   const headlineText = (kind: HeadlineKind): string =>
     headlineTextOf(t, kind, headline.params)
   const groups = groupSteps(steps)
 
   const reason = recovery
     ? recovery.reason
-    : needsHelp
-      ? task.detail
-      : failure?.error || (failed || stuck ? task.detail : '')
+    : next === 'start'
+      ? whyNotStarted(task)
+      : needsHelp
+        ? task.detail
+        : (checkFindingsOf(task) ??
+          (failure?.error || (failed || stuck ? task.detail : '')))
   const stuckBox = stuck ? (
     <TaskStuckBox
       task={task}
@@ -229,7 +238,7 @@ export function TaskRow({
             group={group}
             running={task.status === 'running'}
             cancelled={task.status === 'cancelled'}
-            label={wordText}
+            label={wordText || headlineText('planned')}
           />
           <p className="min-w-0 flex-1 basis-56 text-sm font-medium break-words">
             {task.title}
@@ -252,7 +261,7 @@ export function TaskRow({
           className="pl-8 text-sm text-foreground/90"
           data-testid={`campaign-task-story-${task.id}`}
         >
-          {headlineText(headline.kind)}
+          {headlineText(waitsForPlan ? 'planned' : headline.kind)}
           {files > 0 && (
             <>
               <span aria-hidden> {'·'} </span>

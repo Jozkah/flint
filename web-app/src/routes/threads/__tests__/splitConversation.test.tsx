@@ -80,7 +80,15 @@ const h = vi.hoisted(() => {
     sessions: {},
     dataById: {} as Record<string, { tools: unknown[] }>,
     getSessionData: vi.fn((id: string) => {
-      chatSessionsState.dataById[id] ??= { tools: [] }
+      chatSessionsState.dataById[id] ??= {
+        tools: [],
+        turn: {
+          toolAbort: { current: null },
+          approvals: { current: new Map() },
+          replyParent: { current: null },
+          continues: { current: null },
+        },
+      }
       return chatSessionsState.dataById[id]
     }),
   }
@@ -261,6 +269,7 @@ vi.mock('@/hooks/useModelProvider', () => ({
 }))
 vi.mock('@/stores/chat-session-store', () => ({
   useChatSessions: h.useChatSessionsMock,
+  isSessionBusy: () => false,
 }))
 vi.mock('@/hooks/useChatAttachments', () => ({
   useChatAttachments: h.useChatAttachmentsMock,

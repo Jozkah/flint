@@ -5,10 +5,38 @@ import type { ChatInit, ChatStatus } from "ai";
 import { CustomChatTransport } from "@/lib/custom-chat-transport";
 import { useMessageQueue } from "@/stores/message-queue-store";
 
+/**
+ * What a turn keeps from its first request to its last tool result. It belongs
+ * to the chat, not to the view showing it: a turn goes on while the person
+ * looks at something else, and the view they come back to is a new one. Each
+ * field is shaped like a ref, so the handlers of either view share it.
+ */
+export type ChatTurn = {
+  /** Stops the turn's tool loop. Stays aborted after a Stop, until the next loop. */
+  toolAbort: { current: AbortController | null };
+  /**
+   * The answers to the questions the turn asked, by tool call id. Asked as
+   * soon as the call arrives, so the prompt shows at once; the tool loop, which
+   * starts when the reply is complete, waits on them.
+   */
+  approvals: { current: Map<string, Promise<boolean>> };
+  /**
+   * The message the coming reply answers, in a chat with versions. Set before
+   * the request, used up when the reply is saved.
+   */
+  replyParent: { current: string | null };
+  /**
+   * The stopped reply the coming one continues. It is deleted once the
+   * continued reply is saved: continuing extends a turn, it adds no version.
+   */
+  continues: { current: string | null };
+};
+
 export type SessionData = {
   tools: any[];
   messages: UIMessage[];
   idMap: Map<string, string>;
+  turn: ChatTurn;
 };
 
 /**
@@ -19,7 +47,7 @@ export type SessionData = {
  */
 export type ChatCallbacks = Pick<
   ChatInit<UIMessage>,
-  "onFinish" | "onToolCall" | "onError" | "onData"
+  "onFinish" | "onToolCall" | "onError" | "onData" | "sendAutomaticallyWhen"
 >;
 
 export type ChatSession = {
@@ -66,6 +94,12 @@ const createSessionData = (): SessionData => ({
   tools: [],
   messages: [],
   idMap: new Map<string, string>(),
+  turn: {
+    toolAbort: { current: null },
+    approvals: { current: new Map() },
+    replyParent: { current: null },
+    continues: { current: null },
+  },
 });
 
 // Standalone data store for sessions that don't have a Chat yet
@@ -225,7 +259,9 @@ export const useChatSessions = create<ChatSessionState>((set, get) => ({
       return { sessions: rest };
     });
 
-    // Then cleanup (existing is a copy, safe to use after removal)
+    // Then cleanup (existing is a copy, safe to use after removal). Its tools
+    // first: a chat that is gone must not go on in the background.
+    existing.data.turn.toolAbort.current?.abort();
     existing.unsubscribers.forEach((unsubscribe) => {
       try {
         unsubscribe();
@@ -250,6 +286,7 @@ export const useChatSessions = create<ChatSessionState>((set, get) => ({
     });
 
     Object.values(sessions).forEach((session) => {
+      session.data.turn.toolAbort.current?.abort();
       session.unsubscribers.forEach((unsubscribe) => {
         try {
           unsubscribe();

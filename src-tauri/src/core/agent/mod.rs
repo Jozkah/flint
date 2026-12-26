@@ -25,6 +25,7 @@ pub mod cc_links;
 pub mod child_reaper;
 pub(crate) mod safe_name;
 pub mod checkpoint;
+mod circles;
 #[cfg(not(feature = "cli"))]
 pub mod commands;
 // Only the TUI asks a side question; the desktop build would see it as dead code.
@@ -63,6 +64,8 @@ pub mod github_recovery;
 #[cfg_attr(not(feature = "cli"), allow(dead_code))]
 pub mod goal;
 pub mod health;
+#[cfg(test)]
+mod helper_requests_tests;
 pub mod impact;
 pub mod index;
 pub mod learned_window;
@@ -86,6 +89,8 @@ pub(crate) mod tool_name_cap;
 #[cfg(not(feature = "cli"))]
 pub mod memory_consolidation;
 pub mod notify;
+mod missing_model;
+mod on_the_wire;
 pub mod plan;
 pub mod plugin_commands;
 pub mod plugins;
@@ -118,17 +123,23 @@ pub mod slash;
 pub mod advisor;
 pub mod attribution;
 pub mod monitor;
+mod brief;
+mod continuation;
+pub(crate) mod patience;
+mod refusals;
 pub mod schedule_tool;
 pub mod spend;
 pub mod state_schema;
 pub mod subagent;
 pub mod subagent_memory;
 pub mod team_children;
+mod text_calls;
 pub mod test_triage;
 pub mod todo;
 pub mod tool_rules;
 pub mod tooling;
 pub mod turn_limit;
+mod unreadable;
 #[cfg(not(feature = "cli"))]
 pub mod trust_commands;
 pub mod transcript;

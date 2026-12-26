@@ -977,12 +977,13 @@
       },
       "error": "Action failed: {{reason}}",
       "headline": {
+        "approval": "Waiting for your approval",
         "planning": "Planning the work",
         "working": "Working: {{done}} of {{total}} tasks done",
         "attention_one": "Needs your attention: {{count}} task is waiting for you",
         "attention_other": "Needs your attention: {{count}} tasks are waiting for you",
         "review": "Ready for your review",
-        "merging": "Putting the results together",
+        "merging": "Waiting for the changes to be applied",
         "paused": "Paused: {{done}} of {{total}} tasks done",
         "interrupted": "Stopped when the app closed: {{done}} of {{total}} tasks done",
         "done": "All done",
@@ -992,6 +993,7 @@
       },
       "progressLabel": "{{done}} of {{total}} tasks done",
       "planning": "Planning… waiting for the coordinator's plan.",
+      "planWaits": "The coordinator asks for your approval in its conversation. If that was interrupted, press “{{action}}” there and it asks again.",
       "group": {
         "needsYou": "Needs you",
         "working": "Working",
@@ -1013,7 +1015,8 @@
         "merged": "Merged",
         "skipped": "Skipped",
         "resolving": "Resolving a clash",
-        "waitingSkipped": "Waiting for {{tasks}}, which was skipped"
+        "waitingSkipped": "Waiting for {{tasks}}, which was skipped",
+        "notStarted": "Could not start"
       },
       "row": {
         "open": "Open",
@@ -1027,12 +1030,12 @@
       "detailBranch": "Results are collected on {{branch}}",
       "statusWord": {
         "draft": "Starting",
-        "planned": "Starting",
+        "planned": "Waiting for your approval",
         "approved": "Starting",
         "running": "Working",
         "paused": "Paused",
         "reviewing": "Ready to review",
-        "merging": "Merging",
+        "merging": "Ready to review",
         "done": "Done",
         "failed": "Failed",
         "cancelled": "Cancelled",
@@ -1055,12 +1058,15 @@
           "noOutput": "Nothing was written.",
           "stoppedPlain": "Stopped without finishing.",
           "finishedNoFiles": "Finished without changing any files.",
+          "checkFailed": "It did not pass the check.",
           "working_one": "Working on it: {{count}} step so far.",
           "working_other": "Working on it: {{count}} steps so far.",
           "starting": "Just getting started.",
           "conflict": "Finished, but its changes clash with what other tasks wrote.",
           "waiting": "Waiting for {{tasks}} to finish first.",
+          "notStarted": "It could not be started.",
           "queued": "Starts as soon as there is room.",
+          "planned": "Starts once you have approved the plan.",
           "needsInput": "Paused: it asked you a question.",
           "needsApproval": "Paused: it needs your approval to go on.",
           "skipped": "Skipped.",
@@ -1089,6 +1095,7 @@
         },
         "next": {
           "retry": "Try again, and say what it should do differently.",
+          "start": "Try again. If it fails again, the reason above says what is in the way.",
           "conflict": "Open the conversation and ask it to rebuild on the latest results, or skip it.",
           "open": "It has used its retries. Open the conversation to see where it got stuck, or skip it.",
           "answer": "Open the conversation and answer its question.",
@@ -1193,6 +1200,7 @@
         "fix": "Fix it automatically",
         "retry": "Run checks again",
         "reviewAnyway": "Review anyway",
+        "proposeAnyway": "Create the proposal anyway",
         "reviewWarning": "The final checks failed. Review the changes with that in mind."
       },
       "recheck": {

@@ -16,6 +16,7 @@ import { useEffect } from 'react'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import {
   focusPane,
+  followOpenedConversations,
   registerSplitNavigator,
   reportSplitResult,
   splitCurrent,
@@ -52,6 +53,7 @@ export function KeyboardShortcutsProvider() {
     )
     return () => registerSplitNavigator(null)
   }, [router])
+  useEffect(() => followOpenedConversations(router), [router])
 
   // Toggle Sidebar
   useKeyboardShortcut({

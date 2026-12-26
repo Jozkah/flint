@@ -13,20 +13,26 @@ export function activeParticipants(room: Room): Participant[] {
     .sort((a, b) => a.order - b.order)
 }
 
-/** The participant who spoke last and how many speech turns in a row. */
+/**
+ * The participant who spoke last and how many speech turns in a row since the
+ * user last wrote: a question of the user's opens a new run, so whoever is asked
+ * twice may answer twice.
+ */
 export function consecutiveRun(messages: RoomMessage[]): {
   participantId: string | null
   count: number
 } {
   let id: string | null = null
   let count = 0
+  let asked = false
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
+    if (m.kind === 'user') asked = true
     // Failed turns count: the speaker had the floor even if the call failed.
     if (m.kind !== 'speech') continue
     if (m.author.kind !== 'participant') break
     if (id === null) id = m.author.participantId
-    if (m.author.participantId !== id) break
+    if (asked || m.author.participantId !== id) break
     count++
   }
   return { participantId: id, count }

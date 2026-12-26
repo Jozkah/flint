@@ -1,3 +1,4 @@
+import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
 import { effectiveEnabled } from '@/hooks/useSkills'
 import { peekAgentToolSchemas, sandboxEnforces } from '@/lib/agentTools'
 import { compatInstructionBlocks, mergeSkillRegistry } from '@/lib/claudeCompat'
@@ -74,6 +75,7 @@ export function useCoworkReadiness({
   composerPrompt,
   selectedModel,
 }: CoworkReadinessInputs) {
+  const smallContextMode = useLeanToolsConfig((s) => s.smallContextMode)
   const preRunContext = useMemo<ContextAccounting | null>(() => {
     if (runContext) return null
     const planMode = isReadOnly(mode)
@@ -109,6 +111,7 @@ export function useCoworkReadiness({
         subagentNames,
         // What a run started with no message yet would carry: the core set.
         offerGroups: groupsToOffer({ text: '', history: messages ?? [] }),
+        smallContextMode,
       },
       backendSchemas: peekAgentToolSchemas(folder ?? undefined, 'session'),
       messages: hasTurns ? null : [],
@@ -131,6 +134,7 @@ export function useCoworkReadiness({
     webSearchEnabled,
     hasTurns,
     modelCapabilities,
+    smallContextMode,
   ])
   const readiness = useMemo<ReadinessManifest>(() => {
     const registry = mergeSkillRegistry(compat, {

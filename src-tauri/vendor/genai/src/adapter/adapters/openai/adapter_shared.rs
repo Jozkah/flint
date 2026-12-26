@@ -107,17 +107,9 @@ impl OpenAIAdapter {
 		let stream = matches!(service_type, ServiceType::ChatStream);
 		let managed_body_thinking = custom.as_ref().is_some_and(|custom| custom.managed_body_thinking);
 
-		// -- compute reasoning_effort and eventual trimmed model_name
-		// For now, just for openai AdapterKind
-		let (reasoning_effort, model_name): (Option<ReasoningEffort>, &str) = {
-			let (reasoning_effort, model_name) = options_set
-				.reasoning_effort()
-				.cloned()
-				.map(|v| (Some(v), model_name))
-				.unwrap_or_else(|| ReasoningEffort::from_model_name(model_name));
-
-			(reasoning_effort, model_name)
-		};
+		// FLINT PATCH: upstream reads an effort into the end of a model's name and
+		// cuts it off, which asks for `qwen3` where `qwen3-max` was meant.
+		let reasoning_effort: Option<ReasoningEffort> = options_set.reasoning_effort().cloned();
 
 		// -- Build the basic payload
 
@@ -417,19 +409,25 @@ impl OpenAIAdapter {
 					let mut texts: Vec<String> = Vec::new();
 					let mut tool_calls: Vec<Value> = Vec::new();
 					let mut reasoning_parts: Vec<String> = Vec::new();
+					// FLINT PATCH: goes back on the call it stands in front of.
+					let mut signature: Option<String> = None;
 					for part in msg.content {
 						match part {
 							ContentPart::Text(text) => texts.push(text),
 							ContentPart::ToolCall(tool_call) => {
 								//
-								tool_calls.push(json!({
+								let mut call = json!({
 									"type": "function",
 									"id": tool_call.call_id,
 									"function": {
 										"name": tool_call.fn_name,
 										"arguments": tool_call.fn_arguments.to_string(),
 									}
-								}))
+								});
+								if let Some(signature) = signature.take() {
+									call["extra_content"] = json!({"google": {"thought_signature": signature}});
+								}
+								tool_calls.push(call)
 							}
 							// Extract reasoning content parts to hoist into sibling field
 							ContentPart::ReasoningContent(reasoning) => reasoning_parts.push(reasoning),
@@ -437,7 +435,7 @@ impl OpenAIAdapter {
 							// TODO: Probably need towarn on this one (probably need to add binary here)
 							ContentPart::Binary(_) => (),
 							ContentPart::ToolResponse(_) => (),
-							ContentPart::ThoughtSignature(_) => {}
+							ContentPart::ThoughtSignature(sealed) => signature = Some(sealed),
 							// Custom are ignored for this logic
 							ContentPart::Custom(_) => {}
 						}
@@ -490,15 +488,16 @@ impl OpenAIAdapter {
 					let strict = tool.strict.unwrap_or(false);
 					let parameters = tool_parameters_schema(tool.schema, strict);
 
-					json!({
-						"type": "function",
-						"function": {
-							"name": tool.name,
-							"description": tool.description,
-							"parameters": parameters,
-							"strict": strict,
-						}
-					})
+					let mut function = json!({
+						"name": tool.name,
+						"description": tool.description,
+						"parameters": parameters,
+					});
+					// FLINT PATCH: `false` is the default, and some servers refuse the field.
+					if strict {
+						function["strict"] = json!(true);
+					}
+					json!({"type": "function", "function": function})
 				})
 				.collect::<Vec<Value>>()
 		});

@@ -42,6 +42,21 @@ describe('resolveSubagent per-agent options', () => {
     expect(out).toMatchObject({ error: expect.stringContaining('no tools left') })
   })
 
+  // An agent without the tools it is there for ran all the same, and said what it
+  // could not look up.
+  it('refuses to launch when none of the tools it names is there', () => {
+    const without = (allowed_tools: string[]) =>
+      resolveSubagent(req, [definition({ allowed_tools })], parent)
+    expect(without(['browse', 'web_fetch'])).toMatchObject({
+      error: expect.stringContaining('browse, web_fetch'),
+    })
+    expect(without(['browse', 'read'])).toMatchObject({
+      allowedTools: ['read', 'skill_list', 'skill_read'],
+    })
+    // One that asks for none only thinks.
+    expect(without([])).toMatchObject({ allowedTools: ['skill_list', 'skill_read'] })
+  })
+
   it('names a disallowed tool the call asked for instead of dropping it', () => {
     const out = resolveSubagent(
       { ...req, allowed_tools: ['bash'] },

@@ -977,12 +977,13 @@
       },
       "error": "İşlem başarısız oldu: {{reason}}",
       "headline": {
+        "approval": "Onayınızı bekliyor",
         "planning": "İş planlanıyor",
         "working": "Çalışıyor: {{total}} görevin {{done}} tanesi bitti",
         "attention_one": "Dikkatiniz gerekiyor: {{count}} görev sizi bekliyor",
         "attention_other": "Dikkatiniz gerekiyor: {{count}} görev sizi bekliyor",
         "review": "İncelemeniz için hazır",
-        "merging": "Sonuçlar bir araya getiriliyor",
+        "merging": "Değişikliklerin uygulanması bekleniyor",
         "paused": "Duraklatıldı: {{total}} görevin {{done}} tanesi bitti",
         "interrupted": "Uygulama kapandığında durdu: {{total}} görevin {{done}} tanesi bitti",
         "done": "Hepsi bitti",
@@ -992,6 +993,7 @@
       },
       "progressLabel": "{{total}} görevin {{done}} tanesi bitti",
       "planning": "Planlanıyor… koordinatörün planı bekleniyor.",
+      "planWaits": "Koordinatör, kendi konuşmasında onayınızı istiyor. Konuşma yarıda kaldıysa orada “{{action}}” düğmesine basın, yeniden soracaktır.",
       "group": {
         "needsYou": "Sizi bekliyor",
         "working": "Çalışıyor",
@@ -1013,7 +1015,8 @@
         "skipped": "Atlandı",
         "resolving": "Çakışma çözülüyor",
         "verifyBlocked": "Bitti, ancak kontrol karar veremedi",
-        "waitingSkipped": "Atlanan {{tasks}} bekleniyor"
+        "waitingSkipped": "Atlanan {{tasks}} bekleniyor",
+        "notStarted": "Başlatılamadı"
       },
       "row": {
         "open": "Aç",
@@ -1027,12 +1030,12 @@
       "detailBranch": "Sonuçlar {{branch}} üzerinde toplanıyor",
       "statusWord": {
         "draft": "Başlıyor",
-        "planned": "Başlıyor",
+        "planned": "Onayınızı bekliyor",
         "approved": "Başlıyor",
         "running": "Çalışıyor",
         "paused": "Duraklatıldı",
         "reviewing": "İncelemeye hazır",
-        "merging": "Birleştiriliyor",
+        "merging": "İncelemeye hazır",
         "done": "Bitti",
         "failed": "Başarısız",
         "cancelled": "İptal edildi",
@@ -1055,12 +1058,15 @@
           "noOutput": "Hiçbir şey yazılmadı.",
           "stoppedPlain": "Bitirmeden durduruldu.",
           "finishedNoFiles": "Hiçbir dosyayı değiştirmeden bitti.",
+          "checkFailed": "Kontrolden geçemedi.",
           "working_one": "Üzerinde çalışılıyor: şimdiye kadar {{count}} adım.",
           "working_other": "Üzerinde çalışılıyor: şimdiye kadar {{count}} adım.",
           "starting": "Daha yeni başlıyor.",
           "conflict": "Bitti, ancak değişiklikleri diğer görevlerin yazdıklarıyla çakışıyor.",
           "waiting": "Önce {{tasks}} görevinin bitmesi bekleniyor.",
+          "notStarted": "Başlatılamadı.",
           "queued": "Yer açılır açılmaz başlayacak.",
+          "planned": "Planı onayladığınızda başlayacak.",
           "needsInput": "Duraklatıldı: size bir soru sordu.",
           "needsApproval": "Duraklatıldı: devam etmek için onayınız gerekiyor.",
           "skipped": "Atlandı.",
@@ -1089,6 +1095,7 @@
         },
         "next": {
           "retry": "Yeniden deneyin ve neyi farklı yapması gerektiğini söyleyin.",
+          "start": "Yeniden deneyin. Yine olmazsa, neyin engellediği yukarıdaki nedende yazıyor.",
           "conflict": "Konuşmayı açın ve son sonuçlar üzerinde yeniden oluşturmasını isteyin ya da atlayın.",
           "open": "Deneme hakkı bitti. Nerede takıldığını görmek için konuşmayı açın ya da atlayın.",
           "answer": "Konuşmayı açın ve sorusunu yanıtlayın.",
@@ -1193,6 +1200,7 @@
         "fix": "Otomatik düzelt",
         "retry": "Kontrolleri yeniden çalıştır",
         "reviewAnyway": "Yine de incele",
+        "proposeAnyway": "Yine de öneriyi oluştur",
         "reviewWarning": "Son kontroller başarısız oldu. Değişiklikleri bunu akılda tutarak inceleyin."
       },
       "recheck": {

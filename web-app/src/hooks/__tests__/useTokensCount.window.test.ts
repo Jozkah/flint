@@ -5,6 +5,7 @@ import { useTokensCount } from '../useTokensCount'
 import { useContextBreakdown } from '../useContextBreakdown'
 import { useAssistant } from '../useAssistant'
 import { useThreads } from '../useThreads'
+import { forgetAllServerLimits, rememberServerLimit } from '@/lib/contextLimitRecovery'
 
 const h = vi.hoisted(() => ({ fetchWindow: vi.fn() }))
 vi.mock('@/lib/serverWindow', () => ({
@@ -54,11 +55,19 @@ const reply = {
   metadata: { usage: { inputTokens: 100, outputTokens: 5, totalTokens: 105 } },
 } as unknown as ThreadMessage
 
+/** The server refused a request for being longer than its window. */
+const refusesBeyond = (contextTokens: number) =>
+  rememberServerLimit(
+    { provider: state.selectedProvider, baseUrl: state.baseUrl!, model: state.selectedModel.id },
+    { contextTokens } as never
+  )
+
 describe('the window of a custom server', () => {
   beforeEach(() => {
     h.fetchWindow.mockReset()
     state.baseUrl = 'http://127.0.0.1:8081/v1'
     state.apiKey = undefined
+    forgetAllServerLimits()
     act(() => {
       useAssistant.setState({ currentAssistant: undefined })
       useThreads.setState({ threads: {} })
@@ -97,6 +106,18 @@ describe('the window of a custom server', () => {
     const { result } = renderHook(() => useTokensCount([reply]))
     await waitFor(() => expect(result.current.maxTokens).toBe(500_000))
     expect(useContextBreakdown.getState().windowById['thread-1']).toBe(500_000)
+  })
+
+  // The reply came all the same: the conversation was shortened for it.
+  it('is what the server refused a request with, whatever it lists', async () => {
+    h.fetchWindow.mockResolvedValue(1_048_576)
+    const { result, rerender } = renderHook(({ messages }) => useTokensCount(messages), {
+      initialProps: { messages: [reply] },
+    })
+    await waitFor(() => expect(result.current.maxTokens).toBe(1_048_576))
+    refusesBeyond(8_192)
+    rerender({ messages: [reply, { ...reply, id: 'm2' }] })
+    expect(result.current.maxTokens).toBe(8_192)
   })
 
   it('uses the server window for a session outside chat threads', async () => {

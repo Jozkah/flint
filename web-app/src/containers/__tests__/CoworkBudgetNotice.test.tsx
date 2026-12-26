@@ -10,6 +10,7 @@ vi.mock('@/i18n/react-i18next-compat', () => ({
 }))
 
 import { CoworkBudgetNotice } from '../CoworkBudgetNotice'
+import { CoworkRunNotice } from '../CoworkRunNotice'
 
 describe('CoworkBudgetNotice', () => {
   it('offers Keep going when the step cap is hit', async () => {
@@ -55,6 +56,41 @@ describe('CoworkBudgetNotice', () => {
     expect(screen.queryByText(/stoppedTokens/)).toBeNull()
     // No compaction to run: no button pretending there is one.
     expect(screen.queryByText('common:budget.compact')).toBeNull()
+  })
+
+  // Neither compacting nor a new session makes room when the tools alone fill
+  // the window of a model Flint runs itself.
+  it('offers a larger context where Flint sets it', async () => {
+    const onGrowContext = vi.fn()
+    render(
+      <CoworkBudgetNotice
+        kind="tokens"
+        cause="window"
+        detail="d"
+        onGrowContext={onGrowContext}
+        onNewSession={vi.fn()}
+      />
+    )
+    await userEvent.click(
+      screen.getByText('common:outOfContextError.increaseContextSize')
+    )
+    expect(onGrowContext).toHaveBeenCalled()
+  })
+
+  it('offers it for a run that ended because nothing would fit, too', async () => {
+    const onGrowContext = vi.fn()
+    render(
+      <CoworkRunNotice
+        kind="error"
+        message="The estimated request exceeds the available context size."
+        onRetry={vi.fn()}
+        onGrowContext={onGrowContext}
+      />
+    )
+    await userEvent.click(
+      screen.getByText('common:outOfContextError.increaseContextSize')
+    )
+    expect(onGrowContext).toHaveBeenCalled()
   })
 
   // Routine, not a failure: a destructive/red treatment would teach users to

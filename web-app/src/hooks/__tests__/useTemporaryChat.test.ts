@@ -22,8 +22,6 @@ const mocks = vi.hoisted(() => ({
   },
   appState: {
     busyThreads: {} as Record<string, boolean>,
-    abortControllers: {} as Record<string, { abort: () => void }>,
-    cancelToolCalls: {} as Record<string, () => void>,
     clearThreadState: vi.fn(),
   },
   overridesState: {
@@ -63,6 +61,7 @@ vi.mock('@/hooks/useChatAttachments', () => ({
 
 import { useTemporaryChat } from '@/hooks/useTemporaryChat'
 import { TEMPORARY_CHAT_ID } from '@/constants/chat'
+import { registerComposer, resetComposers } from '@/lib/remote/composer'
 
 const KEPT_ID = 'kept-1'
 
@@ -91,6 +90,12 @@ function seedTemporaryChat(
   )
 }
 
+/** The chat at work, with the Stop its composer has. */
+function seedWork(stop: () => void) {
+  mocks.appState.busyThreads[TEMPORARY_CHAT_ID] = true
+  registerComposer('chat', TEMPORARY_CHAT_ID, { send: vi.fn(), stop })
+}
+
 /** The happy path every service returns success for. */
 function seedDurableWrites() {
   mocks.threadsState.createThread.mockResolvedValue({
@@ -106,8 +111,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.threadsState.threads = {}
   mocks.appState.busyThreads = {}
-  mocks.appState.abortControllers = {}
-  mocks.appState.cancelToolCalls = {}
+  resetComposers()
   mocks.overridesState.forThread.mockReturnValue({})
   useTemporaryChat.setState({ busy: false, leaving: false })
 })
@@ -295,10 +299,8 @@ describe('generation settlement', () => {
     vi.useFakeTimers()
     seedTemporaryChat()
     seedDurableWrites()
-    // Busy, and the abort does NOT clear it: the stream never settles.
-    mocks.appState.busyThreads[TEMPORARY_CHAT_ID] = true
-    mocks.appState.abortControllers[TEMPORARY_CHAT_ID] = { abort: vi.fn() }
-    mocks.appState.cancelToolCalls[TEMPORARY_CHAT_ID] = vi.fn()
+    // Busy, and Stop does NOT clear it: the stream never settles.
+    seedWork(vi.fn())
 
     const promise = useTemporaryChat.getState().keep()
     await vi.advanceTimersByTimeAsync(5100)
@@ -313,16 +315,13 @@ describe('generation settlement', () => {
     )
   })
 
-  it('proceeds once the abort actually settles generation', async () => {
+  it('proceeds once Stop actually settles generation', async () => {
     vi.useFakeTimers()
     seedTemporaryChat()
     seedDurableWrites()
-    mocks.appState.busyThreads[TEMPORARY_CHAT_ID] = true
-    mocks.appState.abortControllers[TEMPORARY_CHAT_ID] = {
-      abort: () => {
-        mocks.appState.busyThreads[TEMPORARY_CHAT_ID] = false
-      },
-    }
+    seedWork(() => {
+      mocks.appState.busyThreads[TEMPORARY_CHAT_ID] = false
+    })
 
     const promise = useTemporaryChat.getState().keep()
     await vi.advanceTimersByTimeAsync(200)
@@ -334,8 +333,7 @@ describe('generation settlement', () => {
   it('aborts a discard when generation will not stop, sweeping nothing', async () => {
     vi.useFakeTimers()
     seedTemporaryChat()
-    mocks.appState.busyThreads[TEMPORARY_CHAT_ID] = true
-    mocks.appState.abortControllers[TEMPORARY_CHAT_ID] = { abort: vi.fn() }
+    seedWork(vi.fn())
 
     const promise = useTemporaryChat.getState().discard()
     await vi.advanceTimersByTimeAsync(5100)

@@ -624,6 +624,7 @@
     "modelUnavailable": "The model \"{{model}}\" is not available from \"{{provider}}\".",
     "contextTooSmall": "The model's context window ({{window}} tokens) is too small for the room prompt and reply ({{minimum}} tokens).",
     "noTools": "{{name}}'s model does not support tools, so {{name}} runs without tools.",
+    "noToolRoom": "The context window of {{name}}'s model is too small for tools, so {{name}} runs without tools.",
     "breachCeiling": "The room reached the hard ceiling on model calls for one run.",
     "breachTurns": "The room reached its turn limit.",
     "breachRounds": "The room reached its round limit.",

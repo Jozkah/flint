@@ -111,6 +111,13 @@ export type TaskCheck = {
   exitCode?: number | null
   timedOut: boolean
   passed: boolean
+  /**
+   * Why a check that did not pass says nothing about the work: it could not
+   * be run, or lacked a package. A person decides then.
+   */
+  undecided?: string | null
+  /** It fails in the same way without the task's work: that was there before. */
+  asBefore?: boolean
   output: string
   at: string
 }
@@ -240,6 +247,9 @@ export type PlanTask = {
   /** `check`: runs or reports, no files expected. Absent: a change task. */
   kind?: 'check'
 }
+
+/** How the detail of a task begins that passed and was not merged (`campaign_integration.rs`). */
+export const NOT_MERGED = 'it passed, but could not be merged: '
 
 /** Occupies a pane: the worker is running or waiting on a person. */
 export const isLiveTask = (s: CampaignTaskStatus): boolean =>

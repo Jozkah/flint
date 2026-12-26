@@ -10,14 +10,20 @@
  * `enable_tools` tool reaches the rest; a group it opens stays offered for the
  * rest of the conversation, so the tool list does not flip between turns.
  *
+ * The core set alone takes 6,000 tokens, more than a model running in 4K has.
+ * In a small window only as many groups are offered as there is room for
+ * (`fitChatTools`), the core ones among them, and the rest waits as well.
+ *
  * Only what is advertised changes. Approval, the sandbox and the user's own
  * switches are decided elsewhere: a held tool is simply absent from the
  * request until its group is offered. MCP tools are never held here (the MCP
  * budget has its own `mcp_find_tools`), even when one shares a name or prefix.
  */
 import { jsonSchema, type Tool } from 'ai'
+import { estimateToolSchemaTokens } from '@/lib/context-manager'
 import { ENABLE_TOOLS_NAME, TOOL_GROUPS } from '@/lib/coworkToolGroups'
 import { TASK_TOOL_NAME } from '@/lib/coworkTools'
+import { KEPT_FOR, groupsThatFit } from '@/lib/toolRoom'
 import {
   AWAIT_TASK_TOOL_NAME,
   CANCEL_TASK_TOOL_NAME,
@@ -35,12 +41,17 @@ export type ChatToolGroupId =
   | 'repo'
   | 'subagents'
   | 'extras'
+  | CoreGroupId
+
+/** The core set by subject, for a window without room for all of it. */
+type CoreGroupId = 'shell' | 'web' | 'access' | 'memory' | 'skills' | 'edit' | 'files'
 
 type ChatGroupSpec = {
   tools: readonly string[]
   prefix?: string
   subject: string
-  trigger: RegExp
+  /** An unmentioned core group is offered all the same, so not each has one. */
+  trigger?: RegExp
 }
 
 /**
@@ -48,7 +59,7 @@ type ChatGroupSpec = {
  * its core set, a chat rarely needs it), the subagent tools are a group of
  * their own, and Cowork's `team` and `messaging` do not exist in chat.
  */
-export const CHAT_TOOL_GROUPS: Readonly<Record<ChatToolGroupId, ChatGroupSpec>> = {
+const SPECIALIST_GROUPS: Readonly<Record<Exclude<ChatToolGroupId, CoreGroupId>, ChatGroupSpec>> = {
   browser: TOOL_GROUPS.browser,
   computer: TOOL_GROUPS.computer,
   images: TOOL_GROUPS.images,
@@ -67,13 +78,45 @@ export const CHAT_TOOL_GROUPS: Readonly<Record<ChatToolGroupId, ChatGroupSpec>> 
   extras: TOOL_GROUPS.extras,
 }
 
+const CORE_GROUPS: Readonly<
+  Record<
+    CoreGroupId,
+    ChatGroupSpec & {
+      /** The higher, the longer it is offered where there is no room for all. */
+      rank: number
+      /** Waits in a tiny window until the conversation calls for it. */
+      extra?: true
+    }
+  >
+> = {
+  shell: { tools: ['bash'], subject: 'run commands', rank: 1 },
+  web: { ...TOOL_GROUPS.web, rank: 2, extra: true },
+  access: { ...TOOL_GROUPS.access, rank: 2, extra: true },
+  memory: { ...TOOL_GROUPS.memory, rank: 2, extra: true },
+  skills: { ...TOOL_GROUPS.skills, rank: 2, extra: true },
+  edit: { tools: ['write', 'edit'], subject: 'create and change files', rank: 3 },
+  files: { tools: ['read', 'ls', 'find', 'grep'], subject: 'read and search files', rank: 4 },
+}
+
+export const CHAT_TOOL_GROUPS: Readonly<Record<ChatToolGroupId, ChatGroupSpec>> = {
+  ...SPECIALIST_GROUPS,
+  ...CORE_GROUPS,
+}
+
+const isCore = (id: ChatToolGroupId): id is CoreGroupId => id in CORE_GROUPS
+
 const GROUP_IDS = Object.keys(CHAT_TOOL_GROUPS) as ChatToolGroupId[]
 
 const byName = new Map<string, ChatToolGroupId>()
 for (const id of GROUP_IDS) for (const name of CHAT_TOOL_GROUPS[id].tools) byName.set(name, id)
 
-/** The chat group a tool belongs to, or undefined for a core tool. */
+/** The specialist group a tool belongs to, or undefined for a core tool. */
 export function chatGroupOf(name: string): ChatToolGroupId | undefined {
+  const id = groupOf(name)
+  return id && !isCore(id) ? id : undefined
+}
+
+function groupOf(name: string): ChatToolGroupId | undefined {
   const exact = byName.get(name)
   if (exact) return exact
   for (const id of GROUP_IDS) {
@@ -81,6 +124,12 @@ export function chatGroupOf(name: string): ChatToolGroupId | undefined {
     if (prefix && name.startsWith(prefix)) return id
   }
   return undefined
+}
+
+/** The groups that tools of these names belong to. */
+export const groupsAmong = (names: readonly string[]): ChatToolGroupId[] => {
+  const present = new Set(names.map(groupOf))
+  return GROUP_IDS.filter((id) => present.has(id))
 }
 
 type PartLike = {
@@ -100,20 +149,25 @@ const toolNameOf = (p: PartLike): string | undefined =>
       ? p.type.slice(5)
       : undefined
 
-/** Groups a successful `enable_tools` call opened earlier in the conversation. */
-function enabledGroups(messages: readonly MessageLike[]): ChatToolGroupId[] {
-  const out: ChatToolGroupId[] = []
-  for (const m of messages) {
-    for (const p of m.parts ?? []) {
-      if (toolNameOf(p) !== ENABLE_TOOLS_NAME || p.state !== 'output-available') continue
-      const groups = (p.input as { groups?: unknown } | undefined)?.groups
-      if (!Array.isArray(groups)) continue
-      for (const g of groups) {
-        if (typeof g === 'string' && g in CHAT_TOOL_GROUPS) out.push(g as ChatToolGroupId)
-      }
-    }
+/**
+ * The groups the conversation called a tool of or opened with a successful
+ * `enable_tools` call, the latest last.
+ */
+function groupsInUse(messages: readonly MessageLike[]): ChatToolGroupId[] {
+  const used = new Set<ChatToolGroupId>()
+  const uses = (id: unknown) => {
+    if (typeof id !== 'string' || !(id in CHAT_TOOL_GROUPS)) return
+    used.delete(id as ChatToolGroupId)
+    used.add(id as ChatToolGroupId)
   }
-  return out
+  for (const p of messages.flatMap((m) => m.parts ?? [])) {
+    const name = toolNameOf(p)
+    if (name) uses(groupOf(name))
+    if (name !== ENABLE_TOOLS_NAME || p.state !== 'output-available') continue
+    const groups = (p.input as { groups?: unknown } | undefined)?.groups
+    if (Array.isArray(groups)) groups.forEach(uses)
+  }
+  return [...used]
 }
 
 /**
@@ -128,15 +182,12 @@ export function chatGroupsToOffer(messages: readonly MessageLike[]): Set<ChatToo
     .flatMap((m) => (m.parts ?? []).map((p) => (p.type === 'text' ? (p.text ?? '') : '')))
     .join('\n')
   const words = new Set(userText.toLowerCase().match(/[a-z0-9_]+/g) ?? [])
-  const used = new Set<ChatToolGroupId | undefined>([
-    ...messages.flatMap((m) => (m.parts ?? []).map(toolNameOf)).map((n) => (n ? chatGroupOf(n) : undefined)),
-    ...enabledGroups(messages),
-  ])
+  const used = new Set(groupsInUse(messages))
   return new Set(
     GROUP_IDS.filter(
       (id) =>
         used.has(id) ||
-        CHAT_TOOL_GROUPS[id].trigger.test(userText) ||
+        CHAT_TOOL_GROUPS[id].trigger?.test(userText) ||
         CHAT_TOOL_GROUPS[id].tools.some((name) => words.has(name))
     )
   )
@@ -148,6 +199,97 @@ export type ChatToolSplit<T> = {
   /** Held back, by tool name, with its group. */
   held: { name: string; group: ChatToolGroupId; tool: T }[]
   heldGroups: ChatToolGroupId[]
+}
+
+/** What a small window has for the app's own tools, in tokens. */
+export type ChatToolRoom = {
+  /** The window is so small that web, access, memory and skills wait until they are called for. */
+  tiny: boolean
+  /** Beside the instructions, the conversation and the reply. */
+  room: number
+  /** The same for what the conversation works with: only the least is kept from it. */
+  most: number
+  /** What the last request offered. It stays where only a few tokens are missing for it. */
+  before?: ReadonlySet<ChatToolGroupId>
+}
+
+export type FittedChatTools<T> = ChatToolSplit<T> & {
+  offered: ReadonlySet<ChatToolGroupId>
+  /** Whether these held groups fit when all the others give way to them. */
+  hasRoomFor: (groups: readonly ChatToolGroupId[]) => boolean
+}
+
+const sum = (sizes: Iterable<number>) => [...sizes].reduce((total, size) => total + size, 0)
+
+/**
+ * Holds back what a small window has no room for of the tools in `split`.
+ *
+ * What the conversation works with stays longest, the latest above all: the
+ * model has just asked for it. Then come files, changes to them and the rest of
+ * the core set, and last the groups a message only mentions.
+ */
+export function fitChatTools<T>(
+  split: ChatToolSplit<T>,
+  messages: readonly MessageLike[],
+  { tiny, room, most, before }: ChatToolRoom,
+  isExternal: (name: string) => boolean = () => false
+): FittedChatTools<T> {
+  const groupIn = (name: string) =>
+    name === ENABLE_TOOLS_NAME || isExternal(name) ? undefined : groupOf(name)
+  const sizes = new Map<ChatToolGroupId, number>()
+  const heldSizes = new Map<ChatToolGroupId, number>()
+  let fixed = 0
+  const weigh = (into: typeof sizes, id: ChatToolGroupId, name: string, tool: unknown) =>
+    into.set(id, (into.get(id) ?? 0) + estimateToolSchemaTokens({ [name]: tool as Tool }))
+  for (const [name, tool] of Object.entries(split.tools)) {
+    const id = groupIn(name)
+    if (id) weigh(sizes, id, name, tool)
+    else if (name !== ENABLE_TOOLS_NAME && !isExternal(name))
+      fixed += estimateToolSchemaTokens({ [name]: tool as Tool })
+  }
+  for (const { name, group, tool } of split.held) weigh(heldSizes, group, name, tool)
+  const all = GROUP_IDS.filter((id) => sizes.has(id) || heldSizes.has(id))
+  fixed += estimateToolSchemaTokens({ [ENABLE_TOOLS_NAME]: chatEnableToolsTool(all) })
+
+  const called = chatGroupsToOffer(messages)
+  const inUse = groupsInUse(messages)
+  const those = (wanted: (id: ChatToolGroupId) => boolean) =>
+    new Map([...sizes].filter(([id]) => wanted(id)))
+  const works = those((id) => inUse.includes(id))
+  const others = those(
+    (id) => !works.has(id) && (!tiny || !isCore(id) || !CORE_GROUPS[id].extra || called.has(id))
+  )
+  const kept = groupsThatFit(works, most - fixed, (id) => inUse.indexOf(id))
+  const left = room - fixed - sum([...kept].map((id) => sizes.get(id)!))
+  const fitting = (more: number) =>
+    new Set([
+      ...kept,
+      ...groupsThatFit(others, left + more, (id) => (isCore(id) ? CORE_GROUPS[id].rank : 0)),
+    ])
+  const generous = fitting(KEPT_FOR)
+  const same = before?.size === generous.size && [...generous].every((id) => before.has(id))
+  const offered = same ? generous : fitting(0)
+
+  const tools: Record<string, T | Tool> = {}
+  const held = [...split.held]
+  for (const [name, tool] of Object.entries(split.tools)) {
+    const group = groupIn(name)
+    if (name === ENABLE_TOOLS_NAME) continue
+    if (!group || offered.has(group)) tools[name] = tool
+    else {
+      held.push({ name, group, tool: tool as T })
+      weigh(heldSizes, group, name, tool)
+    }
+  }
+  const heldGroups = GROUP_IDS.filter((id) => heldSizes.has(id))
+  if (heldGroups.length > 0) tools[ENABLE_TOOLS_NAME] = chatEnableToolsTool(heldGroups)
+  return {
+    tools,
+    held,
+    heldGroups,
+    offered,
+    hasRoomFor: (groups) => fixed + sum(groups.map((id) => heldSizes.get(id) ?? 0)) <= most,
+  }
 }
 
 /**
@@ -205,11 +347,18 @@ export function chatEnableToolsTool(heldGroups: readonly ChatToolGroupId[]): Too
 
 // The groups each conversation's last request held, for answering its
 // `enable_tools` call. Set by the transport when it builds the request.
-const heldByThread = new Map<string, ChatToolGroupId[]>()
+const heldByThread = new Map<
+  string,
+  { groups: ChatToolGroupId[]; hasRoomFor?: FittedChatTools<unknown>['hasRoomFor'] }
+>()
 
-export function recordChatHeldGroups(threadId: string | undefined, groups: ChatToolGroupId[]): void {
+export function recordChatHeldGroups(
+  threadId: string | undefined,
+  groups: ChatToolGroupId[],
+  hasRoomFor?: FittedChatTools<unknown>['hasRoomFor']
+): void {
   if (!threadId) return
-  if (groups.length > 0) heldByThread.set(threadId, groups)
+  if (groups.length > 0) heldByThread.set(threadId, { groups, hasRoomFor })
   else heldByThread.delete(threadId)
 }
 
@@ -222,7 +371,7 @@ export function runChatEnableTools(
   threadId: string,
   input: unknown
 ): { content?: string; error?: string } {
-  const held = heldByThread.get(threadId) ?? []
+  const { groups: held, hasRoomFor } = heldByThread.get(threadId) ?? { groups: [] }
   const raw = (input as { groups?: unknown } | null)?.groups
   if (!Array.isArray(raw) || raw.length === 0) {
     return { error: '`enable_tools` needs `groups`, a non-empty list of group names.' }
@@ -238,6 +387,13 @@ export function runChatEnableTools(
       }
     }
     if (!groups.includes(g as ChatToolGroupId)) groups.push(g as ChatToolGroupId)
+  }
+  if (hasRoomFor && !hasRoomFor(groups)) {
+    return {
+      error:
+        `Not loaded: ${groups.join(', ')}. This model's context window has no room for tools of ` +
+        'this size beside the work itself. Ask for fewer groups, or go on with the tools you have.',
+    }
   }
   const names = groups
     .map((id) => `${id} (${CHAT_TOOL_GROUPS[id].subject})`)

@@ -1264,7 +1264,7 @@
     "stoppedSteps": "Arrêté après {{max}} étapes. L'agent n'a pas terminé.",
     "keepGoing": "Continuer",
     "stoppedTokens": "Arrêté — cette requête a épuisé son quota de {{max}} jetons. Continuer démarre un nouveau quota.",
-    "stoppedWindow": "Arrêté avant l'envoi : la conversation ne tient plus dans la fenêtre de contexte du modèle ({{detail}}). Si le modèle accepte davantage, augmentez Max Context Tokens dans les paramètres du modèle de l'assistant ; sinon, démarrez une nouvelle session.",
+    "stoppedWindow": "Arrêté avant l'envoi : la conversation ne tient plus dans la fenêtre de contexte du modèle ({{detail}}).",
     "compact": "Compacter",
     "compacting": "Compactage…",
     "compactFailed": "Rien à compacter pour l'instant.",

@@ -8,7 +8,7 @@ import { clearRoomScratch, clearsKnowledge, clearsScratch } from './clearRoom'
 import { forgetRoomTodos } from './fullTools'
 import type { AbortIntent, RunCommand } from './engine'
 import { clearSuspensions } from './availability'
-import { parseAddress } from './addressing'
+import { speaksNext, userAddress } from './addressing'
 import { checkLimits, clampLimits, emptyUsage, extendedLimits } from './limits'
 import { activeParticipants } from './policy'
 import type { RoomPersistence } from './persistence'
@@ -72,7 +72,8 @@ export type ControllerContext = {
 /**
  * Whether a user message should make a non-running room pick up and respond,
  * rather than only be recorded. Paused, awaiting-user, completed and
- * user/converged-stopped rooms resume -- but only when continuing would not
+ * user/converged-stopped rooms resume, and one that never started starts if it
+ * has two to talk -- but only when continuing would not
  * immediately hit a limit. A room at (or past) a limit is left as it is so the
  * composer can offer to extend it (see `extendLimit`); otherwise it would
  * resume and re-stop in the same instant, swallowing the message.
@@ -83,6 +84,10 @@ export function canResumeOnMessage(room: Room, now: number): boolean {
     case 'awaiting-user':
     case 'completed':
     case 'stopped':
+      break
+    case 'draft':
+    case 'failed':
+      if (activeParticipants(room).length < 2) return false
       break
     default:
       return false
@@ -98,6 +103,30 @@ export function canResumeOnMessage(room: Room, now: number): boolean {
       speaking: true,
     }) === null
   )
+}
+
+/**
+ * Put messages of the user's on record in a room at rest. Answers whether the
+ * room should pick them up. One that waits for the user to pick who speaks next
+ * takes a message that names a participant as that pick; one to everyone or to
+ * the moderator leaves it waiting.
+ */
+export async function recordUserMessages(
+  ctx: Pick<ControllerContext, 'persistence' | 'now' | 'saveRoom' | 'appendMessage' | 'userMessage'>,
+  roomId: string,
+  messages: Array<{ text: string; to: Address }>
+): Promise<boolean> {
+  const { room } = await ctx.persistence().getRoom(roomId)
+  let next: Pick<Partial<Room>, 'nextSpeakerId'> = {}
+  for (const { text, to } of messages) {
+    const address = userAddress(room, text, to)
+    next = { ...next, ...speaksNext(room, address) }
+    await ctx.appendMessage(roomId, ctx.userMessage(roomId, room.round, text, address))
+  }
+  if (next.nextSpeakerId) await ctx.saveRoom({ ...room, ...next })
+  return room.mode === 'user-selected' && room.status === 'awaiting-user'
+    ? !!next.nextSpeakerId
+    : canResumeOnMessage(room, ctx.now())
 }
 
 /** Keep the user's pick for the next turn in a room at rest, which goes on if it waited for it. */
@@ -141,7 +170,6 @@ export function runCommands(
 > {
   const {
     persistence,
-    now,
     slot,
     enqueue,
     saveRoom,
@@ -233,33 +261,7 @@ export function runCommands(
         // would only re-trip the same limit, so the UI offers to extend instead.
         let resume = false
         await enqueue(roomId, async () => {
-          const { room } = await persistence().getRoom(roomId)
-          const address =
-            to.kind === 'room'
-              ? parseAddress(
-                  body,
-                  room.participants,
-                  room.moderator.enabled ? room.moderator.name : null
-                )
-              : to
-          await appendMessage(
-            roomId,
-            userMessage(roomId, room.round, body, address)
-          )
-          // In user-selected mode the room waits for the user to pick who speaks
-          // next, so a message only resumes when it names a participant (that one
-          // answers); a message to everyone/moderator leaves the room waiting.
-          if (
-            room.mode === 'user-selected' &&
-            room.status === 'awaiting-user'
-          ) {
-            if (address.kind === 'participant') {
-              await saveRoom({ ...room, nextSpeakerId: address.participantId })
-              resume = true
-            }
-            return
-          }
-          resume = canResumeOnMessage(room, now())
+          resume = await recordUserMessages(ctx, roomId, [{ text: body, to }])
         })
         if (resume)
           void launch(
@@ -277,17 +279,15 @@ export function runCommands(
           // rounds -- extending one limit by a small count re-trips instantly on
           // the token/time/cost limits or on whatever limit is next.
           const limits = extendedLimits(room, addRounds)
-          await saveRoom({ ...room, limits, stopReason: null })
           const body = text?.trim()
-          if (body && to) {
-            const address =
-              to.kind === 'room'
-                ? parseAddress(
-                    body,
-                    room.participants,
-                    room.moderator.enabled ? room.moderator.name : null
-                  )
-                : to
+          const address = body && to ? userAddress(room, body, to) : to
+          await saveRoom({
+            ...room,
+            ...(body && address ? speaksNext(room, address) : {}),
+            limits,
+            stopReason: null,
+          })
+          if (body && address) {
             await appendMessage(
               roomId,
               userMessage(roomId, room.round, body, address)

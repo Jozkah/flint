@@ -338,10 +338,7 @@
     "discardLabel": "Удалить: {{summary}}"
   },
   "toast": {
-    "trustFailed": "Не удалось запомнить этот сервер",
-    "cancelledOne": "Одобрение для {{names}} отменено",
-    "cancelledMany": "Одобрений отменено: {{count}} ({{names}})",
-    "cancelledDescription": "Чат был покинут до вашего ответа. Отправьте запрос снова, чтобы повторить."
+    "trustFailed": "Не удалось запомнить этот сервер"
   },
   "desktopOnly": "Доступно только в настольном приложении Flint.",
   "folderAccess": {

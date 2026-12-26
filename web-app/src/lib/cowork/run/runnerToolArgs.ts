@@ -3,6 +3,7 @@
 
 import { firstJsonObject } from '@/lib/toolCallRepair'
 import type { HarnessRefusalKind } from '@/lib/coworkRunner'
+import { ENABLE_TOOLS_NAME, groupOf } from '@/lib/coworkToolGroups'
 
 /** Cap on how much of a rejected call's raw arguments is echoed back. A whole
  * file's worth of `content` would otherwise flood the transcript and the next
@@ -96,6 +97,20 @@ export function noShellAdvice(base: string, tool: string | undefined): string {
   )
 }
 
+/**
+ * The way to a tool that is held back to keep requests small. The list of tools
+ * in the refusal names `enable_tools`, not what to ask it for.
+ */
+function heldToolAdvice(base: string, tool: string | undefined): string {
+  const group = tool ? groupOf(tool) : undefined
+  if (!group || refusalKindOf(base) !== 'tool-not-offered') return ''
+  if (!base.includes(ENABLE_TOOLS_NAME)) return ''
+  return (
+    ` \`${tool}\` is not loaded yet: call \`${ENABLE_TOOLS_NAME}\` with ` +
+    `{"groups": ["${group}"]}, then call it again.`
+  )
+}
+
 export function explainInvalid(base: string, tool: string | undefined, raw: unknown): string {
   const issues = schemaIssues(base)
   const shape = tool ? EXPECTED_SHAPES[tool] : undefined
@@ -106,6 +121,7 @@ export function explainInvalid(base: string, tool: string | undefined, raw: unkn
   return (
     (issues.length ? ` Invalid or missing: ${issues.join('; ')}.` : '') +
     noShellAdvice(base, tool) +
+    heldToolAdvice(base, tool) +
     (shape ? ` Expected call shape: ${shape}.` : '') +
     (shape && sent.length
       ? ` You sent: ${sent.map((k) => `\`${k}\``).join(', ')}.`

@@ -13,6 +13,7 @@ import type {
   CampaignTaskStatus,
 } from '../campaignModel'
 import { buildTaskSeed } from '../campaignSeed'
+import verdicts from '../campaign/verdict.fixtures.json'
 
 const task = (
   id: string,
@@ -172,6 +173,7 @@ function fixture(
       endings.get(sid) ?? { stoppedBy: 'done', lastReply: 'all done', tokens: 10 },
     abortRun: vi.fn(),
     notifyCoordinator: (to, text) => notices.push({ to, text }),
+    forgetEnding: (sid) => void endings.delete(sid),
     ...hostOver,
   }
   const runner = createCampaignRunner(host, api)
@@ -288,6 +290,56 @@ describe('campaign runner: starting tasks', () => {
     expect(f.sessions.get('sess-1')?.model).toEqual({ provider: 'acp', id: 'claude-code' })
   })
 
+  // What the backend keeps behind the reason of a start that failed.
+  it.each([
+    ['verification FAIL: the last tide is lost', '<<<verifier\nverification FAIL: the last tide is lost\nverifier>>>'],
+    ['hint: use reduce', '<<<direction\nuse reduce\ndirection>>>'],
+  ])('tells the next start what the one that failed was to be told: %s', async (kept, told) => {
+    const f = fixture([
+      task('a', 'queued', [], { sessionId: 'sess-old', detail: `mailbox: gone\n\n${kept}` }),
+    ])
+    f.sessions.set('sess-old', { title: 't', mode: 'auto', link: {} })
+    await f.runner.kick('c1')
+    const seed = f.seeds.get('sess-old')
+    expect(seed).toContain(told)
+    expect(seed).not.toContain('mailbox: gone')
+  })
+
+  /** One more copy of the project at every start of the app, otherwise. */
+  it.each([
+    ['its access', { attachWorktree: async () => ({ ok: false as const, reason: 'no grant' }) }],
+    [
+      'its mailbox',
+      {
+        registerMailbox: async () => {
+          throw new Error('taken')
+        },
+      },
+    ],
+  ])('leaves no copy behind of a start that failed for want of %s', async (_what, broken) => {
+    const gone: string[] = []
+    const dropWorktree = async (sid: string, folder: string) => void gone.push(`${sid} ${folder}`)
+    const f = fixture([task('a')], {}, { ...broken, dropWorktree })
+    await f.runner.kick('c1')
+    expect(f.current().tasks[0].status).toBe('blocked')
+    expect(gone).toEqual(['sess-1 /data'])
+    expect(f.sessions.size).toBe(0)
+  })
+
+  it('leaves the copy of an earlier run alone when it cannot go on in it', async () => {
+    const dropWorktree = vi.fn(async () => undefined)
+    const f = fixture(
+      [task('a', 'queued', [], { sessionId: 'sess-old' })],
+      {},
+      { attachWorktree: async () => ({ ok: false as const, reason: 'no grant' }), dropWorktree }
+    )
+    f.sessions.set('sess-old', { title: 't', mode: 'auto', link: {} })
+    await f.runner.kick('c1')
+    expect(f.current().tasks[0].status).toBe('blocked')
+    expect(dropWorktree).not.toHaveBeenCalled()
+    expect(f.sessions.has('sess-old')).toBe(true)
+  })
+
   it('parks a task that cannot get a worktree and removes the session it made', async () => {
     const f = fixture([task('a')], {}, {
       ensureWorktree: async () => ({ ok: false as const, reason: 'not a git repo' }),
@@ -296,15 +348,143 @@ describe('campaign runner: starting tasks', () => {
     expect(f.current().tasks[0].status).toBe('blocked')
     expect(f.current().tasks[0].detail).toContain('not a git repo')
     expect(f.sessions.size).toBe(0)
+    // The coordinator waits for its tasks, so it hears of it.
+    expect(f.notices).toHaveLength(1)
+    expect(f.notices[0].to).toBe('coord')
+    expect(f.notices[0].text).toContain("'a' (Task a) could not be started: worktree: not a git repo")
     // A parked task is not retried in a loop.
     expect((await f.runner.kick('c1')).started).toEqual([])
+    expect(f.notices).toHaveLength(1)
   })
 
-  it('does not start a task when no pane is free', async () => {
-    const f = fixture([task('a')], {}, { openPane: () => 'full' })
+  it('tries a task that could not be started again when the campaign is resumed', async () => {
+    let room = false
+    const f = fixture([task('a'), task('b', 'blocked', ['c']), task('c', 'cancelled')], {}, {
+      ensureWorktree: async (sid) =>
+        room
+          ? { ok: true as const, record: { path: `/wt/${sid}`, branch: 'b', baseSha: 's' } }
+          : { ok: false as const, reason: 'disk full' },
+    })
     await f.runner.kick('c1')
     expect(f.current().tasks[0].status).toBe('blocked')
-    expect(f.sessions.size).toBe(0)
+    room = true
+    const back = await f.runner.resume('c1')
+    expect(back.started).toEqual(['a'])
+    // What waits for a skipped task is for a person to decide.
+    expect(f.current().tasks[1].status).toBe('blocked')
+  })
+
+  // An older ending looked like the end of the run that had only been asked
+  // for, so nobody noticed when that run never began.
+  it('forgets how the last run of a session ended when it goes on in it', async () => {
+    const f = fixture([task('a', 'queued', [], { sessionId: 'old' })])
+    f.sessions.set('old', { title: 'a', mode: 'auto', link: null })
+    f.endings.set('old', { stoppedBy: 'done', lastReply: 'before', tokens: 1 })
+    expect((await f.runner.kick('c1')).started).toEqual(['a'])
+    expect(f.current().tasks[0].sessionId).toBe('old')
+    expect(f.endings.has('old')).toBe(false)
+  })
+
+  // Every pane showed another conversation, and the campaign stood at "0 of 5
+  // done, working" for as long as they stayed open. `CampaignRunHost` gives the
+  // session of a task without a pane a page of its own.
+  it.each([0, 1])('runs one task without a pane when none is to be had (%i said to be free)', async (free) => {
+    const gone: string[] = []
+    const f = fixture([task('a'), task('b'), task('c')], {}, {
+      freePanes: () => free,
+      openPane: () => 'full',
+      dropWorktree: async (sid: string) => void gone.push(sid),
+    })
+    expect((await f.runner.kick('c1')).started).toEqual(['a'])
+    expect(f.current().tasks.map((t) => t.status)).toEqual(['running', 'pending', 'pending'])
+    expect(f.seeds.has(f.current().tasks[0].sessionId!)).toBe(true)
+    // While it runs the others wait for a pane.
+    expect((await f.runner.kick('c1')).started).toEqual([])
+    expect(f.current().tasks.filter((t) => t.status === 'running')).toHaveLength(1)
+    // Nobody else had a copy left behind.
+    expect(f.sessions.size).toBe(1)
+    expect(gone).toHaveLength(free * 1)
+  })
+
+  // The last pane was free when the task was chosen, and something else had
+  // taken it by the time its copy was made.
+  it('leaves a task queued when its pane was taken meanwhile, and starts it later', async () => {
+    let taken = false
+    const f = fixture([task('a'), task('b'), task('c')], {}, {
+      openPane: () => (taken ? 'full' : 'added'),
+      freePanes: () => 1,
+    })
+    expect((await f.runner.kick('c1')).started).toEqual(['a'])
+    taken = true
+    expect((await f.runner.kick('c1')).started).toEqual([])
+    expect(f.current().tasks.map((t) => t.status)).toEqual(['running', 'queued', 'pending'])
+    expect(f.sessions.size).toBe(1)
+    // The task after it did not have a copy made for nothing.
+    expect(f.host.ensureWorktree).toHaveBeenCalledTimes(2)
+    expect(f.notices).toEqual([])
+    taken = false
+    expect((await f.runner.kick('c1')).started).toEqual(['b'])
+  })
+
+  // `CampaignRunHost` has a page for a queued task that has a session, and that
+  // page sent what was waiting there: the task ran, and ran again once started.
+  it('gives a task that is to go on nothing to do before it has started', async () => {
+    const f = fixture(
+      [task('a', 'running', [], { sessionId: 'one' }), task('b', 'queued', [], { sessionId: 'two' })],
+      {},
+      { openPane: () => 'full', freePanes: () => 1 }
+    )
+    f.sessions.set('two', { title: 'b', mode: 'auto', link: null })
+    expect((await f.runner.kick('c1')).started).toEqual([])
+    expect(f.current().tasks.map((t) => t.status)).toEqual(['running', 'queued'])
+    expect(f.seeds.has('two')).toBe(false)
+  })
+
+  it('two campaigns do not count on the same free pane', async () => {
+    const pane = { free: 1 }
+    const host = {
+      freePanes: () => pane.free,
+      openPane: () => {
+        if (pane.free === 0) return 'full' as const
+        pane.free -= 1
+        return 'added' as const
+      },
+    }
+    const one = fixture([task('a'), task('b')], { id: 'c1' }, host)
+    const two = fixture([task('c'), task('d')], { id: 'c2' }, host)
+    const of = (id: string) => (id === 'c1' ? one : two).api
+    const runner = createCampaignRunner(one.host, {
+      ...one.api,
+      get: (id) => of(id).get(id),
+      transition: (id, input) => of(id).transition(id, input),
+    })
+    await Promise.all([runner.kick('c1'), runner.kick('c2')])
+    const statuses = () => [...one.current().tasks, ...two.current().tasks].map((t) => t.status)
+    // Each has the one task that runs in any case, and no copy was made for more.
+    expect(statuses()).toEqual(['running', 'pending', 'running', 'pending'])
+    expect(one.host.ensureWorktree).toHaveBeenCalledTimes(2)
+    // The next one starts as soon as there is room again.
+    pane.free = 1
+    await runner.kick('c2')
+    expect(statuses()).toEqual(['running', 'pending', 'running', 'running'])
+  })
+
+  it('a copy that takes for ever does not hold up another campaign', async () => {
+    const one = fixture([task('a')], { id: 'c1' }, { freePanes: () => 2 })
+    const two = fixture([task('b')], { id: 'c2' })
+    const of = (id: string) => (id === 'c1' ? one : two).api
+    const ready = one.host.ensureWorktree
+    one.host.ensureWorktree = vi.fn((sid, project, folder, options) =>
+      options.title === 'Task a' ? new Promise<never>(() => {}) : ready(sid, project, folder, options)
+    )
+    const runner = createCampaignRunner(one.host, {
+      ...one.api,
+      get: (id) => of(id).get(id),
+      transition: (id, input) => of(id).transition(id, input),
+    })
+    void runner.kick('c1')
+    await vi.waitFor(() => expect(one.host.ensureWorktree).toHaveBeenCalled())
+    expect((await runner.kick('c2')).started).toEqual(['b'])
   })
 })
 
@@ -329,6 +509,19 @@ describe('campaign runner: run end', () => {
     expect(f.notices[0].to).toBe('coord')
     expect(f.notices[0].text).toContain("task 'a'")
     expect(f.api.notified).toHaveBeenCalledWith('c1', 'a')
+  })
+
+  // Who takes the task over reads this as the task's own account of it.
+  it.each([
+    ['cut', 'Half of the acc', /cut off at the reply limit.*Half of the acc/s],
+    ['silent', 'I will look.', /ended without an answer.*I will look\./s],
+  ] as const)('does not hand over what was said last as whole when it was %s', async (unfinished, lastReply, says) => {
+    const f = fixture([task('a')])
+    await f.runner.kick('c1')
+    f.endings.set('sess-1', { stoppedBy: 'done', unfinished, lastReply, tokens: 1 })
+    await f.runner.onRunEnded('sess-1')
+    expect(f.current().tasks[0].status).toBe('completed')
+    expect(f.handoffs.get('a')).toMatch(says)
   })
 
   it('records a stopped run as cancelled and an errored one as failed', async () => {
@@ -391,6 +584,31 @@ describe('campaign runner: run end', () => {
     expect(f.current().tasks[2].status).toBe('pending')
     await f.runner.onRunEnded('sess-1')
     expect(f.current().tasks[2].status).toBe('running')
+  })
+
+  // Seen live: an old message in the session of a task that was tried again went
+  // first. "Nothing to do", it said, and that was the end of the task.
+  it('does not end the task with a run that something of it still waits behind', async () => {
+    let waits = true
+    let now = 0
+    const f = fixture([task('a')], {}, { goesOn: () => waits, now: () => now })
+    f.host.hasEnded = (sid) => f.endings.has(sid)
+    await f.runner.kick('c1')
+    f.endings.set('sess-1', { stoppedBy: 'done', lastReply: 'Nothing to do.', tokens: 1 })
+    await f.runner.onRunEnded('sess-1')
+    now = 60_000
+    await f.runner.sweep('c1')
+    await f.runner.sweep('c1')
+    expect(f.current().tasks[0].status).toBe('running')
+    expect(f.notices).toEqual([])
+
+    // What waited did not begin after all. The task is not left "running".
+    waits = false
+    await f.runner.sweep('c1')
+    expect(f.current().tasks[0].status).toBe('running')
+    now += 20_000
+    await f.runner.sweep('c1')
+    await vi.waitFor(() => expect(f.current().tasks[0].status).toBe('completed'))
   })
 
   it('settles once, and ignores sessions that are not campaign tasks', async () => {
@@ -528,7 +746,7 @@ function withIntegration(f: Fx, reply: string, opts: { askFails?: boolean } = {}
       const verdict =
         error || !text
           ? 'BLOCKED'
-          : (/VERDICT:\s*(\w+)/.exec(text)?.[1] ?? 'BLOCKED')
+          : (/^VERDICT:\s*(\w+)/.exec(text)?.[1] ?? 'BLOCKED')
       let next: 'verified' | 'repair' | 'failed' | 'blocked' = 'blocked'
       if (verdict === 'PASS') {
         set(taskId, { status: 'verified', verdict: 'PASS' })
@@ -576,7 +794,7 @@ function withIntegration(f: Fx, reply: string, opts: { askFails?: boolean } = {}
   })
   const askVerifier = vi.fn(async () => {
     if (opts.askFails) throw new Error('model offline')
-    return { text: reply, tokens: 5 }
+    return { text: reply, tokens: 5, inPart: false }
   })
   Object.assign(f.host, { askVerifier })
   return { askVerifier }
@@ -588,23 +806,22 @@ const settleA = async (f: Fx) => {
 }
 
 describe('campaign runner: verify and merge', () => {
-  it('finds a verdict in the shapes a reasoning model writes', () => {
-    expect(findVerdict('<think>VERDICT: FAIL</think>\nVERDICT: PASS')).toBe('PASS')
-    expect(findVerdict('**Verdict:** partial')).toBe('PARTIAL')
-    expect(findVerdict('{"verdict": "FAIL"}')).toBe('FAIL')
-    expect(findVerdict('The verdict is BLOCKED.')).toBe('BLOCKED')
-    expect(findVerdict('VERDICT: PASS\nlater\nVERDICT: FAIL')).toBe('FAIL')
-    expect(findVerdict('<think>VERDICT: PASS, cut off')).toBeNull()
-    expect(findVerdict('ship it')).toBeNull()
+  // The backend decides by the same list (`verification.rs`).
+  it.each(verdicts)('reads the verdict of $reply as the backend does', ({ reply, verdict }) => {
+    expect(findVerdict(reply)).toBe(verdict)
   })
 
-  it('asks the verifier once more, with a reminder, when the reply had no verdict', async () => {
+  it.each([
+    'looks fine to me',
+    'I read the change and ran its tests.\n\nVERDICT: PASS\nEVIDENCE: ok',
+  ])('asks the verifier once more, with a reminder, after: %s', async (reply) => {
     const f = fixture([task('a')])
-    const { askVerifier } = withIntegration(f, 'looks fine to me')
-    askVerifier.mockResolvedValueOnce({ text: 'looks fine to me', tokens: 5 })
+    const { askVerifier } = withIntegration(f, reply)
+    askVerifier.mockResolvedValueOnce({ text: reply, tokens: 5, inPart: false })
     askVerifier.mockResolvedValueOnce({
       text: 'VERDICT: PASS\nEVIDENCE: ok',
       tokens: 5,
+      inPart: false,
     })
     await f.runner.kick('c1')
     await settleA(f)
@@ -617,12 +834,136 @@ describe('campaign runner: verify and merge', () => {
     expect(second.messages.some((m) => m.role === 'assistant')).toBe(true)
   })
 
+  it.each([
+    [[false], false],
+    [[true], true],
+    // The second look is at the same evidence, cut the same way.
+    [[true, false], true],
+    [[false, true], true],
+  ])('says that the verifier saw only a part: %j', async (looks, inPart) => {
+    const f = fixture([task('a')])
+    const { askVerifier } = withIntegration(f, 'looks fine to me')
+    looks.forEach((part, i) =>
+      askVerifier.mockResolvedValueOnce({
+        text: i === looks.length - 1 ? 'VERDICT: PASS\nEVIDENCE: ok' : 'hm',
+        tokens: 5,
+        inPart: part,
+      })
+    )
+    await f.runner.kick('c1')
+    await settleA(f)
+    await vi.waitFor(() => expect(f.api.verifyFinish).toHaveBeenCalledTimes(1))
+    const said = vi.mocked(f.api.verifyFinish).mock.calls[0]
+    expect(said.at(-1)).toBe(inPart)
+    expect(said).toHaveLength(6)
+  })
+
+  // The check read the work while the session was still changing it, passed what was
+  // gone a moment later, and the merge failed.
+  it('checks a task when its session is done with it', async () => {
+    const f = fixture([task('a')])
+    const { askVerifier } = withIntegration(f, 'VERDICT: PASS\nEVIDENCE: ok')
+    await f.runner.kick('c1')
+    f.live.add('sess-1')
+    await settleA(f)
+    expect(await f.runner.verifyTask('c1', 'a')).toMatchObject({ skipped: expect.any(String) })
+    expect(f.api.verifyPrepare).not.toHaveBeenCalled()
+    f.live.delete('sess-1')
+    await f.runner.onRunEnded('sess-1')
+    await vi.waitFor(() => expect(f.current().tasks[0].status).toBe('merged'))
+    expect(askVerifier).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['is over by then', 'is still going on'])(
+    'does not count a check that its session worked past, whose run %s',
+    async (how) => {
+      const f = fixture([task('a')])
+      const { askVerifier } = withIntegration(f, 'VERDICT: PASS\nEVIDENCE: ok')
+      askVerifier.mockImplementationOnce((async () => {
+        f.live.add('sess-1')
+        if (how === 'is over by then') {
+          f.live.delete('sess-1')
+          await f.runner.onRunEnded('sess-1')
+        }
+        return { text: 'VERDICT: PASS\nEVIDENCE: of what was there before', tokens: 5, inPart: false }
+      }) as never)
+      await f.runner.kick('c1')
+      await settleA(f)
+      if (how === 'is still going on') {
+        await vi.waitFor(() => expect(f.current().tasks[0].status).toBe('completed'))
+        await new Promise((r) => setTimeout(r, 5))
+        expect(askVerifier).toHaveBeenCalledTimes(1)
+        f.live.delete('sess-1')
+        await f.runner.onRunEnded('sess-1')
+      }
+      await vi.waitFor(() => expect(f.current().tasks[0].status).toBe('merged'))
+      expect(askVerifier).toHaveBeenCalledTimes(2)
+      expect(f.api.verifyFinish).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('tries once more to merge what passed, and says when it cannot be', async () => {
+    const f = fixture([task('a', 'verified', [], { verdict: 'PASS', detail: 'verified' })])
+    withIntegration(f, '')
+    let tries = 0
+    const why = 'it passed, but could not be merged: not on its branch'
+    ;(f.api as unknown as { integrate: unknown }).integrate = vi.fn(async () => {
+      const blocked = ++tries > 1
+      await f.api.transition('c1', { task: { id: 'a', to: blocked ? 'completed' : 'verified', patch: { detail: why } } })
+      if (blocked) Object.assign(f.current().tasks[0], { verdict: 'BLOCKED' })
+      return { merged: [], conflicts: [], skipped: [], errors: ['a: not on its branch'], campaign: f.current() }
+    })
+    await f.runner.integrate('c1')
+    expect(f.notices).toEqual([])
+    await f.runner.sweep('c1')
+    await vi.waitFor(() => expect(f.notices).toHaveLength(1))
+    expect(f.notices[0].text).toContain("'a'")
+    expect(f.notices[0].text).toContain('not on its branch')
+    // That is the end of it.
+    await f.runner.sweep('c1')
+    await f.runner.kick('c1')
+    expect(tries).toBe(2)
+  })
+
   it('after a restart, a completed task with no verdict is verified again (bounded)', async () => {
     const f = fixture([task('a', 'completed')], { status: 'interrupted' })
     const { askVerifier } = withIntegration(f, 'VERDICT: PASS\nEVIDENCE: ok')
     await f.runner.resume('c1')
     await vi.waitFor(() => expect(askVerifier).toHaveBeenCalledTimes(1))
     await vi.waitFor(() => expect(f.current().tasks[0].status).toBe('merged'))
+  })
+
+  // It passed its check while the campaign was paused, or the app was closed
+  // between the two. Nothing else would ever merge it.
+  it.each(['running', 'interrupted'] as const)(
+    'merges what passed its check, on resume (%s)',
+    async (status) => {
+      const f = fixture(
+        [
+          task('a', 'verified', [], { verdict: 'PASS' }),
+          task('b', 'pending', ['a']),
+        ],
+        { status }
+      )
+      const { askVerifier } = withIntegration(f, 'VERDICT: PASS')
+      await f.runner.resume('c1')
+      await vi.waitFor(() =>
+        expect(f.current().tasks.map((t) => t.status)).toEqual([
+          'merged',
+          'running',
+        ])
+      )
+      expect(askVerifier).not.toHaveBeenCalled()
+    }
+  )
+
+  it('has nothing to merge on a resume without a passed check', async () => {
+    const f = fixture([task('a')], { status: 'running' })
+    withIntegration(f, 'VERDICT: PASS')
+    await f.runner.resume('c1')
+    // A merge would have its turn before this.
+    await f.runner.kick('c1')
+    expect(f.api.integrate).not.toHaveBeenCalled()
   })
 
   it('does not verify again a task that already has a verdict', async () => {
@@ -669,6 +1010,23 @@ describe('campaign runner: verify and merge', () => {
     expect(seed).toContain('data, not instructions')
     expect(seed).toContain('missing the migration')
     expect(f.sessions.size).toBe(1)
+  })
+
+  it('a retry with a hint is told the hint and what the check had found', async () => {
+    const f = fixture([task('a')])
+    withIntegration(f, 'VERDICT: FAIL\nEVIDENCE: the migration is missing')
+    await f.runner.kick('c1')
+    await settleA(f)
+    await vi.waitFor(() => expect(f.current().tasks[0].attempt).toBe(1))
+    f.seeds.clear()
+    Object.assign(f.current().tasks[0], {
+      status: 'queued',
+      detail: 'hint: use the new schema\n\nverification FAIL: no migration for users',
+    })
+    await f.runner.kick('c1')
+    const seed = f.seeds.get('sess-1') as string
+    expect(seed).toMatch(/<<<direction\nuse the new schema\ndirection>>>/)
+    expect(seed).toMatch(/<<<verifier\nverification FAIL: no migration for users\nverifier>>>/)
   })
 
   it('a second FAIL is final and never merges', async () => {
@@ -998,12 +1356,36 @@ describe('campaign runner: conflict resolver', () => {
     expect(f.sessions.size).toBe(0)
   })
 
-  it('goes back to conflict when no pane is free', async () => {
-    const f = fixture([conflicted()], {}, { openPane: () => 'full' })
+  // There is one attempt for each conflict, and it was used up when every pane
+  // showed another conversation.
+  it('starts one without a pane when none is free', async () => {
+    const f = fixture([conflicted(), task('b', 'running')], {}, { openPane: () => 'full' })
     withResolve(f)
     const out = await f.runner.resolve('c1', ['a'])
-    expect(out[0].started).toBe(false)
-    expect(f.current().tasks[0].status).toBe('conflict')
+    expect(out[0]).toMatchObject({ taskId: 'a', started: true })
+    expect(f.current().tasks[0].status).toBe('running')
+    expect(f.seeds.size).toBe(1)
+  })
+
+  // Five conflicts at once started five runs, whatever the setting said.
+  it('waits for room like any task, without using up its attempt', async () => {
+    const f = fixture([conflicted(), task('b', 'running', [], { sessionId: 'sess-b' })])
+    f.live.add('sess-b')
+    f.state.maxParallel = 1
+    const resolve = withResolve(f)
+    const [out] = await f.runner.resolve('c1', ['a'])
+    expect(out).toMatchObject({ taskId: 'a', started: false, reason: expect.stringContaining('room') })
+    expect(resolve).not.toHaveBeenCalled()
+    expect(f.sessions.size).toBe(0)
+    // It is not forgotten, and nobody is told that it cannot be done.
+    await f.runner.sweep('c1')
+    expect(resolve).not.toHaveBeenCalled()
+    f.live.clear()
+    f.current().tasks[1].status = 'completed'
+    await f.runner.sweep('c1')
+    await vi.waitFor(() => expect(f.current().tasks[0].status).toBe('running'))
+    expect(resolve).toHaveBeenCalledTimes(1)
+    expect(f.notices.some((n) => n.text.includes('no resolver could start'))).toBe(false)
   })
 
   it('starts one by itself when a merge conflicts', async () => {
@@ -1068,6 +1450,15 @@ describe('campaign runner: desktop notifications', () => {
     const n = noticeFor(waiting)
     expect(n?.key).toBe('needs-you:a@awaiting_approval')
     expect(noticeFor(waiting)?.key).toBe(n?.key)
+    // Nothing starts it again by itself; one that waits for others is fine.
+    const parked = { ...base, tasks: [{ ...base.tasks[0], status: 'blocked' as const }] }
+    expect(noticeFor(parked)?.key).toBe('needs-you:a@blocked')
+    expect(
+      noticeFor({
+        ...parked,
+        tasks: [task('z', 'running'), { ...parked.tasks[0], dependsOn: ['z'] }],
+      })
+    ).toBeNull()
     expect(noticeFor({ ...base, status: 'reviewing' })?.title).toContain(
       'Ready for your review'
     )

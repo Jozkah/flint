@@ -131,10 +131,10 @@ describe('useModelProvider migrate', () => {
   const migrate = useModelProvider.persist.getOptions().migrate!
 
   it('declares the current persisted version', () => {
-    expect(useModelProvider.persist.getOptions().version).toBe(27)
+    expect(useModelProvider.persist.getOptions().version).toBe(28)
   })
 
-  for (let version = 0; version <= 26; version++) {
+  for (let version = 0; version <= 27; version++) {
     it(`migrates a version ${version} state`, () => {
       expect(migrate(fixture(), version)).toMatchSnapshot()
     })
@@ -168,6 +168,52 @@ describe('useModelProvider migrate', () => {
     // Already at v27: untouched.
     const current = (migrate(withLimits(), 27) as unknown as Out).providers[0].models
     expect(current.find((m) => m.id === 'saved')!.contextWindow).toBeUndefined()
+  })
+
+  it('gives stored models the tools they should have started with, at v28', () => {
+    const chat = ['completion']
+    const stored = (provider: string, base_url: string, models: object[]) => ({
+      provider,
+      base_url,
+      active: true,
+      settings: [],
+      models,
+    })
+    const state = () => ({
+      providers: [
+        // Nine built-in services: a table that says "all of them" was read as "none".
+        stored('deepseek', 'https://api.deepseek.com/v1', [
+          { id: 'deepseek-flash', capabilities: chat },
+          { id: 'deepseek-v4-pro', capabilities: chat, _userConfiguredCapabilities: true },
+        ]),
+        // A llama-server whose list describes its models without a word on tools.
+        stored('my-llama-box', 'http://127.0.0.1:8080/v1', [
+          { id: 'qwen3', capabilities: ['completion', 'vision'] },
+          { id: 'nomic-embed-text', capabilities: chat },
+        ]),
+        stored('ollama', 'http://localhost:11434/v1', [{ id: 'qwen3:8b', capabilities: chat }]),
+        // The table knows better, or the service's own list said no.
+        stored('perplexity', 'https://api.perplexity.ai', [{ id: 'sonar-deep-research', capabilities: chat }]),
+        stored('openrouter', 'https://openrouter.ai/api/v1', [{ id: 'a/plain', capabilities: chat }]),
+        stored('my-router', 'https://openrouter.ai/api/v1', [{ id: 'a/plain', capabilities: chat }]),
+        stored('requesty', 'https://router.requesty.ai/v1', [
+          { id: 'b/plain', capabilities: chat },
+          { id: 'draws', capabilities: ['image_generation'] },
+        ]),
+        // An engine reads it from the model file.
+        stored('llamacpp', '', [{ id: 'local', capabilities: chat }]),
+      ],
+    })
+    type Out = { providers: { provider: string; models: { id: string; capabilities: string[] }[] }[] }
+    const withTools = (version: number) =>
+      (migrate(state(), version) as unknown as Out).providers.flatMap((p) =>
+        p.models.filter((m) => m.capabilities.includes('tools')).map((m) => `${p.provider}/${m.id}`)
+      )
+    expect(withTools(27)).toEqual(['deepseek/deepseek-flash', 'my-llama-box/qwen3', 'ollama/qwen3:8b'])
+    const seeing = (migrate(state(), 27) as unknown as Out).providers[1].models[0]
+    expect(seeing.capabilities).toEqual(['completion', 'vision', 'tools'])
+    // Already at v28: what is off is off because someone turned it off.
+    expect(withTools(28)).toEqual([])
   })
 
   it('keeps a context size of 8192 the user chose after v12, clears the seeded one', () => {

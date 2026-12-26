@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { UIMessage } from 'ai'
 import type { CoworkTurn } from '@/types/coworkSession'
+import { APP_NOTE } from '@/lib/appNotes'
 import { reasoningPartsFromText } from '@/lib/messages'
 import { SHOW_WIDGET_TOOL } from '@/lib/visualize/constants'
 import { partialWidgetArgs } from '@/lib/visualize/code'
@@ -27,7 +28,7 @@ import { partialWidgetArgs } from '@/lib/visualize/code'
  * to name it by the same rule the conversion uses, so the rule lives here
  * beside it: a block starts after the last user turn, and its id comes from the
  * first turn in that block that actually produces a part. An assistant turn
- * with no content produces none, so it does not open the message.
+ * that holds nothing at all produces none, so it does not open the message.
  *
  * Returns undefined when the block has produced nothing yet, because there is
  * no message to attach to.
@@ -45,7 +46,8 @@ export function assistantAnchorId(
   }
   for (let i = start; i < turns.length; i++) {
     const turn = turns[i]
-    if (turn.role === 'tool' || (turn.role === 'assistant' && turn.content)) {
+    const opens = turn.content || turn.usage || turn.memory || turn.promptSnapshot || turn.asks?.length
+    if (turn.role === 'tool' || (turn.role === 'assistant' && opens)) {
       return `${idPrefix}-asst-${i}`
     }
   }
@@ -146,7 +148,7 @@ export function coworkTurnsToUIMessages(
       if (turn.hidden && options.omitHiddenTurns) return
       const metadata: Record<string, unknown> = {}
       if (typeof turn.at === 'number') metadata.createdAt = turn.at
-      if (turn.hidden) metadata.hidden = true
+      if (turn.hidden) Object.assign(metadata, { hidden: true }, APP_NOTE)
       // janhq/jan#8864: marked where it entered a run as steering.
       if (turn.steered) metadata.steered = true
       // Mail from another session: attributed to its sender, not the user.

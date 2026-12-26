@@ -24,6 +24,7 @@ import {
   createSurfaceDelegation,
   type SurfaceDelegation,
 } from '@/lib/surfaceDelegation'
+import type { ModelRef } from '@/lib/subagentSettings'
 
 export { SURFACE_DELEGATION_TOOL_NAMES as CHAT_DELEGATION_TOOL_NAMES } from '@/lib/surfaceDelegation'
 
@@ -49,30 +50,46 @@ export async function chatDelegationTools(): Promise<{
 type Held = {
   delegation: SurfaceDelegation
   controller: AbortController
+  /** The conversation's model now: it can be switched between two calls. */
+  model: ModelRef
 }
 const held = new Map<string, Held>()
 
-async function delegationOf(threadId: string, modelId: string): Promise<Held | null> {
+async function delegationOf(threadId: string, model: ModelRef): Promise<Held | null> {
   const existing = held.get(threadId)
-  if (existing && !existing.controller.signal.aborted) return existing
+  if (existing && !existing.controller.signal.aborted) {
+    Object.assign(existing.model, model)
+    return existing
+  }
   const transport = useChatSessions.getState().sessions[threadId]?.transport
   if (!transport) return null
   const controller = new AbortController()
   const thread = useThreads.getState().threads[threadId]
+  const current = { ...model }
   const delegation = await createSurfaceDelegation({
     id: threadId,
     runId: () => chatRunOf(threadId)?.run || `chat:${threadId}`,
     title: thread?.title || 'This conversation',
     folders: chatFoldersOf(thread),
     model: () => transport.model,
-    modelId,
+    get modelId() {
+      return current.id
+    },
+    get providerId() {
+      return current.provider
+    },
     providerOptions: () => transport.reasoningProviderOptions(threadId),
     signal: controller.signal,
     background: true,
     scope: 'thread',
   })
-  const next = { delegation, controller }
+  const next = { delegation, controller, model: current }
   held.set(threadId, next)
+  // A conversation that is deleted takes its children with it.
+  const unsubscribe = useChatSessions.subscribe((s) => {
+    if (!s.sessions[threadId]) stopChatDelegation(threadId)
+  })
+  controller.signal.addEventListener('abort', unsubscribe, { once: true })
   return next
 }
 
@@ -82,12 +99,12 @@ async function delegationOf(threadId: string, modelId: string): Promise<Held | n
  */
 export async function runChatDelegation(
   threadId: string,
-  modelId: string,
+  model: ModelRef,
   call: PendingToolCall,
   signal?: AbortSignal
 ): Promise<ToolOutcome> {
   try {
-    const entry = await delegationOf(threadId, modelId)
+    const entry = await delegationOf(threadId, model)
     if (!entry) {
       return {
         output: 'ERROR: delegation is not available in this conversation right now.',

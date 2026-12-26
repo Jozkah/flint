@@ -133,7 +133,7 @@ describe('what to do with an opening turn', () => {
         priorTurns: 0,
         text: 'Task brief: add the parser',
       })
-    ).toBe('inspect-and-propose')
+    ).toBe('let-the-model-judge')
   })
 
   it('leaves sessions with no repository alone', () => {
@@ -162,16 +162,46 @@ describe('what to do with an opening turn', () => {
     ).toBe('follow-the-request')
   })
 
-  it('defaults to inspecting when it cannot tell', () => {
-    // The asymmetry, stated as a test: a misread request costs a round trip,
-    // never an unwanted edit.
-    expect(
-      decideOpening({
-        folder: '/repo',
-        priorTurns: 0,
-        text: 'hmm, this looks like the thing from last week',
-      })
-    ).toBe('inspect-and-propose')
+  // A list of English verbs took nearly every order for a remark: the run could
+  // not write and ended in "Shall I?". What this module cannot tell, the model
+  // reads, in whatever language it is written.
+  it.each([
+    'Can you fix the login bug?',
+    'I want you to add a dark mode',
+    'Make the button blue',
+    'Set up ESLint for this project',
+    'the build is broken, repair it please',
+    'I think the date parser is wrong. Can you correct it?',
+    'Customers say the discount is wrong. Can you correct it?',
+    'Continue with the translation of the README into German',
+    'Look at the failing test and correct the code',
+    'Explain src/price.js',
+    'What does this project do?',
+    'Füge einen Dark Mode hinzu',
+    'Corrige el error de inicio de sesión',
+    'Исправь ошибку входа',
+    '修复登录错误',
+    'ログインのバグを直してください',
+    'Mach da weiter, wo wir aufgehört haben.',
+    'hmm, this looks like the thing from last week',
+  ])('leaves %j to the model, with everything it needs to do it', (text) => {
+    expect(decideOpening({ folder: '/repo', priorTurns: 0, text })).toBe('let-the-model-judge')
+  })
+
+  it.each([
+    'continue where the other harness stopped',
+    'Continue where the last session left off.',
+    'pick up where we left off',
+    'continue',
+    'carry on please',
+    "What's next?",
+    'read this project',
+    'Learn it.',
+    'please explore the repo',
+    'the plan says to implement task 2',
+    '',
+  ])('reads first and proposes when %j leaves the choice of work open', (text) => {
+    expect(decideOpening({ folder: '/repo', priorTurns: 0, text })).toBe('inspect-and-propose')
   })
 })
 

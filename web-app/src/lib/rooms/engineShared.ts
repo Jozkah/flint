@@ -2,7 +2,7 @@
  * Types, errors and tuning constants shared by the room engine's run classes
  * (`engine.ts`, `engineRunBase.ts`, `engineTurns.ts`).
  */
-import { isMeaningfulSpeed } from '@/lib/tokenSpeed'
+import { arrivedTokens, isMeaningfulSpeed } from '@/lib/tokenSpeed'
 import type { ProviderLookup } from './availability'
 import type { BuiltPrompt, SpeakerIdentity } from './context'
 import type { LimitBreach } from './limits'
@@ -50,6 +50,8 @@ export type EngineDeps = {
   summarize?: SummarizeFn
   lookupProvider?: ProviderLookup
   contextWindow?: (model: RoomModelRef) => number
+  /** The window a model runs in right now, as whoever runs it says; null when nobody does. */
+  runningWindow?: (model: RoomModelRef, signal: AbortSignal) => Promise<number | null>
   /**
    * The compaction settings in force (`lib/compaction.ts`): whether older
    * history is summarized (off: it is left out, as a trim), the threshold, and
@@ -128,11 +130,19 @@ export const BUSY_BACKOFF_START_MS = 1_000
 export const BUSY_BACKOFF_MAX_MS = 15_000
 export const BUSY_WAIT_MAX_MS = 60_000
 
+/** How long a server is waited for that was just waited for in vain. */
+export const BRIEF_PATIENCE_MS = 5_000
+
 /** A pause longer than this between streamed pieces is a wait, not writing. */
 export const STREAM_GAP_MS = 2000
 
 /** Tokens per second for a reply, or undefined when too short or quick to mean anything. */
-export function writingSpeed(tokens: number, streamedMs: number): number | undefined {
+export function writingSpeed(
+  counted: number,
+  streamedMs: number,
+  chars = 0
+): number | undefined {
+  const tokens = arrivedTokens(counted, chars)
   if (!isMeaningfulSpeed(tokens, streamedMs)) return undefined
   return Math.round((tokens / (streamedMs / 1000)) * 10) / 10
 }
@@ -147,7 +157,7 @@ export const DEFAULT_TOOL_GROWTH_TOKENS: Record<ToolAccess, number> = {
   none: 0,
   read: 3_000,
   edit: 4_000,
-  full: 6_000,
+  full: 18_000,
 }
 /** Tool turns kept per participant to estimate how much the next one grows. */
 export const GROWTH_SAMPLES = 4

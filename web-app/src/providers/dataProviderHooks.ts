@@ -41,6 +41,7 @@ import {
   providerRemoteApiKeyChain,
 } from '@/lib/provider-api-keys'
 import { registersWithoutKey } from '@/lib/providerKeyStatus'
+import { isAzureV1Endpoint, resolveApiFormat } from '@/lib/apiFormat'
 import {
   fillSecretHeaderValues,
   loadSecretHeaderValues,
@@ -66,7 +67,24 @@ type RegisterProviderRequest = {
    * loop pick their request converter by it; without it every provider was
    * forwarded as OpenAI chat/completions (#139). */
   api_type: ProviderApiType
+  /** The models that are served over the Responses API only, as set by the
+   * user, found out by a past request or known by name. */
+  responses_models: string[]
 }
+
+const servedOverResponses = (provider: ModelProvider): string[] =>
+  provider.models
+    .filter((model) => {
+      const { format, source } = resolveApiFormat({
+        baseUrl: provider.base_url,
+        modelId: model.id,
+        model,
+        canServeResponses: provider.provider !== 'azure' || isAzureV1Endpoint(provider.base_url),
+      })
+      // By the host alone it is a preference: OpenAI itself serves both.
+      return format === 'responses' && source !== 'host'
+    })
+    .map((model) => model.id)
 
 // The last registration sent per provider. The providers array changes on any
 // store update (a model setting, a favourite, a finished download), so the
@@ -100,6 +118,7 @@ async function registerRemoteProvider(
     })),
     models: provider.models.map(e => e.id),
     api_type: getProviderApiType(provider),
+    responses_models: servedOverResponses(provider),
   }
 
   const sent = JSON.stringify(request)

@@ -214,6 +214,11 @@ export const campaignApi = {
     invoke<Campaign>('agent_campaign_create', { input }),
   get: (id: string) => invoke<Campaign>('agent_campaign_get', { id }),
   list: () => invoke<Campaign[]>('agent_campaign_list'),
+  /**
+   * Tell the app that this page was just loaded (desktop app only): it puts
+   * back the work that ended with the page before it.
+   */
+  windowLoaded: () => invoke<void>('agent_campaign_window_loaded'),
   /** Campaign folders `list` skipped because their record is unreadable. */
   skipped: () => invoke<SkippedRecord[]>('agent_campaign_skipped'),
   /** `list` and `skipped` from one read of the records (desktop app only). */
@@ -260,7 +265,9 @@ export const campaignApi = {
     taskId: string,
     reply: string | null,
     error: string | null,
-    tokens: number
+    tokens: number,
+    /** The verifier's window had no room for all of the evidence. */
+    inPart: boolean
   ) =>
     invoke<VerifyOutcome>('agent_campaign_verify_finish', {
       id,
@@ -268,6 +275,7 @@ export const campaignApi = {
       reply,
       error,
       tokens,
+      inPart,
     }),
   mergeTask: (id: string, taskId: string) =>
     invoke<MergeReport>('agent_campaign_merge_task', { id, taskId }),
@@ -290,6 +298,9 @@ export const campaignApi = {
       id,
       seconds: seconds ?? null,
     }),
+  /** Propose the merged work although the final gate failed. Runs nothing. */
+  proposeUnchecked: (id: string) =>
+    invoke<FinalizeReport>('agent_campaign_propose_unchecked', { id }),
   /** Skip a task, and with `cascade` cancel what waits on it. */
   skipTask: (
     id: string,

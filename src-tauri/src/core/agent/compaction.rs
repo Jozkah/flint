@@ -152,13 +152,17 @@ pub(crate) struct CompactOptions {
     /// The folder the run works in, whose `git status` the summary lists
     /// under files touched. `None` lists only the write/edit record.
     pub project_root: Option<std::path::PathBuf>,
+    /// The conversation was refused for its length: something has to go, however
+    /// few messages it has. `keep_recent` and `retain_tokens` are where it
+    /// starts then.
+    pub refused: bool,
 }
 
 /// The fewest messages a token-capped tail is cut to.
 const MIN_TAIL_MESSAGES: usize = 2;
 
 /// The share of the input window the verbatim tail may take.
-const RETAIN_SHARE_DIVISOR: u64 = 4;
+pub(crate) const RETAIN_SHARE_DIVISOR: u64 = 4;
 
 /// The most focus text a summarizer prompt carries.
 const FOCUS_MAX_CHARS: usize = 2_000;
@@ -189,6 +193,7 @@ impl Default for CompactOptions {
             live_request: None,
             live_window: None,
             project_root: None,
+            refused: false,
         }
     }
 }
@@ -212,6 +217,7 @@ impl CompactOptions {
             live_request: None,
             live_window: None,
             project_root: None,
+            refused: false,
         }
     }
 
@@ -259,6 +265,7 @@ impl CompactOptions {
                 .get(crate::core::agent::r#loop::BODY_PROJECT_ROOT)
                 .and_then(Value::as_str)
                 .map(std::path::PathBuf::from),
+            refused: false,
         }
     }
 }
@@ -289,22 +296,29 @@ pub(crate) async fn compact_conversation_with(
     // already past the budget, and a conversation of fewer messages than the
     // count would otherwise be left whole however full the window is.
     let mut keep_recent = options.keep_recent;
-    if let Some(budget) = options.retain_tokens {
+    // What did not fit has to lose half of itself at least.
+    let half = options
+        .refused
+        .then(|| crate::core::agent::compaction_policy::estimate_tokens(rest) / 2);
+    let boundary = |keep: usize| rest.len().checked_sub(keep).and_then(|at| tail_start(rest, at));
+    if let Some(budget) = options.retain_tokens.into_iter().chain(half).min() {
+        // Weighed from where the tail will really begin, which can be a whole
+        // step before the count says.
         while keep_recent > MIN_TAIL_MESSAGES
             && crate::core::agent::compaction_policy::estimate_tokens(
-                &rest[rest.len().saturating_sub(keep_recent)..],
+                &rest[boundary(keep_recent).unwrap_or(rest.len().saturating_sub(keep_recent))..],
             ) > budget
         {
             keep_recent -= 1;
         }
     }
 
-    if rest.len() <= keep_recent {
-        return Ok(messages.to_vec());
-    }
-
-    let Some(cut) = tail_start(rest, rest.len() - keep_recent) else {
-        return Ok(messages.to_vec());
+    let cut = loop {
+        match boundary(keep_recent) {
+            Some(cut) => break cut,
+            None if options.refused && keep_recent > MIN_TAIL_MESSAGES => keep_recent -= 1,
+            None => return Ok(messages.to_vec()),
+        }
     };
 
     let kept = &rest[cut..];
@@ -849,6 +863,99 @@ fn live_prefix_request(
     Some(request)
 }
 
+/// The text a helper request brought back, without thinking the server left in
+/// it. `None` when there is none.
+pub(crate) fn text_written(completion: &Value) -> Option<String> {
+    let content = extract_choice_message(completion)?.get("content")?.as_str()?;
+    let text = super::verification::strip_reasoning(content);
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// Whether a model thought before it answered, by what it showed of that or by
+/// what its server counted.
+fn has_thought(completion: &Value) -> bool {
+    let message = &completion["choices"][0]["message"];
+    let shown = |text: &str| !text.trim().is_empty();
+    message["reasoning_content"].as_str().is_some_and(shown)
+        || message["content"].as_str().is_some_and(|text| text.contains("</think"))
+        || completion["usage"]["completion_tokens_details"]["reasoning_tokens"].as_u64() > Some(0)
+}
+
+/// The same request without its length limit, when thinking took so much of
+/// that that the answer is missing or half written: most servers count thinking
+/// toward the limit, and one sized for the answer leaves a reasoning model no
+/// room to write it.
+pub(crate) fn with_room_to_answer(request: &Value, completion: &Value) -> Option<Value> {
+    if completion.pointer("/choices/0/finish_reason").and_then(Value::as_str) != Some("length") {
+        return None;
+    }
+    if let Some(answer) = text_written(completion) {
+        let said = super::compaction_policy::estimate_tokens_str(&answer);
+        if !has_thought(completion) || said >= request.get("max_tokens")?.as_u64()? {
+            return None;
+        }
+    }
+    let mut request = request.clone();
+    request.as_object_mut()?.remove("max_tokens")?;
+    Some(request)
+}
+
+/// `request` again with half of its longest message left out of the middle, or
+/// `None` when that message is not what makes it long. What it opens and ends
+/// with stays, so nothing cut before is cut twice.
+fn with_half_to_read(request: &Value) -> Option<Value> {
+    let mut request = request.clone();
+    let texts = request.get_mut("messages")?.as_array_mut()?.iter_mut().filter_map(|m| m.get_mut("content"));
+    let longest = texts.filter(|c| c.is_string()).max_by_key(|c| c.as_str().map(str::len))?;
+    let chars: Vec<char> = longest.as_str()?.chars().collect();
+    let half = chars.len() / 2;
+    if half < MIN_SUMMARY_INPUT_CHARS / 2 {
+        return None;
+    }
+    let (head, tail) = (&chars[..half / 2], &chars[chars.len() - (half - half / 2)..]);
+    *longest = json!(format!(
+        "{}\n[... the middle is left out here to make it fit, not in the original ...]\n{}",
+        head.iter().collect::<String>(),
+        tail.iter().collect::<String>()
+    ));
+    Some(request)
+}
+
+/// Send a request that carries something to read. How long that is has nothing
+/// to do with the model that is to read it, so where it is refused for its
+/// length, less of it is sent. Also says whether anything was left out.
+pub(crate) async fn ask_within(
+    model: &dyn ModelInvoker,
+    request: &Value,
+) -> Result<(Value, bool), HarnessError> {
+    // The call's own tokens are not a user-facing stream.
+    let (sink, _rx) = mpsc::unbounded_channel();
+    let mut shorter = None;
+    loop {
+        let asked = shorter.as_ref().unwrap_or(request);
+        match model.invoke(asked, &sink).await {
+            Err(e) if e.kind() == ErrorKind::ContextOverflow => {
+                shorter = Some(with_half_to_read(asked).ok_or(e)?);
+            }
+            answered => return answered.map(|completion| (completion, shorter.is_some())),
+        }
+    }
+}
+
+/// Ask for a summary, discarding its streamed tokens.
+async fn ask_for_summary(
+    model: &dyn ModelInvoker,
+    request: &Value,
+) -> Result<Option<String>, HarnessError> {
+    let (sink, _rx) = mpsc::unbounded_channel();
+    let mut completion = model.invoke(request, &sink).await?;
+    if let Some(request) = with_room_to_answer(request, &completion) {
+        completion = model.invoke(&request, &sink).await?;
+    }
+    Ok(text_written(&completion))
+}
+
 /// Ask for the summary over the live conversation's own prefix. One attempt:
 /// an error, an empty or very short answer all return `None`.
 async fn summarize_on_live_prefix(
@@ -961,16 +1068,8 @@ Focus guidance for this summary (it narrows what to keep detail on; it does not 
             ],
             "max_tokens": max_tokens,
         });
-        // Discard the summarizer's streamed tokens.
-        let (sink, _rx) = mpsc::unbounded_channel();
-        match model.invoke(&request, &sink).await {
-            Ok(completion) => {
-                let summary = extract_choice_message(&completion)
-                    .and_then(|m| m.get("content"))
-                    .and_then(|c| c.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
+        match ask_for_summary(model, &request).await {
+            Ok(summary) => {
                 if let Some(summary) = summary {
                     if best_summary
                         .as_ref()
@@ -1091,14 +1190,8 @@ async fn summarize_in_chunks(
             ],
             "max_tokens": max_tokens,
         });
-        let (sink, _rx) = mpsc::unbounded_channel();
-        let answer = match model.invoke(&request, &sink).await {
-            Ok(completion) => extract_choice_message(&completion)
-                .and_then(|m| m.get("content"))
-                .and_then(|c| c.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string),
+        let answer = match ask_for_summary(model, &request).await {
+            Ok(summary) => summary,
             Err(e) => {
                 log::warn!(
                     "compaction: part {} of {} got no summary ({})",
@@ -1152,6 +1245,90 @@ mod tests {
             *self.calls.lock().unwrap() += 1;
             Ok(json!({ "choices": [{ "message": { "content": self.summary.clone() } }] }))
         }
+    }
+
+    /// Thinks for longer than any limit it is given, and answers without one.
+    struct ThinkingModel(StdMutex<Vec<Value>>);
+    #[async_trait]
+    impl ModelInvoker for ThinkingModel {
+        async fn invoke(
+            &self,
+            request: &Value,
+            _events: &mpsc::UnboundedSender<crate::core::agent::events::StreamEvent>,
+        ) -> Result<Value, HarnessError> {
+            self.0.lock().unwrap().push(request.clone());
+            Ok(if request.get("max_tokens").is_some() {
+                json!({ "choices": [{ "finish_reason": "length", "message": { "content": null, "reasoning_content": "Well," } }] })
+            } else {
+                json!({ "choices": [{ "finish_reason": "stop", "message": { "content": "WHAT WAS DONE" } }] })
+            })
+        }
+    }
+
+    /// Most servers count thinking toward the limit. A summary that came back
+    /// empty for it is a conversation forgotten.
+    #[tokio::test]
+    async fn a_summary_is_asked_for_again_when_its_limit_went_on_thinking() {
+        // In one request, and in parts.
+        for messages in [convo(20), long_convo(40)] {
+            let model = ThinkingModel(StdMutex::new(Vec::new()));
+            let out = compact_conversation_with(&messages, "m", &model, &CompactOptions::default())
+                .await
+                .unwrap();
+            let note = content_text(&out[1]);
+            assert!(note.contains("WHAT WAS DONE") && !note.contains(FALLBACK_NOTE), "{note}");
+            let sent = model.0.lock().unwrap();
+            assert_eq!(sent[0]["messages"], sent[1]["messages"], "the same question, with room to answer");
+        }
+    }
+
+    #[test]
+    fn the_text_of_a_completion_is_what_it_answered() {
+        for (content, want) in [
+            (json!("  hi "), Some("hi")),
+            (json!("<think>Greeting them.</think>\nhi"), Some("hi")),
+            (json!("<think>Greeting th"), None),
+            (json!("  "), None),
+            (json!(null), None),
+        ] {
+            let completion = json!({ "choices": [{ "message": { "role": "assistant", "content": content } }] });
+            assert_eq!(text_written(&completion).as_deref(), want, "{content}");
+        }
+        assert_eq!(text_written(&json!({ "choices": [] })), None);
+    }
+
+    #[test]
+    fn room_is_made_only_for_an_answer_the_limit_left_no_room_for() {
+        let request = json!({ "model": "m", "max_tokens": 9 });
+        let ended = |finish: &str, content: Value| {
+            json!({ "choices": [{ "finish_reason": finish, "message": { "content": content } }] })
+        };
+        for spent in [json!(null), json!("<think>Well, first")] {
+            let again = with_room_to_answer(&request, &ended("length", spent));
+            assert_eq!(again, Some(json!({ "model": "m" })));
+        }
+        // An answer that ran long is still an answer, and an empty one that was
+        // not cut has nothing to add.
+        assert_eq!(with_room_to_answer(&request, &ended("length", json!("half an ans"))), None);
+        assert_eq!(with_room_to_answer(&request, &ended("stop", json!(null))), None);
+        // Of what thinking cut short, only half is there.
+        let mut shown = ended("length", json!("half an ans"));
+        shown["choices"][0]["message"]["reasoning_content"] = json!("Well, first");
+        let mut counted = ended("length", json!("half an ans"));
+        counted["usage"] = json!({ "completion_tokens_details": { "reasoning_tokens": 6 } });
+        let written = ended("length", json!("<think>Well, first</think>half an ans"));
+        for spent in [shown.clone(), counted, written] {
+            assert!(with_room_to_answer(&request, &spent).is_some(), "{spent}");
+        }
+        // It said as much as it was to say.
+        shown["choices"][0]["message"]["content"] = json!("half an answer, and then the other half");
+        assert_eq!(with_room_to_answer(&request, &shown), None);
+        let mut none = ended("length", json!("half an ans"));
+        none["usage"] = json!({ "completion_tokens_details": { "reasoning_tokens": 0 } });
+        none["choices"][0]["message"]["reasoning_content"] = json!("");
+        assert_eq!(with_room_to_answer(&request, &none), None);
+        // Without a limit there is none to lift.
+        assert_eq!(with_room_to_answer(&json!({ "model": "m" }), &ended("length", json!(null))), None);
     }
 
     struct FailingModel;
@@ -1343,13 +1520,7 @@ mod tests {
                 keep_recent: 4,
                 trim: true,
                 summary_max_tokens: 512,
-                focus: None,
-                offload_root: None,
-                retain_tokens: None,
-            summary_model: None,
-            live_request: None,
-            live_window: None,
-            project_root: None,
+                ..CompactOptions::default()
             },
         )
         .await
@@ -1372,13 +1543,7 @@ mod tests {
                 keep_recent: 4,
                 trim: false,
                 summary_max_tokens: 200,
-                focus: None,
-                offload_root: None,
-                retain_tokens: None,
-            summary_model: None,
-            live_request: None,
-            live_window: None,
-            project_root: None,
+                ..CompactOptions::default()
             },
         )
         .await
@@ -1406,13 +1571,7 @@ mod tests {
                 keep_recent: 12,
                 trim: true,
                 summary_max_tokens: 300,
-                focus: None,
-                offload_root: None,
-                retain_tokens: None,
-            summary_model: None,
-            live_request: None,
-            live_window: None,
-            project_root: None,
+                ..CompactOptions::default()
             }
         );
         assert_eq!(

@@ -344,22 +344,24 @@
   },
   "rawToolCallNotice": "La llamada a la herramienta se emitió como texto. No se ejecutó ninguna herramienta. Comprueba la compatibilidad de este modelo con herramientas e inténtalo de nuevo.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} no puede razonar y usar herramientas a la vez en este servidor, así que responde sin razonar mientras las herramientas están activadas.",
+    "littleCredit": "El crédito que queda con este proveedor cubre respuestas de {{model}} de hasta unos {{tokens}} tokens. Las más largas se cortarán.",
     "noUserMessage": "Esta conversación no tiene ningún mensaje de usuario al que responder. Añade un mensaje o regenera desde un turno que incluya tu pregunta.",
     "promptHooksStopped": "El turno se detuvo mientras se ejecutaban sus hooks de prompt, por lo que el prompt no se envió.",
     "reasoningLoop": "El razonamiento se detuvo tras repetir el mismo texto. Prueba con otro modelo o con un presupuesto de razonamiento menor.",
+    "replyLoop": "La respuesta se detuvo porque repetía una y otra vez el mismo texto. Inténtalo de nuevo o usa otro modelo.",
     "serviceUnavailable": "El servicio de modelos no está listo, o no hay ningún modelo o proveedor seleccionado.",
     "contextUsed": "(Se usaron {{used}} de {{total}} tokens de contexto.)",
-    "imageOmitted": "(imagen omitida: el modelo no tiene visión)"
+    "imageOmitted": "(imagen omitida: el modelo no tiene visión)",
+    "toolLeftOut": "{{model}} no acepta la herramienta {{tool}} en este servidor, así que responde sin ella.",
+    "toolsLeftOut": "{{model}} no acepta herramientas en este servidor, así que responde sin ellas."
   },
   "chainOfThought": {
     "fallbackTool": "tool"
   },
   "turnRecovery": {
     "restarting": "El motor del modelo se detuvo. Cargando el modelo de nuevo…",
-    "retrying": "Modelo cargado de nuevo. Reintentando tu mensaje…",
-    "recovered": "Recuperado: el motor del modelo se detuvo, se reinició y tu mensaje recibió respuesta.",
-    "retryFailed": "El motor del modelo se detuvo otra vez. Flint lo reintentó una vez; usa Regenerar para volver a intentarlo.",
-    "restartFailed": "No se pudo volver a cargar el modelo automáticamente. Usa Regenerar o vuelve a elegir el modelo."
+    "retryFailed": "El motor del modelo se detuvo otra vez. Flint lo reintentó una vez; usa Regenerar para volver a intentarlo."
   },
   "guest": {
     "share": "Compartir con un invitado",

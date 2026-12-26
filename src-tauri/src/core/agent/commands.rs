@@ -1256,7 +1256,8 @@ pub fn discard_for_purge(
 pub async fn agent_destructive_reason(command: String, roots: Vec<String>) -> Option<String> {
     // Canonicalises every root and target: disk work, so not on the main thread.
     blocking(move || {
-        let scope = crate::core::agent::destructive::Scope::new(roots.iter());
+        // Chat's shell runs in the sandbox or not at all.
+        let scope = crate::core::agent::destructive::Scope::new(roots.iter()).confined(true);
         crate::core::agent::destructive::forced_prompt_reason(&command, &scope)
     })
     .await
@@ -1734,6 +1735,25 @@ pub async fn agent_campaign_list(app: tauri::AppHandle) -> Vec<crate::core::agen
         .unwrap_or_default()
 }
 
+/// The main window's page was loaded: whatever the page before it was running
+/// for a campaign is gone. Another window runs nothing, so its word does not
+/// count (see [`crate::core::agent::campaign::window_loaded`]).
+#[tauri::command]
+pub async fn agent_campaign_window_loaded<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    window: tauri::Window<R>,
+) -> Result<(), ProposalFailure> {
+    if window.label() != "main" {
+        return Ok(());
+    }
+    let data_folder = get_jan_data_folder_path(app);
+    off_the_main_thread(move || {
+        crate::core::agent::campaign::window_loaded(&data_folder);
+        Ok(())
+    })
+    .await
+}
+
 /// The campaign folders `agent_campaign_list` skipped because their record is
 /// unreadable, with the reason. Nothing is moved or deleted.
 #[tauri::command]
@@ -1917,6 +1937,7 @@ pub async fn agent_campaign_verify_finish(
     reply: Option<String>,
     error: Option<String>,
     tokens: Option<u64>,
+    in_part: Option<bool>,
 ) -> Result<crate::core::agent::campaign_integration::VerifyOutcome, ProposalFailure> {
     let data_folder = get_jan_data_folder_path(app);
     off_the_main_thread(move || {
@@ -1927,6 +1948,7 @@ pub async fn agent_campaign_verify_finish(
             reply.as_deref(),
             error.as_deref(),
             tokens.unwrap_or(0),
+            in_part.unwrap_or(false),
         )
         .map_err(campaign_failure)
     })
@@ -2056,6 +2078,21 @@ pub async fn agent_campaign_retry_gate(
     off_the_main_thread(move || {
         let roots = team_roots(&data_folder)?;
         crate::core::agent::campaign_integration::retry_gate(&data_folder, &roots, &id, seconds.unwrap_or(600))
+            .map_err(campaign_failure)
+    })
+    .await
+}
+
+/// Propose the merged work although the final gate failed. Runs nothing.
+#[tauri::command]
+pub async fn agent_campaign_propose_unchecked(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<crate::core::agent::campaign_integration::FinalizeReport, ProposalFailure> {
+    let data_folder = get_jan_data_folder_path(app);
+    off_the_main_thread(move || {
+        let roots = team_roots(&data_folder)?;
+        crate::core::agent::campaign_integration::propose_unchecked(&data_folder, &roots, &id)
             .map_err(campaign_failure)
     })
     .await
@@ -2666,6 +2703,24 @@ pub async fn agent_sandbox_apply_file(
     })
     .await
     .map_err(|e| format!("the copy did not finish: {e}"))?
+}
+
+/// Which of the sandbox's top folders are a copy of an attached folder, so that a
+/// file in one is applied to its own place there.
+#[tauri::command]
+pub async fn agent_sandbox_copies(
+    app: tauri::AppHandle,
+    session: String,
+    projects: Vec<std::path::PathBuf>,
+    names: Vec<String>,
+) -> Result<std::collections::BTreeMap<String, std::path::PathBuf>, String> {
+    let data_folder = get_jan_data_folder_path(app);
+    tokio::task::spawn_blocking(move || {
+        let sandbox = workspace::session_workspace(&data_folder, &session)?;
+        Ok(tauri_plugin_agent_tools::sandbox_apply::copied_folders(&sandbox, &projects, &names))
+    })
+    .await
+    .map_err(|e| format!("the sandbox was not looked through: {e}"))?
 }
 
 /// What [`agent_sandbox_apply_file`] would do for one file, without writing:
@@ -3491,8 +3546,8 @@ pub async fn agent_review_prepare(
 
 /// The findings in a reviewer reply.
 #[tauri::command]
-pub fn agent_review_parse(reply: String) -> Vec<crate::core::agent::review::Finding> {
-    crate::core::agent::review::parse_findings(&reply)
+pub fn agent_review_parse(reply: String) -> Result<Vec<crate::core::agent::review::Finding>, String> {
+    crate::core::agent::review::read_findings(&reply)
 }
 
 /// The prompt that asks a verifier to refute one finding.

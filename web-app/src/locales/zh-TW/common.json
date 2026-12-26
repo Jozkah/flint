@@ -1255,7 +1255,7 @@
     "stoppedSteps": "已在 {{max}} 步停止。代理程式尚未完成。",
     "keepGoing": "繼續",
     "stoppedTokens": "已停止 — 此要求已用完 {{max}} 個權杖的額度。繼續將開始新的額度。",
-    "stoppedWindow": "傳送前已停止：對話已超出模型的上下文視窗（{{detail}}）。如果模型能接受更多，請在助理的模型設定中調高 Max Context Tokens；否則請開始新的工作階段。",
+    "stoppedWindow": "傳送前已停止：對話已超出模型的上下文視窗（{{detail}}）。",
     "compact": "壓縮",
     "compacting": "正在壓縮…",
     "compactFailed": "目前沒有可壓縮的內容。",

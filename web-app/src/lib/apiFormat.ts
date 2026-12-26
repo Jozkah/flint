@@ -36,6 +36,16 @@ export function isGenuineOpenAIHost(baseUrl: string | undefined): boolean {
   }
 }
 
+/** True for the `/openai/v1` style Azure endpoint (no deployment path or query). */
+export function isAzureV1Endpoint(baseUrl: string | undefined): boolean {
+  try {
+    const url = new URL(baseUrl ?? '')
+    return !url.search && !/\/deployments(\/|$)/i.test(url.pathname)
+  } catch {
+    return false
+  }
+}
+
 /**
  * Ids OpenAI serves on the Responses API only. Confirmed on OpenAI's model
  * pages: gpt-5-pro, o3-pro, gpt-5-codex and o3-deep-research. The rest follow
@@ -126,7 +136,7 @@ function factsOf(error: unknown): ErrorFacts {
 }
 
 const NEEDS_RESPONSES =
-  /(only|not)\s+supported\s+(in|on|with|by)\s+(the\s+)?(v1\/responses|responses)|use\s+(the\s+)?(v1\/responses|responses\s+api)|not\s+a\s+chat\s+model|does\s+not\s+support\s+(the\s+)?chat\s*completions|not\s+supported\s+(in|on)\s+(the\s+)?(v1\/)?chat\/completions|(only|available)\s+(in|on|via)\s+(the\s+)?(v1\/)?responses/i
+  /(only|not)\s+supported\s+(in|on|with|by)\s+(the\s+)?\/?(v1\/responses|responses)|use\s+(the\s+)?\/?(v1\/responses|responses\s+api)|not\s+a\s+chat\s+model|does\s+not\s+support\s+(the\s+)?chat\s*completions|not\s+(supported|accessible)\s+(in|on|via)\s+(the\s+)?\/?(v1\/)?chat\/completions|(only|available)\s+(in|on|via)\s+(the\s+)?\/?(v1\/)?responses|chatCompletion operation does not work/i
 
 const RESPONSES_MISSING_TEXT =
   /unknown\s+(endpoint|url|route|path)|no\s+route|cannot\s+(post|get)|method\s+not\s+allowed|not\s+found|invalid\s+url|responses\s+api\s+(is\s+)?(not|un)\s*supported|(not|un)\s*supported.*responses|does\s+not\s+(support|implement).*responses/i

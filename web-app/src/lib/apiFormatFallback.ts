@@ -4,6 +4,7 @@ import {
   shouldSwitchApiFormat,
   type ApiFormat,
 } from '@/lib/apiFormat'
+import { failureFacts, isOutage } from '@/lib/runRetry'
 
 export interface ApiFormatFallbackOptions {
   /** The format `primary` speaks. */
@@ -12,6 +13,11 @@ export interface ApiFormatFallbackOptions {
   buildAlternate: (format: ApiFormat) => LanguageModel
   /** The other API answered where the first one could not. */
   onSwitched: (format: ApiFormat, from: ApiFormat) => void
+  /**
+   * The other API could not answer either. True when the request, refused with
+   * `refusal`, is now sent to the first one in a way it may take.
+   */
+  onStuck?: (refusal: unknown) => boolean
 }
 
 type CallFn = (options: unknown) => Promise<unknown>
@@ -21,7 +27,8 @@ type CallFn = (options: unknown) => Promise<unknown>
  * because its endpoint is missing (see `shouldSwitchApiFormat`). When the
  * other API answers, the model sticks to it for its later calls and
  * `onSwitched` tells the caller to remember it. When it fails too, the first
- * error is thrown: it names what the user configured.
+ * error is thrown: it names what the user configured. Only a server that is busy
+ * or away is reported as such, for that passes.
  *
  * Only the failure to start a request is retried. A stream that already began
  * is never replayed. Reads and calls other than `doGenerate` / `doStream` pass
@@ -56,7 +63,9 @@ export function withApiFormatFallback(
         try {
           alternate = options.buildAlternate(next)
           result = await call(alternate)
-        } catch {
+        } catch (failure) {
+          if (isOutage(failureFacts(failure))) throw failure
+          if (options.onStuck?.(error)) return call(active)
           throw error
         }
         const from = activeFormat

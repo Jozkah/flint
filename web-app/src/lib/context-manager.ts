@@ -1,5 +1,6 @@
 import type { UIMessage } from '@ai-sdk/react'
 import { type LanguageModel } from 'ai'
+import { isAppNote } from './appNotes'
 import { runUtilityAgent } from './utilityAgents'
 import {
   countOutputImages,
@@ -111,14 +112,19 @@ export function estimateToolSchemaTokens(tools: Record<string, unknown>): number
 const SAFETY_MARGIN_MIN_TOKENS = 1024
 const SAFETY_MARGIN_FRACTION = 0.02
 
-export function contextSafetyMargin(maxContextTokens: number): number {
+/**
+ * `ratio` is what the server was seen to count for one estimated token. Above 1
+ * it holds slack of its own (`ContextEstimate`), which is not taken twice.
+ */
+export function contextSafetyMargin(maxContextTokens: number, ratio = 1): number {
+  if (ratio > 1) return 0
   const target = Math.max(
     SAFETY_MARGIN_MIN_TOKENS,
     Math.ceil(maxContextTokens * SAFETY_MARGIN_FRACTION)
   )
-  // Never claim more than a quarter of the window -- the same ceiling the
-  // reserve uses -- so a tiny window still has room for the conversation.
-  return Math.min(target, Math.floor(maxContextTokens / 4))
+  // Never claim more than an eighth of the window, so a tiny one still has room
+  // for the conversation.
+  return Math.min(target, Math.floor(maxContextTokens / 8))
 }
 
 /** The input tokens a request may carry, after reserving output, the system
@@ -126,14 +132,10 @@ export function contextSafetyMargin(maxContextTokens: number): number {
 export function inputBudgetTokens(
   maxContextTokens: number,
   maxOutputTokens: number,
-  systemPromptTokens: number
+  systemPromptTokens: number,
+  safetyMargin: number = contextSafetyMargin(maxContextTokens)
 ): number {
-  return (
-    maxContextTokens -
-    maxOutputTokens -
-    systemPromptTokens -
-    contextSafetyMargin(maxContextTokens)
-  )
+  return maxContextTokens - maxOutputTokens - systemPromptTokens - safetyMargin
 }
 
 /**
@@ -197,10 +199,35 @@ export function estimateMessageTokens(message: UIMessage): number {
   return estimateTokens(text) + 4
 }
 
+/**
+ * The conversation without what the model thought on the way to its earlier
+ * answers. That can be many times as long as the answers, and is the least
+ * useful part once they stand: it is given up before tool output, words and
+ * turns are. The turn under way keeps its own, and so does a reply that is
+ * nothing but thinking, for no message may be empty.
+ */
+export function withoutEarlierThinking(messages: UIMessage[]): UIMessage[] {
+  let turn = messages.length - 1
+  while (turn >= 0 && (messages[turn].role !== 'user' || isAppNote(messages[turn]))) turn--
+  let changed = false
+  const out = messages.map((message, i) => {
+    if (i > turn || message.role !== 'assistant') return message
+    const parts = message.parts.filter((part) => part.type !== 'reasoning')
+    if (parts.length === message.parts.length || parts.every((part) => part.type === 'step-start')) {
+      return message
+    }
+    changed = true
+    return { ...message, parts }
+  })
+  return changed ? out : messages
+}
+
 export interface ContextManagerConfig {
   maxContextTokens: number
   maxOutputTokens: number
   autoCompact: boolean
+  /** Slack for the estimate; `contextSafetyMargin` unless given. */
+  safetyMargin?: number
 }
 
 export interface TrimResult {
@@ -214,16 +241,18 @@ export interface TrimResult {
  *
  * Strategy:
  * 1. Always keep the system prompt (counted separately) and the most recent message
- * 2. Walk backwards from the newest message, accumulating tokens
- * 3. Drop the oldest messages that don't fit
- * 4. Never drop the first user message if it would leave no context
+ * 2. When they don't all fit, drop what was thought on the way to earlier answers
+ * 3. Walk backwards from the newest message, accumulating tokens
+ * 4. Drop the oldest messages that don't fit
+ * 5. Never drop the first user message if it would leave no context
  */
 export function trimMessages(
-  messages: UIMessage[],
+  whole: UIMessage[],
   config: ContextManagerConfig,
   systemPromptTokens: number = 0
 ): TrimResult {
-  const { maxContextTokens, maxOutputTokens } = config
+  const { maxContextTokens, maxOutputTokens, safetyMargin } = config
+  let messages = whole
 
   if (maxContextTokens <= 0) {
     return { messages, trimmedCount: 0 }
@@ -232,7 +261,8 @@ export function trimMessages(
   const inputBudget = inputBudgetTokens(
     maxContextTokens,
     maxOutputTokens,
-    systemPromptTokens
+    systemPromptTokens,
+    safetyMargin
   )
   if (inputBudget <= 0) {
     const kept = keepLastUser(messages, messages.slice(-1))
@@ -240,10 +270,13 @@ export function trimMessages(
   }
 
   // Estimate tokens for each message
-  const estimates = messages.map((msg) => ({
-    message: msg,
-    tokens: estimateMessageTokens(msg),
-  }))
+  const estimate = () =>
+    messages.map((message) => ({ message, tokens: estimateMessageTokens(message) }))
+  let estimates = estimate()
+  if (estimates.reduce((sum, { tokens }) => sum + tokens, 0) > inputBudget) {
+    messages = withoutEarlierThinking(whole)
+    if (messages !== whole) estimates = estimate()
+  }
 
   // Walk backwards, accumulating tokens
   let totalTokens = 0
@@ -278,8 +311,9 @@ export function trimMessages(
  * small overflow, rather than send a conversation nobody asked for.
  */
 function keepLastUser(all: UIMessage[], kept: UIMessage[]): UIMessage[] {
-  if (kept.some((m) => m.role === 'user')) return kept
-  const lastUser = [...all].reverse().find((m) => m.role === 'user')
+  const asks = (m: UIMessage) => m.role === 'user' && !isAppNote(m)
+  if (kept.some(asks)) return kept
+  const lastUser = [...all].reverse().find(asks)
   return lastUser ? [lastUser, ...kept] : kept
 }
 
@@ -348,6 +382,10 @@ function outputChars(output: unknown): number {
   return outputEstimateChars(output)
 }
 
+/** Whether a call has come back, with a result or with what went wrong. */
+const hasResult = (part: { state?: string }): boolean =>
+  part.state === 'output-available' || part.state === 'output-error'
+
 function formatSize(chars: number): string {
   return chars >= 1000 ? `${(chars / 1000).toFixed(1)}k chars` : `${chars} chars`
 }
@@ -384,7 +422,7 @@ export function clearStaleToolResults(
   const resultSlots: string[] = []
   messages.forEach((message, mi) => {
     message.parts.forEach((part, pi) => {
-      if (isToolPart(part) && part.state === 'output-available') {
+      if (isToolPart(part) && hasResult(part)) {
         resultSlots.push(`${mi}:${pi}`)
       }
     })
@@ -401,13 +439,15 @@ export function clearStaleToolResults(
     const parts = message.parts.map((part, pi) => {
       if (
         !isToolPart(part) ||
-        part.state !== 'output-available' ||
-        kept.has(`${mi}:${pi}`) ||
-        (typeof part.output === 'string' && part.output.startsWith(CLEARED_PREFIX))
+        !hasResult(part) ||
+        kept.has(`${mi}:${pi}`)
       ) {
         return part
       }
-      const chars = outputChars(part.output)
+      const failed = part.state === 'output-error'
+      const result = failed ? part.errorText : part.output
+      if (typeof result === 'string' && result.startsWith(CLEARED_PREFIX)) return part
+      const chars = outputChars(result)
       if (chars < minChars) return part
       const type: string = part.type
       const name =
@@ -417,7 +457,7 @@ export function clearStaleToolResults(
       clearedChars += chars
       return {
         ...part,
-        output: `${CLEARED_PREFIX} ${name} ${formatSize(chars)}]`,
+        [failed ? 'errorText' : 'output']: `${CLEARED_PREFIX} ${name} ${formatSize(chars)}]`,
       } as typeof part
     })
     return changed ? { ...message, parts } : message

@@ -3,6 +3,8 @@
 // out of ThreadConversation.tsx; the markup is unchanged.
 
 import { switchedFromOf } from '@/lib/assistantSwitch'
+import { runGoesOnBelow } from '@/lib/transcriptRows'
+import { replyWaitingToGoOn } from '@/lib/chat/turnRecovery'
 import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { cn } from '@/lib/utils'
@@ -15,7 +17,6 @@ import { ChatPaneDropZone } from '@/components/ChatPaneDropZone'
 import { FolderTrustBanner } from '@/containers/FolderTrustBanner'
 import { ChatTasks } from '@/containers/ChatTasks'
 import { CoworkChildApprovals } from '@/containers/CoworkChildApprovals'
-import { stopChatDelegation } from '@/lib/chatDelegation'
 import { ChatWorkProfilePicker } from '@/containers/ChatWorkProfilePicker'
 import { ConversationFindBar } from '@/containers/ConversationFindBar'
 import { useConversationFind, useThreadFind } from '@/hooks/useConversationFind'
@@ -23,7 +24,6 @@ import { MessageItem } from '@/containers/MessageItem'
 import type { StickToBottomContext } from 'use-stick-to-bottom'
 import { useMessages } from '@/hooks/useMessages'
 import { ConversationErrorNotice } from '@/containers/ConversationErrorNotice'
-import { useAppState } from '@/hooks/useAppState'
 import { TEMPORARY_CHAT_ID } from '@/constants/chat'
 import { useChat } from '@/hooks/use-chat'
 import {
@@ -32,7 +32,6 @@ import {
   ConversationScrollButton,
   ConversationLoadEarlier,
 } from '@/components/ai-elements/conversation'
-import { stopChatTurn } from '@/lib/chatSteering'
 import type { UIMessage } from '@ai-sdk/react'
 import { PromptProgress } from '@/components/PromptProgress'
 import { modelWaitStatus } from '@/lib/runStatus'
@@ -55,6 +54,7 @@ import { formatMessageTime } from '@/utils/formatMessageTime'
 import { ThreadStatusMark, useThreadStatus } from '@/containers/ThreadStatusMark'
 import { WidgetHostContext, type WidgetHost } from '@/lib/visualize/hostContext'
 import { chatFoldersOf } from '@/lib/chatFolders'
+import { endsAt } from '@/lib/chatCompaction'
 import { PathRootsContext } from '@/lib/codeOpen'
 import { ChatFoldersChip } from '@/containers/ChatFoldersChip'
 import { ContinueInCoworkButton } from '@/containers/ContinueInCoworkButton'
@@ -76,7 +76,6 @@ import type { useChatCompaction } from '@/hooks/threadConversation/useChatCompac
 import type {
   ComponentProps,
   Dispatch,
-  MutableRefObject,
   RefObject,
   SetStateAction,
 } from 'react'
@@ -122,6 +121,7 @@ export type ThreadConversationViewProps = {
     effectiveStatus: MessageItemProps['status']
     versionInfoById: Record<string, { index: number; count: number }>
     pendingContinueMessage: UIMessage | null
+    growingContext: boolean
     lastIsAssistant: boolean
     quietSince: number | null
     processingEmbeddings: boolean
@@ -146,8 +146,7 @@ export type ThreadConversationViewProps = {
   }
   composer: {
     handleSubmit: ComponentProps<typeof ChatInput>['onSubmit']
-    stop: () => void
-    toolCallAbortController: MutableRefObject<AbortController | null>
+    stopTurn: () => void
     currentHistoryError: string | undefined
     isReadingHistory: boolean
     setHistoryReadAttempt: Dispatch<SetStateAction<number>>
@@ -192,6 +191,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
     effectiveStatus,
     versionInfoById,
     pendingContinueMessage,
+    growingContext,
     lastIsAssistant,
     quietSince,
     processingEmbeddings,
@@ -222,12 +222,12 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
     selectedProvider,
     handleCompact,
     handleContextSizeIncrease,
+    handleGoOn,
   } = props.banner
   const { memoryProposals, memoryLocation, onMemoryProposalResolved } = props.memory
   const {
     handleSubmit,
-    stop,
-    toolCallAbortController,
+    stopTurn,
     currentHistoryError,
     isReadingHistory,
     setHistoryReadAttempt,
@@ -291,6 +291,14 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
       )}
     </>
   )
+
+  // The reply that is asked for again, as it was, in the place it goes on in.
+  const opened = status === CHAT_STATUS.STREAMING
+  const waiting =
+    pendingContinueMessage && (opened || status === CHAT_STATUS.SUBMITTED)
+      ? replyWaitingToGoOn(chatMessages, pendingContinueMessage, opened)
+      : null
+  const shownMessages = waiting ?? chatMessages
 
   // When the conversation began: its first message's time.
   const firstCreatedAt = (
@@ -539,9 +547,9 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                   onLoad={messageWindow.loadEarlier}
                 />
               )}
-              {chatMessages.slice(messageWindow.start).map((message, i) => {
+              {shownMessages.slice(messageWindow.start).map((message, i) => {
                 const index = messageWindow.start + i
-                const isLastMessage = index === chatMessages.length - 1
+                const isLastMessage = index === shownMessages.length - 1
                 const isFirstMessage = index === 0
                 // A banner error stands in for the failed assistant turn:
                 // regenerate/reload restarts it from scratch, so hide the
@@ -558,7 +566,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                   <Fragment key={message.id}>
                     {compactionInForce &&
                     !compactionShownOnReply &&
-                    compactionInForce.boundaryId === message.id ? (
+                    endsAt(compactionInForce, message) ? (
                       <CompactionDivider record={compactionInForce.record} />
                     ) : null}
                     <MessageItem
@@ -568,9 +576,15 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                       status={effectiveStatus}
                       versionInfo={versionInfoById[message.id]}
                       view={{
-                        switchedFrom: switchedFromOf(chatMessages, index),
-                        isAnimating: !pendingContinueMessage,
-                        hideActions: !!pendingContinueMessage,
+                        switchedFrom: switchedFromOf(shownMessages, index),
+                        isAnimating: !waiting,
+                        hideActions: growingContext,
+                        runGoesOn: runGoesOnBelow(
+                          shownMessages,
+                          index,
+                          effectiveStatus === CHAT_STATUS.SUBMITTED ||
+                            effectiveStatus === CHAT_STATUS.STREAMING
+                        ),
                       }}
                       reasoning={{
                         containerRef: reasoningContainerRef,
@@ -591,30 +605,6 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                 )
               })}
               {compacting && <CompactingIndicator />}
-              {pendingContinueMessage && status === 'submitted' && (
-                <MessageItem
-                  key={`continue-placeholder-${pendingContinueMessage.id}`}
-                  message={pendingContinueMessage}
-                  isFirstMessage={false}
-                  isLastMessage={true}
-                  status={effectiveStatus}
-                  view={{
-                    hideActions: true,
-                    isAnimating: false,
-                  }}
-                  reasoning={{
-                    containerRef: reasoningContainerRef,
-                    isAtBottom: isReasoningAtBottom,
-                    onScroll: handleReasoningScroll,
-                    onScrollToBottom: forceScrollReasoningToBottom,
-                  }}
-                  actions={{
-                    onRegenerate: handleRegenerate,
-                    onEdit: handleEditMessage,
-                    onDelete: handleDeleteMessage,
-                  }}
-                />
-              )}
               {memoryLocation && (
                 <MemoryProposalList
                   className="my-2"
@@ -648,7 +638,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                 !contextLimitError &&
                 status === CHAT_STATUS.SUBMITTED && (
                 <div className="flex flex-row items-center gap-2">
-                  {pendingContinueMessage && (
+                  {pendingContinueMessage && growingContext && (
                     <Shimmer duration={1}>{t('chat:growingTheMind')}</Shimmer>
                   )}
                   {!pendingContinueMessage && !lastIsAssistant && (
@@ -680,6 +670,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
                   handleCompact={handleCompact}
                   handleContextSizeIncrease={handleContextSizeIncrease}
                   handleRegenerate={handleRegenerate}
+                  handleGoOn={handleGoOn}
                 />
               )}
             </ConversationContent>
@@ -727,17 +718,7 @@ export function ThreadConversationView(props: ThreadConversationViewProps) {
             modelControl={<DropdownModelProvider variant="quiet" model={threadModel} />}
             groupOptions
             onSubmit={handleSubmit}
-            onStop={() => {
-              // Stop is for the whole turn: subagents it started, and a tool
-              // call still running, whose cancelled result must not be sent
-              // back to the model for another reply.
-              stopChatTurn({
-                toolAbort: toolCallAbortController,
-                stopDelegation: () => stopChatDelegation(threadId),
-                stopStream: stop,
-                cancelToolCall: () => useAppState.getState().cancelToolCalls?.[threadId]?.(),
-              })
-            }}
+            onStop={stopTurn}
             chatStatus={effectiveStatus}
             // Named, not inferred from the current thread: in a split the
             // current thread is the other pane half the time.

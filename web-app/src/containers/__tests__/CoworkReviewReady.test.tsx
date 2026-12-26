@@ -127,7 +127,7 @@ describe('when a Review only run finishes', () => {
     useCoworkDisplay.setState({ reviewOnlyFinish: 'auto' })
     const a = actions()
     finish(a)
-    await waitFor(() => expect(a.apply).toHaveBeenCalledWith('new.md', false))
+    await waitFor(() => expect(a.apply).toHaveBeenCalledWith('new.md', false, expect.anything()))
     expect(a.apply).not.toHaveBeenCalledWith('mine.md', expect.anything())
     expect(await screen.findByTestId('cowork-apply-all-dialog')).toHaveTextContent('mine.md')
     expect(toast.success).toHaveBeenCalled()

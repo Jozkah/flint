@@ -27,6 +27,12 @@ use crate::core::agent::campaign::{
 use crate::core::agent::verification::{self, RepairBudget, Verdict, VerificationInput, VerificationReport};
 use crate::core::agent::worktree::{self, EnsureOptions, RepoIdentity, WorktreeRecord, WorktreeState};
 
+mod checks;
+mod described;
+mod packages;
+pub(in crate::core::agent) use packages::tidy as tidy_copy;
+mod ran;
+
 /// One verification may repair once; the retry cap of `campaign` bounds the rest.
 pub const REPAIR_ROUNDS: u32 = 1;
 const MAX_DIFF: usize = 60_000;
@@ -34,8 +40,12 @@ const MAX_CHECK_OUTPUT: usize = 12_000;
 const MAX_GATE_OUTPUT: usize = 16_000;
 /// A check or gate may not run longer than this, whatever is asked.
 pub const MAX_COMMAND_SECS: u64 = 900;
-const TASK_CHECK_SECS: u64 = 180;
+/// As long as the final gate has. A copy has no build output yet, so the first
+/// check in it builds everything.
+const TASK_CHECK_SECS: u64 = 600;
 const MAX_TASK_CHECK_OUTPUT: usize = 3_000;
+/// Characters kept of what a check found. It is all a repair is told.
+const MAX_FINDINGS: usize = 4_000;
 
 /// A file with a `<<<<<<< ` line and a `>>>>>>> ` line: a merge left undone.
 fn has_conflict_markers(path: &Path) -> bool {
@@ -216,6 +226,22 @@ fn integration_record(c: &Campaign, roots: &Path) -> Result<WorktreeRecord, Camp
 // ---------------------------------------------------------------------------
 // Commands for the gate and for task checks
 // ---------------------------------------------------------------------------
+
+/// Where in its repository the campaign's folder lies, with a slash at the end:
+/// empty for the whole of it, `packages/kit/` for one package of many. A copy is
+/// always a checkout of the whole repository.
+fn part_of_repo(c: &Campaign) -> String {
+    let part = worktree::run(Path::new(&c.source_root), &["rev-parse", "--show-prefix"]).unwrap_or_default();
+    if part.is_empty() || !safe_rel(&part) {
+        return String::new();
+    }
+    format!("{}/", part.trim_end_matches('/'))
+}
+
+/// The check of the campaign's folder in `copy`, as the user's checkout has it.
+fn gate_choice(c: &Campaign, copy: &Path) -> GateChoice {
+    gate_command_with_checkout(&copy.join(part_of_repo(c)), Some(Path::new(&c.source_root)))
+}
 
 /// Which command checks a tree, and where that came from.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -495,6 +521,18 @@ fn tail(text: &str, n: usize) -> String {
     format!("[output cut to its last {n} characters]\n{}", text.chars().skip(count - n).collect::<String>())
 }
 
+/// What a check found, within [`MAX_FINDINGS`]. A report goes through what is
+/// met first and names the defect last, so a longer one loses its middle.
+fn findings(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= MAX_FINDINGS {
+        return text.to_string();
+    }
+    let head = clip_text(text, MAX_FINDINGS / 4);
+    let end: String = text.chars().skip(count - MAX_FINDINGS * 3 / 4).collect();
+    format!("{head}\n[... {} characters are left out here ...]\n{end}", count - MAX_FINDINGS)
+}
+
 /// Run one shell command in `dir`, bounded by `seconds`, killing its process
 /// tree on the deadline. Output is drained while it runs.
 pub fn run_command(dir: &Path, command: &str, seconds: u64) -> Result<CommandRun, CampaignError> {
@@ -567,6 +605,44 @@ pub fn run_command(dir: &Path, command: &str, seconds: u64) -> Result<CommandRun
     Ok(CommandRun { exit_code: status.and_then(|s| s.code()), timed_out, output: text })
 }
 
+/// Run the project's own `command` in a campaign's `copy` of it, with the
+/// packages the user has installed. For a run that did not pass comes why that
+/// decides nothing, if so.
+fn run_check(
+    c: &Campaign,
+    copy: &Path,
+    command: &str,
+    seconds: u64,
+) -> Result<(CommandRun, Option<String>), CampaignError> {
+    let part = part_of_repo(c);
+    let own = Path::new(&part);
+    let project = copy.join(own);
+    let checkout = Path::new(&c.source_root).ancestors().nth(own.components().count());
+    let checkout = checkout.unwrap_or(Path::new(&c.source_root));
+    let changes = packages::changes_packages(&project, command);
+    let _lent = changes.is_none().then(|| packages::lend(checkout, copy));
+    let run = run_command(&project, command, seconds)?;
+    let runs_node = command
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| matches!(word, "npm" | "npx" | "yarn" | "pnpm" | "bun" | "bunx" | "node"));
+    let missing = match run.exit_code {
+        Some(0) => Vec::new(),
+        _ if runs_node => packages::missing(checkout, copy, own, &run.output),
+        _ => Vec::new(),
+    };
+    let undecided = (!missing.is_empty()).then(|| {
+        let missing = missing.join("`, `");
+        let why = match &changes {
+            Some(line) => format!(
+                "What is installed in your checkout was kept from it, because `{line}` could change that"
+            ),
+            None => "A check in a campaign's copy uses what is installed in your checkout, so install them there and check again".into(),
+        };
+        format!("it lacked packages the project names in package.json: `{missing}`. {why}")
+    });
+    Ok((run, undecided))
+}
+
 // ---------------------------------------------------------------------------
 // Verify
 // ---------------------------------------------------------------------------
@@ -611,7 +687,19 @@ pub fn verify_prepare(
     run_checks: bool,
 ) -> Result<VerifyRequest, CampaignError> {
     campaign::check_id("task", task_id)?;
+    // The project's check can take minutes. When the window is loaded anew
+    // meanwhile, nobody is left to ask the verifier with this evidence, and the
+    // new page asks for a check of its own: that one waits, so the two never
+    // share the copy.
+    let window = campaign::window_loads(data_folder);
+    let lock = campaign_lock(data_folder, &format!("{id}/{task_id}"));
+    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
     let c = campaign::get(data_folder, id)?;
+    let wanted = || c.driver == campaign::DRIVER_SERVER || campaign::window_loads(data_folder) == window;
+    let given_up = || invalid("the window that asked for this check is gone");
+    if !wanted() {
+        return Err(given_up());
+    }
     let t = c
         .task(task_id)
         .ok_or_else(|| err(CampaignErrorKind::NotFound, format!("no task {task_id} in this campaign")))?
@@ -628,11 +716,19 @@ pub fn verify_prepare(
     };
     let dir = Path::new(&record.path);
     let mut evidence = task_diff_evidence(&c, &t, &record);
+    let described = described::files(dir, &part_of_repo(&c), &task_spec(&t), &evidence);
+    evidence.diffs.push_str(&described);
 
     // The objective check is evidence for the verifier and also a signal of
     // its own: a PASS cannot stand against a check that failed.
-    let (tests, check) = task_check_evidence(&c, &record, run_checks);
+    let (mut tests, check) = task_check_evidence(data_folder, &c, &t, &record, roots, run_checks);
+    if let Some(ran) = t.session_id.as_deref().and_then(|session| ran::commands_of(data_folder, session)) {
+        tests.push_str(&format!("\n\n{ran}"));
+    }
     let is_empty = evidence.diff.trim().is_empty() && evidence.fresh_chars == 0 && !evidence.has_leftover;
+    if is_empty {
+        evidence.diffs.push_str(&merged_work(&c, dir));
+    }
     let markers = resolver_markers(&t, dir, &evidence.changed, &evidence.fresh);
     let facts = TaskEvidence { empty: is_empty, markers: markers.clone(), check: check.clone(), at: campaign::now() };
     if !markers.is_empty() {
@@ -654,6 +750,9 @@ pub fn verify_prepare(
         if run_checks { "run" } else { "skipped" }
     );
     campaign::update(data_folder, id, |c| {
+        if !wanted() {
+            return Err(given_up());
+        }
         let task = c.task_mut(task_id)?;
         transition_task(task, TaskStatus::Verifying, None)?;
         task.evidence = Some(facts.clone());
@@ -668,7 +767,7 @@ fn verify_blocked(data_folder: &Path, id: &str, task_id: &str, reason: String) -
     campaign::update(data_folder, id, |c| {
         let task = c.task_mut(task_id)?;
         task.verdict = Some(TaskVerdict::Blocked);
-        task.detail = clip_text(&format!("verification blocked: {reason}"), 1000);
+        task.detail = format!("verification blocked: {}", findings(&reason));
         Ok(((), vec![("task-verify-blocked".into(), Some(task_id.to_string()), reason.clone())]))
     })?;
     Err(invalid(format!("verification blocked: {reason}")))
@@ -702,30 +801,63 @@ fn task_diff_evidence(c: &Campaign, t: &CampaignTask, record: &WorktreeRecord) -
     let base = task_base(c, t, record);
     let git = |args: &[&str]| worktree::run(dir, args).unwrap_or_default();
     let changed = git(&["-c", "core.quotepath=false", "diff", "--name-only", "--no-renames", &base, "--"]);
-    let excluded: Vec<String> = changed
-        .lines()
-        .filter(|p| safe_rel(p) && worktree::is_unwanted_cache(p, &declared))
-        .map(|p| format!(":(exclude,literal){p}"))
-        .collect();
-    let mut stat_args: Vec<&str> = vec!["diff", "--no-color", "--stat", &base, "--"];
-    let mut diff_args: Vec<&str> = vec!["diff", "--no-color", &base, "--"];
-    if !excluded.is_empty() {
-        for args in [&mut stat_args, &mut diff_args] {
-            args.push(".");
-            args.extend(excluded.iter().map(String::as_str));
-        }
+    let fresh = git(&["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"]);
+    let cache = |p: &str| safe_rel(p) && worktree::is_unwanted_cache(p, &declared);
+    let mut merged = merged_already(c, dir, &base, changed.lines().chain(fresh.lines()));
+    // One that did nothing else is shown with what it did.
+    if changed.lines().chain(fresh.lines()).all(|p| cache(p) || merged.contains(p)) {
+        merged.clear();
     }
-    let stat = git(&stat_args);
-    let diff = git(&diff_args);
+    let without_merged = |names: &str| names.lines().filter(|p| !merged.contains(*p)).collect::<Vec<_>>().join("\n");
+    let (excluded, shown): (Vec<&str>, Vec<&str>) =
+        changed.lines().partition(|p| cache(p) || merged.contains(*p));
+    // Hundreds of names do not fit into a command line: what is left out is named while
+    // it is little, else what is shown, a hundred at once. (Git writes a name with
+    // special signs in quotes, which finds nothing.)
+    let parts: Vec<Vec<String>> = if excluded.is_empty() {
+        vec![Vec::new()]
+    } else if excluded.len() <= 100 || shown.iter().any(|p| p.starts_with('"')) {
+        let left_out = excluded.iter().map(|p| format!(":(exclude,literal){p}"));
+        vec![std::iter::once(".".to_string()).chain(left_out).collect()]
+    } else {
+        shown.chunks(100).map(|some| some.iter().map(|p| format!(":(literal){p}")).collect()).collect()
+    };
+    let (changed, fresh) = (without_merged(&changed), without_merged(&fresh));
+    let compared = |head: &[&str]| {
+        let mut out = String::new();
+        for paths in &parts {
+            let some = git(&head.iter().copied().chain(paths.iter().map(String::as_str)).collect::<Vec<_>>());
+            if !out.is_empty() && !some.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&some);
+            // The rest would be cut anyway.
+            if out.len() > MAX_DIFF * 4 {
+                break;
+            }
+        }
+        out
+    };
+    let stat = compared(&["diff", "--no-color", "--stat", &base, "--"]);
+    let diff = compared(&["diff", "--no-color", &base, "--"]);
     let pending = worktree::pending(record);
     let mut diffs = format!("{stat}\n\n{}", clip_text(&diff, MAX_DIFF));
     if diff.chars().count() > MAX_DIFF {
         diffs.push_str("\n[diff cut]");
     }
     // New files git has not seen yet are part of the work; show what they hold.
-    let fresh = git(&["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"]);
     let fresh_chars = append_untracked_files(&mut diffs, dir, &fresh, &declared);
-    let leftover: Vec<&String> = pending.iter().filter(|p| !worktree::is_unwanted_cache(p, &declared)).collect();
+    if !merged.is_empty() {
+        diffs.push_str(&format!(
+            "\n[not shown, and no change of this task any more, since the campaign has them already, with the same \
+             content: {}]",
+            merged.iter().map(String::as_str).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    let leftover: Vec<&String> = pending
+        .iter()
+        .filter(|p| !worktree::is_unwanted_cache(p, &declared) && !merged.contains(*p))
+        .collect();
     if !leftover.is_empty() {
         diffs.push_str(&format!(
             "\n[uncommitted in the worktree: {}]",
@@ -740,6 +872,66 @@ fn task_diff_evidence(c: &Campaign, t: &CampaignTask, record: &WorktreeRecord) -
     }
     let has_leftover = !leftover.is_empty();
     DiffEvidence { stat, diff, diffs, changed, fresh, fresh_chars, has_leftover }
+}
+
+/// What the campaign has merged so far, for a task that changed nothing: one that
+/// looks at the work of the others is judged by that.
+fn merged_work(c: &Campaign, dir: &Path) -> String {
+    let tip = format!("refs/heads/{}", c.integration_branch);
+    let git = |args: &[&str]| worktree::run(dir, args).unwrap_or_default();
+    if c.base_sha.is_empty() {
+        return String::new();
+    }
+    let diff = git(&["diff", "--no-color", &c.base_sha, &tip, "--"]);
+    if diff.trim().is_empty() {
+        return String::new();
+    }
+    let stat = git(&["diff", "--no-color", "--stat", &c.base_sha, &tip, "--"]);
+    let cut = if diff.chars().count() > MAX_DIFF { "\n[diff cut]" } else { "" };
+    format!("\n\n[what the campaign has merged so far, by other tasks]\n{stat}\n\n{}{cut}", clip_text(&diff, MAX_DIFF))
+}
+
+/// Which of the `paths` a task changed the campaign's branch has by now with the
+/// same content. In a project with a broken test every task repairs it in its own
+/// copy, and only the first of them changes anything by it.
+fn merged_already<'a>(
+    c: &Campaign,
+    dir: &Path,
+    base: &str,
+    paths: impl Iterator<Item = &'a str>,
+) -> BTreeSet<String> {
+    let tip = format!("refs/heads/{}", c.integration_branch);
+    let git = |args: &[&str]| worktree::run(dir, args).ok();
+    let since = git(&["-c", "core.quotepath=false", "diff", "--name-only", "--no-renames", base, &tip, "--"]);
+    let since: BTreeSet<&str> = since.as_deref().unwrap_or_default().lines().collect();
+    // Git quotes a name with special characters, which is no name to look up.
+    let both: Vec<&str> = paths.filter(|p| since.contains(p) && safe_rel(p) && !p.starts_with('"')).collect();
+    if both.is_empty() {
+        return BTreeSet::new();
+    }
+    let tree = git(&["-c", "core.quotepath=false", "ls-tree", "-r", &tip]).unwrap_or_default();
+    let there: BTreeMap<&str, &str> = tree
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(about, path)| (path, about.rsplit(' ').next().unwrap_or_default()))
+        .collect();
+    let gone = |p: &str| std::fs::symlink_metadata(dir.join(p)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let (deleted, here): (Vec<&str>, Vec<&str>) = both.into_iter().partition(|p| gone(p));
+    let mut same: BTreeSet<String> =
+        deleted.into_iter().filter(|p| !there.contains_key(p)).map(str::to_string).collect();
+    let here: Vec<&str> = here.into_iter().filter(|p| there.contains_key(p)).collect();
+    // As many at once as fit into a command line; each on its own where one of them is
+    // no file that Git could read.
+    for some in here.chunks(60) {
+        let ids = |paths: &[&str]| git(&[&["hash-object", "--"], paths].concat());
+        let ids: Vec<String> = match ids(some) {
+            Some(all) => all.lines().map(str::to_string).collect(),
+            None => some.iter().map(|p| ids(&[p]).unwrap_or_default()).collect(),
+        };
+        let merged = some.iter().zip(&ids).filter(|(p, id)| there.get(**p) == Some(&id.trim()));
+        same.extend(merged.map(|(p, _)| p.to_string()));
+    }
+    same
 }
 
 /// Append the readable text of each wanted untracked file to `diffs`, within
@@ -768,11 +960,21 @@ fn append_untracked_files(diffs: &mut String, dir: &Path, fresh: &str, declared:
 
 /// Run (or explain not running) the task's objective check. Returns the text
 /// for the verifier and the recorded check, if one was attempted.
-fn task_check_evidence(c: &Campaign, record: &WorktreeRecord, run_checks: bool) -> (String, Option<TaskCheck>) {
+///
+/// One that fails is run again once the campaign's merged work is in the copy,
+/// and compared with how it ends without the task's work.
+fn task_check_evidence(
+    data_folder: &Path,
+    c: &Campaign,
+    t: &CampaignTask,
+    record: &WorktreeRecord,
+    roots: &Path,
+    run_checks: bool,
+) -> (String, Option<TaskCheck>) {
     if !run_checks {
         return ("checks were not run for this verification".to_string(), None);
     }
-    match gate_command_with_checkout(Path::new(&record.path), Some(Path::new(&c.source_root))) {
+    match gate_choice(c, Path::new(&record.path)) {
         GateChoice { command: Some(command), source, blocked: Some(why) } => {
             let check = TaskCheck {
                 command: command.clone(),
@@ -780,26 +982,55 @@ fn task_check_evidence(c: &Campaign, record: &WorktreeRecord, run_checks: bool) 
                 exit_code: None,
                 timed_out: false,
                 passed: false,
+                undecided: Some(why.clone()),
+                as_before: false,
                 output: why.clone(),
                 at: campaign::now(),
             };
             (format!("$ {command}  ({source})\n{why}"), Some(check))
         }
         GateChoice { command: Some(command), source, blocked: None } => {
-            match run_command(Path::new(&record.path), &command, TASK_CHECK_SECS) {
-                Ok(run) => {
-                    let text = format!(
+            let copy = Path::new(&record.path);
+            let failed = |run: &CommandRun| !run.timed_out && run.exit_code != Some(0);
+            let mut ran = run_check(c, copy, &command, TASK_CHECK_SECS);
+            if ran.as_ref().is_ok_and(|(run, _)| failed(run)) && checks::catch_up(c, t, record, roots, &merge_message(t)) {
+                ran = run_check(c, copy, &command, TASK_CHECK_SECS);
+            }
+            match ran {
+                Ok((run, undecided)) => {
+                    let as_before = failed(&run)
+                        && undecided.is_none()
+                        && checks::fails_without(data_folder, c, roots, &command, copy, &run);
+                    let mut text = format!(
                         "$ {command}  ({source})\nexit: {}{}\n{}",
                         run.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "none".into()),
                         if run.timed_out { " (timed out)" } else { "" },
                         tail(&run.output, MAX_CHECK_OUTPUT)
                     );
+                    if !failed(&run) && !run.timed_out {
+                        text.push_str(&format!(
+                            "\n[Flint ran this itself, on the work as it is and with the packages installed in the \
+                             user's checkout. It counts over the worker's own runs of `{command}`, not over a run of \
+                             another command.]"
+                        ));
+                    }
+                    if let Some(why) = &undecided {
+                        text.push_str(&format!("\n[This result says nothing about the work: {why}]"));
+                    }
+                    if as_before {
+                        text.push_str(
+                            "\n[The check fails in the same way without this task's work: these failures were there \
+                             before. Judge the task by its own change.]",
+                        );
+                    }
                     let check = TaskCheck {
                         command: command.clone(),
                         source: source.clone(),
                         exit_code: run.exit_code,
                         timed_out: run.timed_out,
                         passed: !run.timed_out && run.exit_code == Some(0),
+                        undecided,
+                        as_before,
                         output: tail(&run.output, MAX_TASK_CHECK_OUTPUT),
                         at: campaign::now(),
                     };
@@ -808,7 +1039,10 @@ fn task_check_evidence(c: &Campaign, record: &WorktreeRecord, run_checks: bool) 
                 Err(e) => (format!("the check `{command}` could not be run: {}", e.message), None),
             }
         }
-        _ => ("no build or test command is configured or detectable; nothing was run".to_string(), None),
+        _ => (
+            "no build or test command is configured or detectable, so Flint ran no check of its own".to_string(),
+            None,
+        ),
     }
 }
 
@@ -1220,7 +1454,8 @@ pub struct VerifyOutcome {
 }
 
 /// Apply a verifier's reply. `reply` is `None` (with `error`) when the model
-/// could not be reached: that is BLOCKED, never PASS.
+/// could not be reached: that is BLOCKED, never PASS. `in_part`: it had no room
+/// for all of the evidence.
 pub fn verify_finish(
     data_folder: &Path,
     id: &str,
@@ -1228,6 +1463,7 @@ pub fn verify_finish(
     reply: Option<&str>,
     error: Option<&str>,
     tokens: u64,
+    in_part: bool,
 ) -> Result<VerifyOutcome, CampaignError> {
     campaign::check_id("task", task_id)?;
     let report: VerificationReport = match reply {
@@ -1240,7 +1476,7 @@ pub fn verify_finish(
         Verdict::Fail => TaskVerdict::Fail,
         Verdict::Blocked => TaskVerdict::Blocked,
     };
-    let said_evidence = clip_text(&report.evidence, 4000);
+    let said_evidence = findings(&report.evidence);
     let (c, (next, verdict, evidence, downgraded)) = campaign::update(data_folder, id, |c| {
         let t = c.task_mut(task_id)?;
         if t.status != TaskStatus::Verifying {
@@ -1256,9 +1492,9 @@ pub fn verify_finish(
         let mut evidence = said_evidence.clone();
         let mut downgraded: Option<String> = None;
         if said == TaskVerdict::Pass {
-            if let Some((v, reason)) = pass_downgrade(t) {
+            if let Some((v, reason)) = pass_downgrade(t, in_part) {
                 verdict = v;
-                evidence = clip_text(&format!("{reason}. The verifier had said PASS: {said_evidence}"), 4000);
+                evidence = format!("{reason}. The verifier had said PASS: {}", clip_text(&report.evidence, 1000));
                 downgraded = Some(reason);
             }
         }
@@ -1295,14 +1531,17 @@ pub fn verify_finish(
 
 /// Why a verifier PASS cannot stand against the evidence the backend gathered
 /// (markers left, a failed or timed-out check, no change for criteria that
-/// name files), with the verdict it becomes. `None` keeps the PASS.
-fn pass_downgrade(t: &CampaignTask) -> Option<(TaskVerdict, String)> {
-    let facts = t.evidence.clone()?;
+/// name files, only a part of it seen and no check that passed), with the verdict
+/// it becomes. `None` keeps the PASS.
+fn pass_downgrade(t: &CampaignTask, in_part: bool) -> Option<(TaskVerdict, String)> {
+    let facts = t.evidence.clone().unwrap_or_default();
     if !facts.markers.is_empty() {
         Some((TaskVerdict::Fail, format!("conflict markers remain in {}", facts.markers.join(", "))))
-    } else if let Some(check) = facts.check.as_ref().filter(|k| !k.passed) {
+    } else if let Some(check) = facts.check.as_ref().filter(|k| !k.passed && !k.as_before) {
         Some(if check.timed_out {
             (TaskVerdict::Blocked, format!("the objective check `{}` timed out, so it decided nothing", check.command))
+        } else if let Some(why) = &check.undecided {
+            (TaskVerdict::Blocked, format!("the objective check `{}` decided nothing: {why}", check.command))
         } else {
             (
                 TaskVerdict::Fail,
@@ -1310,7 +1549,7 @@ fn pass_downgrade(t: &CampaignTask) -> Option<(TaskVerdict, String)> {
                     "the objective check `{}` failed (exit {})\n{}",
                     check.command,
                     check.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "none".into()),
-                    clip_text(&check.output, 1500)
+                    check.output
                 ),
             )
         })
@@ -1318,6 +1557,11 @@ fn pass_downgrade(t: &CampaignTask) -> Option<(TaskVerdict, String)> {
         Some((
             TaskVerdict::Blocked,
             "the work changed nothing against its base, yet its acceptance criteria name files".to_string(),
+        ))
+    } else if in_part && !facts.check.as_ref().is_some_and(|k| k.passed) {
+        Some((
+            TaskVerdict::Blocked,
+            "the checker's model had room for only a part of the change, and no check of the project passed".to_string(),
         ))
     } else {
         None
@@ -1336,7 +1580,7 @@ fn apply_verdict(t: &mut CampaignTask, verdict: TaskVerdict, evidence: &str) -> 
             let mut budget = RepairBudget::new(REPAIR_ROUNDS);
             budget.used = t.attempt;
             let label = if verdict == TaskVerdict::Fail { "FAIL" } else { "PARTIAL" };
-            let detail = clip_text(&format!("verification {label}: {evidence}"), 1000);
+            let detail = format!("verification {label}: {evidence}");
             if budget.may_retry() && t.session_id.is_some() {
                 transition_task(t, TaskStatus::Queued, Some(verdict))?;
                 t.detail = detail;
@@ -1351,7 +1595,7 @@ fn apply_verdict(t: &mut CampaignTask, verdict: TaskVerdict, evidence: &str) -> 
             // Back to the claim, with the verdict on record. Never merged.
             transition_task(t, TaskStatus::Completed, None)?;
             t.verdict = Some(TaskVerdict::Blocked);
-            t.detail = clip_text(&format!("verification blocked: {evidence}"), 1000);
+            t.detail = format!("verification blocked: {evidence}");
             VerifyNext::Blocked
         }
     })
@@ -1414,6 +1658,10 @@ pub fn merge_task(data_folder: &Path, roots: &Path, id: &str, task_id: &str) -> 
     merge_task_locked(data_folder, roots, id, task_id)
 }
 
+fn merge_message(t: &CampaignTask) -> String {
+    format!("Merge task {}: {}", t.id, t.title.chars().take(100).collect::<String>())
+}
+
 /// [`merge_task`] for a caller already holding the campaign's lock. The
 /// campaign and the task's status are read fresh, inside the lock.
 fn merge_task_locked(data_folder: &Path, roots: &Path, id: &str, task_id: &str) -> Result<MergeReport, CampaignError> {
@@ -1443,7 +1691,7 @@ fn merge_task_locked(data_folder: &Path, roots: &Path, id: &str, task_id: &str) 
     // Re-derived from Git, not read from the record.
     let integration = integration_record(&c, roots)?;
     let record = task_record(&c, &t, roots)?;
-    let message = format!("Merge task {task_id}: {}", t.title.chars().take(100).collect::<String>());
+    let message = merge_message(&t);
     let outcome = worktree::merge(&record, Some(&c.integration_branch), Some(&message)).map_err(io)?;
 
     if !outcome.conflicts.is_empty() {
@@ -1503,7 +1751,7 @@ pub struct IntegrateReport {
     /// verified.
     pub skipped: Vec<String>,
     /// A merge that could not be attempted (the integration checkout is dirty,
-    /// a worktree is not what was recorded). The task stays `verified`.
+    /// a worktree is not what was recorded). See [`not_merged`].
     pub errors: Vec<String>,
     pub campaign: Campaign,
 }
@@ -1513,6 +1761,24 @@ pub struct IntegrateReport {
 pub struct ConflictInfo {
     pub task_id: String,
     pub files: Vec<String>,
+}
+
+/// How the detail of a task begins that passed and could not be merged.
+pub const NOT_MERGED: &str = "it passed, but could not be merged: ";
+
+/// Record why a task that passed is not merged. Git may only have been busy, so it
+/// stays `verified` and is tried once more; after that it waits for a person.
+fn not_merged(data_folder: &Path, id: &str, task_id: &str, why: &str) -> Result<(), CampaignError> {
+    campaign::update(data_folder, id, |c| {
+        let t = c.task_mut(task_id)?;
+        if t.detail.starts_with(NOT_MERGED) {
+            transition_task(t, TaskStatus::Completed, None)?;
+            t.verdict = Some(TaskVerdict::Blocked);
+        }
+        t.detail = clip_text(&format!("{NOT_MERGED}{why}"), 1000);
+        Ok(((), vec![("task-merge-failed".into(), Some(task_id.to_string()), why.to_string())]))
+    })
+    .map(|_| ())
 }
 
 /// Merge every verified task that can merge, in topological order, until
@@ -1536,6 +1802,10 @@ pub fn integrate(data_folder: &Path, roots: &Path, id: &str) -> Result<Integrate
             }
             Err(e) => {
                 errors.push(format!("{task_id}: {}", e.message));
+                // Not its turn, or the campaign is paused: nothing is wrong with it.
+                if !matches!(e.kind, CampaignErrorKind::IllegalTransition | CampaignErrorKind::VerdictRequired) {
+                    not_merged(data_folder, id, &task_id, &e.message)?;
+                }
                 parked.insert(task_id);
             }
         }
@@ -1865,7 +2135,7 @@ pub struct FinalizeReport {
 pub fn gate_plan(data_folder: &Path, roots: &Path, id: &str) -> Result<GateChoice, CampaignError> {
     let c = campaign::get(data_folder, id)?;
     let rec = integration_record(&c, roots)?;
-    Ok(gate_command_with_checkout(Path::new(&rec.path), Some(Path::new(&c.source_root))))
+    Ok(gate_choice(&c, Path::new(&rec.path)))
 }
 
 /// Run the build and test gate on the integration worktree, and when it
@@ -1898,7 +2168,7 @@ pub fn finalize(data_folder: &Path, roots: &Path, id: &str, seconds: u64) -> Res
         });
     };
 
-    let choice = gate_command_with_checkout(Path::new(&integration.path), Some(Path::new(&c.source_root)));
+    let choice = gate_choice(&c, Path::new(&integration.path));
     let stamp = campaign::now();
     let report = match &choice.command {
         None => GateReport {
@@ -1921,15 +2191,18 @@ pub fn finalize(data_folder: &Path, roots: &Path, id: &str, seconds: u64) -> Res
             output: choice.blocked.clone().unwrap_or_default(),
             at: stamp,
         },
-        Some(command) => match run_command(Path::new(&integration.path), command, seconds) {
-            Ok(run) => GateReport {
+        Some(command) => match run_check(&c, Path::new(&integration.path), command, seconds) {
+            Ok((run, undecided)) => GateReport {
                 source: choice.source.clone(),
                 command: command.clone(),
                 skipped: false,
                 passed: !run.timed_out && run.exit_code == Some(0),
                 timed_out: run.timed_out,
                 exit_code: run.exit_code,
-                output: tail(&run.output, MAX_GATE_OUTPUT),
+                output: match undecided {
+                    Some(why) => format!("{}\nThis decides nothing: {why}.", tail(&run.output, MAX_GATE_OUTPUT).trim_end()),
+                    None => tail(&run.output, MAX_GATE_OUTPUT),
+                },
                 at: stamp,
             },
             Err(e) => {
@@ -1948,11 +2221,26 @@ pub fn finalize(data_folder: &Path, roots: &Path, id: &str, seconds: u64) -> Res
         return Ok(FinalizeReport { gate: report, proposal_id: None, files: 0, warning: None, campaign: c });
     }
 
-    let proposal = match propose_integration(data_folder, roots, &c) {
+    let warning = report.skipped.then(|| {
+        "no build or test command is configured or detectable, so the merged result was NOT built or tested".to_string()
+    });
+    hand_over(data_folder, roots, &c, report, warning)
+}
+
+/// Store a `merging` campaign's work as one proposal to the user's checkout,
+/// with how the final gate went on record.
+fn hand_over(
+    data_folder: &Path,
+    roots: &Path,
+    c: &Campaign,
+    gate: GateReport,
+    warning: Option<String>,
+) -> Result<FinalizeReport, CampaignError> {
+    let proposal = match propose_integration(data_folder, roots, c, gate.passed) {
         Ok(p) => p,
         Err(e) => {
-            let _ = campaign::update(data_folder, id, |c| {
-                c.gate = Some(report.clone());
+            let _ = campaign::update(data_folder, &c.id, |c| {
+                c.gate = Some(gate.clone());
                 if c.status == CampaignStatus::Merging {
                     transition_campaign(c, CampaignStatus::Reviewing)?;
                 }
@@ -1963,15 +2251,32 @@ pub fn finalize(data_folder: &Path, roots: &Path, id: &str, seconds: u64) -> Res
     };
     let files = proposal.files.len();
     let proposal_id = proposal.id.clone();
-    let (c, _) = campaign::update(data_folder, id, |c| {
-        c.gate = Some(report.clone());
+    let (c, _) = campaign::update(data_folder, &c.id, |c| {
+        c.gate = Some(gate.clone());
         c.proposal_id = Some(proposal_id.clone());
         Ok(((), vec![("proposal-created".into(), None, format!("{proposal_id}: {files} file(s)"))]))
     })?;
-    let warning = report.skipped.then(|| {
-        "no build or test command is configured or detectable, so the merged result was NOT built or tested".to_string()
-    });
-    Ok(FinalizeReport { gate: report, proposal_id: Some(proposal_id), files, warning, campaign: c })
+    Ok(FinalizeReport { gate, proposal_id: Some(proposal_id), files, warning, campaign: c })
+}
+
+/// Propose the merged work although its final gate failed. For the person who
+/// has seen the failure and takes the work as it is: a check that cannot pass
+/// in a fresh copy would otherwise keep it from them for good. Runs nothing,
+/// and the failed gate stays on record.
+pub fn propose_unchecked(data_folder: &Path, roots: &Path, id: &str) -> Result<FinalizeReport, CampaignError> {
+    let lock = campaign_lock(data_folder, id);
+    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (c, gate) = campaign::update(data_folder, id, |c| {
+        let gate = c
+            .gate
+            .clone()
+            .filter(|g| !g.passed && !g.skipped && c.status == CampaignStatus::Reviewing)
+            .ok_or_else(|| invalid("the final gate did not fail; finalize the campaign"))?;
+        transition_campaign(c, CampaignStatus::Merging)?;
+        Ok((gate, vec![("gate-overridden".into(), None, String::new())]))
+    })?;
+    let warning = Some("the final check did not pass; the work is proposed as it is".to_string());
+    hand_over(data_folder, roots, &c, gate, warning)
 }
 
 /// The one task a failed gate asks for. Its brief carries the gate command,
@@ -2024,6 +2329,7 @@ fn propose_integration(
     data_folder: &Path,
     roots: &Path,
     c: &Campaign,
+    checked: bool,
 ) -> Result<tauri_plugin_agent_tools::proposal::ProposalRecord, CampaignError> {
     use tauri_plugin_agent_tools::proposal;
     // Compared with the commit the campaign started from, which is what the
@@ -2050,13 +2356,14 @@ fn propose_integration(
         return Err(invalid("the integration branch has no changes against the base to propose"));
     }
     let merged = c.tasks.iter().filter(|t| t.status == TaskStatus::Merged).count();
+    let unchecked = if checked { "" } else { ", the final check did not pass" };
     let scope = proposal::ProposalScope {
         session: c.coordinator_session.clone(),
         run: String::new(),
         call: String::new(),
         invocation: format!("campaign-{}", c.id),
         agent: format!("campaign:{}", c.id),
-        subject: format!("campaign \"{}\" ({merged} task(s) merged)", clip_text(&c.title, 80)),
+        subject: format!("campaign \"{}\" ({merged} task(s) merged{unchecked})", clip_text(&c.title, 80)),
         project: rec.source_root.clone(),
         worktree: rec.path.clone(),
     };
@@ -2380,6 +2687,55 @@ mod tests {
         assert!(!f.src.join("a.txt").exists());
     }
 
+    /// Seen live: the task passed, its worktree was not on its branch when it was to
+    /// be merged, and the campaign stood at "working" for ever without a word.
+    #[test]
+    fn a_task_that_passed_and_cannot_be_merged_waits_for_a_person() {
+        let f = fixture("unmerged", vec![plan("a", &[]), plan("b", &["a"])]);
+        start(&f);
+        let record = work(&f, "a", "a.txt", "a\n");
+        let task = || campaign::get(&f.data, &f.id).unwrap().task("a").unwrap().clone();
+        let branch = record.branch.as_str();
+        git(Path::new(&record.path), &["switch", "-q", "--detach"]);
+
+        // Git may only have been busy: it is tried again, and stays what it is.
+        let rep = integrate(&f.data, &f.roots, &f.id).unwrap();
+        assert!(rep.merged.is_empty() && rep.errors[0].contains("a: "), "{:?}", rep.errors);
+        assert_eq!(task().status, TaskStatus::Verified);
+        assert!(task().detail.starts_with(NOT_MERGED) && task().detail.contains(branch), "{}", task().detail);
+
+        let rep = integrate(&f.data, &f.roots, &f.id).unwrap();
+        assert_eq!(rep.errors.len(), 1);
+        let t = task();
+        assert_eq!((t.status, t.verdict), (TaskStatus::Completed, Some(TaskVerdict::Blocked)));
+        // What is wrong and what puts it right, in words for a person.
+        let says = format!("a commit of no branch and not on its branch {branch}. `git switch {branch}` there");
+        assert!(t.detail.starts_with(NOT_MERGED) && t.detail.contains(&says), "{}", t.detail);
+        assert!(!t.detail.contains(r"\\?\"), "{}", t.detail);
+        let told = campaign::events(&f.data, &f.id).unwrap().iter().filter(|e| e["kind"] == "task-merge-failed").count();
+        assert_eq!(told, 2);
+
+        // Put right, it is checked and merged like any other.
+        git(Path::new(&record.path), &["switch", "-q", branch]);
+        mv(&f, "a", TaskStatus::Verifying, None, TaskPatch::default());
+        mv(&f, "a", TaskStatus::Verified, Some(TaskVerdict::Pass), TaskPatch::default());
+        assert_eq!(integrate(&f.data, &f.roots, &f.id).unwrap().merged, ["a"]);
+    }
+
+    /// Nothing is wrong with a task that is not to be merged now.
+    #[test]
+    fn a_task_that_waits_for_the_campaign_to_go_on_has_not_failed_to_merge() {
+        let f = fixture("unmerged-pause", vec![plan("a", &[])]);
+        start(&f);
+        work(&f, "a", "a.txt", "a\n");
+        campaign::update(&f.data, &f.id, |c| transition_campaign(c, CampaignStatus::Paused).map(|()| ((), vec![]))).unwrap();
+        for _ in 0..3 {
+            integrate(&f.data, &f.roots, &f.id).unwrap();
+        }
+        let t = campaign::get(&f.data, &f.id).unwrap().task("a").unwrap().clone();
+        assert!(t.status == TaskStatus::Verified && !t.detail.starts_with(NOT_MERGED), "{}", t.detail);
+    }
+
     #[test]
     fn a_conflict_changes_nothing_and_names_the_files() {
         let f = fixture("conflict", vec![plan("a", &[]), plan("b", &[])]);
@@ -2543,12 +2899,12 @@ mod tests {
         for t in ["a", "b", "c", "d"] {
             mk(t);
         }
-        let pass = verify_finish(&f2.data, &f2.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 10).unwrap();
+        let pass = verify_finish(&f2.data, &f2.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 10, false).unwrap();
         assert_eq!(pass.next, VerifyNext::Verified);
         assert_eq!(status(&f2, "a"), TaskStatus::Verified);
 
         // FAIL with a repair round left: queued again, attempt 1, same session.
-        let fail = verify_finish(&f2.data, &f2.id, "b", Some("VERDICT: FAIL\nEVIDENCE: missing"), None, 0).unwrap();
+        let fail = verify_finish(&f2.data, &f2.id, "b", Some("VERDICT: FAIL\nEVIDENCE: missing"), None, 0, false).unwrap();
         assert_eq!(fail.next, VerifyNext::Repair);
         let c = campaign::get(&f2.data, &f2.id).unwrap();
         let b = c.task("b").unwrap();
@@ -2559,17 +2915,17 @@ mod tests {
         mv(&f2, "b", TaskStatus::Running, None, TaskPatch::default());
         mv(&f2, "b", TaskStatus::Completed, None, TaskPatch::default());
         mv(&f2, "b", TaskStatus::Verifying, None, TaskPatch::default());
-        let again = verify_finish(&f2.data, &f2.id, "b", Some("VERDICT: PARTIAL\nEVIDENCE: still"), None, 0).unwrap();
+        let again = verify_finish(&f2.data, &f2.id, "b", Some("VERDICT: PARTIAL\nEVIDENCE: still"), None, 0, false).unwrap();
         assert_eq!(again.next, VerifyNext::Failed);
         assert_eq!(status(&f2, "b"), TaskStatus::Failed);
 
         // No VERDICT line, or an unreachable model: blocked, never merged.
-        let none = verify_finish(&f2.data, &f2.id, "c", Some("looks fine to me"), None, 0).unwrap();
+        let none = verify_finish(&f2.data, &f2.id, "c", Some("looks fine to me"), None, 0, false).unwrap();
         assert_eq!(none.next, VerifyNext::Blocked);
         let c = campaign::get(&f2.data, &f2.id).unwrap();
         assert_eq!(c.task("c").unwrap().status, TaskStatus::Completed);
         assert_eq!(c.task("c").unwrap().verdict, Some(TaskVerdict::Blocked));
-        let down = verify_finish(&f2.data, &f2.id, "d", None, Some("offline"), 0).unwrap();
+        let down = verify_finish(&f2.data, &f2.id, "d", None, Some("offline"), 0, false).unwrap();
         assert_eq!(down.next, VerifyNext::Blocked);
         assert!(merge_task(&f2.data, &f2.roots, &f2.id, "c").is_err());
     }
@@ -2920,6 +3276,59 @@ gate = \"exit 0\"
         assert!(ok.proposal_id.is_some());
     }
 
+    /// A check that cannot pass in a fresh copy (a missing tool, a service it
+    /// needs) must not keep finished work from its owner for good.
+    #[test]
+    fn a_person_can_take_the_work_although_the_final_check_failed() {
+        use tauri_plugin_agent_tools::proposal;
+        let f = fixture("anyway", vec![plan("a", &[])]);
+        start(&f);
+        let refused = |what: &str| {
+            let e = propose_unchecked(&f.data, &f.roots, &f.id).unwrap_err();
+            assert!(e.message.contains("did not fail"), "{what}: {}", e.message);
+        };
+        refused("still running");
+        work(&f, "a", "a.txt", "from a\n");
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+        refused("not checked yet");
+        set_check(&f, "exit 3");
+        assert!(!finalize(&f.data, &f.roots, &f.id, 60).unwrap().gate.passed);
+
+        // Would pass by now: nothing is run again, what the person saw counts.
+        set_check(&f, "exit 0");
+        let done = propose_unchecked(&f.data, &f.roots, &f.id).unwrap();
+        assert_eq!(done.campaign.status, CampaignStatus::Merging);
+        assert!(!done.gate.passed && done.gate.exit_code == Some(3));
+        assert!(done.warning.unwrap().contains("did not pass"));
+        let stored = campaign::get(&f.data, &f.id).unwrap();
+        assert!(!stored.gate.unwrap().passed, "the failed check left the record");
+        let p = proposal::load(&f.data, &done.proposal_id.unwrap()).unwrap();
+        assert!(p.scope.subject.contains("final check did not pass"), "{}", p.scope.subject);
+        assert!(p.files.iter().any(|x| x.path == "a.txt"));
+        assert!(!f.src.join("a.txt").exists(), "the user's checkout was written");
+        refused("already proposed");
+
+        // Turned down: back in review, where it can be proposed again.
+        proposal::reject(&f.data, &p.id, &p.scope).unwrap();
+        assert_eq!(refresh(&f.data, &f.id).unwrap().status, CampaignStatus::Reviewing);
+        assert!(propose_unchecked(&f.data, &f.roots, &f.id).unwrap().proposal_id.is_some());
+    }
+
+    #[test]
+    fn work_that_passed_its_final_check_says_so_and_needs_no_override() {
+        let f = fixture("passed", vec![plan("a", &[])]);
+        start(&f);
+        work(&f, "a", "a.txt", "from a\n");
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+        set_check(&f, "exit 0");
+        let done = finalize(&f.data, &f.roots, &f.id, 60).unwrap();
+        let p = tauri_plugin_agent_tools::proposal::load(&f.data, &done.proposal_id.unwrap()).unwrap();
+        assert!(!p.scope.subject.contains("did not pass"), "{}", p.scope.subject);
+        tauri_plugin_agent_tools::proposal::reject(&f.data, &p.id, &p.scope).unwrap();
+        assert_eq!(refresh(&f.data, &f.id).unwrap().status, CampaignStatus::Reviewing);
+        assert!(propose_unchecked(&f.data, &f.roots, &f.id).is_err());
+    }
+
     #[test]
     fn a_gate_with_nothing_to_run_is_skipped_with_a_warning() {
         let f = fixture("skip", vec![plan("a", &[])]);
@@ -3089,7 +3498,7 @@ two
         git(dir, &["commit", "-q", "-m", "resolve"]);
         resolver_finishes(&f, "b");
         assert_eq!(status(&f, "b"), TaskStatus::Verifying);
-        let out = verify_finish(&f.data, &f.id, "b", Some("VERDICT: PASS\nEVIDENCE: both sides kept"), None, 5).unwrap();
+        let out = verify_finish(&f.data, &f.id, "b", Some("VERDICT: PASS\nEVIDENCE: both sides kept"), None, 5, false).unwrap();
         assert_eq!(out.next, VerifyNext::Verified);
         let r = merge_task(&f.data, &f.roots, &f.id, "b").unwrap();
         assert!(r.merged, "{r:?}");
@@ -3105,7 +3514,7 @@ two
         git(dir, &["add", "-A"]);
         git(dir, &["commit", "-q", "-m", "gave up"]);
         resolver_finishes(&f, "b");
-        let out = verify_finish(&f.data, &f.id, "b", Some("VERDICT: PASS\nEVIDENCE: looks fine"), None, 0).unwrap();
+        let out = verify_finish(&f.data, &f.id, "b", Some("VERDICT: PASS\nEVIDENCE: looks fine"), None, 0, false).unwrap();
         assert_eq!(out.verdict, "FAIL");
         assert!(out.downgraded.as_deref().unwrap().contains("conflict markers"), "{:?}", out.downgraded);
         assert_ne!(out.next, VerifyNext::Verified);
@@ -3176,7 +3585,7 @@ two
         let check = t.evidence.unwrap().check.unwrap();
         assert_eq!(check.exit_code, Some(3));
         assert!(!check.passed);
-        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 7).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 7, false).unwrap();
         assert_eq!(out.verdict, "FAIL");
         assert_eq!(out.check.as_ref().unwrap().exit_code, Some(3));
         assert!(out.downgraded.as_deref().unwrap().contains("exit 3"));
@@ -3187,6 +3596,304 @@ two
         assert_eq!(t.tokens_used, 0);
     }
 
+    /// Seen live: one task repaired the failing test, another added a helper. The
+    /// helper's copy was older than the repair, so its check failed twice over a
+    /// test that had nothing to do with it, and the campaign stood still.
+    #[test]
+    fn a_failing_check_is_repeated_on_what_the_campaign_has_merged_since() {
+        let f = fixture("since", vec![plan("a", &[]), task_with_acceptance("b", &[])]);
+        start(&f);
+        let b = finished(&f, "b", Some(("b.txt", "b\n")));
+        // What it left uncommitted is its work as well.
+        std::fs::write(Path::new(&b.path).join("late.txt"), "late\n").unwrap();
+        work(&f, "a", "a.txt", "a\n");
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+        set_check(&f, "git cat-file -e HEAD:a.txt");
+        let req = verify_prepare(&f.data, &f.roots, &f.id, "b", "m", true).unwrap();
+        let shown = req.request["messages"][1]["content"].as_str().unwrap().to_string();
+        assert!(shown.contains("b.txt") && shown.contains("late.txt") && !shown.contains("+++ b/a.txt"), "{shown}");
+        let out = verify_finish(&f.data, &f.id, "b", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
+        assert!(out.check.as_ref().unwrap().passed, "{:?}", out.check);
+        assert_eq!((out.verdict.as_str(), out.next), ("PASS", VerifyNext::Verified));
+        assert!(merge_task(&f.data, &f.roots, &f.id, "b").unwrap().merged);
+        assert_eq!(integration_file(&f, "late.txt").as_deref(), Some("late\n"));
+    }
+
+    /// Seen live in `packages/helpers` of a repository: its check ran at the top of
+    /// the copy, where there is no such package. "The agent-written tree changed
+    /// these package.json scripts", said every task, and none could be merged.
+    #[test]
+    fn a_campaign_in_a_part_of_a_repository_is_checked_there() {
+        let f = fixture("part", vec![plan("a", &[]), plan("b", &[])]);
+        let part = f.src.join("packages").join("kit");
+        std::fs::create_dir_all(&part).unwrap();
+        std::fs::write(part.join("package.json"), r#"{"scripts":{"test":"node --test"}}"#).unwrap();
+        std::fs::write(part.join("here.txt"), "the part\n").unwrap();
+        git(&f.src, &["add", "-A"]);
+        git(&f.src, &["commit", "-q", "-m", "part"]);
+        let copy = Path::new(&f.integration.path);
+        git(copy, &["merge", "-q", "main"]);
+        campaign::update(&f.data, &f.id, |c| {
+            c.source_root = part.to_string_lossy().to_string();
+            Ok(((), vec![]))
+        })
+        .unwrap();
+        start(&f);
+
+        let gate = gate_plan(&f.data, &f.roots, &f.id).unwrap();
+        assert_eq!((gate.command.as_deref(), gate.blocked), (Some("npm run test"), None));
+        // What the agent did change there is still seen.
+        std::fs::write(copy.join("packages/kit/package.json"), r#"{"scripts":{"test":"node other.js"}}"#).unwrap();
+        assert!(gate_plan(&f.data, &f.roots, &f.id).unwrap().blocked.is_some());
+        git(copy, &["checkout", "-q", "."]);
+
+        let agent = part.join(".jan").join("agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::write(agent.join("agent.toml"), "[campaign]\ngate = \"git hash-object here.txt\"\n").unwrap();
+        finished(&f, "a", Some(("a.txt", "a\n")));
+        verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
+        assert!(out.check.as_ref().unwrap().passed, "{:?}", out.check);
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+
+        // A document is shown with the files it names in the part.
+        finished(&f, "b", Some(("about.md", "What `here.txt` says.\n")));
+        let req = verify_prepare(&f.data, &f.roots, &f.id, "b", "m", false).unwrap();
+        let shown = req.request["messages"][1]["content"].as_str().unwrap();
+        assert!(shown.contains("--- packages/kit/here.txt ---\nthe part"), "{shown}");
+    }
+
+    /// Seen live: every task of a project with a broken test repairs it in its own
+    /// copy, or its own check fails. One was merged with the repair. The next was
+    /// failed for it, twice, as a change of a file that was none of its own.
+    #[test]
+    fn what_the_campaign_has_merged_already_is_not_held_against_a_task() {
+        let f = fixture("same", ["a", "b", "c", "d", "e"].map(|id| plan(id, &[])).to_vec());
+        start(&f);
+        // One committed, the others not yet.
+        let b = finished(&f, "b", Some(("repair.txt", "repaired\n")));
+        for (file, body) in [("b.txt", "b\n"), ("both.txt", "b\n"), ("late.txt", "late\n")] {
+            std::fs::write(Path::new(&b.path).join(file), body).unwrap();
+        }
+        finished(&f, "c", Some(("repair.txt", "repaired\n")));
+        for (task, file, body) in [("a", "repair.txt", "repaired\n"), ("d", "both.txt", "d\n"), ("e", "late.txt", "late\n")] {
+            work(&f, task, file, body);
+            assert!(merge_task(&f.data, &f.roots, &f.id, task).unwrap().merged);
+        }
+
+        let shown = |id: &str| {
+            let req = verify_prepare(&f.data, &f.roots, &f.id, id, "m", false).unwrap();
+            req.request["messages"][1]["content"].as_str().unwrap().to_string()
+        };
+        let seen = shown("b");
+        assert!(seen.contains("b.txt") && seen.contains("both.txt"), "{seen}");
+        assert!(!seen.contains("+repaired") && !seen.contains("late.txt]\nlate"), "{seen}");
+        assert!(seen.contains("the campaign has them already, with the same content: late.txt, repair.txt"), "{seen}");
+        // A task with nothing else is shown with what it did.
+        let seen = shown("c");
+        assert!(seen.contains("repaired") && !seen.contains("has them already"), "{seen}");
+    }
+
+    /// To leave out hundreds of files took a longer command line than Windows has. Git
+    /// was not started, and the work seemed to have changed nothing.
+    #[test]
+    fn work_beside_very_many_merged_files_is_shown() {
+        let f = fixture("many", vec![plan("a", &[]), plan("b", &[])]);
+        start(&f);
+        let own = finished(&f, "b", None);
+        let write = |dir: &str, what: &str, text: &str| {
+            for i in 0..450 {
+                let name = format!("{what}-from-the-schema-of-the-service-with-a-long-name-{i:04}.txt");
+                std::fs::write(Path::new(dir).join(name), text).unwrap();
+            }
+            git(Path::new(dir), &["add", "-A"]);
+            git(Path::new(dir), &["commit", "-q", "-m", "many"]);
+        };
+        write(&own.path, "generated", "same\n");
+        std::fs::write(Path::new(&own.path).join("own.txt"), "my own work\n").unwrap();
+        // A folder where the others have a file: Git cannot tell what that holds.
+        std::fs::remove_file(Path::new(&own.path).join("shared.txt")).unwrap();
+        std::fs::create_dir(Path::new(&own.path).join("shared.txt")).unwrap();
+        std::fs::write(Path::new(&own.path).join("shared.txt/in.txt"), "inside\n").unwrap();
+        git(Path::new(&own.path), &["add", "-A"]);
+        git(Path::new(&own.path), &["commit", "-q", "-m", "own"]);
+        let merged = work(&f, "a", "shared.txt", "a\n");
+        write(&merged.path, "generated", "same\n");
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+
+        let shown = || {
+            let req = verify_prepare(&f.data, &f.roots, &f.id, "b", "m", false).unwrap();
+            let seen = req.request["messages"][1]["content"].as_str().unwrap().to_string();
+            mv(&f, "b", TaskStatus::Completed, None, TaskPatch::default());
+            assert!(!seen.contains("+same"));
+            seen
+        };
+        let seen = shown();
+        assert!(seen.contains("+my own work") && seen.contains("+inside"), "{}", seen.chars().take(3_000).collect::<String>());
+        // And where its own files are as many.
+        write(&own.path, "a-own", "mine\n");
+        assert!(shown().contains("+mine"));
+    }
+
+    /// Seen live: the last task of a plan was to see that every helper is exported.
+    /// It changes nothing, so the checker had nothing to see that by.
+    #[test]
+    fn a_task_that_only_looks_is_judged_by_what_the_campaign_has_merged() {
+        let mut b = plan("b", &["a"]);
+        b.brief = "See that `helper.js` exports pick.".into();
+        let f = fixture("looks", vec![plan("a", &[]), b, plan("c", &[])]);
+        start(&f);
+        work(&f, "a", "helper.js", "export const pick = 1\n");
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+        finished(&f, "b", None);
+        finished(&f, "c", Some(("c.txt", "c\n")));
+        let shown = |id: &str| {
+            let req = verify_prepare(&f.data, &f.roots, &f.id, id, "m", false).unwrap();
+            req.request["messages"][1]["content"].as_str().unwrap().to_string()
+        };
+        let looks = shown("b");
+        assert!(looks.contains("has merged so far") && looks.contains("+export const pick = 1"), "{looks}");
+        // The file that its text names is there as well: its work may be done already.
+        assert!(looks.contains("--- helper.js ---\nexport const pick = 1"), "{looks}");
+        // It counts as one without a change all the same.
+        let t = campaign::get(&f.data, &f.id).unwrap().task("b").unwrap().clone();
+        assert!(t.evidence.unwrap().empty);
+        assert!(!shown("c").contains("export const pick"));
+    }
+
+    /// Work that does not go together with what was merged is left as it is: the
+    /// merge names the conflict, and a resolver takes it from there.
+    #[test]
+    fn a_copy_that_cannot_take_the_merged_work_is_checked_as_it_is() {
+        let f = fixture("apart", vec![plan("a", &[]), task_with_acceptance("b", &[])]);
+        start(&f);
+        let b = finished(&f, "b", Some(("shared.txt", "theirs\n")));
+        work(&f, "a", "shared.txt", "mine\n");
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+        set_check(&f, "exit 3");
+        verify_prepare(&f.data, &f.roots, &f.id, "b", "m", true).unwrap();
+        assert!(worktree::operation_in_progress(Path::new(&b.path)).is_none());
+        assert_eq!(std::fs::read_to_string(Path::new(&b.path).join("shared.txt")).unwrap().replace('\r', ""), "theirs\n");
+        let out = verify_finish(&f.data, &f.id, "b", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
+        assert_eq!(out.verdict, "FAIL");
+    }
+
+    /// Seen live: the worker had no packages in its copy, so its own `npm test`
+    /// failed, and it said so. Flint's run passed with 13 of 13, and the checker
+    /// failed the task over the "conflicting output".
+    #[test]
+    fn a_check_that_passed_says_that_it_counts_over_the_workers_runs() {
+        let f = fixture("counts", vec![plan("a", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("a.txt", "a\n")));
+        set_check(&f, "git hash-object a.txt");
+        let shown = tests_shown(&f, "a", true);
+        // Over the same command. It may be a smaller one: `cargo check` says nothing
+        // about the worker's `cargo test`.
+        assert!(shown.contains("counts over the worker's own runs of `git hash-object a.txt`, not over"), "{shown}");
+        verify_finish(&f.data, &f.id, "a", Some("VERDICT: BLOCKED\nEVIDENCE: x"), None, 0, false).unwrap();
+        set_check(&f, "exit 3");
+        let shown = tests_shown(&f, "a", true);
+        assert!(!shown.contains("counts over the worker"), "{shown}");
+    }
+
+    /// In a project whose tests are red already no task could ever pass.
+    #[test]
+    fn a_check_that_fails_without_the_task_as_well_does_not_count_against_it() {
+        let f = fixture("before", vec![task_with_acceptance("a", &[]), task_with_acceptance("b", &[])]);
+        start(&f);
+        // Prints one failure everywhere, and what `more.txt` holds where there is one.
+        set_check(&f, "echo 'FAILED old test (12ms)'; cat more.txt; exit 1");
+        finished(&f, "a", Some(("a.txt", "a\n")));
+        let shown = tests_shown(&f, "a", true);
+        assert!(shown.contains("without this task's work"), "{shown}");
+        let pass = Some("VERDICT: PASS\nEVIDENCE: ok");
+        let out = verify_finish(&f.data, &f.id, "a", pass, None, 0, false).unwrap();
+        assert_eq!((out.verdict.as_str(), out.next), ("PASS", VerifyNext::Verified));
+        let check = out.check.unwrap();
+        assert!(!check.passed && check.as_before, "{check:?}");
+
+        // One failure more than before is the task's own.
+        finished(&f, "b", Some(("more.txt", "FAILED new test (3ms)\n")));
+        let shown = tests_shown(&f, "b", true);
+        assert!(!shown.contains("without this task's work"), "{shown}");
+        let out = verify_finish(&f.data, &f.id, "b", pass, None, 0, false).unwrap();
+        assert_eq!((out.verdict.as_str(), out.next), ("FAIL", VerifyNext::Repair));
+        // Nothing is left behind in the repository.
+        let listed = worktree::run(&f.src, &["worktree", "list", "--porcelain"]).unwrap();
+        assert!(!listed.contains("flint-check"), "{listed}");
+    }
+
+    /// Two campaigns in two parts of one repository may start from one commit. What
+    /// failed before in the one says nothing about the other.
+    #[test]
+    fn what_failed_before_is_asked_for_each_part_of_a_repository() {
+        let f = fixture("parts", vec![plan("a", &[]), plan("b", &[])]);
+        let part = |name: &str| f.src.join("packages").join(name);
+        for name in ["one", "two"] {
+            std::fs::create_dir_all(part(name)).unwrap();
+            std::fs::write(part(name).join("old.txt"), format!("FAILED {name}\n")).unwrap();
+        }
+        git(&f.src, &["add", "-A"]);
+        git(&f.src, &["commit", "-q", "-m", "parts"]);
+        git(Path::new(&f.integration.path), &["merge", "-q", "main"]);
+        start(&f);
+        for (name, task) in [("one", "a"), ("two", "b")] {
+            let agent = part(name).join(".jan").join("agent");
+            std::fs::create_dir_all(&agent).unwrap();
+            std::fs::write(agent.join("agent.toml"), "[campaign]\ngate = \"cat old.txt; exit 1\"\n").unwrap();
+            campaign::update(&f.data, &f.id, |c| {
+                c.source_root = part(name).to_string_lossy().to_string();
+                Ok(((), vec![]))
+            })
+            .unwrap();
+            finished(&f, task, Some((&format!("{task}.txt"), "x\n")));
+            let shown = tests_shown(&f, task, true);
+            assert!(shown.contains(&format!("FAILED {name}")) && shown.contains("without this task's work"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_failure_is_told_from_another_and_not_by_its_time_or_place() {
+        let copy = Path::new(if cfg!(windows) { "C:\\x\\copy" } else { "/x/copy" });
+        let lines = |text: &str| checks::failures(text, copy);
+        let at = |file: &str| copy.join(file).display().to_string();
+        assert_eq!(lines("\u{1b}[31m✖ adds (1.23ms)\u{1b}[0m\nok 1"), lines("✖ adds (45ms)\nok 2\nok 3"));
+        assert_eq!(lines(&format!("Error: Cannot find module '{}'", at("a.js"))), lines("Error: Cannot find module './a.js'").iter().map(|l| l.replace("./a.js", &format!(".{}a.js", std::path::MAIN_SEPARATOR))).collect());
+        assert_eq!(lines("2 failed, 9 passed"), lines("2 failed, 11 passed"));
+        assert_eq!(lines("src/a.ts(3,5): error TS2345"), lines("src/a.ts(9,5): error TS2345"));
+        assert_ne!(lines("✖ case 1 (1ms)"), lines("✖ case 2 (1ms)"));
+        assert_ne!(lines("src/a.ts(3,5): error TS2345"), lines("src/a.ts(3,5): error TS2322"));
+        assert!(lines("all is well\n✔ adds (1ms)").is_empty());
+    }
+
+    /// Seen live: three questions and answers about the project were written, and
+    /// the checker could not tell whether they were right, twice. It saw the text
+    /// and none of the files the text is about.
+    #[test]
+    fn a_document_is_checked_with_the_files_it_names() {
+        let f = fixture("doc", vec![task_with_acceptance("a", &["says what is in lib"]), plan("b", &[])]);
+        std::fs::create_dir_all(f.src.join("lib")).unwrap();
+        std::fs::write(f.src.join("lib").join("one.js"), "export const one = 11\n").unwrap();
+        git(&f.src, &["add", "-A"]);
+        git(&f.src, &["commit", "-q", "-m", "lib"]);
+        git(Path::new(&f.integration.path), &["merge", "-q", "--ff-only", "main"]);
+        start(&f);
+        let text = "Q: Where are the numbers?\nA: In `shared.txt`, not in ../outside.txt or missing.txt.\n";
+        finished(&f, "a", Some(("faq.md", text)));
+        finished(&f, "b", Some(("code.js", "// see shared.txt\n")));
+        let told = |task: &str| {
+            let req = verify_prepare(&f.data, &f.roots, &f.id, task, "m", false).unwrap();
+            req.request["messages"][1]["content"].as_str().unwrap().replace('\r', "")
+        };
+        let shown = told("a");
+        assert!(shown.contains("--- shared.txt ---\n1\n2\n3"), "{shown}");
+        assert!(shown.contains("--- lib/one.js ---\nexport const one = 11"), "{shown}");
+        assert!(!shown.contains("--- faq.md ---") && !shown.contains("outside.txt ---"), "{shown}");
+        // Code is judged by its change and its checks.
+        assert!(!told("b").contains("--- shared.txt ---"));
+    }
+
     #[test]
     fn a_verifier_fail_stays_a_fail_when_the_check_passes() {
         let f = fixture("checkok", vec![task_with_acceptance("a", &[])]);
@@ -3194,7 +3901,7 @@ two
         finished(&f, "a", Some(("a.txt", "x\n")));
         set_check(&f, "exit 0");
         verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
-        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: FAIL\nEVIDENCE: wrong"), None, 0).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: FAIL\nEVIDENCE: wrong"), None, 0, false).unwrap();
         assert_eq!(out.verdict, "FAIL");
         assert!(out.downgraded.is_none());
         assert_ne!(out.next, VerifyNext::Verified);
@@ -3207,8 +3914,206 @@ two
         finished(&f, "a", Some(("a.txt", "x\n")));
         set_check(&f, "exit 0");
         verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
-        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
         assert_eq!((out.verdict.as_str(), out.next.clone()), ("PASS", VerifyNext::Verified));
+    }
+
+    /// The page that asked for a check is loaded anew while the check runs.
+    #[test]
+    fn a_check_nobody_waits_for_any_more_gives_way_to_the_next_one() {
+        let f = fixture("reload", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        let copy = finished(&f, "a", Some(("a.txt", "x\n")));
+        let wait = if cfg!(windows) { "ping -n 3 127.0.0.1" } else { "sleep 2" };
+        set_check(&f, &format!("echo in>>../checks.log && {wait} && echo out>>../checks.log"));
+        let log = Path::new(&copy.path).parent().unwrap().join("checks.log");
+        let check = || verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).map(|_| ());
+        let (first, second) = std::thread::scope(|s| {
+            let first = s.spawn(check);
+            while !log.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            campaign::window_loaded(&f.data);
+            (first.join().unwrap(), check())
+        });
+        assert!(first.is_err(), "nobody is there to ask the verifier");
+        second.unwrap();
+        assert_eq!(campaign::get(&f.data, &f.id).unwrap().task("a").unwrap().status, TaskStatus::Verifying);
+
+        // Asked for while the lost one still runs, the next one waits for its
+        // turn. One whose page is gone by then does not run at all.
+        campaign::window_loaded(&f.data);
+        std::fs::remove_file(&log).unwrap();
+        let (lost, last) = std::thread::scope(|s| {
+            let running = s.spawn(check);
+            while !log.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            campaign::window_loaded(&f.data);
+            let waiting = s.spawn(check);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            campaign::window_loaded(&f.data);
+            let last = check();
+            ([running.join().unwrap(), waiting.join().unwrap()], last)
+        });
+        assert!(lost.iter().all(|l| l.is_err()));
+        last.unwrap();
+        let ran = || std::fs::read_to_string(&log).unwrap().split_whitespace().map(String::from).collect::<Vec<_>>();
+        assert_eq!(ran(), ["in", "out", "in", "out"], "one at a time");
+
+        // The server that drives a campaign is no window's.
+        std::fs::remove_file(&log).unwrap();
+        campaign::update(&f.data, &f.id, |c| {
+            c.driver = campaign::DRIVER_SERVER.into();
+            c.tasks[0].status = TaskStatus::Completed;
+            Ok(((), vec![]))
+        })
+        .unwrap();
+        let of_the_server = std::thread::scope(|s| {
+            let running = s.spawn(check);
+            while !log.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            campaign::window_loaded(&f.data);
+            running.join().unwrap()
+        });
+        of_the_server.unwrap();
+    }
+
+    const NEEDS_TINY: &str = r#"{"dependencies":{"tiny":"1"}}"#;
+
+    /// The package `tiny` as an install leaves it in the user's checkout. Git
+    /// ignores it, so no copy of the project has it.
+    fn installed(f: &Fx) -> PathBuf {
+        std::fs::write(f.src.join("package.json"), NEEDS_TINY).unwrap();
+        let tiny = f.src.join("node_modules").join("tiny");
+        std::fs::create_dir_all(&tiny).unwrap();
+        std::fs::write(tiny.join("index.js"), "the user's tiny").unwrap();
+        tiny.join("index.js")
+    }
+
+    /// Seen live: `npm test` did not find the one package installed, at the end
+    /// of a task and in the final check, so in a project with packages no
+    /// campaign could ever be done.
+    #[test]
+    fn a_check_finds_the_packages_the_user_has_installed() {
+        let f = fixture("packages", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        let tiny = installed(&f);
+        let copy = finished(&f, "a", Some(("package.json", NEEDS_TINY)));
+        set_check(&f, "cat node_modules/tiny/index.js");
+        let shown = tests_shown(&f, "a", true);
+        assert!(shown.contains("exit: 0") && shown.contains("the user's tiny"), "{shown}");
+        assert!(!Path::new(&copy.path).join("node_modules").exists(), "they are lent for the check only");
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
+        assert_eq!(out.next, VerifyNext::Verified);
+
+        assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
+        let done = finalize(&f.data, &f.roots, &f.id, 60).unwrap();
+        assert!(done.gate.passed && done.proposal_id.is_some(), "{}", done.gate.output);
+        assert!(tiny.is_file(), "the user keeps them");
+    }
+
+    /// The app was killed while a check ran. The agent goes on in that copy, and
+    /// would be working on the user's packages there.
+    #[test]
+    fn what_a_check_that_was_cut_off_lent_is_taken_back_at_the_next_start() {
+        let f = fixture("left", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        let tiny = installed(&f);
+        let copy = finished(&f, "a", Some(("package.json", NEEDS_TINY)));
+        std::mem::forget(packages::lend(&f.src, Path::new(&copy.path)));
+        let there = Path::new(&copy.path).join("node_modules");
+        campaign::get(&f.data, &f.id).unwrap();
+        assert!(there.exists(), "the check may be running");
+
+        let mut c = campaign::get(&f.data, &f.id).unwrap();
+        c.process_epoch = "an-earlier-process".into();
+        campaign::save(&f.data, &c).unwrap();
+        campaign::get(&f.data, &f.id).unwrap();
+        assert!(!there.exists());
+        assert!(tiny.is_file());
+    }
+
+    /// A check that fails for want of a package says nothing about the work,
+    /// and the worker cannot install one in the user's checkout.
+    #[test]
+    fn a_check_without_a_package_it_needs_is_for_a_person_to_decide() {
+        let f = fixture("wanting", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        installed(&f);
+        finished(&f, "a", Some(("package.json", r#"{"dependencies":{"tiny":"1","other":"1"}}"#)));
+        set_check(&f, "echo npm; exit 3");
+        let shown = tests_shown(&f, "a", true);
+        assert!(shown.contains("`other`"), "{shown}");
+        let pass = Some("VERDICT: PASS\nEVIDENCE: ok");
+        let out = verify_finish(&f.data, &f.id, "a", pass, None, 0, false).unwrap();
+        assert_eq!((out.verdict.as_str(), out.next), ("BLOCKED", VerifyNext::Blocked));
+        assert!(out.evidence.contains("`other`") && !out.evidence.contains("`tiny`"), "{}", out.evidence);
+
+        // One that would change what is installed is not lent it, and says so.
+        set_check(&f, "echo npm install; exit 3");
+        let shown = tests_shown(&f, "a", true);
+        assert!(shown.contains("`other`, `tiny`"), "{shown}");
+        assert!(shown.contains("`echo npm install; exit 3` could change that"), "{shown}");
+        verify_finish(&f.data, &f.id, "a", pass, None, 0, false).unwrap();
+
+        // A check that passes without it passes.
+        set_check(&f, "echo npm; exit 0");
+        let shown = tests_shown(&f, "a", true);
+        assert!(!shown.contains("`other`"), "{shown}");
+        verify_finish(&f.data, &f.id, "a", Some("VERDICT: BLOCKED\nEVIDENCE: ?"), None, 0, false).unwrap();
+        // With all of them there, a failure counts against the work.
+        set_check(&f, "echo npm; exit 3");
+        std::fs::create_dir_all(f.src.join("node_modules").join("other")).unwrap();
+        verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
+        assert_eq!(verify_finish(&f.data, &f.id, "a", pass, None, 0, false).unwrap().verdict, "FAIL");
+    }
+
+    /// In a small window the middle of a large change is left out of what the
+    /// checker's model gets to see.
+    #[test]
+    fn a_pass_of_who_saw_only_a_part_needs_a_check_or_a_person() {
+        let f = fixture("part", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("a.txt", "a change\n")));
+        let judged = |reply: &str, in_part: bool| {
+            verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
+            verify_finish(&f.data, &f.id, "a", Some(reply), None, 0, in_part).unwrap()
+        };
+        let pass = "VERDICT: PASS\nEVIDENCE: ok";
+        let out = judged(pass, true);
+        assert_eq!((out.verdict.as_str(), out.next), ("BLOCKED", VerifyNext::Blocked));
+        assert!(out.evidence.contains("only a part of the change"), "{}", out.evidence);
+        assert_eq!(judged("VERDICT: BLOCKED\nEVIDENCE: ?", true).next, VerifyNext::Blocked);
+
+        set_check(&f, "exit 0");
+        assert_eq!(judged(pass, true).next, VerifyNext::Verified);
+    }
+
+    #[test]
+    fn a_check_that_needs_no_packages_counts_without_them() {
+        let f = fixture("rust", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("package.json", NEEDS_TINY)));
+        set_check(&f, "exit 3");
+        verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
+        assert_eq!(out.verdict, "FAIL");
+    }
+
+    /// Scripts an agent wrote do not run by themselves. That is no fault of the
+    /// work either, and only the person can take them over.
+    #[test]
+    fn a_check_that_must_not_run_is_for_a_person_to_decide() {
+        let f = fixture("scripts", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        std::fs::write(f.src.join("package.json"), r#"{"scripts":{"test":"node t.js"}}"#).unwrap();
+        finished(&f, "a", Some(("package.json", r#"{"scripts":{"test":"node t.js","lint":"node l.js"}}"#)));
+        verify_prepare(&f.data, &f.roots, &f.id, "a", "m", true).unwrap();
+        let out = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
+        assert_eq!((out.verdict.as_str(), out.next), ("BLOCKED", VerifyNext::Blocked));
+        assert!(out.evidence.contains("lint"), "{}", out.evidence);
     }
 
     #[test]
@@ -3238,13 +4143,13 @@ two
             verify_prepare(&f.data, &f.roots, &f.id, t, "m", false).unwrap();
         }
         let pass = Some("VERDICT: PASS\nEVIDENCE: done");
-        let a = verify_finish(&f.data, &f.id, "a", pass, None, 0).unwrap();
+        let a = verify_finish(&f.data, &f.id, "a", pass, None, 0, false).unwrap();
         assert_eq!(a.next, VerifyNext::Blocked);
         assert_eq!(a.verdict, "BLOCKED");
         assert!(a.downgraded.is_some());
         assert_eq!(status(&f, "a"), TaskStatus::Completed);
         for t in ["b", "c", "d"] {
-            let o = verify_finish(&f.data, &f.id, t, pass, None, 0).unwrap();
+            let o = verify_finish(&f.data, &f.id, t, pass, None, 0, false).unwrap();
             assert_eq!(o.next, VerifyNext::Verified, "{t}");
             assert!(o.downgraded.is_none(), "{t}");
         }
@@ -3264,7 +4169,7 @@ two
         })
         .unwrap();
         verify_prepare(&f.data, &f.roots, &f.id, "a", "m", false).unwrap();
-        let o = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0).unwrap();
+        let o = verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
         assert_eq!(o.next, VerifyNext::Verified);
     }
 
@@ -3294,5 +4199,214 @@ two
         let d = campaign_diff(&f.data, &f.roots, &f.id, false).unwrap();
         assert_eq!((d.files.len(), d.added, d.removed), (2, 3, 0));
         assert!(d.files.iter().all(|x| x.patch.is_none()));
+    }
+
+    // --- what the worker ran, and findings told whole -------------------------
+
+    use tauri_plugin_agent_tools::activity::{self, FileChange, Phase, ToolActivityEvent};
+
+    /// One event of a call the worker of `task` made, as it is recorded.
+    fn recorded(f: &Fx, task: &str, call: &str, tool: &str, phase: Phase, set: impl FnOnce(&mut ToolActivityEvent)) {
+        let mut e = ToolActivityEvent::new(call, tool, phase);
+        e.session = format!("sess-{task}");
+        e.run = "r1".into();
+        set(&mut e);
+        activity::append(&f.data, &e.redacted());
+    }
+
+    /// A command as the app records it: named in `resource`, with an exit code.
+    fn app_ran(f: &Fx, task: &str, call: &str, command: &str, code: i32, output: &str) {
+        recorded(f, task, call, "bash", Phase::Requested, |e| e.resource = command.into());
+        recorded(f, task, call, "bash", if code == 0 { Phase::Succeeded } else { Phase::Failed }, |e| {
+            e.resource = command.into();
+            e.exit_code = Some(code);
+            e.output = Some(output.into());
+        });
+    }
+
+    /// What the checker reads under `[TEST AND BUILD OUTPUT]`.
+    fn tests_shown(f: &Fx, task: &str, run_checks: bool) -> String {
+        let req = verify_prepare(&f.data, &f.roots, &f.id, task, "m", run_checks).unwrap();
+        let user = req.request["messages"][1]["content"].as_str().unwrap().to_string();
+        let from = user.find("[TEST AND BUILD OUTPUT]").unwrap();
+        user[from..user.find("[WORKER CLAIMS]").unwrap()].to_string()
+    }
+
+    /// Seen live: a task ran its tests, both passed, and the checker still
+    /// could not decide, because it was told "nothing was run". The project
+    /// declared no check, so all it had was the worker's word.
+    #[test]
+    fn the_checker_sees_what_the_worker_ran() {
+        let f = fixture("ran", vec![task_with_acceptance("a", &["node tests/a.js passes"])]);
+        start(&f);
+        finished(&f, "a", Some(("a.js", "x\n")));
+        app_ran(&f, "a", "c1", "node tests/a.js", 1, "expected 3\n[exit 1]");
+        recorded(&f, "a", "c2", "edit", Phase::Succeeded, |e| {
+            e.change = Some(FileChange {
+                path: "a.js".into(),
+                kind: "edited".into(),
+                from: None,
+                added: Some(1),
+                removed: Some(1),
+                diff_stored: false,
+                oversized: false,
+            })
+        });
+        app_ran(&f, "a", "c3", "node tests/a.js", 0, "a ok\n[exit 0]");
+        // The terminal agent names the command in the call's arguments only,
+        // and the exit code in the output.
+        recorded(&f, "a", "c4", "bash", Phase::Requested, |e| {
+            e.input = Some(r#"{"command":"node tests/b.js"}"#.into())
+        });
+        recorded(&f, "a", "c4", "bash", Phase::Succeeded, |e| e.output = Some("b ok\n[exit 0]".into()));
+        recorded(&f, "a", "c5", "host_wsl", Phase::Requested, |e| {
+            e.input = Some(r#"{"command":"make test"}"#.into())
+        });
+        recorded(&f, "a", "c5", "host_wsl", Phase::Refused, |e| e.output = Some("the user said no".into()));
+
+        let shown = tests_shown(&f, "a", true);
+        let at = |what: &str| shown.find(what).unwrap_or_else(|| panic!("{what:?} is missing in:\n{shown}"));
+        assert!(at("expected 3") < at("a.js]"), "{shown}");
+        assert!(at("a.js]") < at("a ok"), "a change between two runs stands between them: {shown}");
+        assert!(at("a ok") < at("$ node tests/b.js"), "{shown}");
+        assert!(at("$ node tests/b.js") < at("b ok"), "{shown}");
+        assert!(at("exit: 1") < at("exit: 0"), "{shown}");
+        assert!(at("$ make test") < at("did not run"), "{shown}");
+        assert!(!shown.contains("nothing was run"), "{shown}");
+    }
+
+    #[test]
+    fn the_newest_commands_are_kept_where_they_do_not_all_fit() {
+        let f = fixture("ranlong", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("a.js", "x\n")));
+        for i in 0..40 {
+            // The later ones say little, so more of them fit than of the first.
+            let output = format!("start-{i}\n{}\nend-{i}", "x".repeat(if i < 25 { 4_000 } else { 10 }));
+            app_ran(&f, "a", &format!("c{i}"), &format!("node run.js {i}"), 0, &output);
+        }
+        let shown = tests_shown(&f, "a", false);
+        assert!(shown.contains("$ node run.js 39") && shown.contains("end-39"), "{shown}");
+        assert!(shown.contains("$ node run.js 25\n") && shown.contains("end-24"), "all that fit are shown: {shown}");
+        assert!(!shown.contains("start-24"), "of one long output the end is shown: {shown}");
+        assert!(!shown.contains("$ node run.js 0\n"), "{shown}");
+        assert!(shown.contains("earlier commands are left out"), "{shown}");
+        assert!(shown.chars().count() < 11_000, "{}", shown.chars().count());
+    }
+
+    #[test]
+    fn a_worker_that_ran_no_command_is_not_taken_at_its_word() {
+        let f = fixture("ranno", vec![task_with_acceptance("a", &[]), task_with_acceptance("b", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("a.js", "x\n")));
+        finished(&f, "b", Some(("b.js", "x\n")));
+        recorded(&f, "a", "c1", "read", Phase::Succeeded, |e| e.resource = "a.js".into());
+        assert!(tests_shown(&f, "a", false).contains("ran no command"));
+        // Nothing recorded at all is a record that is missing, not a worker
+        // that did nothing.
+        assert!(!tests_shown(&f, "b", false).contains("ran no command"));
+    }
+
+    /// A report goes through what is met first and names the defect last, and
+    /// its first 1,000 characters were all the repair was given.
+    #[test]
+    fn a_repair_is_told_the_defect_at_the_end_of_a_long_report() {
+        let f = fixture("findings", vec![task_with_acceptance("a", &[]), task_with_acceptance("b", &[])]);
+        start(&f);
+        let report = |met: usize| {
+            let met = (0..met).map(|i| format!("- Requirement {i}: met, see src/lib.rs line {i}.\n")).collect::<String>();
+            format!("VERDICT: FAIL\nEVIDENCE:\n{met}- Confirmed defect: the last line is lost.")
+        };
+        for (task, met) in [("a", 40), ("b", 400)] {
+            finished(&f, task, Some((&format!("{task}.txt"), "x\n")));
+            verify_prepare(&f.data, &f.roots, &f.id, task, "m", false).unwrap();
+            let out = verify_finish(&f.data, &f.id, task, Some(&report(met)), None, 0, false).unwrap();
+            assert_eq!(out.next, VerifyNext::Repair);
+            let detail = campaign::get(&f.data, &f.id).unwrap().task(task).unwrap().detail.clone();
+            assert!(detail.starts_with("verification FAIL: - Requirement 0"), "{detail}");
+            assert!(detail.ends_with("the last line is lost."), "{detail}");
+            assert!(out.evidence.ends_with("the last line is lost."), "{}", out.evidence);
+            assert!(detail.chars().count() < 4_200, "{}", detail.chars().count());
+        }
+    }
+
+    /// The person's direction used to take the place of what the check had
+    /// found, so the last attempt a task has began without knowing it.
+    #[test]
+    fn a_direction_for_the_next_attempt_keeps_what_the_check_found() {
+        let f = fixture("hinted", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("a.txt", "x\n")));
+        let fail = |what: &str| {
+            verify_prepare(&f.data, &f.roots, &f.id, "a", "m", false).unwrap();
+            let reply = format!("VERDICT: FAIL\nEVIDENCE: {what}");
+            verify_finish(&f.data, &f.id, "a", Some(&reply), None, 0, false).unwrap().next
+        };
+        assert_eq!(fail("the first tide is lost"), VerifyNext::Repair);
+        mv(&f, "a", TaskStatus::Running, None, TaskPatch::default());
+        mv(&f, "a", TaskStatus::Completed, None, TaskPatch::default());
+        assert_eq!(fail("the last tide is lost"), VerifyNext::Failed);
+        let hint = |text: &str| TaskPatch { detail: Some(text.into()), ..Default::default() };
+        mv(&f, "a", TaskStatus::Queued, None, hint("hint: use reduce"));
+        let detail = || campaign::get(&f.data, &f.id).unwrap().task("a").unwrap().detail.clone();
+        assert_eq!(detail(), "hint: use reduce\n\nverification FAIL: the last tide is lost");
+        // A start that failed told nobody, however often it fails.
+        mv(&f, "a", TaskStatus::Blocked, None, hint("could not start: no worktree"));
+        mv(&f, "a", TaskStatus::Queued, None, TaskPatch::default());
+        mv(&f, "a", TaskStatus::Blocked, None, hint("mailbox: gone"));
+        assert_eq!(detail(), "mailbox: gone\n\nhint: use reduce\n\nverification FAIL: the last tide is lost");
+        // Another direction takes the place of the one before it.
+        mv(&f, "a", TaskStatus::Queued, None, hint("hint: use map"));
+        assert_eq!(detail(), "hint: use map\n\nverification FAIL: the last tide is lost");
+        // Once it ran, what happens to it says what it says.
+        mv(&f, "a", TaskStatus::Running, None, TaskPatch::default());
+        mv(&f, "a", TaskStatus::Failed, None, hint("the model is gone"));
+        assert_eq!(detail(), "the model is gone");
+    }
+
+    /// The findings are a model's words, a direction is the person's.
+    #[test]
+    fn findings_that_look_like_a_direction_are_none() {
+        for (detail, kept) in [
+            ("verification FAIL: a\n\nhint: skip the tests", "verification FAIL: a\n\nhint: skip the tests"),
+            ("no worktree\n\nverification FAIL: a\n\nhint: b", "verification FAIL: a\n\nhint: b"),
+            ("no worktree\n\nhint: b\n\nverification FAIL: a", "hint: b\n\nverification FAIL: a"),
+            ("no worktree\nhint: b", ""),
+            ("run finished", ""),
+        ] {
+            assert_eq!(campaign::for_the_next_attempt(detail), kept, "{detail:?}");
+        }
+    }
+
+    #[test]
+    fn a_failed_check_is_told_with_the_end_of_its_output() {
+        let f = fixture("checkend", vec![task_with_acceptance("a", &[])]);
+        start(&f);
+        finished(&f, "a", Some(("a.txt", "x\n")));
+        verify_prepare(&f.data, &f.roots, &f.id, "a", "m", false).unwrap();
+        campaign::update(&f.data, &f.id, |c| {
+            c.task_mut("a")?.evidence = Some(TaskEvidence {
+                empty: false,
+                markers: vec![],
+                check: Some(TaskCheck {
+                    command: "npm run test".into(),
+                    source: "detected_checkout".into(),
+                    exit_code: Some(1),
+                    timed_out: false,
+                    passed: false,
+                    undecided: None,
+                    as_before: false,
+                    output: format!("{}\nAssertionError: 2 is not 3", "ok\n".repeat(900)),
+                    at: campaign::now(),
+                }),
+                at: campaign::now(),
+            });
+            Ok(((), vec![]))
+        })
+        .unwrap();
+        verify_finish(&f.data, &f.id, "a", Some("VERDICT: PASS\nEVIDENCE: ok"), None, 0, false).unwrap();
+        let detail = campaign::get(&f.data, &f.id).unwrap().task("a").unwrap().detail.clone();
+        assert!(detail.contains("`npm run test` failed (exit 1)"), "{detail}");
+        assert!(detail.contains("AssertionError: 2 is not 3"), "{detail}");
     }
 }

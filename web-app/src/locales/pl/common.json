@@ -1283,7 +1283,7 @@
     "stoppedSteps": "Zatrzymano po {{max}} krokach. Agent nie skończył.",
     "keepGoing": "Kontynuuj",
     "stoppedTokens": "Zatrzymano — to żądanie wykorzystało swój limit {{max}} tokenów. Kontynuuj rozpoczyna nowy limit.",
-    "stoppedWindow": "Zatrzymano przed wysłaniem: rozmowa nie mieści się już w oknie kontekstu modelu ({{detail}}). Jeśli model przyjmie więcej, zwiększ Max Context Tokens w ustawieniach modelu asystenta; w przeciwnym razie rozpocznij nową sesję.",
+    "stoppedWindow": "Zatrzymano przed wysłaniem: rozmowa nie mieści się już w oknie kontekstu modelu ({{detail}}).",
     "compact": "Skompaktuj",
     "compacting": "Kompaktowanie…",
     "compactFailed": "Na razie nie ma czego kompaktować.",

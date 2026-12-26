@@ -1,8 +1,9 @@
 /**
  * Pane accounting for campaign runs (docs/CAMPAIGNS.md).
  *
- * A task run only exists while its session is on screen, so panes bound
- * parallelism. A pane is free when it is empty, when the split has room for
+ * Tasks are shown side by side, so panes bound how many of them run at once. One
+ * task of each campaign runs in any case, without a pane when there is none (see
+ * `CampaignRunHost`). A pane is free when it is empty, when the split has room for
  * another, or when it only shows a campaign task that has nothing running or
  * waiting to run (a settled task, or one of another campaign that finished):
  * that pane is recycled, not counted against new work. A pane showing anything

@@ -33,6 +33,13 @@ beforeEach(() => {
   useChatSessions.getState().clearSessions()
 })
 
+const idleTurn = {
+  toolAbort: { current: null },
+  approvals: { current: new Map() },
+  replyParent: { current: null },
+  continues: { current: null },
+}
+
 describe('isSessionBusy', () => {
   it('returns false for undefined session', () => {
     expect(isSessionBusy(undefined)).toBe(false)
@@ -78,7 +85,7 @@ describe('setActiveConversationId', () => {
 describe('getSessionData', () => {
   it('creates standalone data when session does not exist', () => {
     const data = useChatSessions.getState().getSessionData('orphan')
-    expect(data).toEqual({ tools: [], messages: [], idMap: expect.any(Map) })
+    expect(data).toEqual({ tools: [], messages: [], idMap: expect.any(Map), turn: idleTurn })
   })
 
   it('returns the same standalone data on subsequent calls', () => {
@@ -194,6 +201,15 @@ describe('setSessionTitle', () => {
 })
 
 describe('removeSession', () => {
+  it('stops the tools of the turn it had under way', () => {
+    const store = useChatSessions.getState()
+    store.ensureSession('s1', {} as any, () => makeChat() as any)
+    const loop = new AbortController()
+    store.getSessionData('s1').turn.toolAbort.current = loop
+    store.removeSession('s1')
+    expect(loop.signal.aborted).toBe(true)
+  })
+
   it('removes session, stops chat, unsubscribes, and clears queue', () => {
     const chat = makeChat('ready')
     useChatSessions.getState().ensureSession('s1', {} as any, () => chat as any)

@@ -40,11 +40,15 @@ class Harness extends CustomChatTransport {
   script: Array<() => Promise<ReadableStream<UIMessageChunk>>> = []
   seen: Seen[] = []
   carried: unknown[] = []
+  continued: Array<string | undefined> = []
   announce: unknown = null
   turn() {
     return this.turnModel
   }
-  protected override async sendOnce(): Promise<ReadableStream<UIMessageChunk>> {
+  protected override async sendOnce(
+    options?: { continuing?: { text?: string } }
+  ): Promise<ReadableStream<UIMessageChunk>> {
+    this.continued.push(options?.continuing?.text)
     this.seen.push({
       model: this.getModelSelection().selectedModel?.id,
       turnModel: this.turnModel?.selectedModel?.id,
@@ -163,6 +167,20 @@ describe('fallback chain in CustomChatTransport.sendMessages', () => {
     ]
     expect(await drain(await t.sendMessages(options()))).toEqual(reply)
     expect(t.seen.map((s) => s.model)).toEqual(['main', 'local-b'])
+  })
+
+  it('goes on with a stopped reply from the same words on the next model', async () => {
+    t.script = [
+      async () => streamOf(failure('Overloaded')),
+      async () => streamOf(reply),
+    ]
+    t.setContinueFromContent('Well, ')
+    const out = await drain(await t.sendMessages(options()))
+    expect(t.continued).toEqual(['Well, ', 'Well, '])
+    expect(out.flatMap((c) => (c.type === 'text-delta' ? [c.delta] : []))).toEqual([
+      'Well, ',
+      'hi',
+    ])
   })
 
   it('walks the chain in order and surfaces the last failure when all fail', async () => {

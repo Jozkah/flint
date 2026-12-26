@@ -3,13 +3,16 @@
  * none (a custom OpenAI-compatible model has no `ctx_len`).
  *
  * Best first, each step only when the one before it knows nothing:
- *   1. configured / live    the user's Max Context Tokens, or a loaded engine's
+ *   1. configured / live    the user's Max Context Tokens, or what the engine or
+ *                           a server of the user's own runs the model in
+ *                           (`lib/runningWindow.ts`), the smaller of the two
  *   2. provider             what the provider describes for the model
  *                           (`max_model_len` and friends, a window a server
- *                           named when it refused a request, the bundled table)
+ *                           named when it refused a request)
  *   3. listed               what the endpoint's `/models` list said
  *   4. remembered           the last window this chat showed for this model
- *   5. server               a local server's `/props` or `/models`, asked now
+ *   5. guess                what models of this name usually have. Nobody said it
+ *                           of this one, so it never refuses a request
  *
  * No answer is `source: 'none'` with zero tokens: the caller says so instead
  * of compacting at a percentage of a number nobody has.
@@ -21,7 +24,7 @@ export type CompactionWindowSource =
   | 'provider'
   | 'listed'
   | 'remembered'
-  | 'server'
+  | 'guess'
   | 'none'
 
 export type CompactionWindow = {
@@ -30,22 +33,14 @@ export type CompactionWindow = {
 }
 
 export type CompactionWindowInput = {
-  /** Window from the model's settings or a loaded engine; 0 when unknown. */
+  /** Window from the user's settings, the engine or the server; 0 when unknown. */
   known: number
-  /**
-   * The window a server says it really runs the model in (Ollama's loaded
-   * `num_ctx`). Asked right after `known`: the server truncates to it, so it
-   * beats the model's own described window.
-   */
-  fetchLoaded?: () => Promise<number | null>
   /** What the provider describes for the model (`knownContextWindow`). */
   provider?: number | null
   /** What the endpoint's model list named (`listedWindow`). */
   listed?: number | null
   /** The last window this chat showed for this model. */
   remembered?: number | null
-  /** Asked of the server now; only called when nothing earlier answered. */
-  fetchServer?: () => Promise<number | null>
   /**
    * A typical window for the model's family. Last of all: it describes the
    * family, not this server, and a Qwen3 served at 262144 is not a 32768 one.
@@ -53,19 +48,8 @@ export type CompactionWindowInput = {
   bundled?: number | null
 }
 
-export async function resolveCompactionWindow(
-  input: CompactionWindowInput
-): Promise<CompactionWindow> {
+export function resolveCompactionWindow(input: CompactionWindowInput): CompactionWindow {
   if (input.known > 0) return { tokens: input.known, source: 'configured' }
-  if (input.fetchLoaded) {
-    let loaded: number | null = null
-    try {
-      loaded = usableContextValue(await input.fetchLoaded())
-    } catch {
-      // Unreachable: fall through to what else is known.
-    }
-    if (loaded != null) return { tokens: loaded, source: 'server' }
-  }
   const steps: Array<[CompactionWindowSource, number | null | undefined]> = [
     ['provider', input.provider],
     ['listed', input.listed],
@@ -75,17 +59,8 @@ export async function resolveCompactionWindow(
     const tokens = usableContextValue(value)
     if (tokens != null) return { tokens, source }
   }
-  if (input.fetchServer) {
-    let fetched: number | null = null
-    try {
-      fetched = usableContextValue(await input.fetchServer())
-    } catch {
-      // An unreachable server is the same as one that names no window.
-    }
-    if (fetched != null) return { tokens: fetched, source: 'server' }
-  }
   const bundled = usableContextValue(input.bundled)
-  if (bundled != null) return { tokens: bundled, source: 'provider' }
+  if (bundled != null) return { tokens: bundled, source: 'guess' }
   return { tokens: 0, source: 'none' }
 }
 

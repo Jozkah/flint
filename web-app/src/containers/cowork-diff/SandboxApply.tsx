@@ -24,7 +24,11 @@ export function SandboxApply({
 }: {
   path: string
   plan: SandboxApplyPlan
-  onApply: (path: string, overwrite: boolean) => Promise<SandboxApplyOutcome>
+  onApply: (
+    path: string,
+    overwrite: boolean,
+    plan: SandboxApplyPlan
+  ) => Promise<SandboxApplyOutcome>
 }) {
   const { t } = useTranslation()
   const [state, setState] = useState<ApplyState>({ kind: 'idle' })
@@ -32,7 +36,7 @@ export function SandboxApply({
   const apply = async (overwrite: boolean) => {
     setState({ kind: 'busy' })
     try {
-      const outcome = await onApply(path, overwrite)
+      const outcome = await onApply(path, overwrite, plan)
       setState(outcome === 'exists' ? { kind: 'confirm' } : { kind: 'done', outcome })
     } catch (e) {
       setState({ kind: 'error', message: errorText(e) })

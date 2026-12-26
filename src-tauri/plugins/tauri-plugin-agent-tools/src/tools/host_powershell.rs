@@ -105,12 +105,13 @@ pub async fn run(args: &Value, ctx: &crate::tools::ToolContext<'_>) -> String {
 #[cfg(windows)]
 async fn execute(plan: &Plan, cwd: &Path) -> String {
     use std::process::Stdio;
-    // Output as UTF-8, then the user's script.
+    // Output as UTF-8, then the user's script. A failure sets the exit code and
+    // lets the script end by itself: `exit` drops a table not yet printed.
     let script = format!(
         "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n\
          $ErrorActionPreference='Stop'\n\
          $ProgressPreference='SilentlyContinue'\n\
-         try {{\n{}\n}} catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}",
+         try {{\n{}\n}} catch {{ [Console]::Error.WriteLine($_.Exception.Message); $host.SetShouldExit(1) }}",
         plan.script
     );
     let mut cmd = tokio::process::Command::new("powershell.exe");
@@ -203,6 +204,10 @@ mod tests {
         let missing = execute(&plan(&json!({ "script": "Get-Item -LiteralPath 'C:\\flint-file-that-does-not-exist'; Write-Output ok" })).unwrap(), &dir).await;
         assert!(missing.starts_with("ERROR: the script failed"), "{missing}");
         assert!(!missing.contains("CLIXML"), "{missing}");
+        // What it had printed until then is there too, a table included.
+        let late = execute(&plan(&json!({ "script": "[pscustomobject]@{ step = 'first' }; throw 'second failed'" })).unwrap(), &dir).await;
+        assert!(late.starts_with("ERROR: the script failed (exit code 1)."), "{late}");
+        assert!(late.contains("first") && late.contains("second failed"), "{late}");
         let timed = execute(&plan(&json!({ "script": "Start-Sleep 30", "timeout_secs": 5 })).unwrap(), &dir).await;
         assert!(timed.contains("had not finished after 5 seconds"), "{timed}");
     }

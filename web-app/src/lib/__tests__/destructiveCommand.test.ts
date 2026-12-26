@@ -115,11 +115,13 @@ describe('destructiveCommandReason', () => {
     expect(rules.cases.length).toBeGreaterThan(40)
     const wrong = rules.cases
       .map((c) => {
-        const reason = destructiveCommandReason(c.command, c.workspace)
+        const reason = destructiveCommandReason(c.command, c.workspace, {
+          confined: 'confined' in c && c.confined === true,
+        })
         const got = reason === null ? 'allow' : 'ask'
         return got === c.expect
           ? null
-          : `${JSON.stringify(c.command)} -> ${got} (${reason})`
+          : `${JSON.stringify(c)} -> ${got} (${reason})`
       })
       .filter(Boolean)
     expect(wrong).toEqual([])
@@ -134,6 +136,10 @@ describe('destructiveCommandReason', () => {
     let nested = 'ls'
     for (let i = 0; i < 8; i++) nested = `echo $(${nested})`
     expect(destructiveCommandReason(nested, WS)).not.toBeNull()
+    // Blocks inside blocks are ordinary, a few thousand of them are not.
+    const blocks = (n: number) => `${'{ '.repeat(n)}ls${' }'.repeat(n)}`
+    expect(destructiveCommandReason(blocks(20), WS)).toBeNull()
+    expect(destructiveCommandReason(blocks(3000), WS)).toMatch(/too deeply/)
   })
 
   describe('approved scope', () => {

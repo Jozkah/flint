@@ -4,6 +4,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from 'react'
 import { toast } from 'sonner'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
@@ -14,6 +15,7 @@ import { type DirectEditFacts } from '@/containers/dialogs/DirectEditConfirmDial
 import { useShowPromptSnapshot } from '@/hooks/useCoworkDisplay'
 import { applySandboxFile, planSandboxApply } from '@/lib/coworkSandboxApply'
 import { probeSandboxFile } from '@/lib/coworkApplyAll'
+import { useSandboxCopies } from '@/hooks/useSandboxCopies'
 import type { SandboxApplyActions } from '@/containers/CoworkApplyAllDialog'
 import { accessOf, type AccessMode } from '@/lib/coworkAccess'
 import { useDirectEditGrants } from '@/hooks/useDirectEditGrants'
@@ -83,12 +85,18 @@ export function useCoworkEditAuthority({
   // Review only output into the attached folder: per file, and "Apply all".
   const applySessionId = session?.id
   const refreshGit = git.refresh
+  const copies = useSandboxCopies(
+    isPlatformTauri() ? applySessionId : undefined,
+    workspacePath,
+    applyFolders,
+    fileDiffs
+  )
   const sandboxApply = useMemo<SandboxApplyActions | undefined>(() => {
     // Applying writes this machine's files through desktop-only commands; the
     // browser client of `flint serve` reviews without them.
     if (!isPlatformTauri() || !folder || !applySessionId) return undefined
     const planFor = (path: string) =>
-      planSandboxApply(workspacePath, applyFolders, path)
+      planSandboxApply(workspacePath, applyFolders, path, copies)
     return {
       planFor,
       probe: (_path, plan) =>
@@ -98,9 +106,7 @@ export function useCoworkEditAuthority({
           project: plan.folder,
           destination: plan.destination,
         }),
-      apply: async (path, overwrite) => {
-        const plan = planFor(path)
-        if (!plan) throw new Error(`${path} is not in the session sandbox`)
+      apply: async (_path, overwrite, plan) => {
         const outcome = await applySandboxFile({
           session: applySessionId,
           path: plan.source,
@@ -112,7 +118,7 @@ export function useCoworkEditAuthority({
         return outcome
       },
     }
-  }, [folder, applySessionId, workspacePath, applyFolders, refreshGit])
+  }, [folder, applySessionId, workspacePath, applyFolders, copies, refreshGit])
 
   /**
    * Ask the backend to authorize this folder, then switch the session.
@@ -179,6 +185,20 @@ export function useCoworkEditAuthority({
   // scoped grant as the manual access selector; until it arrives, effective
   // access remains Review only. Never override a later mode selection.
   const autoEditAttempted = useRef<Set<string>>(new Set())
+  const editKey = session?.id && folder ? `${session.id}\u0000${folder}` : null
+  const [autoEditOver, setAutoEditOver] = useState<string | null>(null)
+  // Authority does not change under a run. It is asked for once that is over.
+  const busy = useCoworkActiveWork((s) => s.blockingKind(session?.id) !== null)
+  /**
+   * The session is to edit its folder, and the grant for that is on its way. One for
+   * the folder it had before is being taken back.
+   */
+  const awaitsGrant =
+    access === 'edit-folder' &&
+    editKey !== null &&
+    liveGrant?.folder !== folder &&
+    autoEditOver !== editKey &&
+    (capabilityState.known ? capabilityState.directEdit : capabilityState.reason === 'loading')
   useEffect(() => {
     const current = session?.id && folder ? `${session.id}\u0000${folder}` : null
     for (const key of autoEditAttempted.current) {
@@ -188,11 +208,7 @@ export function useCoworkEditAuthority({
   useEffect(() => {
     const sid = session?.id
     if (!sid || !folder || access !== 'edit-folder' || liveGrant) return
-    if (
-      !capabilityState.known ||
-      !capabilityState.directEdit ||
-      useCoworkActiveWork.getState().blockingKind(sid)
-    ) return
+    if (!capabilityState.known || !capabilityState.directEdit || busy) return
     const key = `${sid}\u0000${folder}`
     if (autoEditAttempted.current.has(key)) return
     autoEditAttempted.current.add(key)
@@ -238,12 +254,15 @@ export function useCoworkEditAuthority({
         })
       } finally {
         done()
+        // Not for a session that was left: this is about the one in view.
+        if (autoEditAttempted.current.has(key)) setAutoEditOver(key)
       }
     })()
   }, [
     session?.id,
     folder,
     access,
+    busy,
     liveGrant,
     capabilityState.known,
     capabilityState.known && capabilityState.directEdit,
@@ -387,6 +406,7 @@ export function useCoworkEditAuthority({
     [fileDiffs, git.status]
   )
   return {
+    awaitsGrant,
     authorizeManagedWorktree,
     authorizeDirectEdit,
     returnToReviewOnly,

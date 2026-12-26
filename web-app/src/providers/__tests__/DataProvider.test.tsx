@@ -639,6 +639,42 @@ describe('DataProvider', () => {
     expect(sent()).toEqual({ anthropic: 'anthropic', 'my-proxy': 'anthropic', openai: 'openai' })
   })
 
+  // The local API server forwards to the provider itself and has no other way
+  // to know that a model answers over the Responses API only.
+  it('registers which models are served over the Responses API', async () => {
+    const fetched = [
+      {
+        provider: 'gateway',
+        active: true,
+        models: [
+          { id: 'chosen', apiFormat: 'responses' },
+          { id: 'found', apiFormat: 'auto', detectedApiFormat: 'responses' },
+          { id: 'gpt-5-codex' },
+          { id: 'plain' },
+          { id: 'chat', apiFormat: 'chat', detectedApiFormat: 'responses' },
+        ],
+        custom_header: [],
+        base_url: 'https://g',
+      },
+      { provider: 'openai', active: true, models: [{ id: 'gpt-4' }], custom_header: [], base_url: 'https://api.openai.com/v1' },
+    ]
+    hubState.getProviders.mockResolvedValue(fetched)
+    h.providers = fetched
+    render(<DataProvider />)
+    const sent = () =>
+      Object.fromEntries(
+        h.invoke.mock.calls
+          .filter((c) => c[0] === 'register_provider_config')
+          .map((c) => {
+            const r = (c[1] as { request: { provider: string; responses_models?: string[] } }).request
+            return [r.provider, r.responses_models]
+          })
+      )
+    await waitFor(() => expect(Object.keys(sent())).toHaveLength(2))
+    // OpenAI itself serves its models over both.
+    expect(sent()).toEqual({ gateway: ['chosen', 'found', 'gpt-5-codex'], openai: [] })
+  })
+
   it('does not re-send an unchanged provider when the providers list changes', async () => {
     const fetched = [
       { provider: 'diffed', active: true, models: [{ id: 'm' }], custom_header: [], base_url: 'https://d' },

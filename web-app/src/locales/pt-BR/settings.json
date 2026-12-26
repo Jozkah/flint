@@ -1008,13 +1008,14 @@
       },
       "error": "Falha na ação: {{reason}}",
       "headline": {
+        "approval": "Aguardando sua aprovação",
         "planning": "Planejando o trabalho",
         "working": "Em andamento: {{done}} de {{total}} tarefas concluídas",
         "attention_one": "Requer sua atenção: {{count}} tarefa está esperando por você",
         "attention_other": "Requer sua atenção: {{count}} tarefas estão esperando por você",
         "attention_many": "Requer sua atenção: {{count}} tarefas estão esperando por você",
         "review": "Pronta para sua revisão",
-        "merging": "Juntando os resultados",
+        "merging": "Aguardando as alterações serem aplicadas",
         "paused": "Pausada: {{done}} de {{total}} tarefas concluídas",
         "interrupted": "Parou quando o app fechou: {{done}} de {{total}} tarefas concluídas",
         "done": "Tudo concluído",
@@ -1024,6 +1025,7 @@
       },
       "progressLabel": "{{done}} de {{total}} tarefas concluídas",
       "planning": "Planejando… aguardando o plano do coordenador.",
+      "planWaits": "O coordenador pede sua aprovação na conversa dele. Se ela foi interrompida, pressione “{{action}}” lá e ele perguntará de novo.",
       "group": {
         "needsYou": "Precisa de você",
         "working": "Em andamento",
@@ -1045,7 +1047,8 @@
         "skipped": "Pulada",
         "resolving": "Resolvendo um conflito",
         "verifyBlocked": "Concluída, mas a verificação não conseguiu decidir",
-        "waitingSkipped": "Aguardando {{tasks}}, que foi pulada"
+        "waitingSkipped": "Aguardando {{tasks}}, que foi pulada",
+        "notStarted": "Não foi possível iniciar"
       },
       "row": {
         "open": "Abrir",
@@ -1059,12 +1062,12 @@
       "detailBranch": "Os resultados são reunidos em {{branch}}",
       "statusWord": {
         "draft": "Iniciando",
-        "planned": "Iniciando",
+        "planned": "Aguardando sua aprovação",
         "approved": "Iniciando",
         "running": "Em andamento",
         "paused": "Pausada",
         "reviewing": "Pronta para revisar",
-        "merging": "Mesclando",
+        "merging": "Pronta para revisar",
         "done": "Concluída",
         "failed": "Falhou",
         "cancelled": "Cancelada",
@@ -1089,13 +1092,16 @@
           "noOutput": "Nada foi escrito.",
           "stoppedPlain": "Parou sem terminar.",
           "finishedNoFiles": "Concluiu sem alterar nenhum arquivo.",
+          "checkFailed": "Não passou na verificação.",
           "working_one": "Em andamento: {{count}} etapa até agora.",
           "working_other": "Em andamento: {{count}} etapas até agora.",
           "working_many": "Em andamento: {{count}} etapas até agora.",
           "starting": "Acabou de começar.",
           "conflict": "Concluiu, mas as alterações conflitam com o que outras tarefas escreveram.",
           "waiting": "Aguardando {{tasks}} terminar primeiro.",
+          "notStarted": "Não foi possível iniciar.",
           "queued": "Começa assim que houver espaço.",
+          "planned": "Começa quando você aprovar o plano.",
           "needsInput": "Pausada: ela fez uma pergunta a você.",
           "needsApproval": "Pausada: precisa da sua aprovação para continuar.",
           "skipped": "Pulada.",
@@ -1128,6 +1134,7 @@
         },
         "next": {
           "retry": "Tente de novo e diga o que ela deve fazer de outra forma.",
+          "start": "Tente de novo. Se falhar outra vez, o motivo acima diz o que está impedindo.",
           "conflict": "Abra a conversa e peça que ela refaça com base nos resultados mais recentes, ou pule-a.",
           "open": "Ela usou todas as tentativas. Abra a conversa para ver onde travou, ou pule-a.",
           "answer": "Abra a conversa e responda à pergunta dela.",
@@ -1235,6 +1242,7 @@
         "fix": "Corrigir automaticamente",
         "retry": "Executar verificações de novo",
         "reviewAnyway": "Revisar mesmo assim",
+        "proposeAnyway": "Criar a proposta mesmo assim",
         "reviewWarning": "As verificações finais falharam. Revise as alterações levando isso em conta."
       },
       "recheck": {

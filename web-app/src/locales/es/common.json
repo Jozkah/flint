@@ -1267,7 +1267,7 @@
     "stoppedSteps": "Se detuvo en {{max}} pasos. El agente no ha terminado.",
     "keepGoing": "Continuar",
     "stoppedTokens": "Detenido: esta solicitud usó su asignación de {{max}} tokens. Continuar inicia una nueva asignación.",
-    "stoppedWindow": "Detenido antes de enviar: la conversación ya no cabe en la ventana de contexto del modelo ({{detail}}). Si el modelo admite más, aumenta Max Context Tokens en la configuración del modelo del asistente; si no, inicia una nueva sesión.",
+    "stoppedWindow": "Detenido antes de enviar: la conversación ya no cabe en la ventana de contexto del modelo ({{detail}}).",
     "compact": "Compactar",
     "compacting": "Compactando…",
     "compactFailed": "Aún no hay nada que compactar.",

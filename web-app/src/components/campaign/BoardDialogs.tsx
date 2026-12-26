@@ -63,6 +63,7 @@ export function BoardDialogs({
 }: Props) {
   const { t } = useTranslation()
   const changesTask = panel?.kind === 'diff' ? panel.task : null
+  const gateFailed = panel?.kind === 'changes' && panel.gateFailed
   return (
     <>
       <Dialog open={panel?.kind === 'note'} onOpenChange={(o) => !o && onClose()}>
@@ -161,7 +162,7 @@ export function BoardDialogs({
               {t('settings:campaigns.board.changes.title')}
             </DialogTitle>
             <DialogDescription>
-              {panel?.kind === 'changes' && panel.gateFailed
+              {gateFailed
                 ? t('settings:campaigns.board.gate.reviewWarning')
                 : t('settings:campaigns.board.changes.body')}
             </DialogDescription>
@@ -183,10 +184,18 @@ export function BoardDialogs({
                 data-testid="campaign-changes-continue"
                 onClick={() => {
                   onClose()
-                  onPrimary()
+                  if (!gateFailed) return onPrimary()
+                  void run(
+                    () => actions.proposeAnyway(campaign.id),
+                    t('settings:campaigns.board.review.proposal')
+                  )
                 }}
               >
-                {t('settings:campaigns.board.changes.continue')}
+                {t(
+                  gateFailed
+                    ? 'settings:campaigns.board.gate.proposeAnyway'
+                    : 'settings:campaigns.board.changes.continue'
+                )}
               </Button>
             </DialogFooter>
           )}
@@ -202,9 +211,10 @@ export function BoardDialogs({
             </DialogDescription>
           </DialogHeader>
           <p className="text-xs text-muted-foreground">
-            {panel?.kind === 'review' && panel.command
-              ? t('settings:campaigns.board.review.command', { command: panel.command })
-              : t('settings:campaigns.board.review.noCommand')}
+            {panel?.kind === 'review' &&
+              (panel.command
+                ? t('settings:campaigns.board.review.command', { command: panel.command })
+                : t('settings:campaigns.board.review.noCommand'))}
           </p>
           <DialogFooter>
             <Button

@@ -1350,6 +1350,15 @@ impl Runner {
         }
     }
 
+    /// Remove a session nothing ran in, and its worktree. One that holds work
+    /// after all is only taken out of memory.
+    pub async fn drop_session(&self, id: &str) {
+        let Some(live) = self.get(id) else { return };
+        if self.send(&live, |reply| Cmd::Delete { force: false, reply }).await.is_err() {
+            self.close_session(id).await;
+        }
+    }
+
     /// One tool-free model call through the server's own provider path. The
     /// model is `model` or the server's default; returns the reply text and
     /// the tokens it cost (the provider's count, else an estimate).
@@ -1359,7 +1368,7 @@ impl Runner {
         model: Option<&str>,
         name: &str,
         mut request: Value,
-    ) -> Result<(String, u64), String> {
+    ) -> Result<Asked, String> {
         let flags = SessionFlags {
             auto_approve: false,
             plan: true,
@@ -1381,7 +1390,7 @@ impl Runner {
         let asked = request.get("model").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
         let model_id = if asked.is_empty() { agent.model.clone() } else { asked };
         request["model"] = json!(model_id);
-        let completion = crate::core::agent::r#loop::utility_completion(&agent.args, &model_id, name, &request)
+        let (completion, in_part) = crate::core::agent::r#loop::utility_completion(&agent.args, &model_id, name, &request)
             .await
             .map_err(|e| e.message().to_string())?;
         let reply = completion
@@ -1391,8 +1400,17 @@ impl Runner {
             .to_owned();
         let counted = completion.pointer("/usage/total_tokens").and_then(Value::as_u64);
         let tokens = counted.unwrap_or_else(|| ((request.to_string().len() + reply.len()) / 4) as u64);
-        Ok((reply, tokens))
+        Ok(Asked { reply, tokens, in_part })
     }
+}
+
+/// What a model answered to one call.
+pub struct Asked {
+    pub reply: String,
+    /// What it cost.
+    pub tokens: u64,
+    /// Something was left out of the request to make it fit its window.
+    pub in_part: bool,
 }
 
 /// A title a client set: no control characters, bounded, not empty.

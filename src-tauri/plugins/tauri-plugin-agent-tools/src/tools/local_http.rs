@@ -237,9 +237,66 @@ pub async fn local_http(args: &Value) -> String {
     }
 }
 
+/// The advice that goes with a page nothing answers for (see `browser`).
+pub(crate) const START_IT: &str = " Start the app first (a dev server run in the background with bash, say), wait until it is up, then call open again.";
+
+/// What to say of a server that does not answer where the shell is walled in:
+/// Windows lets nothing outside an AppContainer connect to a server inside of
+/// one. Told to start it and wait, a model did that for minutes.
+pub(crate) fn out_of_reach(text: String, walled_in: bool) -> String {
+    let unanswered = ["Nothing is answering at", "did not answer within", "could not connect to"];
+    if !walled_in || !text.starts_with("ERROR") || !unanswered.iter().any(|said| text.contains(said)) {
+        return text;
+    }
+    text.replace(START_IT, "")
+        + " On this computer nothing outside the sandbox can reach a server that `bash` started, so \
+           starting it that way does not help. Look at a page that is made of files with \
+           `screenshot` and its path. For an app that needs a server, ask the user to start it in \
+           a terminal of their own."
+}
+
+/// Whether a server the shell of `ctx` starts is out of reach for the tools
+/// that run outside of the sandbox.
+pub(crate) fn walled_in(ctx: &crate::tools::ToolContext<'_>) -> bool {
+    ctx.sandbox && crate::tools::jail::backend() == crate::tools::jail::Backend::AppContainer
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_in_the_windows_sandbox_is_not_to_be_waited_for() {
+        let page = format!("ERROR: Nothing is answering at http://127.0.0.1:8080.{START_IT}");
+        let late = "ERROR: 127.0.0.1 did not answer within 15 seconds.".to_string();
+        for text in [&page, &late] {
+            assert_eq!(&out_of_reach(text.clone(), false), text);
+            let said = out_of_reach(text.clone(), true);
+            assert!(said.contains("does not help") && said.contains("`screenshot`"), "{said}");
+            assert!(!said.contains("wait until it is up"), "{said}");
+        }
+        // Another trouble, or a page that says such a thing, is left alone.
+        for text in ["ERROR: could not resolve x: no", "HTTP 200\nwe could not connect to it"] {
+            assert_eq!(out_of_reach(text.into(), true), text);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_tool_says_so_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let free = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", free.local_addr().unwrap());
+        drop(free);
+        let ctx = crate::tools::ToolContext::new(dir.path(), dir.path(), &[]);
+        let walls = crate::tools::jail::backend() == crate::tools::jail::Backend::AppContainer;
+        for (ctx, walled) in [(ctx.clone(), walls), (ctx.with_sandbox(false), false)] {
+            let args = serde_json::json!({ "url": url });
+            let tool = crate::tools::lookup("local_http").unwrap();
+            let (said, _) = crate::tools::handlers::execute_builtin(tool, &args, &ctx).await;
+            assert!(said.starts_with("ERROR"), "{said}");
+            assert_eq!(said.contains("does not help"), walled, "{said}");
+        }
+    }
     use serde_json::json;
 
     #[test]

@@ -38,12 +38,11 @@ describe('parseTextToolCalls', () => {
     ])
   })
 
-  it('refuses an unclosed function tag cut off mid-parameter', () => {
-    expect(
-      parseTextToolCalls(
-        '<tool_call><function=write><parameter=path>a</parameter><parameter=content>half'
-      )
-    ).toBeNull()
+  it('never takes a function tag cut off mid-parameter for a whole one', () => {
+    const out = parseTextToolCalls(
+      '<tool_call><function=write><parameter=path>a</parameter><parameter=content>half'
+    )
+    expect(out?.calls).toEqual([{ name: 'write', args: '{"path":"a"' }])
   })
 
   it('accepts an unclosed tool_call that ended on </function>', () => {

@@ -207,6 +207,7 @@ pub(super) async fn print_event(
                 command,
                 diff,
                 prompt_kind,
+                reason,
                 ..
             } = *event
             {
@@ -233,7 +234,7 @@ pub(super) async fn print_event(
                     return;
                 }
                 let decision =
-                    prompt_permission(&request_id, tool_name, capability, detail, prompt_kind == "secret").await;
+                    prompt_permission(&request_id, tool_name, capability, detail, prompt_kind == "secret", reason).await;
                 if let Some(sender) = registry.lock().await.remove(&request_id) {
                     let _ = sender.send(decision);
                 }
@@ -370,7 +371,7 @@ pub(super) async fn print_event(
                 return;
             }
             let decision =
-                prompt_permission(&request_id, tool_name, capability, detail, prompt_kind == "secret").await;
+                prompt_permission(&request_id, tool_name, capability, detail, prompt_kind == "secret", reason).await;
             if let Some(sender) = registry.lock().await.remove(&request_id) {
                 let _ = sender.send(decision);
             }
@@ -417,6 +418,8 @@ pub(super) async fn prompt_permission(
     // A write the credential scan flagged: "write anyway" for this one write,
     // and it is never put off to be answered later.
     secret: bool,
+    // Why a call that would otherwise have run is asked about.
+    reason: Option<String>,
 ) -> PermissionDecision {
     let request_id = request_id.to_string();
     // What the human approves must be what runs: no escape or carriage return
@@ -425,9 +428,11 @@ pub(super) async fn prompt_permission(
     let capability = display_safe::display_safe(&capability).into_owned();
     let detail = display_safe::display_safe(&detail).into_owned();
     if !crate::core::agent::r#loop::stdin_is_terminal() {
-        eprintln!("{}", color::paint("33", format_args!("[permission] auto-denied {capability} via '{tool_name}' (non-interactive)")));
-        crate::core::agent::r#loop::mark_unattended_denial(&request_id);
-        return PermissionDecision::Deny;
+        let decision = crate::core::agent::r#loop::answer_unattended(&request_id, reason.as_deref());
+        if decision == PermissionDecision::Deny {
+            eprintln!("{}", color::paint("33", format_args!("[permission] auto-denied {capability} via '{tool_name}' (non-interactive)")));
+        }
+        return decision;
     }
     tokio::task::spawn_blocking(move || {
         if secret {
@@ -545,6 +550,7 @@ pub(super) async fn resolve_permission_silently(
         path,
         command,
         prompt_kind,
+        reason,
         ..
     } = ev
     else {
@@ -560,7 +566,7 @@ pub(super) async fn resolve_permission_silently(
         .or_else(|| path.map(|p| format!(" on {p}")))
         .unwrap_or_default();
     let decision =
-        prompt_permission(&request_id, tool_name, capability, detail, prompt_kind == "secret").await;
+        prompt_permission(&request_id, tool_name, capability, detail, prompt_kind == "secret", reason).await;
     if let Some(sender) = registry.lock().await.remove(&request_id) {
         let _ = sender.send(decision);
     }

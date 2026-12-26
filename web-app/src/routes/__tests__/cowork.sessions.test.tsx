@@ -158,6 +158,7 @@ vi.mock('@/lib/coworkTransport', () => ({
       this.memoryBinding = binding
     }
     async refreshTools() {}
+    fitTools() {}
     measureContext() {
       return {
         categories: {
@@ -246,6 +247,11 @@ import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { Route } from '@/routes/cowork'
 import { getSandboxStatus } from '@/lib/agentTools'
 import { useMessageQueue } from '@/stores/message-queue-store'
+import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
+import { useDirectEditGrants } from '@/hooks/useDirectEditGrants'
+import { composerFor } from '@/lib/remote/composer'
+import { stageComposerDocs, unstageComposerDocs } from '@/lib/remote/queuedSend'
+import { useChatAttachments } from '@/hooks/useChatAttachments'
 
 const CoworkPage = (Route as any).component as () => React.ReactElement
 
@@ -553,6 +559,179 @@ describe('a run belongs to the session that started it', () => {
       expect.objectContaining({ stoppedBy: 'error', errorText: 'probe exploded' })
     )
     expect(h.runs).toHaveLength(0)
+  })
+})
+
+describe('a turn the app was closed under', () => {
+  /** What the last checkpoint of a session's first run kept of it. */
+  const cutOff = {
+    runId: 'gone',
+    startedAt: 1,
+    checkpointAt: 2,
+    baseCount: 0,
+    turns: [
+      { role: 'user', content: 'write the report' },
+      { role: 'tool', content: '', callId: 'c1', name: 'read', status: 'done', args: { path: 'a.md' }, result: 'notes' },
+      { role: 'assistant', content: 'The first half' },
+    ],
+  }
+  const only = (over: Record<string, unknown>) =>
+    act(() => {
+      useCoworkSessions.setState({ sessions: [seed('C', { turns: [], ...over })], currentId: 'C' })
+    })
+
+  it('is offered in a session that has nothing else yet', async () => {
+    await only({ inFlight: cutOff })
+    expect(screen.getByTestId('cowork-interrupted-turn')).toHaveTextContent('write the report')
+    expect(screen.queryByText('common:coworkEmpty.title')).toBeNull()
+  })
+
+  it('leaves the start screen to a session where nothing happened', async () => {
+    await only({})
+    expect(screen.getByText('common:coworkEmpty.title')).toBeInTheDocument()
+  })
+
+  it('does not hide input that was held back before anything ran', async () => {
+    await only({})
+    await act(() =>
+      useMessageQueue.getState().enqueue('C', { id: 'm1', text: 'and the tests', createdAt: 1, held: true })
+    )
+    expect(screen.getByTestId('cowork-held-input')).toHaveTextContent('and the tests')
+  })
+
+  // The new run's first checkpoint took its place, and its work was gone.
+  it('stays part of the conversation when the user just writes on', async () => {
+    await only({ inFlight: cutOff })
+    const run = await startRunIn('C')
+    const sent = JSON.stringify(run.opts.messages)
+    expect(sent).toContain('write the report')
+    expect(sent).toContain('notes')
+    expect(sent).toContain('The first half')
+    expect(JSON.stringify(run.opts.messages.at(-1))).toContain('do the thing')
+    // What to do next is for the user to say, and that is what they just did.
+    expect(sent).toContain('was interrupted')
+    expect(sent).not.toContain('Continue the task')
+    const session = useCoworkSessions.getState().sessions[0]
+    expect(session.turns.map((t) => t.content)).toEqual(
+      expect.arrayContaining(['write the report', 'The first half'])
+    )
+    expect(session.inFlight?.runId).not.toBe('gone')
+  })
+})
+
+describe('a message that waits in the queue', () => {
+  const wait = (sid: string, text: string) =>
+    act(() => useMessageQueue.getState().enqueue(sid, { id: 'm1', text, createdAt: 1 }))
+  const queued = (sid: string) =>
+    useMessageQueue.getState().getQueue(sid).map((m) => [m.text, m.held === true])
+
+  /** Session C works in a copy of its own; what the platform allows is `capability`. */
+  const inItsOwnCopy = (
+    capability: ReturnType<typeof useDirectEditGrants.getState>['capability']
+  ) =>
+    act(() => {
+      useDirectEditGrants.setState({
+        capability,
+        bySession: { C: { sessionId: 'C', folder: '/wt', grantId: 'g' } },
+      })
+      const copy = { path: '/wt', branch: 'b', sourceRoot: '/repo', uncommittedAtCreation: [] }
+      useCoworkWorktrees.setState({ bySession: { C: copy as never } })
+      useCoworkSessions.setState({
+        sessions: [seed('C', { folder: '/repo', access: 'managed-worktree' })],
+        currentId: 'C',
+      })
+    })
+  const allowed = { known: true, directEdit: true, managedWorktree: true } as const
+
+  // Seen live: a campaign's assignment was gone at the start of the app, and
+  // the campaign waited for a run that never began.
+  it('is not used up before the session can write to its own copy', async () => {
+    await inItsOwnCopy({ known: false, reason: 'loading' })
+    await wait('C', 'your task')
+    await act(async () => composerFor('cowork', 'C')!.send('from the phone'))
+    expect(h.runs).toHaveLength(0)
+    expect(queued('C')).toEqual([['your task', false], ['from the phone', false]])
+
+    await act(() => useDirectEditGrants.setState({ capability: allowed }))
+    await waitFor(() => expect(h.runs).toHaveLength(1))
+    expect(JSON.stringify(h.runs[0].opts.messages)).toContain('your task')
+    expect(queued('C')).toEqual([['from the phone', false]])
+  })
+
+  it('keeps the documents a phone sent with it', async () => {
+    await inItsOwnCopy({ known: false, reason: 'loading' })
+    const plan = { type: 'document', path: '/up/plan.md', name: 'plan.md' } as never
+    const own = { type: 'document', path: '/mine.md', name: 'mine.md' } as never
+    act(() => useChatAttachments.getState().setAttachments('C', () => [own]))
+    // As the phone's request does it: staged, sent, taken back.
+    stageComposerDocs('C', [plan])
+    await act(async () => composerFor('cowork', 'C')!.send('read this'))
+    unstageComposerDocs('cowork', 'C')
+    const [waiting] = useMessageQueue.getState().getQueue('C')
+    expect(waiting.attachments).toEqual({ files: [], docs: [plan] })
+    expect(useChatAttachments.getState().getAttachments('C')).toEqual([own])
+    act(() => useChatAttachments.getState().setAttachments('C', () => []))
+  })
+
+  it('goes behind a run that began in the same moment', async () => {
+    await act(async () => {
+      screen.getByTestId('submit').click()
+      useMessageQueue.getState().enqueue('A', { id: 'm1', text: 'and the tests', createdAt: 1 })
+    })
+    await waitFor(() => expect(h.runs).toHaveLength(1))
+    expect(queued('A')).toEqual([['and the tests', false]])
+    await settle(h.runs[0])
+    await waitFor(() => expect(h.runs).toHaveLength(2))
+    expect(JSON.stringify(h.runs[1].opts.messages.at(-1))).toContain('and the tests')
+  })
+
+  it('goes behind a run that was only being prepared when it was taken', async () => {
+    await inItsOwnCopy(allowed)
+    const { check } = useCoworkWorktrees.getState()
+    let ready = () => {}
+    const looked = vi.fn(() => new Promise<null>((r) => (ready = () => r(null))))
+    const both: (() => void)[] = []
+    useCoworkWorktrees.setState({
+      check: () => {
+        const answer = looked()
+        both.push(ready)
+        return answer
+      },
+    })
+    try {
+      await userEvent.click(screen.getByTestId('submit'))
+      await wait('C', 'and the tests')
+      await waitFor(() => expect(looked).toHaveBeenCalledTimes(2))
+      await act(async () => both.forEach((answer) => answer()))
+      await waitFor(() => expect(h.runs).toHaveLength(1))
+      expect(JSON.stringify(h.runs[0].opts.messages.at(-1))).toContain('do the thing')
+      expect(queued('C')).toEqual([['and the tests', false]])
+    } finally {
+      useCoworkWorktrees.setState({ check })
+    }
+  })
+
+  it('is held back for the user when it cannot be sent', async () => {
+    const model = { provider: 'llamacpp', id: 'no-tools' }
+    h.models.providers[0].models.push({ id: 'no-tools', capabilities: [] })
+    try {
+      await act(() => {
+        useCoworkSessions.setState({ sessions: [seed('C', { model })], currentId: 'C' })
+      })
+      await wait('C', 'and the tests')
+      await waitFor(() => expect(h.toast.error).toHaveBeenCalled())
+      expect(h.runs).toHaveLength(0)
+      expect(queued('C')).toEqual([['and the tests', true]])
+      expect(screen.getByTestId('cowork-held-input')).toHaveTextContent('and the tests')
+      // The same for one a phone sends at once: there is no composer to give it back to.
+      const picture = { type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,AA==' }
+      await act(async () => composerFor('cowork', 'C')!.send('from the phone', [picture]))
+      await waitFor(() => expect(queued('C')).toHaveLength(2))
+      expect(queued('C')[1]).toEqual(['from the phone', true])
+      expect(useMessageQueue.getState().getQueue('C')[1].attachments?.files).toEqual([picture])
+    } finally {
+      h.models.providers[0].models.pop()
+    }
   })
 })
 

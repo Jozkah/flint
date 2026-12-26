@@ -770,6 +770,7 @@ fn provider_config_from_section(section: ProviderSection) -> ProviderConfig {
         custom_headers: Vec::new(),
         models: section.models,
         api_type: section.api_type,
+        responses_models: Vec::new(),
         stored_credentials: StoredCredentials::Withheld,
     }
 }
@@ -912,15 +913,17 @@ fn provider_from_json(p: &serde_json::Value) -> Option<ProviderConfig> {
             })
         });
 
-    let models = p
-        .get("models")
-        .and_then(|m| m.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|m| m.get("id").and_then(|id| id.as_str()).map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
+    let listed = p.get("models").and_then(|m| m.as_array()).map(Vec::as_slice).unwrap_or_default();
+    let text = |m: &serde_json::Value, key: &str| m.get(key).and_then(|v| v.as_str()).map(String::from);
+    let models = listed.iter().filter_map(|m| text(m, "id")).collect();
+    // As the app's `resolveApiFormat` weighs them: the user's choice, then what
+    // a past request proved.
+    let over_responses = |m: &serde_json::Value| {
+        let chosen = text(m, "apiFormat").filter(|format| format != "auto");
+        chosen.or_else(|| text(m, "detectedApiFormat")).as_deref() == Some("responses")
+    };
+    let responses_models =
+        listed.iter().filter(|m| over_responses(m)).filter_map(|m| text(m, "id")).collect();
 
     let api_type = p
         .get("api_type")
@@ -936,6 +939,7 @@ fn provider_from_json(p: &serde_json::Value) -> Option<ProviderConfig> {
         custom_headers: Vec::new(),
         models,
         api_type,
+        responses_models,
         stored_credentials: StoredCredentials::Allowed,
     })
 }
@@ -965,6 +969,7 @@ fn apply_overrides(
                     custom_headers: Vec::new(),
                     models: Vec::new(),
                     api_type: None,
+                    responses_models: Vec::new(),
                     stored_credentials: StoredCredentials::Allowed,
                 });
             // The override key is the user's own, set outside the project, so
@@ -1225,6 +1230,23 @@ mod tests {
             Some("https://api.anthropic.com/v1")
         );
         assert!(anthropic.models.iter().any(|m| m == "claude-sonnet-4-5"));
+    }
+
+    /// What the app talks to over the Responses API, a run here does too: the
+    /// user's choice first, then what the app found out.
+    #[test]
+    fn the_models_that_need_the_responses_api_are_taken_over() {
+        let models = serde_json::json!([
+            { "id": "chosen", "apiFormat": "responses" },
+            { "id": "found", "detectedApiFormat": "responses" },
+            { "id": "auto", "apiFormat": "auto", "detectedApiFormat": "responses" },
+            { "id": "overruled", "apiFormat": "chat", "detectedApiFormat": "responses" },
+            { "id": "chat", "detectedApiFormat": "chat" },
+            { "id": "plain" },
+        ]);
+        let config = provider_from_json(&serde_json::json!({ "provider": "mine", "models": models })).unwrap();
+        assert_eq!(config.models.len(), 6);
+        assert_eq!(config.responses_models, ["chosen", "found", "auto"]);
     }
 
     #[test]

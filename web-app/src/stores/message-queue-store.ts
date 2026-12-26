@@ -38,6 +38,11 @@ export type QueuedMessage = {
   phone?: boolean
   /** Sent with the text, through the conversation's composer. Never steering. */
   attachments?: QueuedAttachments
+  /**
+   * Sent while its session was opening: it goes as soon as that is done, also when
+   * nobody looks at the session any more (`CampaignRunHost`).
+   */
+  opening?: boolean
 }
 
 export type QueuedMessageSender = {

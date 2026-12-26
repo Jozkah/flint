@@ -40,6 +40,10 @@ pub struct ProviderConfig {
     /// the provider's native API.
     #[serde(default)]
     pub api_type: Option<String>,
+    /// The `models` an OpenAI-style provider serves over the Responses API: set
+    /// so by the user in the app, or found out there.
+    #[serde(default)]
+    pub responses_models: Vec<String>,
     /// Whether credentials kept outside this config -- the auth credential
     /// store and the OS keyring -- may be attached to
     /// requests for it. Never persisted: it is decided afresh each time the
@@ -88,6 +92,16 @@ impl ProviderConfig {
     /// secret it did not find inline in this config.
     pub fn may_use_stored_credentials(&self) -> bool {
         self.stored_credentials == StoredCredentials::Allowed
+    }
+
+    /// The wire API `model` is served over: the provider's own, but for a model
+    /// of an OpenAI-style provider that is on the Responses API only.
+    pub fn api_type_for(&self, model: &str) -> Option<&str> {
+        let openai_style = matches!(self.api_type.as_deref(), None | Some("openai"));
+        if openai_style && self.responses_models.iter().any(|m| m == model) {
+            return Some("openai-responses");
+        }
+        self.api_type.as_deref()
     }
 
     pub fn bearer_key_chain(&self) -> Vec<String> {

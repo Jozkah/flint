@@ -1,4 +1,6 @@
+import type { UIMessage } from 'ai'
 import type { StateCreator } from 'zustand'
+import { isAppNote } from '@/lib/appNotes'
 import { useUsageStats } from '@/stores/usage-stats-store'
 import type { CoworkTurn } from '@/types/coworkSession'
 import { stamped, withStoredTimes } from '@/lib/coworkSessionStamps'
@@ -73,14 +75,16 @@ export const createTurnsSlice: StateCreator<
     set((s) => ({
       sessions: s.sessions.map((x) => {
         if (x.id !== id) return x
-        const lastIndexOfUser = (roles: { role: string }[]) => {
-          for (let i = roles.length - 1; i >= 0; i--) {
-            if (roles[i].role === 'user') return i
-          }
-          return -1
-        }
-        const lastTurn = lastIndexOfUser(x.turns)
-        const lastMessage = lastIndexOfUser(x.messages)
+        const lastTurn = x.turns.map((turn) => turn.role).lastIndexOf('user')
+        const asked = x.turns[lastTurn]?.content
+        // A note the app wrote into the run has no row, and goes with it. Below
+        // its row's words a request may say what the model has to know besides.
+        const hasRow = (m: UIMessage) =>
+          !isAppNote(m) ||
+          m.parts.some((p) => p.type === 'text' && `${p.text}\n`.startsWith(`${asked}\n`))
+        const lastMessage = x.messages
+          .map((m) => m.role === 'user' && hasRow(m))
+          .lastIndexOf(true)
         if (lastTurn < 0 || lastMessage < 0) return x
         return {
           ...x,

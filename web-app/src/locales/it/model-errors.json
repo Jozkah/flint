@@ -43,6 +43,8 @@
   "serverStartModelFailed": "Impossibile avviare il modello",
   "serverStartFailed": "Impossibile avviare il server",
   "azureEndpointMissing": "Nessun endpoint configurato per {{provider}}. Imposta l'URL di base in Impostazioni > Provider di modelli.",
+  "unreadableReply": "Il modello ha scritto più volte risposte che il suo server non è riuscito a leggere. Riprova o cambia modello.",
+  "modelNotOffered": "Questo servizio non offre (o non offre più) {{model}}, oppure la tua chiave non vi ha accesso. Scegli un altro modello o aggiorna l'elenco dei modelli in Impostazioni > Provider di modelli.",
   "emptyReply": "Il modello ha terminato senza restituire una risposta. Prova a rigenerarla o controlla le impostazioni del provider.",
   "gpuCrashCpuFallbackTitle": "Il driver della GPU si è bloccato",
   "gpuCrashCpuFallbackQuestion": "Il driver della GPU si è bloccato durante il caricamento di questo modello. Caricarlo sulla CPU? Sarà più lento.",

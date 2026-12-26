@@ -86,6 +86,22 @@ fn note_non_posix_shell_amends_only_the_description() {
     assert_eq!(noted["function"]["name"], "bash");
 }
 
+/// With Git installed the unconfined shell is bash, and the description opened
+/// with "Runs one POSIX shell command." and closed with the opposite: models
+/// went by the first, and every command they chained failed.
+#[test]
+fn note_non_posix_shell_takes_back_what_the_description_opens_with() {
+    let posix = crate::tools::schema::POSIX_SHELL_LINE;
+    let bash = json!({
+        "type": "function",
+        "function": { "name": "bash", "description": format!("{posix} It starts in the workspace.") }
+    });
+    let noted = note_non_posix_shell(bash);
+    let desc = noted["function"]["description"].as_str().unwrap();
+    assert!(!desc.contains("POSIX shell command"), "{desc}");
+    assert!(desc.starts_with("Runs one Windows PowerShell 5.1 command, not bash. It starts in"), "{desc}");
+}
+
 /// Session 8411d403's audit: a push the user had allowed was written as
 /// an open "prompt", with empty run and call ids, under the tool name
 /// "git" -- the same text as the `git remote get-url` asked before it.
@@ -432,6 +448,30 @@ async fn a_tool_call_journals_its_agent_and_refuses_an_identity_that_is_not_one(
     let child = of("by-child.txt");
     assert_eq!((child.id.as_str(), child.label.as_str()), ("agent:explorer", "Explorer"));
     assert_eq!(child.invocation.as_deref(), Some("inv-1"));
+
+    // Whatever crashes on the way to the tool, the app gets an answer.
+    let crash = json!({"path": "by-main.txt", "crash": "on the way"});
+    let err = execute_tool(
+        df.clone(),
+        t1.into(),
+        None,
+        "read".into(),
+        crash,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect_err("it crashed");
+    assert!(err.to_string().contains("the tool 'read' crashed inside Flint (on the way)"), "{err}");
 
     // Not an agent: refused, and nothing written.
     let err = execute_tool(
@@ -959,6 +999,17 @@ async fn the_windows_shell_edits_only_authorized_folders() {
     assert!(repo.join("in-repo.txt").exists(), "the authorized folder was not writable");
     assert!(extra.join("in-extra.txt").exists(), "the extra folder was not writable");
     assert!(!sibling.join("in-sibling.txt").exists(), "a folder beside them was written");
+    // The `.jan` Flint put there is no obstacle to a program walking the folder.
+    let walked = bash(
+        format!("Get-ChildItem -Recurse \"{}\"", fwd(&repo)),
+        Some(repo.to_string_lossy().into()),
+        Some(grant.clone()),
+    )
+    .await
+    .expect("runs");
+    assert!(repo.join(".jan").is_dir());
+    assert!(walked.content.contains("in-repo.txt"), "{}", walked.content);
+    assert!(walked.content.contains("[exit 0]"), "{}", walked.content);
 
     // Review only: the sibling attached, no grant.
     direct_edit_revoke(grant).await;
@@ -1774,12 +1825,13 @@ async fn a_granted_folder_becomes_readable_for_the_retried_call_only() {
         Some("read the notes".into()),
         None,
         None,
+        None,
     )
     .await
     .unwrap();
     let display = match prepared {
         AccessPrepareResult::Ok { prepared } => prepared.display,
-        AccessPrepareResult::Refused { message, .. } => panic!("refused: {message}"),
+        other => panic!("not offered: {other:?}"),
     };
     let grant = access_grant(
         df.clone(),
@@ -1845,6 +1897,56 @@ async fn a_granted_folder_becomes_readable_for_the_retried_call_only() {
     let _ = std::fs::remove_dir_all(&repo);
 }
 
+/// Seen live: `\\nnight530` for `\\night530`. "The attached folder is mounted
+/// read-only", it was told, which was not so. It asked for access to the right path,
+/// and the person was asked for what they had allowed long before.
+#[tokio::test]
+async fn a_mistyped_folder_is_told_from_one_that_may_not_be_changed() {
+    let thread: &str = &unique_thread("a_mistyped_folder");
+    let data = unique_data_folder();
+    let df = data.to_string_lossy().to_string();
+    let repo = repo_outside_tmp("night530");
+    std::fs::create_dir_all(repo.join("test")).unwrap();
+    std::fs::write(repo.join("test/a.js"), "one\n").unwrap();
+    let shown = repo.to_string_lossy().to_string();
+    let grant = direct_edit_authorize(df.clone(), thread.into(), shown.clone(), None, None).await.unwrap();
+    let typo = shown.replace("night530", "nnight530");
+    let write = |path: String, grant: Option<String>| {
+        execute_tool(
+            df.clone(), thread.into(), None, "write".into(), json!({"path": path, "content": "two\n"}), None, None,
+            Some(shown.clone()), grant, None, None, None, None, None, None, None,
+        )
+    };
+    let said = format!("{:?}", write(format!("{typo}/test/a.js"), Some(grant.clone())).await.expect_err("no such folder"));
+    assert!(!said.contains("read-only"), "{said}");
+    let meant = crate::access::display_path(&repo.join("test").join("a.js"));
+    assert!(said.contains(&meant.replace('\\', "\\\\")) || said.contains(&meant), "{said}");
+    // Without the right to edit it is read-only, as before.
+    let said = format!("{:?}", write(format!("{shown}/test/a.js"), None).await.expect_err("read-only"));
+    assert!(said.contains("read-only"), "{said}");
+
+    let ask = |path: &str, mode: &str, grant: Option<String>| {
+        access_prepare(df.clone(), thread.into(), path.to_string(), Some(mode.into()), Some("to add a test".into()), None, grant, None)
+    };
+    for mode in ["write", "read"] {
+        match ask(&format!("{shown}/test/a.js"), mode, Some(grant.clone())).await.unwrap() {
+            AccessPrepareResult::Held { model_result } => {
+                assert!(model_result.contains("\"granted\"") && model_result.contains("typo"), "{model_result}")
+            }
+            other => panic!("{mode}: {other:?}"),
+        }
+    }
+    // What it does not have is still asked for: another folder, and with no right to edit.
+    let other = repo_outside_tmp("other");
+    let elsewhere = ask(&other.to_string_lossy(), "write", Some(grant)).await.unwrap();
+    assert!(matches!(elsewhere, AccessPrepareResult::Ok { .. }), "{elsewhere:?}");
+    let without = ask(&format!("{shown}/test/a.js"), "write", None).await.unwrap();
+    assert!(matches!(without, AccessPrepareResult::Ok { .. }), "{without:?}");
+    for dir in [&data, &repo, &other] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 #[tokio::test]
 async fn access_prepare_refuses_the_home_directory_without_prompting() {
     let thread: &str = &unique_thread("access_prepare_refuses_home");
@@ -1858,6 +1960,7 @@ async fn access_prepare_refuses_the_home_directory_without_prompting() {
         Some("look around".into()),
         None,
         None,
+        None,
     )
     .await
     .unwrap();
@@ -1866,7 +1969,7 @@ async fn access_prepare_refuses_the_home_directory_without_prompting() {
             assert_eq!(code, "home_directory");
             assert!(model_result.contains("Do not repeat"));
         }
-        AccessPrepareResult::Ok { .. } => panic!("the home directory was offered"),
+        other => panic!("the home directory was offered: {other:?}"),
     }
     let _ = std::fs::remove_dir_all(&data);
 }
@@ -2181,4 +2284,12 @@ async fn git_read_is_reported_for_children_and_never_in_the_main_list() {
     assert!(!names(&got.schemas).contains(&"git_read".to_string()));
     assert_eq!(names(&got.child_schemas), ["git_read"]);
     assert_eq!(serde_json::to_value(&got).unwrap()["childSchemas"][0]["function"]["name"], "git_read");
+}
+
+/// A refusal that does not say what is wrong is sent again as it was.
+#[test]
+fn a_call_that_cannot_be_read_is_refused_with_the_reason() {
+    let bash = crate::tools::lookup("bash").unwrap();
+    let said = unreadable_call(bash, &serde_json::json!({ "command": "echo 'open" }), Path::new("."));
+    assert!(said.contains("file, command or destination (unbalanced quotes in command), so"), "{said}");
 }

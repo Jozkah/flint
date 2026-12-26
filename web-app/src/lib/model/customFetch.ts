@@ -11,6 +11,10 @@ import {
   filterDefaultSseEvents,
   sanitizeOpenAiToolCallSseEvents,
 } from '@/lib/sseEventTypeFilter'
+import { refusesItsReply, wordsOf } from '@/lib/runRetry'
+import { callsIn } from './callIds'
+import { wholeWhenItSaysSo } from './wholeReplies'
+import { notifySamplingStripped } from './refusedSettings'
 import {
   cleanUpstreamErrorMessage,
   describeTransportFailure,
@@ -20,6 +24,7 @@ import {
   withTransportDetail,
 } from './transportErrors'
 import {
+  imagesAllowed,
   isImageInputRejection,
   stripImagePartsInBody,
 } from './imageRejection'
@@ -48,6 +53,8 @@ export function createCustomFetch(
   filterNamedSseEvents = false
 ): typeof globalThis.fetch {
   const dispatch = parameters[DISPATCH_PARAM_KEY] as DispatchIdentity | undefined
+  // Told apart here already: what OpenRouter says of a call is kept by its id.
+  const callIds = new Set<string>()
 
   const prepareResponse = (res: Response): Response => {
     // OpenAI-compatible servers may interleave custom named SSE events (e.g.
@@ -56,21 +63,14 @@ export function createCustomFetch(
     // Opt-in only: Anthropic and the OpenAI Responses API use named SSE
     // events as their protocol, so filtering there blanks the whole stream.
     const contentType = res.headers.get('content-type') || ''
-    if (
-      filterNamedSseEvents &&
-      res.body &&
-      contentType.includes('text/event-stream')
-    ) {
-      return new Response(
-        sanitizeOpenAiToolCallSseEvents(filterDefaultSseEvents(res.body)),
-        {
-          status: res.status,
-          statusText: res.statusText,
-          headers: res.headers,
-        }
-      )
-    }
-    return res
+    if (!res.body || !contentType.includes('text/event-stream')) return res
+    const body = wholeWhenItSaysSo(res.body)
+    return new Response(
+      filterNamedSseEvents
+        ? sanitizeOpenAiToolCallSseEvents(filterDefaultSseEvents(body), callIds)
+        : body,
+      { status: res.status, statusText: res.statusText, headers: res.headers }
+    )
   }
 
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -95,6 +95,7 @@ export function createCustomFetch(
           `Failed to parse request body as JSON: ${e instanceof Error ? e.message : String(e)}`
         )
       }
+      for (const id of callsIn(rawBody!)) callIds.add(id)
       init = { ...init, body: JSON.stringify(buildRequestBody(rawBody!, true, parameters, keepLlamacppOnly)) }
     }
 
@@ -128,13 +129,13 @@ export function createCustomFetch(
 
     let parsed: { error?: { message?: unknown; [k: string]: unknown } } | null =
       null
-    const contentType = res.headers.get('content-type') || ''
-    if (contentType.includes('json')) {
-      try {
-        parsed = JSON.parse(await res.clone().text())
-      } catch {
-        parsed = null
-      }
+    let body = ''
+    try {
+      body = await res.clone().text()
+      const contentType = res.headers.get('content-type') || ''
+      if (contentType.includes('json')) parsed = JSON.parse(body)
+    } catch {
+      parsed = null
     }
 
     const innerMessage =
@@ -160,7 +161,11 @@ export function createCustomFetch(
       })
     }
 
-    if (!innerMessage) return res
+    // What it says, in whichever shape: only OpenAI's own is `error.message`.
+    const said = innerMessage ?? wordsOf(body)
+    if (!said) return res
+    // Of what the model wrote: no picture and no setting is to blame for that.
+    const ofTheRequest = res.status < 500 && !refusesItsReply(body)
 
     // Image-rejection auto-retry: a model marked as having vision that has
     // none rejects any request carrying an image, and the image stays in the
@@ -168,21 +173,20 @@ export function createCustomFetch(
     // with each image replaced by a short note and tell the user why.
     if (
       rawBody &&
-      res.status >= 400 &&
-      res.status < 500 &&
-      isImageInputRejection(innerMessage) &&
+      ofTheRequest &&
+      isImageInputRejection(said) &&
       typeof init?.body === 'string'
     ) {
       // A fresh parse of what was sent, so rawBody keeps its images for the
       // sampling retry below.
       const textOnlyBody = JSON.parse(init.body) as Record<string, unknown>
-      if (stripImagePartsInBody(textOnlyBody) > 0) {
+      if (stripImagePartsInBody(textOnlyBody, imagesAllowed(said)) > 0) {
         const retry = await baseFetch(input, {
           ...init,
           body: JSON.stringify(textOnlyBody),
         })
         if (retry.ok) {
-          notifyImagesStripped(innerMessage)
+          notifyImagesStripped(said)
           return prepareResponse(retry)
         }
         // Retry also failed — fall through to surface the cleaned original error.
@@ -197,9 +201,8 @@ export function createCustomFetch(
     // and the request looked like a chat completion / messages POST.
     if (
       rawBody &&
-      res.status >= 400 &&
-      res.status < 500 &&
-      isSamplingParamRejection(innerMessage) &&
+      ofTheRequest &&
+      isSamplingParamRejection(said) &&
       Object.keys(parameters).length > 0
     ) {
       const bareInit = {
@@ -208,12 +211,13 @@ export function createCustomFetch(
       }
       const retry = await baseFetch(input, bareInit)
       if (retry.ok) {
-        notifySamplingStripped(innerMessage)
+        notifySamplingStripped(said)
         return prepareResponse(retry)
       }
       // Retry also failed — fall through to surface the cleaned original error.
     }
 
+    if (!innerMessage) return res
     const cleaned = cleanUpstreamErrorMessage(innerMessage)
     if (cleaned === innerMessage) return res
     const nextBody = JSON.stringify({
@@ -226,22 +230,6 @@ export function createCustomFetch(
       headers: res.headers,
     })
   }
-}
-
-let lastSamplingNoticeAt = 0
-function notifySamplingStripped(reason: string): void {
-  const now = Date.now()
-  if (now - lastSamplingNoticeAt < 3000) return
-  lastSamplingNoticeAt = now
-  void import('sonner')
-    .then(({ toast }) => {
-      toast.warning('Sampling parameters dropped', {
-        description: `${cleanUpstreamErrorMessage(reason)} — request retried without your sampling overrides. Adjust in the Sampling popover.`,
-      })
-    })
-    .catch(() => {
-      console.warn('[sampling-retry]', reason)
-    })
 }
 
 let lastImageNoticeAt = 0

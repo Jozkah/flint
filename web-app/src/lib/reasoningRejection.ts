@@ -1,4 +1,5 @@
 import { requestUrlOf } from '@/lib/model/transportErrors'
+import { refusesItsReply } from '@/lib/runRetry'
 
 /** A 400/422 whose message blames the reasoning parameter. */
 const REASONING_COMPLAINT =
@@ -36,7 +37,8 @@ export function withReasoningRejectionRetry(
     } catch {
       return response
     }
-    if (!REASONING_COMPLAINT.test(text)) return response
+    // A reply the server could not read is quoted, and may speak of anything.
+    if (!REASONING_COMPLAINT.test(text) || refusesItsReply(text)) return response
     delete body.reasoning_effort
     delete body.reasoning
     const retry = await baseFetch(input, { ...init, body: JSON.stringify(body) })

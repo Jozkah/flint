@@ -329,22 +329,24 @@
   },
   "rawToolCallNotice": "Tool call was emitted as text. No tool ran. Check this model’s tool support and try again.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} cannot think and use tools at the same time on this server, so it answers without thinking while tools are on.",
+    "littleCredit": "The credit left with this provider covers replies of up to about {{tokens}} tokens from {{model}}. Longer ones will break off.",
     "noUserMessage": "This conversation has no user message to respond to. Add a message, or regenerate from a turn that includes your question.",
     "promptHooksStopped": "The turn was stopped while its prompt hooks ran, so the prompt was not submitted.",
     "reasoningLoop": "Reasoning stopped after repeating the same text. Try a different model or a lower thinking budget.",
+    "replyLoop": "The reply was stopped because it kept repeating the same text. Try again, or use a different model.",
     "serviceUnavailable": "The model service is not ready, or no model or provider is selected.",
     "contextUsed": "(Used {{used}} of {{total}} context tokens.)",
-    "imageOmitted": "(image omitted: the model has no vision)"
+    "imageOmitted": "(image omitted: the model has no vision)",
+    "toolLeftOut": "{{model}} does not take the tool {{tool}} on this server, so it answers without it.",
+    "toolsLeftOut": "{{model}} takes no tools on this server, so it answers without them."
   },
   "chainOfThought": {
     "fallbackTool": "tool"
   },
   "turnRecovery": {
     "restarting": "The model engine stopped. Loading the model again…",
-    "retrying": "Model loaded again. Retrying your message…",
-    "recovered": "Recovered: the model engine stopped and was restarted, and your message was answered.",
-    "retryFailed": "The model engine stopped again. Flint retried once; use Regenerate to try again.",
-    "restartFailed": "Could not load the model again automatically. Use Regenerate, or pick the model again."
+    "retryFailed": "The model engine stopped again. Flint retried once; use Regenerate to try again."
   },
   "guest": {
     "share": "Share with guest",

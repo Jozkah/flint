@@ -977,12 +977,13 @@
       },
       "error": "操作失败：{{reason}}",
       "headline": {
+        "approval": "等待你的批准",
         "planning": "正在规划工作",
         "working": "进行中：已完成 {{done}} / {{total}} 个任务",
         "attention_one": "需要你注意：{{count}} 个任务正在等你",
         "attention_other": "需要你注意：{{count}} 个任务正在等你",
         "review": "可供你审阅",
-        "merging": "正在整合结果",
+        "merging": "等待应用更改",
         "paused": "已暂停：已完成 {{done}} / {{total}} 个任务",
         "interrupted": "应用关闭时已停止：已完成 {{done}} / {{total}} 个任务",
         "done": "全部完成",
@@ -992,6 +993,7 @@
       },
       "progressLabel": "已完成 {{done}} / {{total}} 个任务",
       "planning": "规划中…正在等待协调器的计划。",
+      "planWaits": "协调器在它的对话中请求你的批准。如果对话中断了，请在那里按“{{action}}”，它会再次询问。",
       "group": {
         "needsYou": "需要你处理",
         "working": "进行中",
@@ -1013,7 +1015,8 @@
         "skipped": "已跳过",
         "resolving": "正在解决冲突",
         "verifyBlocked": "已完成，但检查无法给出结论",
-        "waitingSkipped": "等待 {{tasks}}（已被跳过）"
+        "waitingSkipped": "等待 {{tasks}}（已被跳过）",
+        "notStarted": "无法开始"
       },
       "row": {
         "open": "打开",
@@ -1027,12 +1030,12 @@
       "detailBranch": "结果汇集在 {{branch}} 上",
       "statusWord": {
         "draft": "正在启动",
-        "planned": "正在启动",
+        "planned": "等待你的批准",
         "approved": "正在启动",
         "running": "进行中",
         "paused": "已暂停",
         "reviewing": "可供审阅",
-        "merging": "合并中",
+        "merging": "可供审阅",
         "done": "已完成",
         "failed": "失败",
         "cancelled": "已取消",
@@ -1055,12 +1058,15 @@
           "noOutput": "没有写入任何内容。",
           "stoppedPlain": "未完成就停止了。",
           "finishedNoFiles": "已完成，但没有更改任何文件。",
+          "checkFailed": "未通过检查。",
           "working_one": "正在处理：目前已执行 {{count}} 步。",
           "working_other": "正在处理：目前已执行 {{count}} 步。",
           "starting": "刚刚开始。",
           "conflict": "已完成，但其更改与其他任务写入的内容冲突。",
           "waiting": "需要先等待 {{tasks}} 完成。",
+          "notStarted": "无法开始。",
           "queued": "一有空位就会开始。",
+          "planned": "在你批准计划后开始。",
           "needsInput": "已暂停：它向你提了一个问题。",
           "needsApproval": "已暂停：需要你批准才能继续。",
           "skipped": "已跳过。",
@@ -1089,6 +1095,7 @@
         },
         "next": {
           "retry": "请重试，并说明它应当如何改变做法。",
+          "start": "请重试。如果再次失败，上面的原因会说明是什么造成了阻碍。",
           "conflict": "打开对话，让它基于最新结果重新构建，或者跳过它。",
           "open": "它已用完重试次数。打开对话查看它卡在哪里，或者跳过它。",
           "answer": "打开对话并回答它的问题。",
@@ -1193,6 +1200,7 @@
         "fix": "自动修复",
         "retry": "重新运行检查",
         "reviewAnyway": "仍然审阅",
+        "proposeAnyway": "仍然创建提案",
         "reviewWarning": "最终检查失败。审阅更改时请记住这一点。"
       },
       "recheck": {

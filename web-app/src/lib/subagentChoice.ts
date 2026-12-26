@@ -12,7 +12,7 @@ import { useAssistant } from '@/hooks/useAssistant'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useWorkProfiles } from '@/hooks/useWorkProfiles'
 import { currentSubagentSettings } from '@/hooks/useSubagentSettings'
-import { ModelFactory } from '@/lib/model-factory'
+import { createPatientModel } from '@/lib/model/patientFor'
 import { workProfile, workProfileBlock, type WorkProfileId } from '@/lib/workProfiles'
 import {
   assistantBlock,
@@ -97,7 +97,7 @@ export const defaultChoiceDeps: ChoiceDeps = {
     if (!provider || !entry) return null
     // A child that cannot call tools would narrate work it never did.
     if (!entry.capabilities?.includes('tools')) return null
-    const model = await ModelFactory.createModel(ref.id, provider, {})
+    const model = await createPatientModel(ref.id, provider)
     return { model, supportsVision: entry.capabilities?.includes('vision') ?? false }
   },
 }

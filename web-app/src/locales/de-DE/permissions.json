@@ -336,10 +336,7 @@
     "discardLabel": "Entfernen: {{summary}}"
   },
   "toast": {
-    "trustFailed": "Dieser Server konnte nicht gemerkt werden",
-    "cancelledOne": "Die Genehmigung für {{names}} wurde abgebrochen",
-    "cancelledMany": "{{count}} Genehmigungen ({{names}}) wurden abgebrochen",
-    "cancelledDescription": "Der Chat wurde verlassen, bevor du geantwortet hast. Sende die Anfrage erneut, um es noch einmal zu versuchen."
+    "trustFailed": "Dieser Server konnte nicht gemerkt werden"
   },
   "desktopOnly": "Nur in der Flint-Desktop-App verfügbar.",
   "folderAccess": {

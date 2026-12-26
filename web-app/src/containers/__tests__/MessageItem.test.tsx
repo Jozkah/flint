@@ -336,6 +336,27 @@ describe('MessageItem', () => {
     expect(screen.queryByTestId('empty-run-fallback')).toBeNull()
   })
 
+  it('shows no fallback on a row its run went on below', () => {
+    render(
+      <MessageItem
+        message={
+          makeMsg({
+            parts: [
+              { type: 'tool-bash', toolCallId: 'c1', state: 'output-available', input: {}, output: 'ok' },
+            ],
+          }) as any
+        }
+        isFirstMessage
+        isLastMessage={false}
+        status={'ready' as any}
+        view={{
+          runGoesOn: true,
+        }}
+      />
+    )
+    expect(screen.queryByTestId('empty-run-fallback')).toBeNull()
+  })
+
   it('judges the no-reply fallback on the whole split reply, not the last round', () => {
     const { rerender } = render(
       <MessageItem
@@ -807,6 +828,53 @@ describe('MessageItem', () => {
     } finally {
       useMessageErrors.setState({ errors: {} })
     }
+  })
+
+  describe('a reply whose request failed', () => {
+    afterEach(() => useMessageErrors.setState({ errors: {} }))
+    const failed = (message: object, actions: object, isLastMessage = true) => {
+      useMessageErrors.setState({ errors: { 'msg-1': 'The server went away' } })
+      render(
+        <MessageItem
+          message={makeMsg(message) as any}
+          isFirstMessage
+          isLastMessage={isLastMessage}
+          status={'error' as any}
+          actions={actions}
+        />
+      )
+      return within(screen.getByRole('alert'))
+    }
+
+    // Regenerate starts over: the text and the tools it had run are gone.
+    it('can go on from what it had, beside starting over', () => {
+      const onContinue = vi.fn()
+      const box = failed(
+        { metadata: { stopped: true } },
+        { onContinue, onRegenerate: vi.fn() }
+      )
+      fireEvent.click(box.getByRole('button', { name: 'common:continue' }))
+      expect(onContinue).toHaveBeenCalledWith('msg-1')
+      expect(box.getByRole('button', { name: 'common:regenerate' })).toBeInTheDocument()
+    })
+
+    it('is only asked for again when there is nothing to go on from', () => {
+      const actions = { onContinue: vi.fn(), onRegenerate: vi.fn() }
+      const box = failed({ parts: [], metadata: {} }, actions)
+      expect(box.queryByRole('button', { name: 'common:continue' })).toBeNull()
+    })
+
+    it('waits for a tool that still runs', () => {
+      const running = {
+        type: 'tool-lookup',
+        toolCallId: 'c1',
+        state: 'input-available',
+        input: {},
+      }
+      const actions = { onContinue: vi.fn(), onRegenerate: vi.fn() }
+      const box = failed({ parts: [running], metadata: { stopped: true } }, actions)
+      expect(box.queryByRole('button', { name: 'common:continue' })).toBeNull()
+    })
   })
 
   it('words the per-message error title through the translations', () => {

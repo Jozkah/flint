@@ -24,6 +24,7 @@ import {
   type CompactionPolicy,
 } from '@/lib/compactionPolicy'
 import { holdQueueThenStop } from '@/lib/chatSteering'
+import { growContext } from '@/lib/growContext'
 import { largestAcceptedPrompt } from '@/lib/cowork/run/runRequest'
 import { useSavedWorkflowBuiltins } from '@/hooks/useSavedWorkflowBuiltins'
 import {
@@ -34,9 +35,13 @@ import {
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import type { CoworkSession } from '@/hooks/useCoworkSessions'
 import type { ModelCapabilities } from '@/lib/modelCapabilities'
+import type { ServiceHub } from '@/services'
 import type { RefObject } from 'react'
 import type { QueuedMessageSender } from '@/stores/message-queue-store'
 import type { CoworkAttachmentInput } from '@/lib/coworkAttachments'
+
+/** The smallest window Cowork's instructions and tools leave room to work in. */
+const COWORK_CONTEXT_FLOOR = 16_384
 
 export type CoworkRunActionsArgs = {
   session: CoworkSession | null
@@ -45,6 +50,7 @@ export type CoworkRunActionsArgs = {
   selectedModel: any
   selectedProvider: string
   modelCapabilities: ModelCapabilities
+  serviceHub: ServiceHub
   t: (key: string, options?: Record<string, unknown>) => string
   runRequestRef: RefObject<(text: string | null, from?: QueuedMessageSender | undefined, hidden?: boolean | undefined, attachmentInput?: CoworkAttachmentInput | undefined, onRefused?: (() => void) | undefined) => Promise<void>>
   handleSubmit: (text: string, files?: SubmittedFile[], onRefused?: () => void) => void
@@ -58,6 +64,7 @@ export function useCoworkRunActions({
   selectedModel,
   selectedProvider,
   modelCapabilities,
+  serviceHub,
   t,
   runRequestRef,
   handleSubmit,
@@ -197,6 +204,22 @@ export function useCoworkRunActions({
   const compactNowRef = useRef(compactNow)
   compactNowRef.current = compactNow
 
+  const sessionIdRef = useRef(session?.id)
+  sessionIdRef.current = session?.id
+  /** The stop card's "Increase Context Size": the run goes on in a larger window. */
+  const growContextNow = async () => {
+    const sid = session?.id
+    if (!sid || running || !selectedModel) return
+    const grown = await growContext({
+      modelId: selectedModel.id,
+      providerId: selectedProvider,
+      serviceHub,
+      atLeast: COWORK_CONTEXT_FLOOR,
+    })
+    if (!grown) toast.error(t('common:outOfContextError.title'))
+    else if (sessionIdRef.current === sid) void runRequestRef.current(null)
+  }
+
   const savedWorkflowBuiltins = useSavedWorkflowBuiltins(
     useCallback((text: string) => void handleSubmit(text), [handleSubmit])
   )
@@ -285,6 +308,7 @@ export function useCoworkRunActions({
     handleRegenerate,
     respondAsk,
     compactNow,
+    growContextNow,
     compacting,
     slashBuiltins,
     currentRunId,

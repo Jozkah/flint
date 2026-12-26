@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type ComponentType } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { useCampaigns } from '@/hooks/useCampaigns'
@@ -29,6 +29,8 @@ const CHECK_EVERY_MS = 5_000
  * mounted page; this mounts a hidden page for each campaign task session that
  * needs a run and has no visible page, so tasks resumed after a restart run
  * and settle (which drives verification) without the person opening Cowork.
+ * The same goes for a session that the person left while a message of theirs
+ * waited for it to open.
  *
  * Not for solo windows, and not for server-driven campaigns (see
  * `sessionsNeedingHost`). One writer per session: a session a visible page
@@ -47,6 +49,16 @@ export function CampaignRunHost({
   const sessionIds = useCoworkSessions(useShallow((s) => s.sessions.map((x) => x.id)))
   const counts = useHostedSessions((s) => s.counts)
   const panes = useSplitConversation((s) => s.panes)
+  const waiting = useMessageQueue(
+    useShallow((s) =>
+      Object.keys(s.queues).filter((sid) => s.queues[sid].some((m) => m.opening && !m.held))
+    )
+  )
+  /** Sessions with such a message, until the run that took it is over. */
+  const [sending, setSending] = useState<string[]>([])
+  useEffect(() => {
+    if (waiting.length > 0) setSending((was) => [...new Set([...was, ...waiting])])
+  }, [waiting])
 
   const targets = useMemo(() => {
     const ids = sessionsNeedingHost({
@@ -54,13 +66,14 @@ export function CampaignRunHost({
       sessionIds: new Set(sessionIds),
       hostedElsewhere: new Set(Object.keys(counts)),
     })
-    return ids.map((sessionId) => ({
+    const left = sending.filter((sid) => sessionIds.includes(sid) && !counts[sid])
+    return [...new Set([...ids, ...left])].map((sessionId) => ({
       sessionId,
       paneId:
         panes.find((p) => p.kind === 'cowork' && p.refId === sessionId)?.id ??
         `campaign-host:${sessionId}`,
     }))
-  }, [campaigns, sessionIds, counts, panes])
+  }, [campaigns, sessionIds, counts, panes, sending])
 
   // Put back a task the record calls running that nothing is running.
   const campaignsRef = useRef(campaigns)
@@ -71,6 +84,12 @@ export function CampaignRunHost({
     const timer = setInterval(() => {
       const run = useCoworkRun.getState()
       const queue = useMessageQueue.getState()
+      setSending((was) => {
+        const still = was.filter(
+          (sid) => run.runs[sid] || queue.getQueue(sid).some((m) => m.opening && !m.held)
+        )
+        return still.length < was.length ? still : was
+      })
       // Forget tasks that left the record so these sets do not grow for the
       // life of the window.
       const known = new Set(

@@ -7,6 +7,7 @@ import {
   workflowSegmentIndex,
 } from '@/lib/coworkTurns'
 import type { CoworkTurn } from '@/hooks/useCoworkSessions'
+import { APP_NOTE } from '@/lib/appNotes'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const partsOf = (messages: any[], index = 0) => messages[index]?.parts ?? []
@@ -154,6 +155,13 @@ describe('assistantAnchorId', () => {
     const id = assistantAnchorId(turns, 's')
     expect(id).toBe('s-asst-1')
     expect(messageIds(turns)).toContain(id)
+  })
+
+  // An answer cut off by the reply limit moves on to the row that completes it.
+  it('names it by a first row that has only what its request used', () => {
+    const used: CoworkTurn = { ...assistant(''), usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }
+    const turns = [user('go'), used, assistant('the whole answer'), tool('c1')]
+    expect(messageIds(turns)).toContain(assistantAnchorId(turns, 's'))
   })
 
   it('starts a new block after each user turn', () => {
@@ -408,7 +416,7 @@ describe("a request Flint wrote itself", () => {
     const stored = coworkTurnsToUIMessages(turns, 'c')
     const users = stored.filter((m) => m.role === 'user')
     expect(users).toHaveLength(2)
-    expect((users[1] as any).metadata).toEqual({ hidden: true })
+    expect((users[1] as any).metadata).toEqual({ hidden: true, ...APP_NOTE })
   })
 })
 

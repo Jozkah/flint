@@ -28,7 +28,12 @@ import { Checkbox } from '@/components/ui/checkbox'
 export type SandboxApplyActions = {
   planFor: (path: string) => SandboxApplyPlan | null
   probe: (path: string, plan: SandboxApplyPlan) => Promise<SandboxApplyProbe>
-  apply: (path: string, overwrite: boolean) => Promise<SandboxApplyOutcome>
+  /** To where `plan` says, which is what the person was shown. */
+  apply: (
+    path: string,
+    overwrite: boolean,
+    plan: SandboxApplyPlan
+  ) => Promise<SandboxApplyOutcome>
 }
 
 /**

@@ -190,37 +190,49 @@ pub async fn output_with_timeout_head_tail(
     output_with_timeout_kept(cmd, timeout, true).await
 }
 
+/// As [`output_with_timeout`], but a child that has printed `most` bytes is stopped
+/// there, with its tree: for a reader of the beginning.
+pub async fn output_up_to(
+    cmd: &mut tokio::process::Command,
+    timeout: std::time::Duration,
+    most: usize,
+) -> Result<std::io::Result<std::process::Output>, tokio::time::error::Elapsed> {
+    use tokio::io::AsyncReadExt;
+    let (mut child, mut owner) = match start_owned(cmd) {
+        Ok(started) => started,
+        Err(e) => return Ok(Err(e)),
+    };
+    let reading = async {
+        let errors = tokio::spawn(read_capped(child.stderr.take(), CAPTURE_CAP, false));
+        let mut stdout = Vec::new();
+        if let Some(pipe) = child.stdout.take() {
+            pipe.take(most as u64).read_to_end(&mut stdout).await?;
+        }
+        if stdout.len() == most {
+            if let Some(owner) = owner.as_mut() {
+                owner.stop();
+            }
+            let _ = child.start_kill();
+        }
+        let status = child.wait().await?;
+        Ok(std::process::Output { status, stdout, stderr: errors.await.unwrap_or_default() })
+    };
+    let out = tokio::time::timeout(timeout, reading).await;
+    if let (Ok(_), Some(owner)) = (&out, owner) {
+        owner.release();
+    }
+    out
+}
+
 async fn output_with_timeout_kept(
     cmd: &mut tokio::process::Command,
     timeout: std::time::Duration,
     keep_tail: bool,
 ) -> Result<std::io::Result<std::process::Output>, tokio::time::error::Elapsed> {
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    // The child is in its stoppable tree from its first instruction (O07-012).
-    // Unix: it leads its own process group. Windows: it starts suspended, is
-    // placed in the job, and only then runs, so nothing it starts escapes.
-    #[cfg(unix)]
-    super::proc::detach_from_terminal(cmd);
-    #[cfg(windows)]
-    cmd.creation_flags(
-        jan_process::BACKGROUND_GROUP_FLAGS | windows_sys::Win32::System::Threading::CREATE_SUSPENDED,
-    );
-    let child = match cmd.spawn() {
-        Ok(child) => child,
+    let (child, owner) = match start_owned(cmd) {
+        Ok(started) => started,
         Err(e) => return Ok(Err(e)),
     };
-    let owner = child.id().and_then(|pid| OwnedChild::own(pid).ok());
-    #[cfg(windows)]
-    if let Some(pid) = child.id() {
-        if let Err(e) = resume_threads(pid) {
-            // A child that cannot be resumed would hang until the timeout.
-            drop(owner);
-            return Ok(Err(e));
-        }
-    }
     match tokio::time::timeout(timeout, bounded_output_with(child, CAPTURE_CAP, keep_tail)).await {
         Ok(out) => {
             if let Some(owner) = owner {
@@ -234,6 +246,34 @@ async fn output_with_timeout_kept(
             Err(elapsed)
         }
     }
+}
+
+/// Start `cmd` with its output captured and its tree stoppable.
+fn start_owned(cmd: &mut tokio::process::Command) -> std::io::Result<(tokio::process::Child, Option<OwnedChild>)> {
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    // The child is in its stoppable tree from its first instruction (O07-012).
+    // Unix: it leads its own process group. Windows: it starts suspended, is
+    // placed in the job, and only then runs, so nothing it starts escapes.
+    #[cfg(unix)]
+    super::proc::detach_from_terminal(cmd);
+    #[cfg(windows)]
+    cmd.creation_flags(
+        jan_process::BACKGROUND_GROUP_FLAGS | windows_sys::Win32::System::Threading::CREATE_SUSPENDED,
+    );
+    let child = cmd.spawn()?;
+    let owner = child.id().and_then(|pid| OwnedChild::own(pid).ok());
+    #[cfg(windows)]
+    if let Some(pid) = child.id() {
+        if let Err(e) = resume_threads(pid) {
+            // A child that cannot be resumed would hang until the timeout.
+            drop(owner);
+            return Err(e);
+        }
+    }
+    Ok((child, owner))
 }
 
 /// Resume every thread of the suspended process `pid` (started with

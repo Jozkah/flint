@@ -60,6 +60,7 @@ export function listedEntryWindow(entry: unknown): number | null {
     usableContextValue(e.max_model_len) ??
     usableContextValue(e.context_length) ??
     usableContextValue(e.max_context_length) ??
+    usableContextValue(e.context_window) ??
     usableContextValue(meta?.n_ctx)
   )
 }

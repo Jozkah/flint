@@ -46,4 +46,6 @@ export type CoworkRunConfig = CoworkToolOptions & CoworkEnvironmentOptions & {
    * everything else here.
    */
   openingInspection?: boolean
+  /** The model is told to place the first message on this repository itself. */
+  openingJudged?: boolean
 }

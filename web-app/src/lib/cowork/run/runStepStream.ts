@@ -6,6 +6,8 @@ import type { UIMessage, UIMessageChunk } from 'ai'
 import type { CoworkTurn, TurnMemory, Usage } from '@/types/coworkSession'
 import { readTokenUsage, toCoworkUsage } from '@/lib/tokenUsage'
 import { recoverToolArgs } from '@/lib/toolCallRepair'
+import { GOES_BACK } from '@/lib/model/earlierThinking'
+import { signatureIn, signedCall } from '@/lib/model/callSignatures'
 import { toolOutputWithImages } from '@/lib/toolOutputImages'
 import { invalidArgsMessage, refusalKindOf } from './runnerToolArgs'
 import type {
@@ -75,9 +77,28 @@ export const usageOf = (meta: unknown): Usage | null => {
   return usage ? toCoworkUsage(usage) : null
 }
 
+/**
+ * The chunk that takes a half-written call back off a run's list. Not an error
+ * result: the run would answer it, and the model would be told off for a call
+ * it never finished making.
+ */
+export const DROPPED_CALL = 'data-dropped-call'
+export const droppedCall = (toolCallId: string): UIMessageChunk => ({
+  type: DROPPED_CALL,
+  data: toolCallId,
+  transient: true,
+})
+
 export type StreamSink = {
   onText: (delta: string) => void
+  /**
+   * The text of this step goes on with an answer that was cut off, which says
+   * `before` so far. For who keeps each step's text on its own.
+   */
+  onRest?: (before: string) => void
   onToolStart: (toolCallId: string, toolName: string) => void
+  /** A call that had started will never be finished: the connection dropped. */
+  onToolDropped?: (toolCallId: string) => void
   onToolArgsDelta: (toolCallId: string, delta: string) => void
   onToolCall: (call: PendingToolCall) => void
   /**
@@ -155,6 +176,7 @@ export async function consumeStep(
     usage: null,
     aborted: false,
   }
+  const thoughts = new Map<string, NonNullable<StepResult['thinking']>[number]>()
   try {
     for (;;) {
       // The read watches the signal itself. Leaving it to the transport to
@@ -173,10 +195,21 @@ export async function consumeStep(
           sink.onText(chunk.delta)
           break
         case 'reasoning-delta':
-          sink.onOutput?.(chunk.delta?.length ?? 0)
+        case 'reasoning-end': {
+          const thought = thoughts.get(chunk.id) ?? { text: '' }
+          thoughts.set(chunk.id, thought)
+          thought.text += chunk.delta ?? ''
+          const { [GOES_BACK]: goesBack, ...metadata } = chunk.providerMetadata ?? {}
+          if (Object.keys(metadata).length > 0) thought.providerMetadata = metadata
+          if (chunk.type === 'reasoning-delta') sink.onOutput?.(chunk.delta?.length ?? 0)
+          else if (goesBack) (result.thinking ??= []).push(thought)
           break
+        }
         case 'tool-input-start':
           sink.onToolStart(chunk.toolCallId, chunk.toolName)
+          break
+        case DROPPED_CALL:
+          sink.onToolDropped?.(chunk.data)
           break
         case 'tool-input-delta':
           sink.onOutput?.(chunk.inputTextDelta?.length ?? 0)
@@ -198,6 +231,7 @@ export async function consumeStep(
             toolCallId: chunk.toolCallId,
             toolName: chunk.toolName,
             input: chunk.input,
+            thoughtSignature: signatureIn(chunk.providerMetadata),
           }
           result.toolCalls.push(call)
           sink.onToolCall(call)
@@ -250,6 +284,7 @@ export async function consumeStep(
               toolCallId: chunk.toolCallId,
               toolName: chunk.toolName,
               input: salvaged,
+              thoughtSignature: signatureIn(chunk.providerMetadata),
             }
             result.toolCalls.push(call)
             sink.onToolCall(call)
@@ -265,6 +300,7 @@ export async function consumeStep(
               usable,
               chunk.toolName
             ),
+            thoughtSignature: signatureIn(chunk.providerMetadata),
           }
           result.toolCalls.push(call)
           sink.onToolCall(call)
@@ -329,7 +365,7 @@ export function assistantMessageFor(
   step: StepResult,
   outcomes: Map<string, ToolOutcome>
 ): UIMessage {
-  const parts: any[] = []
+  const parts: any[] = (step.thinking ?? []).map((thought) => ({ type: 'reasoning', ...thought }))
   if (step.text) parts.push({ type: 'text', text: step.text })
   for (const call of step.toolCalls) {
     const outcome = outcomes.get(call.toolCallId)
@@ -342,6 +378,7 @@ export function assistantMessageFor(
           ? 'output-error'
           : 'output-available'
         : 'input-available',
+      ...(call.thoughtSignature ? { callProviderMetadata: signedCall(call.thoughtSignature) } : {}),
     }
     if (outcome) {
       if (outcome.isError) part.errorText = outcome.output

@@ -6,7 +6,8 @@
 //! `Retry-After` the provider sent when there is one, otherwise 30 s doubling on
 //! each further limit up to 15 min. While it is closed no call reaches the
 //! network; each one gets the same short message saying how long to wait, so an
-//! agent loop or a retrying model cannot hammer the provider.
+//! agent loop or a retrying model cannot hammer the provider. A page that is
+//! read from its own site ([`SearchProvider::reads_from_site`]) has no gate.
 //!
 //! The gate itself never switches provider. A keyed or self-hosted backend
 //! only ever gets the user's queries, so its limit is waited out. The keyless
@@ -361,6 +362,11 @@ impl SearchProvider for Gated {
     }
 
     async fn fetch(&self, url: &str) -> Result<FetchedPage, String> {
+        // Such a read says nothing about the provider's limit either: a page's
+        // address alone can speak of one.
+        if self.inner.reads_from_site() {
+            return self.inner.fetch(url).await.map_err(|e| sanitize_error(&e));
+        }
         self.check()?;
         let r = self.inner.fetch(url).await;
         self.settle(r)

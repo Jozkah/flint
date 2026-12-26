@@ -309,30 +309,65 @@ fn a_run_with_an_unknown_model_fails_into_its_record() {
 
 // ---- a stopped run leaves no process behind ----
 
-#[cfg(windows)]
-const SLEEP_COMMAND: &str = "ping -n 987 127.0.0.1";
-#[cfg(not(windows))]
-const SLEEP_COMMAND: &str = "sleep 987";
+/// Sleeps for `secs`, a length only one test uses. Windows sleeps with `ping`,
+/// not a PowerShell `-Command`, which the command scan treats as opaque and so
+/// always asks about.
+fn sleep_command(secs: u32) -> String {
+    if cfg!(windows) {
+        format!("ping -n {secs} 127.0.0.1")
+    } else {
+        format!("sleep {secs}")
+    }
+}
 
-/// How many processes have the sleep (987 seconds, a length no other test
-/// uses) on their command line. Windows sleeps with `ping`, not a PowerShell
-/// `-Command`, which the command scan treats as opaque and so always asks about.
-fn sleepers() -> usize {
+/// How many processes have that sleep on their command line.
+fn sleepers(secs: u32) -> usize {
     #[cfg(windows)]
     let out = Command::new("powershell")
         .args([
             "-NoProfile",
             "-Command",
-            "(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*-n 987 127.0.0.1*' -and $_.Name -eq 'PING.EXE' } | Measure-Object).Count",
+            &format!("(Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*-n {secs} 127.0.0.1*' -and $_.Name -eq 'PING.EXE' }} | Measure-Object).Count"),
         ])
         .output();
     #[cfg(not(windows))]
     let out = Command::new("sh")
-        .args(["-c", "pgrep -fc 'sleep 987' || true"])
+        .args(["-c", &format!("pgrep -fc 'sleep {secs}' || true")])
         .output();
     out.ok()
         .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok())
         .unwrap_or(0)
+}
+
+/// Whether no more than `before` of them are left, once the OS had a moment.
+fn all_gone(secs: u32, before: usize) -> bool {
+    (0..20).any(|i| {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        sleepers(secs) <= before
+    })
+}
+
+/// A reply that calls `bash` with `args`.
+fn bash_call(args: serde_json::Value) -> &'static str {
+    Box::leak(
+        format!(
+            concat!(
+                "data: {{\"id\":\"s-4\",\"object\":\"chat.completion.chunk\",\"created\":1,",
+                "\"model\":\"stub-model\",\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",",
+                "\"tool_calls\":[{{\"index\":0,\"id\":\"call-4\",\"type\":\"function\",\"function\":",
+                "{{\"name\":\"bash\",\"arguments\":{args}}}}}]}},\"finish_reason\":null}}]}}\n\n",
+                "data: {{\"id\":\"s-4\",\"object\":\"chat.completion.chunk\",\"created\":1,",
+                "\"model\":\"stub-model\",\"choices\":[{{\"index\":0,\"delta\":{{}},",
+                "\"finish_reason\":\"tool_calls\"}}],",
+                "\"usage\":{{\"prompt_tokens\":5,\"completion_tokens\":2,\"total_tokens\":7}}}}\n\n",
+                "data: [DONE]\n\n",
+            ),
+            args = serde_json::Value::String(args.to_string())
+        )
+        .into_boxed_str(),
+    )
 }
 
 #[test]
@@ -348,45 +383,52 @@ fn a_run_stopped_at_the_time_limit_leaves_no_command_running() {
     vcs(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]);
 
     // The model calls bash with a long sleep, then the clock stops the run.
-    let call: &'static str = Box::leak(
-        format!(
-            concat!(
-                "data: {{\"id\":\"s-4\",\"object\":\"chat.completion.chunk\",\"created\":1,",
-                "\"model\":\"stub-model\",\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",",
-                "\"tool_calls\":[{{\"index\":0,\"id\":\"call-4\",\"type\":\"function\",\"function\":",
-                "{{\"name\":\"bash\",\"arguments\":{args}}}}}]}},\"finish_reason\":null}}]}}\n\n",
-                "data: {{\"id\":\"s-4\",\"object\":\"chat.completion.chunk\",\"created\":1,",
-                "\"model\":\"stub-model\",\"choices\":[{{\"index\":0,\"delta\":{{}},",
-                "\"finish_reason\":\"tool_calls\"}}],",
-                "\"usage\":{{\"prompt_tokens\":5,\"completion_tokens\":2,\"total_tokens\":7}}}}\n\n",
-                "data: [DONE]\n\n",
-            ),
-            args = serde_json::Value::String(serde_json::json!({ "command": SLEEP_COMMAND }).to_string())
-        )
-        .into_boxed_str(),
-    );
+    let call = bash_call(serde_json::json!({ "command": sleep_command(987) }));
     let replies: &'static [&'static str] = Box::leak(vec![call].into_boxed_slice());
     let (url, _served) = stub_provider(replies, Duration::ZERO);
     s.configure(&url);
     let mut task = s.task(budgets(6, 4), OnBlock::Continue, WriteMode::Worktree);
     task.policy.allow_tools = vec!["bash".into()];
-    let before = sleepers();
+    let before = sleepers(987);
     let (r, out) = s.run(task);
     assert_eq!(r.status, RunStatus::BudgetStopped, "{r:?}\n{}", String::from_utf8_lossy(&out.stderr));
     assert!(
         r.error.as_deref().unwrap_or("").contains("time limit"),
         "the run must have been stopped by the clock, not finished: {r:?}"
     );
-    // Give the OS a moment to reap, then nothing may still be sleeping.
-    let mut after = sleepers();
-    for _ in 0..20 {
-        if after <= before {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(250));
-        after = sleepers();
+    assert!(all_gone(987, before), "a command outlived the stopped run");
+}
+
+/// The same for a run in the terminal, here one that ends well: a command the
+/// model left in the background goes too, and not only the shell around it,
+/// whose output the program then waited for with its answer long given.
+#[test]
+fn a_finished_run_in_the_terminal_leaves_no_command_running() {
+    let s = Scratch::new("left");
+    let call = bash_call(serde_json::json!({ "command": sleep_command(986), "background": true }));
+    let replies: &'static [&'static str] = Box::leak(vec![call, ANSWER].into_boxed_slice());
+    let (url, _served) = stub_provider(replies, Duration::from_secs(4));
+    s.configure(&url);
+    let before = sleepers(986);
+    let log = std::fs::File::create(s.root.join("run.log")).expect("log");
+    let mut run = s
+        .command(&["cli", "agent", "run", "Start it.", "--mode", "bypass", "--project"])
+        .arg(s.project())
+        .stdout(log.try_clone().expect("clone log"))
+        .stderr(log)
+        .spawn()
+        .expect("run the terminal agent");
+    let (mut ran, mut ended, started) = (false, false, std::time::Instant::now());
+    while !ended && started.elapsed() < Duration::from_secs(60) {
+        ran = ran || sleepers(986) > before;
+        ended = run.try_wait().expect("wait").is_some();
     }
-    assert!(after <= before, "{} command(s) outlived the stopped run", after.saturating_sub(before));
+    let _ = run.kill();
+    let said = std::fs::read_to_string(s.root.join("run.log")).unwrap_or_default();
+    assert!(ran && said.contains("nothing changed overnight"), "{ran}: {said}");
+    assert!(ended, "the run gave its answer and did not end: {said}");
+    assert!(said.contains(&format!("stopped with this run: {}", sleep_command(986))), "{said}");
+    assert!(all_gone(986, before), "a command outlived the run");
 }
 
 // ---- the per-task cost limit ----

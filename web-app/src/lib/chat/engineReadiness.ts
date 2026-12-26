@@ -8,8 +8,12 @@ import type { ServiceHub } from '@/services'
  * reload customFetch already started for a crash is joined, not repeated.
  */
 
-/** How long the wait may take; a cold load of a large model is slow. */
-export const ENGINE_READY_TIMEOUT_MS = 120_000
+/**
+ * How long the wait may take. As long as the engine gives any load
+ * (`MODEL_LOAD_TIMEOUT` in tauri-plugin-llamacpp), which reports its own
+ * failure: a shorter wait here gave up on every large model read from a disk.
+ */
+export const ENGINE_READY_TIMEOUT_MS = 30 * 60_000
 
 export type EngineReadiness =
   | { ok: true }

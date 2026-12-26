@@ -618,6 +618,7 @@
     "modelUnavailable": "模型「{{model}}」無法從「{{provider}}」取得。",
     "contextTooSmall": "模型的上下文視窗({{window}} 個 token)不足以容納房間提示與回覆({{minimum}} 個 token)。",
     "noTools": "{{name}} 的模型不支援工具,因此 {{name}} 將在沒有工具的情況下執行。",
+    "noToolRoom": "{{name}} 的模型上下文視窗太小，放不下工具，因此 {{name}} 將在沒有工具的情況下執行。",
     "breachCeiling": "房間已達到單次執行的模型呼叫硬性上限。",
     "breachTurns": "房間已達到發言輪次上限。",
     "breachRounds": "房間已達到回合數上限。",

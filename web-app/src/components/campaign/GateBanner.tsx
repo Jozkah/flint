@@ -3,10 +3,20 @@ import { AlertTriangle, Check, Copy } from 'lucide-react'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { Button } from '@/components/ui/button'
 
-/** The last `n` lines of a check's output, trailing blank lines dropped. */
+/** A line of a stack trace, below the line that names the error. */
+const TRACE = /^(\s+at\s|Require stack:|- )/
+const NAMES_ERROR = /(error|exception|panicked)\b/i
+
+/**
+ * The last `n` lines of a check's output, trailing blank lines dropped. Where
+ * they would begin inside a stack trace, from the line that names the error.
+ */
 export function lastLines(output: string, n = 20): string {
   const lines = output.replace(/\s+$/, '').split(/\r?\n/)
-  return lines.slice(-n).join('\n')
+  const from = Math.max(0, lines.length - n)
+  let head = from
+  while (head > 0 && TRACE.test(lines[head])) head--
+  return lines.slice(NAMES_ERROR.test(lines[head]) ? head : from).join('\n')
 }
 
 export type GateInfo = {

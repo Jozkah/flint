@@ -35,7 +35,6 @@ vi.mock('@/stores/chat-session-store', () => ({
 import {
   checkpointStreamingReplies,
   persistInterruptedReplies,
-  registerReplyContext,
   resetInterruptedReplies,
   wasPersistedOnQuit,
   INTERRUPTED_TOOL_ERROR,
@@ -46,6 +45,7 @@ import { cancelPendingMessageWrites } from '@/lib/messageWriteQueue'
 
 type Session = {
   isStreaming: boolean
+  data: { turn: Record<'replyParent' | 'continues', { current: string | null }> }
   chat: { messages: unknown[]; stop: ReturnType<typeof vi.fn> }
 }
 const sessions = () => h.sessions as Record<string, Session>
@@ -63,6 +63,7 @@ const user = (id: string, threadId: string): ThreadMessage =>
 const stream = (threadId: string, assistant: unknown, streaming = true) => {
   const s: Session = {
     isStreaming: streaming,
+    data: { turn: { replyParent: { current: null }, continues: { current: null } } },
     chat: { messages: [{ id: 'u-' + threadId, role: 'user', parts: [] }, assistant], stop: vi.fn() },
   }
   sessions()[threadId] = s
@@ -147,14 +148,38 @@ describe('persistInterruptedReplies', () => {
     h.threads.t = {}
     const partial = { ...user('p', 't'), role: 'assistant', metadata: { parentId: 'u-t', stopped: true } } as unknown as ThreadMessage
     useMessages.setState({ messages: { t: [user('u-t', 't'), partial] } })
-    registerReplyContext('t', () => ({ continueReplaceId: 'p', parentId: null }))
-    stream('t', { id: 'c', role: 'assistant', parts: [{ type: 'text', text: 'partial + more' }] })
+    // Known from the chat itself: no view may be showing it.
+    stream('t', {
+      id: 'c',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'partial + more' }],
+    }).data.turn.continues.current = 'p'
 
     await persistInterruptedReplies()
 
     expect(created()[0].metadata).toMatchObject({ parentId: 'u-t' })
     expect(h.deleteMessage).toHaveBeenCalledWith('t', 'p')
     expect(useMessages.getState().getMessages('t').map((m) => m.id)).toEqual(['u-t', 'c'])
+  })
+
+  it('keeps the saved text of a reply that was only just asked to go on', async () => {
+    h.threads.t = {}
+    const saved = { ...user('a', 't'), role: 'assistant', metadata: { stopped: true } } as unknown as ThreadMessage
+    useMessages.setState({ messages: { t: [user('u-t', 't'), saved] } })
+    // Cut back to its last tool; what it wrote after that comes back with the
+    // first words of the model.
+    const ran = { type: 'tool-bash', toolCallId: 'c1', state: 'output-available', input: {}, output: 'ok' }
+    const s = stream('t', { id: 'a', role: 'assistant', parts: [ran] })
+    s.data.turn.continues.current = 'a'
+
+    await persistInterruptedReplies()
+    expect(h.modifyMessage).not.toHaveBeenCalled()
+    expect(s.chat.stop).toHaveBeenCalled()
+
+    s.chat.messages[1] = { id: 'a', role: 'assistant', parts: [ran, { type: 'text', text: 'It was lit' }] }
+    await persistInterruptedReplies()
+    expect(h.modifyMessage).toHaveBeenCalledTimes(1)
+    expect(h.deleteMessage).not.toHaveBeenCalled()
   })
 
   it('skips the temporary chat, idle sessions and empty replies', async () => {
@@ -218,8 +243,12 @@ describe('checkpointStreamingReplies', () => {
     h.threads.t = {}
     h.threads.idle = {}
     h.threads['temporary-chat'] = {}
-    registerReplyContext('t', () => ({ continueReplaceId: 'p', parentId: null }))
-    stream('t', { id: 'c', role: 'assistant', parts: [{ type: 'text', text: 'partial + more' }] })
+    // Known from the chat itself: no view may be showing it.
+    stream('t', {
+      id: 'c',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'partial + more' }],
+    }).data.turn.continues.current = 'p'
     stream('idle', { id: 'y', role: 'assistant', parts: [{ type: 'text', text: 'y' }] }, false)
     stream('temporary-chat', { id: 'x', role: 'assistant', parts: [{ type: 'text', text: 'x' }] })
 

@@ -975,12 +975,13 @@
       },
       "error": "Tindakan gagal: {{reason}}",
       "headline": {
+        "approval": "Menunggu persetujuan Anda",
         "planning": "Merencanakan pekerjaan",
         "working": "Bekerja: {{done}} dari {{total}} tugas selesai",
         "attention_one": "Perlu perhatian Anda: {{count}} tugas menunggu Anda",
         "attention_other": "Perlu perhatian Anda: {{count}} tugas menunggu Anda",
         "review": "Siap untuk Anda tinjau",
-        "merging": "Menyatukan hasil",
+        "merging": "Menunggu perubahan diterapkan",
         "paused": "Dijeda: {{done}} dari {{total}} tugas selesai",
         "interrupted": "Berhenti saat aplikasi ditutup: {{done}} dari {{total}} tugas selesai",
         "done": "Selesai semua",
@@ -990,6 +991,7 @@
       },
       "progressLabel": "{{done}} dari {{total}} tugas selesai",
       "planning": "Merencanakan… menunggu rencana dari koordinator.",
+      "planWaits": "Koordinator meminta persetujuan Anda di percakapannya. Jika terputus, tekan “{{action}}” di sana dan ia akan meminta lagi.",
       "group": {
         "needsYou": "Perlu Anda",
         "working": "Berjalan",
@@ -1011,7 +1013,8 @@
         "skipped": "Dilewati",
         "resolving": "Menyelesaikan bentrokan",
         "verifyBlocked": "Selesai, tetapi pemeriksaan tidak bisa memutuskan",
-        "waitingSkipped": "Menunggu {{tasks}}, yang dilewati"
+        "waitingSkipped": "Menunggu {{tasks}}, yang dilewati",
+        "notStarted": "Tidak bisa dimulai"
       },
       "row": {
         "open": "Buka",
@@ -1025,12 +1028,12 @@
       "detailBranch": "Hasil dikumpulkan di {{branch}}",
       "statusWord": {
         "draft": "Memulai",
-        "planned": "Memulai",
+        "planned": "Menunggu persetujuan Anda",
         "approved": "Memulai",
         "running": "Bekerja",
         "paused": "Dijeda",
         "reviewing": "Siap ditinjau",
-        "merging": "Menggabungkan",
+        "merging": "Siap ditinjau",
         "done": "Selesai",
         "failed": "Gagal",
         "cancelled": "Dibatalkan",
@@ -1053,12 +1056,15 @@
           "noOutput": "Tidak ada yang ditulis.",
           "stoppedPlain": "Berhenti tanpa selesai.",
           "finishedNoFiles": "Selesai tanpa mengubah file apa pun.",
+          "checkFailed": "Tidak lolos pemeriksaan.",
           "working_one": "Sedang dikerjakan: sejauh ini {{count}} langkah.",
           "working_other": "Sedang dikerjakan: sejauh ini {{count}} langkah.",
           "starting": "Baru mulai.",
           "conflict": "Selesai, tetapi perubahannya bentrok dengan yang ditulis tugas lain.",
           "waiting": "Menunggu {{tasks}} selesai lebih dulu.",
+          "notStarted": "Tidak bisa dimulai.",
           "queued": "Dimulai segera setelah ada ruang.",
+          "planned": "Dimulai setelah Anda menyetujui rencananya.",
           "needsInput": "Dijeda: ia mengajukan pertanyaan kepada Anda.",
           "needsApproval": "Dijeda: ia butuh persetujuan Anda untuk melanjutkan.",
           "skipped": "Dilewati.",
@@ -1087,6 +1093,7 @@
         },
         "next": {
           "retry": "Coba lagi, dan beri tahu apa yang harus dilakukan berbeda.",
+          "start": "Coba lagi. Jika gagal lagi, alasan di atas menjelaskan apa yang menghalanginya.",
           "conflict": "Buka percakapan dan minta ia membangun ulang di atas hasil terbaru, atau lewati.",
           "open": "Percobaan ulangnya sudah habis. Buka percakapan untuk melihat di mana ia macet, atau lewati.",
           "answer": "Buka percakapan dan jawab pertanyaannya.",
@@ -1191,6 +1198,7 @@
         "fix": "Perbaiki otomatis",
         "retry": "Jalankan pemeriksaan lagi",
         "reviewAnyway": "Tinjau saja",
+        "proposeAnyway": "Tetap buat proposal",
         "reviewWarning": "Pemeriksaan akhir gagal. Tinjau perubahannya dengan mempertimbangkan hal itu."
       },
       "recheck": {

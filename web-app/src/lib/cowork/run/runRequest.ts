@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { builtinToolCount } from '@/lib/cowork/builtinToolCount'
+import { APP_NOTE } from '@/lib/appNotes'
 import { closeBrowserSession } from '@/lib/browserTool'
 import { useBrowserVerify } from '@/hooks/useBrowserVerify'
 import { parseSlashMarker, slashDisplay } from '@/lib/slashCommands'
@@ -66,6 +67,7 @@ import { prepareCoworkAttachments, type CoworkAttachmentInput } from '@/lib/cowo
 import { type FileOrigin } from '@/lib/fileActivity'
 import { loadGitStatus } from '@/lib/coworkGit'
 import { configuredContextTokens } from '@/lib/coworkContextWindow'
+import { planningCapabilities, runningWindow } from '@/lib/runningWindow'
 import { useCoworkUserEdits } from '@/hooks/useCoworkUserEdits'
 import { withUserEditNotice } from '@/lib/coworkCodeEdit'
 import {
@@ -118,13 +120,14 @@ import {
   recordFor,
 } from '@/lib/coworkContinuity'
 import { CoworkChatTransport } from '@/lib/coworkTransport'
-import { createCompactRun } from '@/lib/cowork/run/compactRun'
+import { createCompactRun, effectiveWindow } from '@/lib/cowork/run/compactRun'
 import { sendRemoteRequest } from '@/lib/cowork/run/remoteRequest'
 import { settleRun } from '@/lib/cowork/run/settleRun'
 import { createRunState } from '@/lib/cowork/run/runState'
 import { childRunnerOptions } from '@/lib/cowork/run/childRunnerOptions'
 import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
 import { DEFAULT_SESSION_TITLE } from '@/lib/coworkSessionStart'
+import { isInterrupted } from '@/lib/coworkInflight'
 import { recordEvents } from '@/lib/eventLog'
 import { getSandboxStatus, getSandboxToolchains } from '@/lib/agentTools'
 import { coworkWebSearchScope, webSearchOnFor } from '@/hooks/useWebSearchChoice'
@@ -286,11 +289,18 @@ export async function runCoworkRequest(
   } = env
   const sid = ensureCurrentSession(paneSessionIdRef.current)
   // This session's run only: another session running is no reason to wait.
-  if (useCoworkRun.getState().runs[sid]) return
+  if (useCoworkRun.getState().runs[sid]) return onRefused?.()
   // A session the server runs is driven there: this page only sends the
   // message and mirrors the events (lib/remoteCowork.ts).
   if (isRemoteSession(sid)) {
     return sendRemoteRequest({ sid, text, attachmentInput, onRefused, t, serviceHub })
+  }
+  // What a run did that the app was closed under comes before this message.
+  // Left where it is, this run's first checkpoint would take its place.
+  if (text !== null) {
+    const { sessions, recoverInFlight } = useCoworkSessions.getState()
+    const cutOff = sessions.find((s) => s.id === sid)?.inFlight
+    if (isInterrupted(cutOff, undefined)) recoverInFlight(sid, 'continue', false)
   }
   // The mail this run takes in (the message that woke it, and anything that
   // reaches it at a step boundary), so the run's final answer can go back to
@@ -425,7 +435,7 @@ export async function runCoworkRequest(
 
   // The guard at the top ran before the profile choice and the worktree check
   // awaited: a second send in that window passed it too. Only one may claim.
-  if (useCoworkRun.getState().runs[sid]) return
+  if (useCoworkRun.getState().runs[sid]) return onRefused?.()
 
   // Claimed before the first await (janhq/jan#8905): the run id, its
   // cancellation handle and the session's running state all exist from
@@ -560,6 +570,7 @@ export async function runCoworkRequest(
               id: `${sid}-user-${prior.length}`,
               role: 'user',
               parts: [{ type: 'text', text }],
+              ...(hidden ? { metadata: APP_NOTE } : {}),
             } as any,
           ]
         : prior,
@@ -736,6 +747,10 @@ export async function runCoworkRequest(
     return owed
   }
 
+  // Asked while the rest is prepared. A server of the user's own runs a model in
+  // what it was started with, whatever the model takes, and what has to fit
+  // decides how many tools the run starts with. Null when nobody says.
+  const askingWindow = runningWindow(selectedProvider, selectedModel.id, controller.signal)
   // Warm the sandbox probe: the transport's prompt and tool set read it
   // synchronously via sandboxEnforces().
   if ((await prepared(getSandboxStatus())) === STOPPED) return
@@ -768,6 +783,7 @@ export async function runCoworkRequest(
   // Bypass is the person's word that nothing needs protecting from a first
   // message, so an opening remark runs as typed instead of read-only.
   const inspecting = opening === 'inspect-and-propose' && storedMode !== 'bypass'
+  const judging = opening === 'let-the-model-judge' && storedMode !== 'bypass'
   /**
    * Review for an inspecting turn, whatever the session is set to.
    *
@@ -848,13 +864,22 @@ export async function runCoworkRequest(
     if (loaded === STOPPED) return
     rs.runTooling = loaded.prompt
   }
+  const running = await prepared(askingWindow)
+  if (running === STOPPED) return
+  const runWindow = configuredContextTokens(
+    planningCapabilities(
+      modelCapabilities,
+      running,
+      useModelProvider.getState().getProviderByName(selectedProvider)
+    ),
+    largestAcceptedPrompt(current?.turns)
+  )
   // A campaign coordinator or task on a window of 32K or less gets the
   // slim tool set: the full one alone would fill most of it.
-  const campaignWindow = configuredContextTokens(modelCapabilities)
   const campaignSlim: 'coordinator' | 'task' | undefined =
     current?.campaign &&
-    campaignWindow != null &&
-    campaignWindow <= SMALL_WINDOW_TOKENS
+    runWindow != null &&
+    runWindow <= SMALL_WINDOW_TOKENS
       ? current.campaign.role === 'coordinator'
         ? 'coordinator'
         : 'task'
@@ -870,16 +895,16 @@ export async function runCoworkRequest(
     allowSubagents: !campaignSlim,
     spawned: !!current && isSpawnedSession(current),
     slim: campaignSlim,
-    // Lean tool set: specialist groups this run's message, history or
-    // sender call for; the rest wait behind `enable_tools`. A campaign's
-    // slim set is already cut, so it keeps its own rules.
-    offerGroups: campaignSlim
-      ? undefined
-      : groupsToOffer({
-          text: text ?? '',
-          history: current?.messages ?? [],
-          fromSession: !!from,
-        }),
+    // Lean tool set: specialist groups this run's message, history, sender or
+    // part in a campaign call for; the rest wait behind `enable_tools`.
+    offerGroups: [
+      ...groupsToOffer({
+        text: text ?? '',
+        history: current?.messages ?? [],
+        fromSession: !!from,
+      }),
+      ...(current?.campaign?.role === 'coordinator' ? (['campaign'] as const) : []),
+    ],
     webSearch,
     // The campaign tools go to a top-level session that is not itself a
     // campaign task, and only when there is a repository to branch from.
@@ -910,6 +935,7 @@ export async function runCoworkRequest(
     compatInstructions: compatInstructionBlocks(runCompat),
     projectTooling: rs.runTooling,
     openingInspection: inspecting,
+    openingJudged: judging,
     // What the shell can and cannot do, stated up front. Without it the
     // model learned by failing: probing the disk for runtimes, trying POSIX
     // syntax, and hunting for MCP servers by hand. The MCP line is stated by
@@ -921,6 +947,9 @@ export async function runCoworkRequest(
     networkFromShell: useAgentToolsConfig.getState().bashNetworkEnabled,
   })
   transportRef.current = transport
+  // The app's own engine says its window once the model is loaded, which may be
+  // with the run's first request.
+  const learnedWindow = () => effectiveWindow(transport.runningWindow, rs.learnedWindow)
   // Project memory is keyed by the attached folder's own identity file, not
   // by the tree this run reads: a managed worktree is the same project, and
   // a session with no folder has no project memory at all. Never temporary.
@@ -934,17 +963,6 @@ export async function runCoworkRequest(
     temporary: false,
   })
   if ((await prepared(transport.refreshTools())) === STOPPED) return
-  // Now the count is a fact rather than a guess, so the readiness card can
-  // stop saying the tool set has not been built.
-  const advertised = Object.keys(transport.advertisedTools)
-  // Describes the session in view only: a background run must not rewrite
-  // the readiness card of the session the user is looking at.
-  if (sid === sessionIdRef.current) {
-    setAdvertisedToolCount(
-      builtinToolCount(advertised, (name) => transport.mcpServerFor(name))
-    )
-    setAdvertisedToolNames(advertised)
-  }
 
   // Missing-path reads this run has seen, shared by the run and its
   // children and dropped with it (janhq/jan#8906).
@@ -1031,6 +1049,7 @@ export async function runCoworkRequest(
       selectedModel,
       selectedProvider,
       transport,
+      window: () => effectiveWindow(runWindow, learnedWindow()),
       runAgents,
       controller,
       liveSessionMode,
@@ -1072,6 +1091,7 @@ export async function runCoworkRequest(
           id: `${sid}-user-${baseMessages.length}`,
           role: 'user',
           parts: [{ type: 'text', text: modelText }, ...(attached?.parts ?? [])],
+          ...(hidden ? { metadata: APP_NOTE } : {}),
         } as any,
       ]
     : [...baseMessages]
@@ -1080,11 +1100,19 @@ export async function runCoworkRequest(
   // payload exists: `messages` is what the request carries, and the transport
   // adds the system prompt and the advertised tools to it. Measuring earlier
   // would report a conversation one turn short of the one being sent.
-  const runWindow = configuredContextTokens(
-    modelCapabilities,
-    largestAcceptedPrompt(current?.turns)
-  )
+  transport.fitTools(messages, runWindow)
   const measured = transport.measureContext(messages, runWindow)
+  // Now the count is a fact rather than a guess, so the readiness card can
+  // stop saying the tool set has not been built.
+  const advertised = Object.keys(transport.advertisedTools)
+  // Describes the session in view only: a background run must not rewrite
+  // the readiness card of the session the user is looking at.
+  if (sid === sessionIdRef.current) {
+    setAdvertisedToolCount(
+      builtinToolCount(advertised, (name) => transport.mcpServerFor(name))
+    )
+    setAdvertisedToolNames(advertised)
+  }
 
   /**
    * Automatic compaction (`lib/compaction.ts`). On unless the model's Auto
@@ -1103,6 +1131,7 @@ export async function runCoworkRequest(
     useAssistant.getState().currentAssistant?.parameters,
     compactionPolicy.auto
   )
+  transport.sumsUpItself = autoCompact
   // A model with no configured window is unmeasurable until a server refuses a
   // request and names it; that number is used for the rest of this run, and
   // remembered so the next run plans against it from the start.
@@ -1111,7 +1140,7 @@ export async function runCoworkRequest(
     modelId: selectedModel.id,
     session: sid,
     maxOutputTokens: compactionPolicy.summaryMaxTokens,
-    window: () => runWindow ?? rs.learnedWindow,
+    window: () => effectiveWindow(runWindow, learnedWindow()),
     model: () => transport.model,
   })
   const compactRun = createCompactRun({
@@ -1124,9 +1153,10 @@ export async function runCoworkRequest(
     selectedModelId: selectedModel.id,
     transport,
     summarize: summarizeRun,
-    getLearnedWindow: () => rs.learnedWindow,
-    setLearnedWindow: (tokens) => {
+    getLearnedWindow: learnedWindow,
+    setLearnedWindow: (tokens, msgs) => {
       rs.learnedWindow = tokens
+      transport.fitTools(msgs, tokens)
     },
     setCompacting: (on) => setCompacting(sid, on),
     pushLive: (turns) => pushLive(turns),
@@ -1333,6 +1363,7 @@ export async function runCoworkRequest(
           } as any)
         },
         preflightRefusal: () => transport.lastPreflightRefusal,
+        stepFailure: () => transport.lastFailure,
         dispatch: mainDispatch,
         sink,
         onStep: stepHandlers.onStep,

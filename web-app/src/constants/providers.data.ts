@@ -210,19 +210,21 @@ export const predefinedProviders = [
       },
     ],
     models: [
+      // Two names OpenRouter keeps alive itself: whatever is free now, and the
+      // newest free GLM. A single free model is gone within months.
       {
-        id: 'deepseek/deepseek-r1:free',
-        name: 'DeepSeek-R1 (free)',
+        id: 'openrouter/free',
+        name: 'Free Models Router',
         version: '1.0',
         description: '',
-        capabilities: ['completion'],
+        capabilities: ['completion', 'tools', 'vision'],
       },
       {
-        id: 'qwen/qwen3-30b-a3b:free',
-        name: 'Qwen3 30B A3B (free)',
+        id: '~z-ai/glm-latest:free',
+        name: 'GLM Latest (free)',
         version: '1.0',
         description: '',
-        capabilities: ['completion'],
+        capabilities: ['completion', 'tools'],
       },
     ],
   },
@@ -397,27 +399,31 @@ export const predefinedProviders = [
     ],
     models: [
       {
-        id: 'moonshotai/Kimi-K2-Instruct:groq',
-        name: 'Kimi-K2-Instruct',
+        id: 'zai-org/GLM-5.3-Flash',
+        name: 'GLM-5.3-Flash',
         version: '1.0',
-        description:
-          '1T parameters Moonshot chat model tuned for tool-aware, nuanced responses.',
-        capabilities: ['completion', 'tools'],
+        description: 'Fast open model with tools and image input. 1M context window.',
+        capabilities: ['completion', 'tools', 'vision'],
       },
       {
-        id: 'deepseek-ai/DeepSeek-R1-0528',
-        name: 'DeepSeek-R1-0528',
+        id: 'moonshotai/Kimi-K3.1-Pro',
+        name: 'Kimi-K3.1-Pro',
         version: '1.0',
-        description:
-          "DeepSeek's flagship reasoning engine with open weights and advanced tool control.",
-        capabilities: ['completion', 'tools'],
+        description: 'Large Moonshot model for agents and coding, with image input. 1M context window.',
+        capabilities: ['completion', 'tools', 'vision'],
       },
       {
-        id: 'deepseek-ai/DeepSeek-V3-0324',
-        name: 'DeepSeek-V3-0324',
+        id: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
+        name: 'DeepSeek-V4.1-Flash-1214',
         version: '1.0',
-        description:
-          'Streamlined DeepSeek model focused on fast, high-quality completions and tool use.',
+        description: 'Fast DeepSeek model with tools and image input. 1M context window.',
+        capabilities: ['completion', 'tools', 'vision'],
+      },
+      {
+        id: 'openai/gpt-oss-120b',
+        name: 'gpt-oss-120b',
+        version: '1.0',
+        description: 'Open-weight OpenAI model with tools. 128K context window.',
         capabilities: ['completion', 'tools'],
       },
     ],

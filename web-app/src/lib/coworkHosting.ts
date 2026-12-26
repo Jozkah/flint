@@ -12,23 +12,29 @@ import { useCoworkSessions } from '@/hooks/useCoworkSessions'
  */
 type HostingState = {
   counts: Record<string, number>
-  add: (sid: string) => void
-  remove: (sid: string) => void
+  /** The sessions of the pages that the host mounted: they can run, unseen. */
+  hidden: Record<string, number>
+  add: (sid: string, unseen?: boolean) => void
+  remove: (sid: string, unseen?: boolean) => void
 }
 
-export const useHostedSessions = create<HostingState>()((set) => ({
-  counts: {},
-  add: (sid) =>
-    set((s) => ({ counts: { ...s.counts, [sid]: (s.counts[sid] ?? 0) + 1 } })),
-  remove: (sid) =>
-    set((s) => {
-      const n = (s.counts[sid] ?? 0) - 1
-      const counts = { ...s.counts }
-      if (n > 0) counts[sid] = n
-      else delete counts[sid]
-      return { counts }
-    }),
-}))
+const counted = (counts: Record<string, number>, sid: string, by: number) => {
+  const { [sid]: was = 0, ...rest } = counts
+  return was + by > 0 ? { ...rest, [sid]: was + by } : rest
+}
+
+export const useHostedSessions = create<HostingState>()((set) => {
+  const change = (sid: string, by: number, unseen?: boolean) =>
+    set((s) =>
+      unseen ? { hidden: counted(s.hidden, sid, by) } : { counts: counted(s.counts, sid, by) }
+    )
+  return {
+    counts: {},
+    hidden: {},
+    add: (sid, unseen) => change(sid, 1, unseen),
+    remove: (sid, unseen) => change(sid, -1, unseen),
+  }
+})
 
 /** True inside the pages the campaign run host mounts. */
 export const HiddenHostContext = createContext(false)
@@ -39,8 +45,8 @@ export function useRegisterHostedSession(paneSessionId?: string | null): void {
   const current = useCoworkSessions((s) => s.currentId)
   const sid = paneSessionId ?? current
   useEffect(() => {
-    if (hidden || !sid) return
-    useHostedSessions.getState().add(sid)
-    return () => useHostedSessions.getState().remove(sid)
+    if (!sid) return
+    useHostedSessions.getState().add(sid, hidden)
+    return () => useHostedSessions.getState().remove(sid, hidden)
   }, [hidden, sid])
 }

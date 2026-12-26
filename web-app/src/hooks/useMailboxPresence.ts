@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { isMainWindow } from '@/lib/mainWindow'
 import { isPlatformTauri } from '@/lib/platform/utils'
 import { createPresenceSync } from '@/lib/mailboxPresence'
 
@@ -9,7 +10,7 @@ import { createPresenceSync } from '@/lib/mailboxPresence'
  */
 export function useMailboxPresence() {
   useEffect(() => {
-    if (!isPlatformTauri()) return
+    if (!isPlatformTauri() || !isMainWindow()) return
     try {
       return createPresenceSync().start()
     } catch (e) {

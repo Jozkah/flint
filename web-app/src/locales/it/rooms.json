@@ -639,6 +639,7 @@
     "modelUnavailable": "Il modello «{{model}}» non è disponibile presso «{{provider}}».",
     "contextTooSmall": "La finestra di contesto del modello ({{window}} token) è troppo piccola per il prompt e la risposta della room ({{minimum}} token).",
     "noTools": "Il modello di {{name}} non supporta gli strumenti, quindi {{name}} funziona senza strumenti.",
+    "noToolRoom": "La finestra di contesto del modello di {{name}} è troppo piccola per gli strumenti, quindi {{name}} funziona senza strumenti.",
     "breachCeiling": "La room ha raggiunto il limite massimo di chiamate al modello per un'esecuzione.",
     "breachTurns": "La room ha raggiunto il limite di turni.",
     "breachRounds": "La room ha raggiunto il limite di round.",

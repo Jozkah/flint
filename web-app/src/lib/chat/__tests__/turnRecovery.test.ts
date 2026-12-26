@@ -1,14 +1,10 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { UIMessage } from '@ai-sdk/react'
 import {
-  MAX_AUTO_RETRIES_PER_TURN,
-  claimAutoRetry,
   isEngineGoneError,
   isRecoverableLocalProvider,
-  planEngineRecovery,
-  resetAutoRetries,
-  resolvedToolCallIds,
-  turnUserMessageId,
+  planReplyResume,
+  replyWaitingToGoOn,
 } from '../turnRecovery'
 import { LLAMACPP_CRASH_MESSAGE } from '@/lib/model/transportErrors'
 import { OUT_OF_CONTEXT_SIZE } from '@/utils/error'
@@ -81,88 +77,110 @@ const toolPart = (id: string, state: string, extra: Record<string, unknown> = {}
     ...extra,
   }) as unknown as UIMessage['parts'][number]
 
-describe('planEngineRecovery', () => {
-  it('regenerates a failed turn that ran no tools, keyed by its user message', () => {
-    const messages: UIMessage[] = [
-      user('u1', 'hello'),
-      {
-        id: 'a1',
-        role: 'assistant',
-        parts: [{ type: 'text', text: 'Half an ans' }],
-        metadata: { error: RESET_MID_STREAM },
-      },
-    ]
-    expect(planEngineRecovery(messages)).toEqual({
-      kind: 'regenerate',
-      turnKey: 'u1',
-      failedMessageId: 'a1',
+describe('planReplyResume', () => {
+  const asked = user('u1', 'go')
+  const reply = (parts: UIMessage['parts'], metadata?: unknown): UIMessage => ({
+    id: 'a1',
+    role: 'assistant',
+    parts,
+    metadata,
+  })
+  const ran = toolPart('call-1', 'output-available', { output: 'hi' })
+
+  it('keeps the tools that ran and goes on from what was written since', () => {
+    const before = { type: 'text' as const, text: 'Let me check.' }
+    const since = { type: 'text' as const, text: 'It says hi, wh' }
+    const stopped = reply([before, ran, since], {
+      stopped: true,
+      finishReason: 'length',
+      model: 'm',
     })
+    const plan = planReplyResume([asked, stopped, user('u2', 'later')], 'a1')
+    expect(plan?.rest.parts).toEqual([since])
+    // It is the end of the conversation again, and how it ended is over.
+    expect(plan?.messages).toEqual([asked, reply([before, ran], { model: 'm' })])
   })
 
-  it('regenerates when the turn failed before any reply', () => {
-    expect(planEngineRecovery([user('u1', 'a'), user('u2', 'b')])).toEqual({
-      kind: 'regenerate',
-      turnKey: 'u2',
-      failedMessageId: undefined,
-    })
-  })
-
-  it('resumes after finished tool calls, reusing them by toolCallId', () => {
-    const failed: UIMessage = {
-      id: 'a1',
-      role: 'assistant',
-      parts: [
-        { type: 'text', text: 'Let me check.' },
+  it('keeps every call that ran once, and none that did not', () => {
+    const failed = reply(
+      [
+        ran,
         toolPart('call-1', 'output-available', { output: 'hi' }),
+        toolPart('call-4', 'input-available'),
         toolPart('call-2', 'output-error', { errorText: 'denied' }),
         { type: 'text', text: 'Now the half-written next st' },
         toolPart('call-3', 'input-available'),
       ],
-      metadata: { error: LLAMACPP_CRASH_MESSAGE, model: 'm' },
-    }
-    const plan = planEngineRecovery([user('u1', 'go'), failed])
-    expect(plan?.kind).toBe('resume')
-    if (plan?.kind !== 'resume') return
-    expect(plan.turnKey).toBe('u1')
-    expect(plan.reusedToolCallIds).toEqual(['call-1', 'call-2'])
-    const resumed = plan.messages.at(-1)!
-    expect(resumed.id).toBe('a1')
-    // The finished calls stay with their results; the failed step's partial
-    // text and the call it never ran go, and so does the stored error.
-    expect(resumed.parts).toEqual(failed.parts.slice(0, 3))
-    expect(resumed.metadata).toEqual({ model: 'm' })
+      { error: LLAMACPP_CRASH_MESSAGE, model: 'm' }
+    )
+    const plan = planReplyResume([asked, failed], 'a1')
+    expect(plan?.messages?.at(-1)).toEqual(
+      reply([ran, toolPart('call-2', 'output-error', { errorText: 'denied' })], { model: 'm' })
+    )
   })
 
-  it('keeps each toolCallId once', () => {
-    const failed: UIMessage = {
-      id: 'a1',
-      role: 'assistant',
-      parts: [
-        toolPart('call-1', 'output-available', { output: 'x' }),
-        toolPart('call-1', 'output-available', { output: 'x' }),
-      ],
-    }
-    const plan = planEngineRecovery([user('u1', 'go'), failed])
-    expect(plan?.kind).toBe('resume')
-    if (plan?.kind !== 'resume') return
-    expect(plan.reusedToolCallIds).toEqual(['call-1'])
-    expect(plan.messages.at(-1)!.parts).toHaveLength(1)
+  it('has only its text to go on from when it ran no tool', () => {
+    const text = { type: 'text' as const, text: 'The lamp was' }
+    expect(planReplyResume([asked, reply([text])], 'a1')).toEqual({
+      rest: reply([text]),
+    })
   })
 
-  it('has nothing to retry without a user message', () => {
-    expect(planEngineRecovery([])).toBeUndefined()
-    expect(turnUserMessageId([])).toBeUndefined()
-    expect(resolvedToolCallIds(undefined)).toEqual([])
+  it('takes a search the provider ran by itself for part of the text', () => {
+    const search = {
+      ...toolPart('search-1', 'output-available', { output: 'found' }),
+      providerExecuted: true,
+    } as UIMessage['parts'][number]
+    const text = { type: 'text' as const, text: 'The lamp was' }
+    expect(planReplyResume([asked, reply([search, text])], 'a1')?.messages).toBeUndefined()
+    // Between tools of ours it stays where it is.
+    const plan = planReplyResume([asked, reply([search, ran, text])], 'a1')
+    expect(plan?.messages?.at(-1)?.parts).toEqual([search, ran])
+  })
+
+  it('goes on with replies only', () => {
+    expect(planReplyResume([asked], 'u1')).toBeUndefined()
+    expect(planReplyResume([asked], 'gone')).toBeUndefined()
   })
 })
 
-describe('claimAutoRetry', () => {
-  beforeEach(() => resetAutoRetries())
+describe('replyWaitingToGoOn', () => {
+  const asked = user('u1', 'go')
+  const reply = (id: string, parts: UIMessage['parts']): UIMessage => ({
+    id,
+    role: 'assistant',
+    parts,
+  })
+  const says = (text: string) => ({ type: 'text' as const, text })
+  const thinks = (text: string) => ({ type: 'reasoning' as const, text })
+  const ran = toolPart('call-1', 'output-available', { output: 'hi' })
+  const step = { type: 'step-start' as const }
+  const shown = (held: UIMessage, going: UIMessage['parts']) =>
+    replyWaitingToGoOn([asked, reply('a2', going)], held, true)?.at(-1)?.parts
 
-  it('allows one automatic retry per turn', () => {
-    expect(MAX_AUTO_RETRIES_PER_TURN).toBe(1)
-    expect(claimAutoRetry('u1')).toBe(true)
-    expect(claimAutoRetry('u1')).toBe(false)
-    expect(claimAutoRetry('u2')).toBe(true)
+  it('is there as it was before the request has opened a new one', () => {
+    const held = reply('a1', [ran, says('The lamp')])
+    expect(replyWaitingToGoOn([asked], held, false)).toEqual([asked, held])
+    expect(replyWaitingToGoOn([asked, reply('a1', [ran])], held, false)).toEqual([asked, held])
+  })
+
+  it('keeps its words behind what the model thinks, until they are back', () => {
+    const plain = reply('a1', [thinks('Hm.'), says('The lamp')])
+    expect(shown(plain, [step])).toEqual([step, thinks('Hm.'), says('The lamp')])
+    expect(shown(plain, [step, thinks('Hm. So')])).toEqual([
+      step,
+      thinks('Hm. So'),
+      says('The lamp'),
+    ])
+    expect(shown(plain, [step, says('The lamp was')])).toBeUndefined()
+
+    const tools = reply('a1', [says('Let me look.'), ran, says('It says')])
+    expect(shown(tools, [says('Let me look.'), ran, step])).toEqual([
+      says('Let me look.'),
+      ran,
+      step,
+      says('It says'),
+    ])
+    expect(shown(tools, [says('Let me look.'), ran, step, says('It says hi')])).toBeUndefined()
   })
 })

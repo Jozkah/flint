@@ -1,6 +1,9 @@
 import { providerModels as models } from '@/constants/models'
 import { ModelCapabilities } from '@/types/models'
-import { predefinedProviders } from '@/constants/providers'
+import {
+  listedCapabilities,
+  listedWithoutToolWord,
+} from '@/lib/listedCapabilities'
 
 /**
  * First model of a provider's built-in cloud catalogue.
@@ -34,6 +37,18 @@ export const resolveThreadModelId = (
 ): string | undefined =>
   selectedModelId ?? providerModelIds[0] ?? defaultModel(provider)
 
+/** The table's entry for a provider, or undefined where there is none. */
+const tableOf = (providerName: string) =>
+  models[providerName as unknown as keyof typeof models] as
+    | { models: unknown; supportsToolCalls: unknown; supportsImages: unknown }
+    | undefined
+
+/** The provider's table lists this very model, so it can speak for it. */
+const inTheTable = (providerName: string, modelId: string): boolean => {
+  const listed = tableOf(providerName)?.models
+  return Array.isArray(listed) && listed.includes(modelId)
+}
+
 /**
  * Determines model capabilities based on provider configuration from token.js
  * @param providerName - The provider name (e.g., 'openai', 'anthropic', 'openrouter')
@@ -44,69 +59,87 @@ export const getModelCapabilities = (
   providerName: string,
   modelId: string
 ): string[] => {
-  const providerConfig = models[providerName as unknown as keyof typeof models]
-
-  const supportsToolCalls = Array.isArray(
-    providerConfig?.supportsToolCalls as unknown
-  )
-    ? (providerConfig.supportsToolCalls as unknown as string[])
-    : []
-
-  const supportsImages = Array.isArray(
-    providerConfig?.supportsImages as unknown
-  )
-    ? (providerConfig.supportsImages as unknown as string[])
-    : []
+  const table = tableOf(providerName)
+  // An ability is a list of the models that have it, or `true` where every
+  // model of the table does. A gateway's table lists no models, so its `true`
+  // says nothing about any one of them.
+  const has = (ability: unknown): boolean =>
+    Array.isArray(ability)
+      ? ability.includes(modelId)
+      : ability === true && inTheTable(providerName, modelId)
 
   return [
     ModelCapabilities.COMPLETION,
-    supportsToolCalls.includes(modelId) ? ModelCapabilities.TOOLS : undefined,
-    supportsImages.includes(modelId) ? ModelCapabilities.VISION : undefined,
+    has(table?.supportsToolCalls) ? ModelCapabilities.TOOLS : undefined,
+    has(table?.supportsImages) ? ModelCapabilities.VISION : undefined,
   ].filter(Boolean) as string[]
 }
 
-/** Providers whose models are not reached over an OpenAI-compatible list. */
-const NOT_CUSTOM = new Set(['llamacpp', 'mlx'])
+/** Engines that read what a model can do from its own file. */
+const READS_THE_MODEL = new Set(['llamacpp', 'mlx'])
+
+/** Names of models that write no replies, so none of them calls a tool. */
+const WRITES_NO_REPLY =
+  /embed|whisper|transcri|tts|speech|dall-e|imag(?:e|ine)|sora|video|moderation|rerank|realtime/i
 
 /**
  * The capabilities a model fetched from (or added to) a provider starts with.
  *
  * The provider's list wins when it says anything (OpenRouter's
- * `supported_parameters`). Otherwise a built-in provider keeps its bundled
- * table. A custom OpenAI-compatible provider the user added has neither, and
- * its models used to start with Tools off: a first cowork run then had no
- * tools and failed in ways that did not point at the toggle (RQA-015). Such a
- * model now starts with Tools on; the per-model toggle turns it off for a
- * server that cannot call tools.
+ * `supported_parameters`), then the bundled table for the models in it. Where
+ * neither says whether a model calls tools (a server the user added, a gateway,
+ * a model newer than the table) it starts with Tools on: without them Cowork
+ * turns it away and Chat offers it nothing, in ways that did not point at the
+ * toggle (RQA-015). A server that takes no tools after all says so on the first
+ * message, and the reply goes on without them; the per-model toggle turns them
+ * off for good.
  */
 export const initialModelCapabilities = (
   providerName: string,
   modelId: string,
-  listed: readonly string[] | null
+  listed: readonly string[] | null,
+  silentOnTools = !listed
 ): string[] => {
-  const base = getModelCapabilities(providerName, modelId)
-  if (listed) {
-    // A picture-only model (the gateway listed it as one and never as a chat
-    // model) does not chat, so it must not start with Completion.
-    const pictureOnly =
-      listed.includes(ModelCapabilities.IMAGE_GENERATION) &&
-      !listed.includes(ModelCapabilities.COMPLETION)
-    // Likewise a decision-only model: it answers typed questions at /systemone.
-    const decisionOnly =
-      listed.includes(ModelCapabilities.DECISION) &&
-      !listed.includes(ModelCapabilities.COMPLETION)
-    const start =
-      pictureOnly || decisionOnly
-        ? base.filter((c) => c !== ModelCapabilities.COMPLETION)
-        : base
-    return [...new Set([...start, ...listed])]
-  }
-  const custom =
-    !NOT_CUSTOM.has(providerName) &&
-    !predefinedProviders.some((p) => p.provider === providerName)
-  return custom && !base.includes(ModelCapabilities.TOOLS)
-    ? [...base, ModelCapabilities.TOOLS]
-    : base
+  // A picture-only model (the gateway listed it as one and never as a chat
+  // model) does not chat, so it must not start with Completion. Likewise a
+  // decision-only model: it answers typed questions at /systemone.
+  const chats =
+    !listed ||
+    listed.includes(ModelCapabilities.COMPLETION) ||
+    !(
+      listed.includes(ModelCapabilities.IMAGE_GENERATION) ||
+      listed.includes(ModelCapabilities.DECISION)
+    )
+  const known = getModelCapabilities(providerName, modelId).filter(
+    (c) => chats || c !== ModelCapabilities.COMPLETION
+  )
+  const nobodySaid =
+    silentOnTools &&
+    chats &&
+    !READS_THE_MODEL.has(providerName) &&
+    !inTheTable(providerName, modelId) &&
+    !WRITES_NO_REPLY.test(modelId)
+  return [
+    ...new Set([
+      ...known,
+      ...(listed ?? []),
+      ...(nobodySaid ? [ModelCapabilities.TOOLS] : []),
+    ]),
+  ]
+}
+
+/** The same for a model just added to `provider`, by hand or from its list. */
+export const startingCapabilities = (
+  provider: { provider: string; base_url?: string },
+  modelId: string
+): string[] => {
+  const listed = listedCapabilities(provider.base_url, modelId)
+  return initialModelCapabilities(
+    provider.provider,
+    modelId,
+    listed,
+    !listed || listedWithoutToolWord(provider.base_url, modelId)
+  )
 }
 
 /**

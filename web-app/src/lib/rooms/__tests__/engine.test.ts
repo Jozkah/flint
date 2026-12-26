@@ -3,6 +3,7 @@ import { runRoom, type EngineUpdate } from '../engine'
 import { RoomCallError, cleanErrorMessage, type StreamReplyInput } from '../callError'
 import { HARD_CALL_CEILING, clampLimits } from '../limits'
 import { useToolApproval } from '@/hooks/useToolApproval'
+import { forgetAllServerLimits } from '@/lib/contextLimitRecovery'
 import {
   abortError,
   defaultProviders,
@@ -60,6 +61,8 @@ async function setup(room: Room) {
   await seedRoom(p, room)
   return p
 }
+
+beforeEach(() => forgetAllServerLimits())
 
 describe('engine: mixed providers', () => {
   it('alternates two providers and estimates usage for the one without reporting', async () => {
@@ -511,11 +514,13 @@ describe('engine: context fitting', () => {
     expect(calls[calls.length - 1].messages[0].content).toContain('MODEL-SUMMARY')
   })
 
-  it('drops the oldest messages with a system note when summarisation fails', async () => {
+  it('leaves the oldest messages out with a system note when summarisation fails', async () => {
     const p = await longRoom()
     const { fn, calls } = scriptedStream(() => ({ text: uniqueText() }))
     await runRoom('room-1', engineDeps(p, fn, { summarize: async () => null, contextWindow: () => 2000 }), signal())
-    expect(calls[0].messages.map((m) => m.content).join('\n')).not.toContain('point 0 ')
+    const sent = calls[0].messages.map((m) => m.content).join('\n')
+    expect(sent).not.toContain(messagesOf(p)[0].text.trim())
+    expect(sent).toContain('No summary could be written')
     expect(messagesOf(p).some((m) => m.kind === 'system' && m.text.includes('were left out'))).toBe(true)
   })
 
@@ -566,10 +571,12 @@ describe('engine: compaction gaps', () => {
     await seedMessages(p, 'room-1', longHistory())
     const { fn, calls } = scriptedStream(() => ({ error: new Error('prompt is too long for this context window') }))
     await runRoom('room-1', engineDeps(p, fn, { summarize: async () => 'S', contextWindow: () => 3000 }), signal())
-    // The turn was sent, compacted harder and sent once more; the same turn
+    // Every turn was sent, compacted harder and sent once more; the same turn
     // is not tried a third time.
-    const cue = calls[0].messages[calls[0].messages.length - 1].content
-    expect(calls.filter((c) => c.messages[c.messages.length - 1].content === cue)).toHaveLength(2)
+    expect(calls.map((c) => c.model.id)).toEqual([
+      'model-1', 'model-1', 'model-2', 'model-2', 'model-1', 'model-1',
+    ])
+    expect(promptTokens(calls[1])).toBeLessThan(promptTokens(calls[0]))
     expect(messagesOf(p).some((m) => m.status === 'failed' && m.error?.code === 'context-overflow')).toBe(true)
   })
 
@@ -611,7 +618,7 @@ describe('engine: compaction gaps', () => {
     expect(second).toContain('write')
   })
 
-  it('passes a tool participant its own window and keeps room for tool output in the first prompt', async () => {
+  it('passes a participant its own window and keeps room for tool output in the first prompt', async () => {
     const room = makeRoom({
       participants: [
         participant('p-a', 'Alice', 'provider-a', 'model-1', { order: 0, toolAccess: 'edit' }),
@@ -637,7 +644,7 @@ describe('engine: compaction gaps', () => {
     await seedMessages(plain, 'room-1', longHistory(60))
     const other = scriptedStream(() => ({ text: uniqueText() }))
     await runRoom('room-1', engineDeps(plain, other.fn, { summarize: async () => 'S', contextWindow: () => 6000 }), signal())
-    expect(other.calls[0].contextBudget).toBeUndefined()
+    expect(other.calls[0].contextBudget).toEqual({ window: 6000 })
     expect(promptTokens(calls[0])).toBeLessThan(promptTokens(other.calls[0]))
   })
 
@@ -1101,5 +1108,21 @@ describe('writingSpeed', () => {
     expect(writingSpeed(5, 2000)).toBeUndefined()
     expect(writingSpeed(200, 10)).toBeUndefined()
     expect(writingSpeed(200, 0)).toBeUndefined()
+  })
+
+  it('counts what the time was spent on: thinking that arrived, not thinking that was only counted', async () => {
+    const speed = async (thinking: number) => {
+      const p = await setup(makeRoom({ limits: { maxTurns: 1 } }))
+      const clock = { t: 1_000 }
+      const { fn } = scriptedStream((input) => {
+        // Eleven pieces of 40 characters, a second in all.
+        for (let i = 0; i < 11; i++, clock.t += 100) input.onStreamActivity?.(thinking + 40)
+        return { text: 'word '.repeat(88), usage: { inputTokens: 9, outputTokens: 900 } }
+      })
+      await runRoom('room-1', engineDeps(p, fn, { clock }), signal())
+      return messagesOf(p).find((m) => m.kind === 'speech')?.usage?.tokensPerSecond
+    }
+    expect(await speed(400)).toBeGreaterThan(800)
+    expect(await speed(0)).toBeLessThan(150)
   })
 })

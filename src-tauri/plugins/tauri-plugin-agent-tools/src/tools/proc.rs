@@ -71,6 +71,12 @@ the file (e.g. write `script.py`, then `python script.py`); never paste multi-li
 lines run as separate shell commands (the usual cause of `'import' is not recognized`). `wmic` \
 is removed on current Windows (24H2 and later) -- use `Get-CimInstance` instead.";
 
+/// The shell a command gets in an AppContainer: the first that is not POSIX.
+/// Git Bash is built on the MSYS2 runtime, which cannot initialise there.
+pub fn appcontainer_shell() -> Option<ShellConfig> {
+    candidates().into_iter().find(|c| c.flavor != ShellFlavor::Posix)
+}
+
 /// Resolved shell for this process, computed once. Prefers a real `bash`
 /// (matching the tool's name and documented guidance) and falls back to a
 /// POSIX `sh`/`cmd` only when no bash is found.
@@ -773,13 +779,14 @@ pub(crate) const POWERSHELL_CORE_ASSEMBLIES: &str = "'Microsoft.PowerShell.Comma
 
 /// First line of the PowerShell script: makes the inbox cmdlets available
 /// before anything else (even `New-PSDrive`) runs. 5.1 imports the core
-/// modules; pwsh 7 autoloads when its token can open the `C:` drive root, and
+/// modules, and says nothing of what a locked-down PowerShell refuses them;
+/// pwsh 7 autoloads when its token can open the `C:` drive root, and
 /// only when it did not (no `Write-Output`) loads the cmdlet assemblies
 /// directly, reporting a failed load on stderr. That restores everything but
 /// `Expand-Archive`/`Compress-Archive`, which are a script module there.
 fn powershell_core_prelude() -> String {
     format!(
-        "if ($PSVersionTable.PSVersion.Major -lt 6) {{ Import-Module {POWERSHELL_CORE_MODULES} -ErrorAction SilentlyContinue }}
+        "if ($PSVersionTable.PSVersion.Major -lt 6) {{ Import-Module {POWERSHELL_CORE_MODULES} -ErrorAction SilentlyContinue 2>$null }}
          elseif (-not (Get-Command Write-Output -ErrorAction SilentlyContinue)) {{ foreach ($dll in {POWERSHELL_CORE_ASSEMBLIES}) {{ try {{ Import-Module -Assembly ([System.Reflection.Assembly]::LoadFrom([System.IO.Path]::Combine($PSHOME, $dll))) -ErrorAction Stop }} catch {{ [Console]::Error.WriteLine('jan: could not load ' + $dll + ': ' + $_.Exception.Message) }} }} }}
 "
     )
@@ -841,29 +848,59 @@ fn powershell_core_prelude() -> String {
 ///   Such a record also turns `$?` false, whatever the program's exit code, so
 ///   `$?` is not believed when the newest record is a program's and the last
 ///   program run exited 0.
+/// - The command's output is printed by an `Out-Default` of its own, which is
+///   done before the script ends. PowerShell holds a table back for a moment
+///   to see how wide its columns get, and `exit` drops what is held: a command
+///   ending in `| Select-Object Name` returned nothing, its errors included.
+/// - What it and the programs it starts write is UTF-8, and so are files (see
+///   [`POWERSHELL_UTF8`] and [`POWERSHELL_FILES_UTF8`]).
 pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String {
+    located_in(flavor, command, 0, cwd)
+}
+
+/// [`located`] for a command of which `parts` are in [`LONG_COMMAND_ENV`].
+fn located_in(flavor: ShellFlavor, command: &str, parts: usize, cwd: &Path) -> String {
+    let parts = &LONG_COMMAND_ENV[..parts];
     match flavor {
         ShellFlavor::PowerShell => {
             let ws = ps_literal(&without_verbatim_prefix(&cwd.to_string_lossy()));
-            let body = ps_literal(&format!("{command}\n$global:__JanOk = $?"));
+            let body = if parts.is_empty() {
+                format!("'{}'", ps_literal(&format!("{command}\n$global:__JanOk = $?")))
+            } else {
+                let all: String = parts.iter().map(|name| format!("$env:{name} + ")).collect();
+                format!("{all}\"`n\" + '$global:__JanOk = $?'; Remove-Item Env:JAN_COMMAND_*")
+            };
             let nested = NESTED_SHELL;
             let web = POWERSHELL_WEB_DEFAULTS;
+            let here = POWERSHELL_REAL_LOCATION;
             let cd = POWERSHELL_WORKSPACE_CD;
             let shims = POWERSHELL_CMD_SHIMS;
             let files = POWERSHELL_WORKSPACE_FILE_CMDS;
-            let node = super::node_runner::POWERSHELL_NODE_TEST_SHIM;
             let prelude = powershell_core_prelude();
+            let encodings = if runspaces(command) { "" } else { POWERSHELL_FILES_UTF8 };
+            // Constrained language mode allows neither what follows nor the
+            // script block the command is compiled in, so it runs plainly.
+            let constrained = format!(
+                "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {{ \
+                 Invoke-Expression $__JanBody | Out-Default; {POWERSHELL_CUT_SHORT}; \
+                 $global:__JanThrown = @($Error | Where-Object {{ $_.InvocationInfo -and \
+                 $_.InvocationInfo.MyCommand.CommandType -notmatch 'Cmdlet|Application' }}).Count\n\
+                 {POWERSHELL_EXIT} }}"
+            );
             format!(
-                "{prelude}$null = New-PSDrive -Name JanWorkspace -PSProvider FileSystem -Root '{ws}' -Scope Global; \
-                 Set-Location JanWorkspace:\\; [Environment]::CurrentDirectory = '{ws}'; \
-                 $env:JAN_WORKSPACE = '{ws}'; $global:__JanOk = $true; $global:__JanErrors = $Error.Count\n\
+                "{prelude}$__JanBody = {body}; $null = New-PSDrive -Name JanWorkspace -PSProvider FileSystem -Root '{ws}' -Scope Global; \
+                 Set-Location JanWorkspace:\\; $env:JAN_WORKSPACE = '{ws}'; $global:__JanOk = $true\n\
+                 {constrained}\n\
+                 {POWERSHELL_UTF8}\n\
+                 {encodings}\n\
+                 [Environment]::CurrentDirectory = '{ws}'; $global:__JanErrors = $Error.Count\n\
                  {web}\n\
+                 {here}\n\
                  {cd}\n\
                  {shims}\n\
                  {files}\n\
-                 {node}\n\
                  {nested}\n\
-                 . ([scriptblock]::Create('{body}'))\n\
+                 . ([scriptblock]::Create($__JanBody)) | Out-Default; {POWERSHELL_CUT_SHORT}\n\
                  $global:__JanThrown = @($Error | Select-Object -First ([Math]::Max(0, $Error.Count - $global:__JanErrors)) | \
                  Where-Object {{ $_ -is [System.Management.Automation.ErrorRecord] -and \
                  $_.InvocationInfo.MyCommand -isnot [System.Management.Automation.CmdletInfo] -and \
@@ -872,16 +909,184 @@ pub(crate) fn located(flavor: ShellFlavor, command: &str, cwd: &Path) -> String 
                  if (-not $global:__JanOk -and $LASTEXITCODE -eq 0 -and $Error.Count -gt $global:__JanErrors -and \
                  $Error[0] -is [System.Management.Automation.ErrorRecord] -and \
                  $Error[0].InvocationInfo.MyCommand -is [System.Management.Automation.ApplicationInfo]) {{ $global:__JanOk = $true }}\n\
-                 if ($global:__JanThrown -or -not $global:__JanOk) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1 }}; \
                  $global:__JanStderr = @($Error | Select-Object -First ([Math]::Max(0, $Error.Count - $global:__JanErrors)) | \
                  Where-Object {{ $_ -is [System.Management.Automation.ErrorRecord] -and \
                  $_.InvocationInfo.MyCommand -is [System.Management.Automation.ApplicationInfo] }}).Count\n\
-                 if ($LASTEXITCODE -and $global:__JanStderr) {{ exit $LASTEXITCODE }}; exit 0"
+                 {POWERSHELL_EXIT}"
             )
         }
-        _ => command.to_string(),
+        ShellFlavor::Cmd => format!("{CMD_UTF8}{command}"),
+        ShellFlavor::Posix if parts.is_empty() => command.to_string(),
+        ShellFlavor::Posix => {
+            format!("eval \"unset {}\n${}\"", parts.join(" "), parts.join("$"))
+        }
     }
 }
+
+/// Whether a PowerShell command runs something in a second runspace. The methods of a
+/// class run in the one that defined it, which waits for the other meanwhile: reading
+/// a file there with [`POWERSHELL_FILES_UTF8`] never came to an end.
+fn runspaces(command: &str) -> bool {
+    let command = command.to_ascii_lowercase();
+    ["runspace", "[powershell]", "automation.powershell]", "threadjob"].iter().any(|word| command.contains(word))
+}
+
+/// Where a shell of Windows finds a command that is too long for its command line.
+/// The bash of Git for Windows cuts an argument after 8,191 bytes and says nothing:
+/// what was to be written ended in the middle. Windows itself takes 32,767 characters
+/// for a line, and as many for one variable.
+pub(crate) const LONG_COMMAND_ENV: [&str; 12] = [
+    "JAN_COMMAND_0",
+    "JAN_COMMAND_1",
+    "JAN_COMMAND_2",
+    "JAN_COMMAND_3",
+    "JAN_COMMAND_4",
+    "JAN_COMMAND_5",
+    "JAN_COMMAND_6",
+    "JAN_COMMAND_7",
+    "JAN_COMMAND_8",
+    "JAN_COMMAND_9",
+    "JAN_COMMAND_10",
+    "JAN_COMMAND_11",
+];
+
+/// The parts of `command` for [`LONG_COMMAND_ENV`]; none where it can go into the
+/// line, or is too long for these as well.
+fn long_command_parts(command: &str) -> Vec<&str> {
+    const LINE: usize = 8_000;
+    const PART: usize = 30_000;
+    let mut parts = Vec::new();
+    let mut rest = command;
+    while cfg!(windows) && command.len() > LINE && !rest.is_empty() {
+        let end = (0..=rest.len().min(PART)).rev().find(|i| rest.is_char_boundary(*i));
+        let (part, more) = rest.split_at(end.unwrap_or(rest.len()));
+        parts.push(part);
+        rest = more;
+    }
+    if parts.len() > LONG_COMMAND_ENV.len() { Vec::new() } else { parts }
+}
+
+/// A Windows console starts in the system's old code page, and that is what
+/// PowerShell, `cmd` and most programs write to a pipe. Read as UTF-8, "Größe" was
+/// broken and a letter the code page does not have was a `?`. `$OutputEncoding` is
+/// what PowerShell pipes into a program: ASCII in 5.1.
+const POWERSHELL_UTF8: &str = "try { [Console]::OutputEncoding = $OutputEncoding = \
+     [Text.UTF8Encoding]::new($false) } catch { }";
+
+/// What PowerShell 5.1 takes for the encoding of a file that does not say it, and
+/// writes: UTF-8, as PowerShell 7 does. It was the old code page for `Get-Content`
+/// and `Set-Content`, UTF-16 for `>` and ASCII for `Export-Csv`: "Größe" was not
+/// found in a file that has it, and letters the code page lacks were written as `?`.
+///
+/// A file that is no UTF-8 is still read in the old code page, and what is written
+/// after it is too, so `(Get-Content a.ini) -replace ... | Set-Content a.ini` leaves it
+/// as it was. A cmdlet does not say which file it is about; hence the last text file
+/// that was read decides. (Those that write open a reader as well, and read nothing.)
+/// The first 1,024 letters decide whether the code page has them all; one further on
+/// that it lacks is a `?`, as in 5.1.
+///
+/// The first letters that are not English decide. `$m` bytes that are UTF-8 give
+/// fewer characters and no more bytes back; one that is not becomes a replacement
+/// character, which has three. A letter cut off by the end of a block of 1,024 bytes
+/// waits for the next; a shorter block is the file's last, and there it is no UTF-8.
+/// (Nobody tells the decoder of the end. A file that fills its last block and has its
+/// only such letter there, in the old code page, loses it.)
+///
+/// PowerShell keeps its default in a field of its own; without that nothing changes.
+/// Not for a command with [`runspaces`] of its own.
+const POWERSHELL_FILES_UTF8: &str = r#"if ($PSVersionTable.PSVersion.Major -lt 6) { try {
+$__jf = [psobject].Assembly.GetType('System.Management.Automation.ClrFacade').GetField('_defaultEncoding', 'NonPublic, Static')
+$__jf.SetValue($null, (& ([scriptblock]::Create(@'
+class JanText : Text.UTF8Encoding {
+static [Text.Encoding] $Old = [Text.Encoding]::Default
+static [Text.Encoding] $Plain = [Text.UTF8Encoding]::new($false)
+static [bool] $IsOld = $false
+JanText() : base($false) { }
+[int] GetMaxCharCount([int]$n) { return $n + 8 }
+[Text.Decoder] GetDecoder() { return [JanTextDecoder]::new() }
+[Text.Encoder] GetEncoder() { return [JanTextEncoder]::new() }
+}
+class JanTextDecoder : Text.Decoder {
+[Text.Decoder] $By
+[byte[]] $Held = [byte[]]::new(0)
+[bool] $Begun = $false
+[int] GetCharCount([byte[]]$b, [int]$i, [int]$n) { return $n + 8 }
+[int] GetChars([byte[]]$b, [int]$i, [int]$n, [char[]]$c, [int]$at) {
+if ($this.By) { return $this.By.GetChars($b, $i, $n, $c, $at) }
+if (-not $this.Begun) { $this.Begun = $true; [JanText]::IsOld = $false }
+$m = $n + $this.Held.Length
+if ($this.Held.Length) { $a = [byte[]]::new($m); [Buffer]::BlockCopy($this.Held, 0, $a, 0, $this.Held.Length); [Buffer]::BlockCopy($b, $i, $a, $this.Held.Length, $n); $b = $a; $i = 0 }
+$t = [char[]]::new($m + 1)
+$k = [JanText]::Plain.GetDecoder().GetChars($b, $i, $m, $t, 0, $false)
+$good = [JanText]::Plain.GetByteCount($t, 0, $k)
+if ($good -le $m -and $k -lt $good) { $this.By = [JanText]::Plain.GetDecoder(); [JanText]::IsOld = $false }
+elseif ($good -gt $m -or ($k -lt $m -and $n -lt 1024)) { $this.By = [JanText]::Old.GetDecoder(); [JanText]::IsOld = [Array]::IndexOf($b, [byte]0, $i, $m) -lt 0 }
+if ($this.By) { return $this.By.GetChars($b, $i, $m, $c, $at) }
+$rest = [byte[]]::new($m - $k); [Buffer]::BlockCopy($b, $i + $k, $rest, 0, $m - $k); $this.Held = $rest
+[Array]::Copy($t, 0, $c, $at, $k)
+return $k
+}
+}
+class JanTextEncoder : Text.Encoder {
+[Text.Encoder] $By = [JanText]::Plain.GetEncoder()
+[bool] $Sure = -not [JanText]::IsOld
+[void] Judge([char[]]$c, [int]$i, [int]$n) {
+if ($this.Sure -or [JanText]::Plain.GetByteCount($c, $i, $n) -eq $n) { return }
+$this.Sure = $true
+$t = [string]::new($c, $i, $n)
+if ([string]::Equals([JanText]::Old.GetString([JanText]::Old.GetBytes($t)), $t, [StringComparison]::Ordinal)) { $this.By = [JanText]::Old.GetEncoder() }
+}
+[int] GetByteCount([char[]]$c, [int]$i, [int]$n, [bool]$end) { $this.Judge($c, $i, $n); return $this.By.GetByteCount($c, $i, $n, $end) }
+[int] GetBytes([char[]]$c, [int]$i, [int]$n, [byte[]]$b, [int]$at, [bool]$end) { $this.Judge($c, $i, $n); return $this.By.GetBytes($c, $i, $n, $b, $at, $end) }
+}
+[JanText]::new()
+'@))))
+foreach ($__jf in 'Out-File','Export-Csv','Import-Csv','Select-String') { $global:PSDefaultParameterValues["${__jf}:Encoding"] = 'Default' }
+} catch { } }"#;
+
+/// The same for `cmd`. `chcp` says something, and `>nul` is refused where the null
+/// device refuses the sandbox, so a loop that does nothing swallows it.
+const CMD_UTF8: &str = "(for /f %_ in ('chcp 65001') do @cd .) & ";
+
+/// Follows the line that runs a command. That line only fails when the command
+/// did not run to its end: it does not parse, or it cut a table off and went on
+/// to the next one, which `Out-Default` cannot print.
+const POWERSHELL_CUT_SHORT: &str = "if (-not $?) { $global:__JanOk = $false }";
+
+/// Ends a command with the status it earned; see [`located`].
+const POWERSHELL_EXIT: &str = "if ($global:__JanThrown -or -not $global:__JanOk) \
+     { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }; \
+     if ($LASTEXITCODE -and $global:__JanStderr) { exit $LASTEXITCODE }; exit 0";
+
+/// Names the place a command is in by its real path.
+///
+/// `$PWD`, `Get-Location` and `Resolve-Path` gave the `JanWorkspace:` drive.
+/// PowerShell's own commands follow it and nothing else does, so a path joined
+/// to it failed in .NET ("The given path's format is not supported"), `node`,
+/// `git` and every other program. Text with the members a location has is what
+/// all of them take. `__JanHere` renews `$PWD`, which PowerShell sets anew
+/// whenever the location changes; `__JanFull` makes a full path of one that is
+/// relative to where the command is, or on a drive of ours.
+pub(crate) const POWERSHELL_REAL_LOCATION: &str = r#"function global:Get-Location {
+  foreach ($__l in @(Microsoft.PowerShell.Management\Get-Location @args)) {
+    if ($__l -is [System.Management.Automation.PathInfo] -and $__l.Drive -and $__l.Drive.Name -match '^Jan(Workspace|Dir\d+)$') {
+      $__p = $__l.ProviderPath; if ($__p.Length -gt 3) { $__p = $__p.TrimEnd('\') }
+      Add-Member -InputObject $__p -PassThru -NotePropertyMembers @{ Path = $__p; ProviderPath = $__p; Drive = $__l.Drive; Provider = $__l.Provider }
+    } else { $__l }
+  }
+}
+function global:__JanHere { $global:PWD = Get-Location }
+function global:__JanFull($__v) {
+  if ($__v -isnot [string] -or $__v.Length -eq 0) { return $__v }
+  if ($__v -match '^Jan(Workspace|Dir\d+):') { return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($__v) }
+  $__h = $ExecutionContext.SessionState.Path.CurrentLocation
+  if ($__v.IndexOf(':') -ge 0 -or $__v -match '^[\\/~]' -or $__h.Provider.Name -ne 'FileSystem') { return $__v }
+  $__h.ProviderPath.TrimEnd('\') + '\' + $__v.Replace('/', '\')
+}
+Update-TypeData -TypeName System.Management.Automation.PathInfo -MemberName Path -MemberType ScriptProperty -Force -Value {
+  if ($this.Drive -and $this.Drive.Name -match '^Jan(Workspace|Dir\d+)$') { $this.ProviderPath } else { $this.PSBase.Path } }
+Set-Item -Path Function:global:Pop-Location -Value { Microsoft.PowerShell.Management\Pop-Location @args; __JanHere }
+__JanHere"#;
 
 /// Sends `Set-Location`/`Push-Location` (and `cd`, `sl`, `chdir`, `pushd`) to
 /// the workspace's full path through the `JanWorkspace:` drive instead.
@@ -912,7 +1117,7 @@ pub(crate) const POWERSHELL_WORKSPACE_CD: &str = "foreach ($__jc in 'Set-Locatio
      if (-not (Get-PSDrive -Name $d -ErrorAction SilentlyContinue)) { \
      $null = New-PSDrive -Name $d -PSProvider FileSystem -Root $n -Scope Global }; \
      $args[$i] = $d + '':\\'' } } }; \
-     Microsoft.PowerShell.Management\\' + $__jc + ' @args')) }";
+     Microsoft.PowerShell.Management\\' + $__jc + ' @args; __JanHere')) }";
 
 /// Makes the web commands a model reaches for behave in Windows PowerShell 5.1.
 ///
@@ -927,17 +1132,16 @@ pub(crate) const POWERSHELL_WEB_DEFAULTS: &str = "if (Get-Command curl.exe -Comm
      $global:ProgressPreference = 'SilentlyContinue'; \
      $global:PSDefaultParameterValues['Invoke-WebRequest:UseBasicParsing'] = $true";
 
-/// `Rename-Item`, `Remove-Item` and `Move-Item` given a path relative to the
-/// workspace fail with "Access is denied" in the AppContainer, because the
-/// provider reaches the file through the `JanWorkspace:` drive; the same call
-/// with the full path succeeds, as do the .NET methods. The relative path is
-/// sent to the cmdlet as a full one. Only a plain relative path changes: a
+/// `Rename-Item`, `Remove-Item` and `Move-Item` given a relative path, or one
+/// on the `JanWorkspace:` drive, fail with "Access is denied" in the
+/// AppContainer, because the provider reaches the file through the drive; the
+/// same call with the full path succeeds, as do the .NET methods. The path is
+/// sent to the cmdlet as a full one, from where the command is at that moment:
+/// after `cd build` it is `build` that `Remove-Item *` empties. Any other
 /// drive-qualified, rooted or `~` path, and every other parameter, go through
 /// as given.
 pub(crate) const POWERSHELL_WORKSPACE_FILE_CMDS: &str = r#"foreach ($__jf in 'Rename-Item','Remove-Item','Move-Item') { Set-Item -Path "Function:global:$__jf" -Value ([scriptblock]::Create(@'
 $__cmd = $MyInvocation.MyCommand.Name
-$__ws = $env:JAN_WORKSPACE
-$__fix = { param($v) if ($v -is [string] -and $__ws -and $v.Length -gt 0 -and $v.IndexOf(':') -lt 0 -and -not $v.StartsWith('\') -and -not $v.StartsWith('/') -and -not $v.StartsWith('~')) { return ($__ws.TrimEnd('\') + '\' + $v.Replace('/', '\')) }; return $v }
 $__switches = @('force','recurse','whatif','confirm','passthru','usetransaction')
 $__pathNames = @('path','literalpath')
 $__named = @{}
@@ -951,11 +1155,11 @@ for ($__i = 0; $__i -lt $args.Count; $__i++) {
     else {
       $__i++
       $__v = $args[$__i]
-      if ($__pathNames -contains $__n.ToLowerInvariant()) { if ($__v -is [array]) { $__v = @($__v | ForEach-Object { & $__fix $_ }) } else { $__v = & $__fix $__v } }
+      if ($__pathNames -contains $__n.ToLowerInvariant()) { if ($__v -is [array]) { $__v = @($__v | ForEach-Object { __JanFull $_ }) } else { $__v = __JanFull $__v } }
       $__named[$__n] = $__v
     }
   } else {
-    if ($__cmd -eq 'Remove-Item' -or $__pos -eq 0 -or ($__cmd -eq 'Move-Item' -and $__pos -eq 1)) { $__a = & $__fix $__a }
+    if ($__cmd -eq 'Remove-Item' -or $__pos -eq 0 -or ($__cmd -eq 'Move-Item' -and $__pos -eq 1)) { $__a = __JanFull $__a }
     [void]$__positional.Add($__a)
     $__pos++
   }
@@ -967,9 +1171,13 @@ for ($__i = 0; $__i -lt $args.Count; $__i++) {
 /// PowerShell prefers npm.ps1/npx.ps1 over their .cmd launchers. AppContainer
 /// rejects those scripts during AuthorizationManager checks; the .cmd launchers
 /// invoke the same Node CLI without PowerShell's script policy.
+///
+/// Aliases, not functions: `$?` is true after any function, so a failed
+/// `npm test` came back as `[exit 0]`, and a function never sees the `--` of
+/// `npm run build -- --mode x`.
 pub(crate) const POWERSHELL_CMD_SHIMS: &str = "foreach ($__jn in 'npm','npx','corepack','pnpm','yarn') { \
      if (Get-Command ($__jn + '.cmd') -CommandType Application -ErrorAction SilentlyContinue) { \
-     Set-Item -Path ('Function:global:' + $__jn) -Value ([scriptblock]::Create('& ' + $__jn + '.cmd @args')) } }";
+     Set-Alias -Name $__jn -Value ($__jn + '.cmd') -Scope Global -Force } }";
 
 /// A canonicalized Windows path without its verbatim `\\?\` prefix.
 ///
@@ -995,8 +1203,9 @@ pub(crate) fn without_verbatim_prefix(path: &str) -> String {
 /// and `~~~` marker. Those lines name `JanWorkspace`, `__Jan` variables and
 /// `[scriptblock]::Create`, none of which the model wrote; left in, it tried
 /// to "fix" them. The parse error's own message, which points into the
-/// command, is kept.
-pub(crate) fn strip_prologue(output: &str) -> String {
+/// command, is kept. The drive in a path is replaced by `workspace`, the
+/// folder it stands for.
+pub(crate) fn strip_prologue(output: &str, workspace: &str) -> String {
     const MARKERS: &[&str] = &["__Jan", "JanWorkspace -PSProvider", "[scriptblock]::Create("];
     let lines: Vec<&str> = output.split('\n').collect();
     let mut drop = vec![false; lines.len()];
@@ -1015,16 +1224,9 @@ pub(crate) fn strip_prologue(output: &str) -> String {
             }
         }
     }
-    if !drop.iter().any(|d| *d) {
-        return output.to_string();
-    }
-    lines
-        .iter()
-        .zip(drop)
-        .filter(|(_, d)| !d)
-        .map(|(l, _)| *l)
-        .collect::<Vec<_>>()
-        .join("\n")
+    let kept: Vec<&str> = lines.iter().zip(drop).filter(|(_, d)| !d).map(|(l, _)| *l).collect();
+    let workspace = without_verbatim_prefix(workspace);
+    kept.join("\n").replace("JanWorkspace:\\", &format!("{}\\", workspace.trim_end_matches('\\')))
 }
 
 /// Text to put between single quotes in a PowerShell command.
@@ -1136,6 +1338,47 @@ mod located_tests {
         }
     }
 
+    /// `npm` is `npm.cmd` as if that had been typed: a failing script fails the
+    /// command, and `--` arrives with what follows it.
+    #[cfg(windows)]
+    #[test]
+    fn a_failing_package_script_fails_the_command() {
+        let dir = std::env::temp_dir().join(format!("jan-npm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["npm", "npx", "corepack", "pnpm", "yarn"] {
+            std::fs::write(dir.join(format!("{name}.cmd")), "@echo got %*\r\n@exit /b 3\r\n").unwrap();
+        }
+        let path = format!("{};{}", dir.display(), std::env::var("PATH").unwrap());
+        let run = |command: &str| {
+            let out = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command"])
+                .arg(located(ShellFlavor::PowerShell, command, &dir))
+                .env("PATH", &path)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).trim().replace("\r\n", "|"))
+        };
+        let ran = [
+            run("npm test"),
+            run("npm run build -- --mode 'a b'"),
+            run("yarn build; pnpm lint"),
+            // The last statement decides, as it does after any program.
+            run("npx tsc; 'done'"),
+            run("npm test; if ($?) { 'passed' } else { \"failed: $LASTEXITCODE\" }"),
+        ];
+        let _ = std::fs::remove_dir_all(&dir);
+        let told = |code: i32, text: &str| (Some(code), text.to_string());
+        assert_eq!(ran, [
+            told(3, "got test"),
+            told(3, "got run build -- --mode \"a b\""),
+            told(3, "got build|got lint"),
+            told(0, "got tsc|done"),
+            told(0, "got test|failed: 3"),
+        ]);
+    }
+
     /// `curl` in Windows PowerShell reaches the real curl.exe, not the
     /// `Invoke-WebRequest` alias, which failed on `curl -s URL` in the app.
     #[cfg(windows)]
@@ -1193,18 +1436,24 @@ mod located_tests {
         let out = "At line:1 char:15\n+ Write-Output (1 +\n+               ~~~\nMissing expression.\n\
                    At line:2 char:1\n+ . ([scriptblock]::Create('Write-Output (1 +\n+ ~~~~~~~~~\n\
                    + $global:__JanOk = $?\n+ ~\n[exit 1]";
-        let s = strip_prologue(out);
+        let s = strip_prologue(out, "C:\\ws");
         assert!(!s.contains("__Jan") && !s.contains("scriptblock"), "{s}");
         assert!(s.contains("+ Write-Output (1 +") && s.contains("Missing expression."), "{s}");
         assert!(s.contains("At line:1 char:15") && !s.contains("At line:2"), "{s}");
         assert!(s.ends_with("[exit 1]"), "{s}");
-        assert_eq!(strip_prologue("plain\n[exit 0]"), "plain\n[exit 0]");
+        assert_eq!(strip_prologue("plain\n[exit 0]", "C:\\ws"), "plain\n[exit 0]");
     }
 
     /// Runs `command` through the real wrapper in unsandboxed Windows
     /// PowerShell, which parses it exactly as the sandboxed one does.
     #[cfg(windows)]
     fn run_wrapped(command: &str) -> (i32, String, String) {
+        run_script(|ws| located(ShellFlavor::PowerShell, command, ws))
+    }
+
+    /// Runs what `script` makes of a workspace of its own in Windows PowerShell.
+    #[cfg(windows)]
+    fn run_script(script: impl Fn(&Path) -> String) -> (i32, String, String) {
         let ws = crate::test_temp_root().join(format!(
             "jan-wrapped-{}-{:?}",
             std::process::id(),
@@ -1213,7 +1462,7 @@ mod located_tests {
         std::fs::create_dir_all(&ws).unwrap();
         let out = std::process::Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg(located(ShellFlavor::PowerShell, command, &ws))
+            .arg(script(&ws))
             .current_dir(&ws)
             .output()
             .expect("powershell runs");
@@ -1225,18 +1474,295 @@ mod located_tests {
         )
     }
 
+    /// Windows shells write in the console's old code page unless told otherwise:
+    /// "Größe" arrived as "Gr\u{fffd}\u{fffd}e", and letters that code page does not
+    /// have, a Cyrillic file name for one, as question marks.
+    #[cfg(windows)]
+    #[test]
+    fn letters_come_out_as_they_are() {
+        let (code, out, err) = run_wrapped(
+            "Write-Output 'Größe ✓ Привет'; cmd /c 'echo zwei Größen'; 'drei Größen ✓' | findstr drei; \
+             Set-Content 'Übung Привет.txt' x; Get-ChildItem -Name",
+        );
+        for said in ["Größe ✓ Привет", "zwei Größen", "drei Größen ✓", "Übung Привет.txt"] {
+            assert!(out.contains(said), "{said}: {out} / {err}");
+        }
+        assert_eq!((code, err.as_str()), (0, ""), "{out}");
+        assert!(run_wrapped("Get-Item 'nicht größer'").2.contains("nicht größer"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let shell = |flavor, program: &str, args: &[&str], command: &str, cwd: Option<&Path>| {
+            let cfg = ShellConfig {
+                program: program.into(),
+                args: args.iter().map(|a| a.to_string()).collect(),
+                via_stdin: false,
+                flavor,
+                description: "test",
+            };
+            let mut cmd = std::process::Command::new(program);
+            shell_line(&mut cmd, &cfg, command, cwd, true);
+            let out = cmd.current_dir(dir.path()).output().unwrap();
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        let chained = "echo Größe ✓ && cmd /c exit 3 || (echo \"q u\" & dir /b & exit 4)";
+        std::fs::write(dir.path().join("Übung Привет.txt"), "x").unwrap();
+        let (code, out) = shell(ShellFlavor::Cmd, "cmd", &["/C"], chained, Some(dir.path()));
+        assert_eq!(out.replace("\r\n", "\n"), "Größe ✓ \n\"q u\" \nÜbung Привет.txt\n");
+        assert_eq!(code, Some(4));
+        // A supervised job starts without the prologue.
+        let job = shell(ShellFlavor::PowerShell, "powershell", &["-NoProfile", "-Command"], "'Größe ✓'; exit 5", None);
+        assert_eq!((job.0, job.1.trim()), (Some(5), "Größe ✓"));
+    }
+
+    /// A method of a PowerShell class runs in the runspace that defined it, and that one
+    /// waits for the other: reading a file there took for ever.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn files_can_be_read_in_another_runspace() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("f.txt"), "there").unwrap();
+        let cfg = ShellConfig {
+            program: "powershell".into(),
+            args: ["-NoProfile", "-NonInteractive", "-Command"].map(String::from).to_vec(),
+            via_stdin: false,
+            flavor: ShellFlavor::PowerShell,
+            description: "test",
+        };
+        for command in [
+            "[powershell]::Create().AddScript(\"Get-Content '$PWD\\f.txt'\").Invoke()",
+            "$p = [RunspaceFactory]::CreateRunspacePool(1, 2); $p.Open(); $s = [PowerShell]::Create(); $s.RunspacePool = $p; \
+             [void]$s.AddScript(\"Get-Content '$PWD\\f.txt'\"); $s.EndInvoke($s.BeginInvoke())",
+        ] {
+            let child = spawn(&cfg, command, dir.path(), None).await.unwrap();
+            let pid = child.id().unwrap();
+            // PowerShell looks for a command in every module of the PC: 20 seconds on
+            // GitHub's, which has 264 and keeps the list of them in a place of its own.
+            let out = tokio::time::timeout(std::time::Duration::from_secs(120), child.wait_with_output()).await;
+            kill_tree(pid);
+            let out = out.unwrap_or_else(|_| panic!("it never came back: {command}")).unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "there", "{}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+
+    /// The bash of Git for Windows cut a command after 8,191 characters and said
+    /// nothing: a file written with `cat > f <<'EOF'` ended in the middle, what came
+    /// after it was not run, and all that was "exit 0". PowerShell could not be
+    /// started at all: "The filename or extension is too long".
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_long_command_is_run_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "Zeile ✓ it's \"one\" $HOME `x`\n".repeat(3_000);
+        for cfg in candidates() {
+            let command = match cfg.flavor {
+                ShellFlavor::Posix => format!("cat > t.txt <<'EOF'\n{text}EOF\necho \"end [$1$#]\"; env | grep -c JAN_COMMAND; exit 3"),
+                ShellFlavor::PowerShell => format!(
+                    "Set-Content t.txt @'\n{text}'@ -NoNewline; \"end [$args]\"; @(Get-ChildItem Env:JAN_COMMAND*).Count; exit 3"
+                ),
+                ShellFlavor::Cmd => continue,
+            };
+            let child = spawn(&cfg, &command, dir.path(), None).await.unwrap_or_else(|e| panic!("{cfg:?}: {e}"));
+            let out = child.wait_with_output().await.unwrap();
+            let (said, err) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert_eq!(said.replace("\r\n", "\n"), "end [0]\n0\n".replace("[0]", if cfg.flavor == ShellFlavor::Posix { "[0]" } else { "[]" }), "{cfg:?}: {err}");
+            assert_eq!(out.status.code(), Some(3), "{cfg:?}");
+            let written = std::fs::read_to_string(dir.path().join("t.txt")).unwrap();
+            let whole = if cfg.flavor == ShellFlavor::Posix { text.as_str() } else { text.trim_end() };
+            assert!(written == whole, "{cfg:?}: {} of {} bytes", written.len(), whole.len());
+        }
+    }
+
+    /// PowerShell 5.1 reads a UTF-8 file as if it were in the old code page and
+    /// writes that, UTF-16 or ASCII: `Set-Content` made question marks of Cyrillic
+    /// text, and `-replace` did not find "Größe" in a file that has it.
+    #[cfg(windows)]
+    #[test]
+    fn files_are_read_and_written_as_utf8() {
+        // The letter is in the code page of a western Windows only; elsewhere that
+        // half says nothing.
+        let bytes = "([IO.File]::ReadAllBytes($p) | ForEach-Object { $_.ToString('x2') }) -join ''";
+        let show = |file: &str| format!("$p = Join-Path $env:JAN_WORKSPACE '{file}'; {bytes}");
+        let utf8 = |text: &str| text.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+        let put = "[IO.File]::WriteAllText((Join-Path $env:JAN_WORKSPACE 'a.txt'), \"Größe Привет`nzwei`n\")";
+        let ran = |command: String| {
+            let (code, out, err) = run_wrapped(&command);
+            assert_eq!((code, err.as_str()), (0, ""), "{command}: {out}");
+            out.replace("\r\n", "\n").trim().to_string()
+        };
+
+        assert_eq!(ran(format!("{put}; Get-Content a.txt; Get-Content a.txt -Tail 1; (Get-Content a.txt -Raw).Length")), "Größe Привет\nzwei\nzwei\n18");
+        assert_eq!(
+            ran(format!("{put}; (Get-Content a.txt) -replace 'Größe', 'Maß' | Set-Content a.txt; Add-Content a.txt 'ü'; {}", show("a.txt"))),
+            utf8("Maß Привет\r\nzwei\r\nü\r\n")
+        );
+        assert_eq!(ran(format!("'Größe ✓' > b.txt; 'ü' | Out-File b.txt -Append; {}", show("b.txt"))), utf8("Größe ✓\r\nü\r\n"));
+        assert_eq!(ran(format!("Set-Content c.txt 'plain'; {}", show("c.txt"))), utf8("plain\r\n"));
+        assert_eq!(
+            ran("[pscustomobject]@{ Name = 'Jörg Ж' } | Export-Csv d.csv -NoTypeInformation; (Import-Csv d.csv).Name; Get-Content d.csv | Select-String Ж".into()),
+            "Jörg Ж\n\n\"Jörg Ж\""
+        );
+        // What says its encoding is read by that, and one that is asked for is kept.
+        assert_eq!(ran("Set-Content e.txt 'Größe' -Encoding Unicode; Get-Content e.txt; (Get-Item e.txt).Length".into()), "Größe\n16");
+
+        // A file of the old code page stays one.
+        let old = "$o = [Text.Encoding]::Default; if ($o.IsSingleByte -and $o.GetString($o.GetBytes('ß')) -eq 'ß') { \
+                   $p = Join-Path $env:JAN_WORKSPACE 'f.txt'; [IO.File]::WriteAllBytes($p, $o.GetBytes('Straße' + \"`r`n\")); \
+                   Get-Content f.txt; (Get-Content f.txt) -replace 'Str', 'Tr' | Set-Content f.txt; $o.GetString([IO.File]::ReadAllBytes($p)); \
+                   Select-String -Path f.txt -Pattern 'aße' -Quiet; Set-Content g.txt 'Größe ✓'; Get-Content g.txt } else { 'other' }";
+        let said = ran(old.into());
+        assert!(said == "other" || said == "Straße\nTraße\n\nTrue\nGröße ✓", "{said}");
+
+        // The rest is about the letters of a western Windows.
+        if said == "other" {
+            return;
+        }
+        let bytes = |name: &str, code: &str| format!("[IO.File]::WriteAllBytes((Join-Path $env:JAN_WORKSPACE '{name}'), $o.GetBytes({code}))");
+        let o = "$o = [Text.Encoding]::Default";
+        // It ends in its only letter, or the first one stands at the end of a block.
+        assert_eq!(ran(format!("{o}; {}; Get-Content h.txt; (Get-Content h.txt -Raw).Length", bytes("h.txt", "'café'"))), "café\n4");
+        assert_eq!(
+            ran(format!("{o}; {}; $t = Get-Content i.txt -Raw; $t.Length; $t.Substring(1022)", bytes("i.txt", "('x' * 1023) + 'éà und ü'"))),
+            "1031\nxéà und ü"
+        );
+        let split = "[IO.File]::WriteAllText((Join-Path $env:JAN_WORKSPACE 'j.txt'), ('x' * 1023) + 'éà und ✓')";
+        assert_eq!(ran(format!("{split}; $t = Get-Content j.txt -Raw; $t.Length; $t.Substring(1022)")), "1031\nxéà und ✓");
+        // What is written after it is alike, however often: a list made line by line,
+        // and a file with its backup.
+        let old = |text: &str| text.chars().map(|c| format!("{:02x}", c as u32)).collect::<String>();
+        let list = format!("{o}; {}; foreach ($n in (Get-Content q.txt)) {{ \"$n;1\" >> r.csv }}; {}", bytes("q.txt", "\"ä`nö`nü`n\""), show("r.csv"));
+        assert_eq!(ran(list), old("ä;1\r\nö;1\r\nü;1\r\n"));
+        let backup = format!(
+            "{o}; {}; $t = Get-Content s.ini; $t | Set-Content s.bak; $t -replace 'ä','ö' | Set-Content s.ini; {}; {}",
+            bytes("s.ini", "'ä'"),
+            show("s.bak"),
+            show("s.ini")
+        );
+        assert_eq!(ran(backup), format!("{}\n{}", old("ä\r\n"), old("ö\r\n")));
+        // A picture says nothing about the next file, and the next file read decides anew.
+        let picture = "[IO.File]::WriteAllBytes((Join-Path $env:JAN_WORKSPACE 'k.png'), [byte[]](0x89, 0x50, 0, 0xE4, 0x20, 0xF6))";
+        let written = |file: &str| show(file);
+        assert_eq!(ran(format!("{picture}; $null = Get-Content k.png; Set-Content l.txt 'Größe'; {}", written("l.txt"))), utf8("Größe\r\n"));
+        assert_eq!(
+            ran(format!("{o}; {}; {put}; $null = Get-Content h.txt; $null = Get-Content a.txt; Set-Content n.txt 'ü'; {}", bytes("h.txt", "'café'"), written("n.txt"))),
+            utf8("ü\r\n")
+        );
+        // What the old code page lacks makes a file one in UTF-8.
+        assert_eq!(
+            ran(format!("{o}; {}; $null = Get-Content h.txt; Set-Content p.txt 'ü✓'; {}", bytes("h.txt", "'café'"), written("p.txt"))),
+            utf8("ü✓\r\n")
+        );
+    }
+
+    /// Where a policy locks PowerShell down (App Control, AppLocker), or its temp
+    /// folder cannot be written, it runs in constrained language mode. Nothing of
+    /// the prologue can be set up there: the command was never run, and its result
+    /// said `[exit 0]`.
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_down_powershell_still_runs_the_command() {
+        let locked = |command: &str| {
+            run_script(|ws| {
+                format!(
+                    "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n{}",
+                    located(ShellFlavor::PowerShell, command, ws)
+                )
+            })
+        };
+        let (code, out, err) = locked("Set-Content a.txt 'it''s'; Get-Content a.txt; cmd /c echo native");
+        assert!(out.contains("it's") && out.contains("native"), "{out} / {err}");
+        assert_eq!((code, err.as_str()), (0, ""), "{out}");
+        let (code, out, err) = locked("Set-Content b.txt x; Get-Item b.txt | Select-Object Name,Length");
+        assert!(out.contains("b.txt"), "{out:?} / {err}");
+        assert_eq!(code, 0, "{out} / {err}");
+
+        assert_eq!(locked("cmd /c exit 3").0, 3);
+        assert_eq!(locked("Get-Item nothere.txt").0, 1);
+        // What the policy forbids is a failure too, whatever comes after it.
+        let (code, out, err) = locked("[IO.File]::ReadAllText('x'); 'after'");
+        assert!(out.contains("after") && err.contains("language mode"), "{out} / {err}");
+        assert_eq!(code, 1, "{out} / {err}");
+        // So is any other statement that threw, and a command that is none.
+        for broken in ["1/0; 'after'", "Write-Output (1 +", "Write-Output 'open"] {
+            let (code, out, err) = locked(broken);
+            assert!(!err.is_empty(), "{broken}: {out}");
+            assert_eq!(code, 1, "{broken}: {out} / {err}");
+        }
+        assert_eq!(locked("Get-Command no-such-thing-jan -ErrorAction SilentlyContinue; 'ok'").0, 0);
+    }
+
+    /// A model joins a path to the place it is in and gives it to whatever
+    /// comes next: .NET, `node`, `git`. Only PowerShell's own commands know the
+    /// drive the shell works from.
+    #[cfg(windows)]
+    #[test]
+    fn the_location_is_a_path_that_every_program_understands() {
+        let (code, out, err) = run_wrapped(
+            "Set-Content a.txt one; $null = mkdir sub; Set-Content sub\\b.txt two; $read = { param($p) \"<$([IO.File]::ReadAllText($p).Trim())>\" }; \
+             & $read (Join-Path $PWD 'a.txt'); & $read (Join-Path (Get-Location) 'a.txt'); & $read \"$PWD\\a.txt\"; & $read \"$(Get-Location)\\a.txt\"; \
+             & $read ($PWD.Path + '\\a.txt'); & $read ((Get-Location).Path + '\\a.txt'); & $read ((pwd).ProviderPath + '\\a.txt'); & $read (Resolve-Path a.txt).Path; \
+             cmd /c type \"$PWD\\a.txt\"; \
+             cd sub; & $read \"$PWD\\b.txt\"; cd ..; & $read \"$PWD\\a.txt\"; Push-Location sub; & $read (Join-Path $PWD 'b.txt'); Pop-Location; & $read \"$PWD\\a.txt\"; \
+             Get-Location; $PWD; Resolve-Path sub",
+        );
+        assert_eq!(code, 0, "{out} / {err}");
+        assert_eq!((out.matches("<one>").count(), out.matches("<two>").count()), (10, 2), "{out} / {err}");
+        assert!(out.contains("one\r\n") && !out.contains("JanWorkspace") && err.is_empty(), "{out} / {err}");
+        // What the commands of the location promise otherwise is as it was.
+        let (code, out, err) = run_wrapped(
+            "cd HKCU:\\Software; \"$PWD\"; (Get-Location).Path; cd C:\\; \"$PWD\"; Resolve-Path nothere-jan; \"ok=$?\"; (Get-Location -PSProvider Registry).Path",
+        );
+        assert_eq!(out.matches("HKCU:\\Software").count(), 3, "{out} / {err}");
+        assert!(out.contains("\r\nC:\\\r\n") && out.contains("ok=False"), "{out} / {err}");
+        assert_ne!(code, 99);
+    }
+
+    /// `cd build; Remove-Item * -Recurse` empties `build`, not the workspace.
+    #[cfg(windows)]
+    #[test]
+    fn the_file_commands_act_where_the_command_has_gone_to() {
+        let (code, out, err) = run_wrapped(
+            "$all = { (Get-ChildItem -Recurse -Name | Sort-Object) -join ',' }; Set-Content a.txt top; $null = mkdir sub\\deep; 'a','b','c' | % { Set-Content sub\\$_.txt sub }; \
+             cd sub; Remove-Item a.txt; Move-Item b.txt deep; Rename-Item c.txt d.txt; Move-Item d.txt ..\\up.txt; cd ..; & $all; Get-Content a.txt; \
+             Push-Location sub; Remove-Item * -Recurse -Force; Pop-Location; & $all; Remove-Item up.txt; & $all; \
+             cd HKCU:\\; Remove-Item nothere-jan -ErrorAction SilentlyContinue; cd JanWorkspace:\\; & $all",
+        );
+        assert_eq!(code, 0, "{out} / {err}");
+        let lines: Vec<&str> = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines, ["a.txt,sub,sub\\deep,sub\\deep\\b.txt,up.txt", "top", "a.txt,sub,up.txt", "a.txt,sub", "a.txt,sub"], "{err}");
+    }
+
+    /// The same for the three commands that take a relative path as a full one:
+    /// `-WhatIf` names the path they were given.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_on_the_drive_reaches_the_file_commands_as_a_full_one() {
+        let (code, out, err) = run_wrapped(
+            "Set-Content a.txt one; Remove-Item -LiteralPath (Join-Path (Get-Location) 'a.txt') -WhatIf; Remove-Item JanWorkspace:\\a.txt -WhatIf; \
+             Move-Item 'JanWorkspace:\\a.txt' 'JanWorkspace:/b.txt'; Rename-Item -Path \"$PWD\\b.txt\" -NewName c.txt; Get-ChildItem -Name; \
+             $global:__JanSeen = @('JanWorkspace:\\x\\y.txt', 'JanWorkspace:', 'janworkspace:\\', 'x', 'C:\\z' | ForEach-Object { __JanFull $_ }); $global:__JanSeen -replace [regex]::Escape($env:JAN_WORKSPACE), '<ws>'",
+        );
+        assert_eq!(code, 0, "{out} / {err}");
+        assert!(out.contains("c.txt") && !out.contains("a.txt\r\nc.txt"), "{out} / {err}");
+        assert!(out.contains("<ws>\\x\\y.txt\r\n<ws>\\\r\n<ws>\\\r\n<ws>\\x\r\nC:\\z"), "{out} / {err}");
+        // And no message names the drive.
+        let (_, out, err) = run_wrapped("Get-Content nothere.txt; Get-Item sub\\x");
+        let shown = strip_prologue(&err, r"\\?\C:\my ws");
+        assert!(err.contains("JanWorkspace:\\nothere.txt") && !shown.contains("JanWorkspace"), "{out} / {err}");
+        assert!(shown.contains("'C:\\my ws\\nothere.txt'") && shown.contains("C:\\my ws\\sub\\x"), "{shown}");
+    }
+
     /// b6343e27/3a6cdcf3: entering the workspace by its full path goes through
     /// the `JanWorkspace:` drive, and other paths and parameters are unchanged.
     #[cfg(windows)]
     #[test]
     fn entering_the_workspace_by_its_full_path_uses_the_drive() {
         let (code, out, err) = run_wrapped(
-            "Set-Location -Path $env:JAN_WORKSPACE; (Get-Location).Path; \
+            "Set-Location -Path $env:JAN_WORKSPACE; $ExecutionContext.SessionState.Path.CurrentLocation.Drive.Name; \
              Push-Location ($env:JAN_WORKSPACE.Replace('\\', '/')); Pop-Location; \
              cd C:\\; (Get-Location).Path",
         );
         assert_eq!(code, 0, "{out} / {err}");
-        assert!(out.contains("JanWorkspace:\\"), "{out}");
+        assert!(out.contains("JanWorkspace"), "{out}");
         assert!(out.trim_end().ends_with("C:\\"), "{out}");
     }
 
@@ -1251,7 +1777,7 @@ mod located_tests {
         let ws = crate::test_temp_root().join(format!("jan-ws-outside-{}", std::process::id()));
         std::fs::create_dir_all(&ws).unwrap();
         let shown = other.display().to_string();
-        let command = format!("Set-Location '{shown}'; (Get-Location).Path; cmd /c cd");
+        let command = format!("Set-Location '{shown}'; $ExecutionContext.SessionState.Path.CurrentLocation.Drive.Name; \"<$PWD>\"; cmd /c cd");
         let run = |marker: bool| {
             let mut cmd = std::process::Command::new("powershell");
             cmd.args(["-NoProfile", "-NonInteractive", "-Command"])
@@ -1271,6 +1797,7 @@ mod located_tests {
         let _ = std::fs::remove_dir_all(&ws);
         assert_eq!(code, Some(0), "{inside}");
         assert!(inside.contains("JanDir"), "{inside}");
+        assert!(inside.to_lowercase().contains(&format!("<{}>", shown.to_lowercase())), "{inside}");
         assert!(inside.to_lowercase().contains(&shown.to_lowercase()), "native cwd: {inside}");
         assert!(!outside.contains("JanDir"), "{outside}");
     }
@@ -1365,6 +1892,58 @@ mod located_tests {
         assert!(out.contains("it's") && out.contains("a'b"), "{out}");
     }
 
+    /// PowerShell holds a table back for a moment to see how wide its columns
+    /// get, and `exit` threw away what it held: a command that ended in
+    /// `| Select-Object Name` came back empty, with exit code 0.
+    #[cfg(windows)]
+    #[test]
+    fn a_table_a_command_ends_in_reaches_the_model() {
+        for command in [
+            "Set-Content one.txt two; Get-Item one.txt | Select-Object Name,Length",
+            "[pscustomobject]@{name='one.txt'}",
+            "'{\"name\":\"one.txt\"}' | ConvertFrom-Json",
+        ] {
+            let (code, out, err) = run_wrapped(command);
+            assert!(out.contains("one.txt"), "{command}: {out:?} / {err}");
+            assert_eq!(code, 0, "{command}: {out} / {err}");
+        }
+        // So did the text behind it, and the error that says what went wrong.
+        let (code, out, err) = run_wrapped("[pscustomobject]@{a='one'}; 'after'; Get-Item nothere.txt");
+        assert!(out.contains("one") && out.contains("after"), "{out:?} / {err}");
+        assert!(err.contains("nothere.txt"), "{err:?}");
+        assert_eq!(code, 1, "{out} / {err}");
+        let (code, out, _) = run_wrapped("[pscustomobject]@{a='one'}; cmd /c exit 3");
+        assert!(out.contains("one"), "{out:?}");
+        assert_eq!(code, 3, "{out}");
+    }
+
+    /// PowerShell gives up on a command that cuts a table off and goes on to
+    /// another one. What came after was not run, so it did not succeed.
+    #[cfg(windows)]
+    #[test]
+    fn a_command_that_its_output_ended_has_failed() {
+        for cut in ["-First 3", "-Last 3", "-Skip 3"] {
+            let table = "1..9 | ForEach-Object { [pscustomobject]@{n=$_} } | Format-Table n";
+            let (code, out, err) = run_wrapped(&format!("{table} | Select-Object {cut}; {table}; Set-Content after.txt x; 'after'"));
+            assert!(!out.contains("after"), "{cut}: {out} / {err}");
+            assert!(err.contains("not in the correct sequence"), "{cut}: {err}");
+            assert_eq!(code, 1, "{cut}: {out} / {err}");
+        }
+        // One that went on after an error is judged by its last statement.
+        for fine in [
+            "Get-Item nothere.txt; 'ok'",
+            "Get-Item nothere.txt 2>&1 | Out-Null; 'ok'",
+            "cmd /c exit 1; 'ok'",
+            "cmd /c \"echo note 1>&2\"; 'ok'",
+            "1..3 | ForEach-Object { if ($_ -eq 2) { Get-Item nothere.txt }; $_ }; 'ok'",
+            "1..9 | Select-Object -First 2; 'ok'; return",
+            "Get-ChildItem | Sort-Object Name | Select-Object -First 1 | Format-Table Name; 'ok'",
+        ] {
+            let (code, out, err) = run_wrapped(fine);
+            assert_eq!(code, 0, "{fine}: {out} / {err}");
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn nested_processes_see_the_workspace_as_current_directory() {
@@ -1445,9 +2024,17 @@ pub(crate) fn shell_line(
     cwd: Option<&Path>,
     inline: bool,
 ) {
+    // `cmd` says itself that a line is too long, and takes none from a variable.
+    let parts = match (cfg.flavor, cwd) {
+        (ShellFlavor::Cmd, _) | (ShellFlavor::PowerShell, None) => Vec::new(),
+        _ if !inline => Vec::new(),
+        _ => long_command_parts(command),
+    };
+    cmd.envs(LONG_COMMAND_ENV.iter().zip(&parts));
     let line = || match cwd {
-        Some(cwd) => located(cfg.flavor, command, cwd),
-        None => command.to_string(),
+        Some(cwd) => located_in(cfg.flavor, command, parts.len(), cwd),
+        None if cfg.flavor == ShellFlavor::PowerShell => format!("{POWERSHELL_UTF8}\n{command}"),
+        None => located_in(cfg.flavor, command, parts.len(), Path::new("")),
     };
     #[cfg(windows)]
     if cfg.flavor == ShellFlavor::Cmd && inline {
@@ -1483,7 +2070,6 @@ pub async fn spawn_with_stdin(
     keep_stdin: bool,
 ) -> std::io::Result<Child> {
     let mut cmd = Command::new(&cfg.program);
-    shell_line(cmd.as_std_mut(), cfg, command, Some(cwd), !cfg.via_stdin);
     // Strip every inherited variable, then re-add only the allowlist so the
     // sandboxed process holds no host secrets regardless of which backend wraps
     // it. `current_dir` on the workspace keeps relative work correct.
@@ -1510,6 +2096,7 @@ pub async fn spawn_with_stdin(
             cmd.env(key, scratch);
         }
     }
+    shell_line(cmd.as_std_mut(), cfg, command, Some(cwd), !cfg.via_stdin);
     cmd.current_dir(cwd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

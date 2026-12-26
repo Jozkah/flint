@@ -18,6 +18,7 @@
  */
 import type { LanguageModel, Tool, UIMessage } from 'ai'
 import { applyInnerToTurns, type StreamEvent } from '@/hooks/useCoworkRun'
+import { useAppState } from '@/hooks/useAppState'
 import { useCoworkActivity } from '@/hooks/useCoworkActivity'
 import { recordEvents } from '@/lib/eventLog'
 import { CANCELLED_BY_USER } from '@/lib/coworkCancel'
@@ -40,7 +41,9 @@ import {
 } from '@/lib/coworkSubagent'
 import type { SpawnLimits } from '@/lib/coworkSubagent'
 import type { SubagentDefinition } from '@/lib/coworkSubagentRegistry'
+import { childCompaction } from '@/lib/cowork/run/childCompaction'
 import { countToolCalls } from '@/lib/coworkTasks'
+import type { Waiting } from '@/lib/model/patientModel'
 import {
   ASK_PARENT_TOOL_NAME,
   askParent,
@@ -64,8 +67,17 @@ import {
   type MemoryDeps,
   type MemoryScope,
 } from '@/lib/coworkSubagentMemory'
+import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
 import { currentSubagentSettings } from '@/hooks/useSubagentSettings'
 import { clampMaxConcurrent, clampMaxDepth } from '@/lib/subagentSettings'
+import {
+  groupsToOffer,
+  smallWindowRules,
+  splitToolGroups,
+  type ToolGroupId,
+} from '@/lib/coworkToolGroups'
+import { estimateTokens } from '@/lib/context-manager'
+import { runningWindow } from '@/lib/runningWindow'
 import { checkLaunch, type LaunchInfo } from '@/lib/coworkSubagentLaunchGate'
 import type { CoworkMode } from '@/lib/coworkMode'
 import { labelSubagentOutput } from '@/lib/coworkSubagentSafety'
@@ -111,11 +123,19 @@ export type ChildRunnerEnv = {
   signal: AbortSignal
   /** The parent's model instance. A second one would be a second load. */
   model: () => LanguageModel | null | undefined
+  /** The window the parent plans against, for a child on the same model. */
+  window?: () => number | null
   /** Whether the parent's model reads images, so a child's tool results may carry them. */
   supportsVision?: () => boolean
   providerOptions: () => RunSubagentOptions['providerOptions']
   /** The tools the parent advertised; a child gets these, narrowed. */
   parentTools: () => Record<string, Tool>
+  /**
+   * The tool groups the run itself works with. With this, a child on a small
+   * window gets those and what its task calls for, not every group there is.
+   * Absent where a surface hands out a short list anyway.
+   */
+  neededGroups?: () => readonly ToolGroupId[]
   anchorMessageId: () => string | undefined
   /**
    * `spawn` is this child's place in the spawn tree; a surface that lets
@@ -229,6 +249,33 @@ export async function resolveChildConfig(
 }
 
 /**
+ * The run's tools as this child is offered them. On a small window that is the
+ * core set, what its task calls for and what the run works with: the whole set
+ * takes most of 16K, and a child has no `enable_tools` to ask for more. A
+ * definition or a call that names its tools has chosen already.
+ */
+function offeredTools(
+  env: Pick<ChildRunnerEnv, 'parentTools' | 'neededGroups' | 'definitions'>,
+  req: SubagentRequest,
+  task: { systemPrompt: string; history: UIMessage[]; window: number | null }
+): Record<string, Tool> {
+  const all = env.parentTools()
+  const saved = env.definitions.find((d) => d.name === req.subagent_name)
+  if (!env.neededGroups || req.allowed_tools?.length || saved?.allowed_tools?.length) return all
+  const called = groupsToOffer({
+    text: `${task.systemPrompt}\n${req.description}`,
+    history: task.history,
+  })
+  const rules = smallWindowRules(
+    useLeanToolsConfig.getState().smallContextMode,
+    task.window,
+    estimateTokens(task.systemPrompt),
+    called
+  )
+  return rules ? splitToolGroups(all, new Set([...env.neededGroups(), ...called]), rules).lean : all
+}
+
+/**
  * An editing child, foreground, in a mode that would ask: one question first.
  * True when it may start (no gate on this surface, or the user approved).
  */
@@ -299,7 +346,16 @@ export function createChildRunner(env: ChildRunnerEnv): ChildRunner {
       }
     }
     const { choice, effortChoice } = await resolveChildConfig(env, resolved, req, forking)
-    const approved = await askEditingChildApproval(env, resolved, {
+    // A model of its own runs in a window of its own.
+    const window = choice.model
+      ? await runningWindow(choice.providerId ?? '', choice.modelId, env.signal)
+      : (env.window?.() ?? null)
+    const tools = offeredTools(env, req, {
+      systemPrompt: resolved.systemPrompt,
+      history: (forking ? env.fork?.history() : remembered?.messages) ?? [],
+      window,
+    })
+    const approved = await askEditingChildApproval({ ...env, parentTools: () => tools }, resolved, {
       spawn,
       model: choice.modelId,
       foreground: req.background !== true && parentTaskId === undefined,
@@ -483,9 +539,33 @@ export function createChildRunner(env: ChildRunnerEnv): ChildRunner {
                   : false,
             })
           : undefined
+      const ownModel = forking
+        ? undefined
+        : ((effortChoice && 'model' in effortChoice ? effortChoice.model : undefined) ??
+          choice.model)
+      const childModel = ownModel ?? model
+      // A child the run is blocked on has no status line of its own, so its
+      // wait for the model server is shown where the run's would be.
+      let shown: Waiting | null = null
+      const showWait = (wait: Waiting | null) => {
+        const { connectionWaits, updateThreadConnectionWait } = useAppState.getState()
+        if (wait || connectionWaits[env.sessionId] === shown) {
+          updateThreadConnectionWait(env.sessionId, wait)
+        }
+        shown = wait
+      }
       const child = await runSubagent({
         resolved,
         spawn,
+        compact: childCompaction({
+          sessionId: env.sessionId,
+          runId: env.runId,
+          providerId: choice.providerId ?? '',
+          modelId: choice.modelId,
+          model: childModel,
+          window,
+          folder: setup.system.readOnlyFolder,
+        }),
         maxConcurrent,
         // The definition's opening lines go before the parent's message. A
         // resumed child already has them in its history.
@@ -507,9 +587,7 @@ ${req.description}`
         // The same identity the child's dispatched calls carry, for the calls
         // the runner refuses without dispatching.
         activity: setup.activity,
-        model: forking
-          ? model
-          : (effortChoice && 'model' in effortChoice ? effortChoice.model : undefined) ?? choice.model ?? model,
+        model: childModel,
         supportsVision: choice.supportsVision ?? env.supportsVision?.() ?? false,
         ...(!forking && choice.extraSystem.length + preloaded.blocks.length + (memoryBlockText ? 1 : 0) + (siblingBlock ? 1 : 0) > 0
           ? {
@@ -525,7 +603,7 @@ ${req.description}`
           !forking && effortChoice && 'model' in effortChoice
             ? effortChoice.providerOptions
             : env.providerOptions(),
-        parentTools: env.parentTools(),
+        parentTools: tools,
         system: setup.system,
         signal: childAbort.signal,
         sessionTokens: 0,
@@ -561,6 +639,7 @@ ${req.description}`
             }
           : setup.dispatch,
         events: {
+          ...(req.background ? {} : { onWait: showWait }),
           onQueued: (waiting) => {
             // The dispatching call's item says it is waiting for a slot, in
             // sequence with everything else the run did.

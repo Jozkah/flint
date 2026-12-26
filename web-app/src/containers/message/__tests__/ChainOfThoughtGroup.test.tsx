@@ -65,6 +65,39 @@ const navButton = () =>
 const backButton = () =>
   screen.queryByRole('button', { name: 'chat:reasoning.showCurrentStep' })
 
+// A model had thought for 3.2 million characters. All 51,128 steps were drawn
+// when its chat was opened: ten seconds of standstill and a gigabyte.
+describe('a very long thought', () => {
+  const text = Array.from({ length: 5_000 }, (_, i) => `Thought number ${i}.`).join('\n\n')
+  const rows = () => screen.getAllByText(/^Thought number/)
+
+  it('is drawn at both ends, and more of it when asked', () => {
+    renderGroup({
+      entries: [{ part: { type: 'reasoning', text }, index: 0 }],
+      isStreaming: false,
+      hasFollowingContent: false,
+    })
+    expect(rows().length).toBeLessThan(500)
+    expect(rows()[0]).toHaveTextContent('Thought number 0.')
+    expect(rows().at(-1)).toHaveTextContent('Thought number 4999.')
+    const before = rows().length
+    fireEvent.click(screen.getByRole('button', { name: 'common:artifactsShowMore' }))
+    expect(rows().length).toBeGreaterThan(before + 500)
+    expect(rows().length).toBeLessThan(5_000)
+    expect(rows().at(-1)).toHaveTextContent('Thought number 4999.')
+  })
+
+  it('is whole when it is not that long', () => {
+    renderGroup({
+      entries: [{ part: { type: 'reasoning', text: text.split('\n\n').slice(0, 300).join('\n\n') }, index: 0 }],
+      isStreaming: false,
+      hasFollowingContent: false,
+    })
+    expect(rows()).toHaveLength(300)
+    expect(screen.queryByRole('button', { name: 'common:artifactsShowMore' })).toBeNull()
+  })
+})
+
 describe('ChainOfThoughtGroup view switching', () => {
   it('starts condensed with a forward affordance while streaming', () => {
     renderGroup()

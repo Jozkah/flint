@@ -49,6 +49,9 @@ export const ROOM_CHILD_MAX_STEPS = 10
 export type RoomDelegation = {
   model: () => LanguageModel | null | undefined
   modelId: string
+  providerId: string
+  /** The participant's window, when it is known. */
+  window: number | null
   providerOptions: () => Record<string, never> | undefined
   /** The turn this child belongs to, so its records are grouped with it. */
   turnId: string
@@ -209,6 +212,8 @@ export async function buildFullFolderTools(
       folders: [folder, ...extras],
       model: delegation.model,
       modelId: delegation.modelId,
+      providerId: delegation.providerId,
+      window: () => delegation.window,
       providerOptions: delegation.providerOptions as never,
       signal: ctx.signal ?? new AbortController().signal,
       asker: who,

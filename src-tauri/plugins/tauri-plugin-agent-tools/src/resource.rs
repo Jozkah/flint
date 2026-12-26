@@ -432,12 +432,13 @@ impl Resource {
                     // every one.
                     // A line that cannot be read as a whole (unbalanced quotes)
                     // stays one `Unknown`, which fails closed.
-                    let whole = Resource::command(line);
-                    let commands = crate::tools::cmdscan::simple_commands(line);
-                    if commands.is_empty() || matches!(whole, Resource::Unknown { .. }) {
-                        out.push(whole);
-                    } else {
-                        out.extend(commands.iter().map(|c| Resource::command(c)));
+                    match crate::tools::cmdscan::read_commands(line) {
+                        Some(commands) if commands.is_empty() => out.push(Resource::command(line)),
+                        Some(commands) => out.extend(commands.iter().map(|c| Resource::command(c))),
+                        None => out.push(Resource::Unknown {
+                            tool: tool_name.to_string(),
+                            why: "unbalanced quotes in command".into(),
+                        }),
                     }
                 }
                 Some(_) => out.push(Resource::Unknown {
@@ -635,15 +636,29 @@ fn is_git_program(program: &str) -> bool {
 /// Split a command line into words, honouring single and double quotes.
 ///
 /// Returns `None` when the quotes do not balance, which the caller turns into
-/// [`Resource::Unknown`].
-fn split_words(line: &str) -> Option<Vec<String>> {
+/// [`Resource::Unknown`]. A `\"` counts as a quote first, as in `"C:\dir\"` on
+/// Windows, and as a sign when they do not balance that way: so does the `\'` of
+/// `'don'\''t'`, which is how the scanner hands on an apostrophe.
+pub(crate) fn split_words(line: &str) -> Option<Vec<String>> {
+    split_words_by(line, false).or_else(|| split_words_by(line, true))
+}
+
+fn split_words_by(line: &str, escapes: bool) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut current = String::new();
     let mut quote: Option<char> = None;
     let mut started = false;
 
-    for ch in line.chars() {
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
         match quote {
+            Some('"') if escapes && ch == '\\' && matches!(chars.peek(), Some('"' | '\\' | '$' | '`')) => {
+                current.extend(chars.next());
+            }
+            None if escapes && ch == '\\' && matches!(chars.peek(), Some('\'' | '"' | '\\')) => {
+                current.extend(chars.next());
+                started = true;
+            }
             Some(q) if ch == q => quote = None,
             Some(_) => current.push(ch),
             None if ch == '\'' || ch == '"' => {
@@ -1453,6 +1468,48 @@ mod tests {
     }
 
     // ---- failing closed --------------------------------------------------
+
+    #[test]
+    fn a_quote_inside_quotes_does_not_make_a_command_unreadable() {
+        let read = |command: &str| Resource::for_builtin("bash", &[], false, &serde_json::json!({ "command": command }), None);
+        let unknown = |found: &[Resource]| found.iter().any(|r| matches!(r, Resource::Unknown { .. }));
+        assert!(!unknown(&read(r#"echo "5\" disk"; ls"#)));
+        assert!(unknown(&read("echo 'unterminated")));
+        // An apostrophe in it is quoted anew on the way, and that was not read.
+        let commit = read(r#"git commit -m "don't crash"; echo "it's done""#);
+        assert!(!unknown(&commit), "{commit:?}");
+        assert!(commit.iter().any(|r| matches!(r, Resource::Command { argv, .. } if argv.contains(&"don't crash".to_string()))), "{commit:?}");
+
+        // Seen live: refused as "arguments could not be resolved", five times in a row.
+        for command in [
+            "Set-Content -Path src/a.js -Value \"export const a = (text) => {`n  return text.replace(/[^a-z0-9]/g, '')`n}\"",
+            "$prefix = if ($text.EndsWith(\"`n\")) { '' } else { [Environment]::NewLine }; Add-Content a.txt $prefix",
+            "$diffs += \"$i`: $($before[$i])\"; $diffs",
+            "# it doesn't exist yet\nNew-Item a.txt",
+            "@'\nit's\n'@ | Set-Content a.md",
+        ] {
+            let found = read(command);
+            // Only a POSIX shell runs them elsewhere, and makes something else of them.
+            assert!(!cfg!(windows) || !unknown(&found), "{command}: {found:?}");
+            // No rule for one program vouches for a line that was hard to read.
+            let rule = ResourceRule::parse("bash(Set-Content*)").unwrap();
+            assert!(!rule.matches_allow("bash", &found, &crate::subject::Subject::MainAgent), "{command}: {found:?}");
+        }
+    }
+
+    /// `cat > notes.md <<'EOF'` is how models write a file, and few texts have no
+    /// apostrophe: each was refused, "unbalanced quotes in command".
+    #[test]
+    fn a_here_document_with_an_apostrophe_is_no_unreadable_command() {
+        let read = |command: &str| Resource::for_builtin("bash", &[], false, &serde_json::json!({ "command": command }), None);
+        let unknown = |found: &[Resource]| found.iter().any(|r| matches!(r, Resource::Unknown { .. }));
+        let found = read("cat > notes.md <<'EOF'\nIt's fine: 5\" and `x`\nEOF\ncat notes.md");
+        assert!(!unknown(&found), "{found:?}");
+        let rule = ResourceRule::parse("bash(cat*)").unwrap();
+        assert!(!rule.matches_allow("bash", &found, &crate::subject::Subject::MainAgent), "{found:?}");
+        assert!(unknown(&read("cat > notes.md <<'EOF'\nfine\nEOF\necho 'open")));
+        assert!(unknown(&read("cat <<'EOF'\nit's never closed")));
+    }
 
     #[test]
     fn an_unparseable_command_is_unknown_not_allowed() {

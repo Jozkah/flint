@@ -18,7 +18,8 @@ export function bashDestructiveReason(
     (label && (/^[a-zA-Z]:[\\/]/.test(label) || label.startsWith('/'))
       ? [label]
       : [])
-  return destructiveCommandReason(command, roots)
+  // The shell runs in the sandbox or not at all.
+  return destructiveCommandReason(command, roots, { confined: true })
 }
 
 /** Calls that cannot safely be inferred from a generic tool approval. */

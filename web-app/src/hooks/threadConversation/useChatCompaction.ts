@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { hasPartial } from '@/lib/chat/chatFinishHandler'
 import type { useChat } from '@/hooks/use-chat'
 import { toast } from 'sonner'
 import {
@@ -10,10 +9,12 @@ import {
 } from '@/lib/chatCompaction'
 import { CompactionSummaryError, resolveAutoCompact } from '@/lib/compaction'
 import { getCompactionPolicy } from '@/lib/compactionPolicy'
+import { releaseToolAbort } from '@/lib/chat/chatToolLoop'
+import { useAppState } from '@/hooks/useAppState'
+import { useChatSessions } from '@/stores/chat-session-store'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import type { UIMessage } from '@ai-sdk/react'
 import type { useTranslation } from '@/i18n/react-i18next-compat'
-import type { PartialContent } from '@/lib/chat/chatFinishHandler'
 
 /**
  * Compaction in a chat: `/compact` and the banner's Compact button, compacting
@@ -27,12 +28,13 @@ export function useChatCompaction({
   sideQuestion,
   chatMessages,
   chatMessagesRef,
-  handleRegenerate,
+  toolCallAbortController,
+  handleContinue,
+  handleGoOn,
   t,
   thread,
   recoverContextLimitRef,
-  setContinueFromContentRef,
-  setPendingContinueMessage,
+  setGrowingContext,
 }: {
   threadId: string
   status: ReturnType<typeof useChat>['status']
@@ -40,16 +42,15 @@ export function useChatCompaction({
   sideQuestion: ReturnType<typeof useChat>['sideQuestion']
   chatMessages: UIMessage[]
   chatMessagesRef: MutableRefObject<UIMessage[]>
-  handleRegenerate: (messageId?: string) => void
+  toolCallAbortController: MutableRefObject<AbortController | null>
+  handleContinue: (messageId: string) => boolean
+  handleGoOn: () => void
   t: ReturnType<typeof useTranslation>['t']
   thread: Thread | undefined
   recoverContextLimitRef: MutableRefObject<
-    ((message: UIMessage, partial: PartialContent) => Promise<boolean>) | null
+    ((message: UIMessage) => Promise<boolean>) | null
   >
-  setContinueFromContentRef: MutableRefObject<
-    ((content: PartialContent) => void) | null
-  >
-  setPendingContinueMessage: Dispatch<SetStateAction<UIMessage | null>>
+  setGrowingContext: Dispatch<SetStateAction<boolean>>
 }) {
   /**
    * Compact this conversation now (`/compact`, the context banner's Compact
@@ -58,7 +59,7 @@ export function useChatCompaction({
    */
   const [compacting, setCompacting] = useState(false)
   const handleCompact = async (
-    opts: { thenRegenerate?: boolean; focus?: string } = {}
+    opts: { thenGoOn?: boolean; focus?: string } = {}
   ): Promise<string | void> => {
     if (compacting || status === 'streaming' || status === 'submitted') return
     setCompacting(true)
@@ -91,7 +92,7 @@ export function useChatCompaction({
       )
       // From the context banner: the request failed for room, so it is sent
       // again on the room compaction freed.
-      if (opts.thenRegenerate) handleRegenerate()
+      if (opts.thenGoOn) handleGoOn()
       return done
     } catch (e) {
       console.warn('[chat] compaction failed', e)
@@ -111,7 +112,17 @@ export function useChatCompaction({
   // partial text. Nothing caps how often this can happen in one run -- each
   // pass has to fold something, and when nothing is left to fold the banner
   // takes over -- so the window is the only limit.
-  recoverContextLimitRef.current = async (message, partial) => {
+  recoverContextLimitRef.current = async (message) => {
+    // A part of the turn: what is queued waits for it, and Stop ends it.
+    const turn = new AbortController()
+    toolCallAbortController.current = turn
+    useAppState.getState().setThreadBusy(threadId, true)
+    // The chat's own: a view that was left is not drawn again.
+    const live = () => {
+      const chat = useChatSessions.getState().sessions[threadId]?.chat
+      if (chat) chatMessagesRef.current = chat.messages
+      return chatMessagesRef.current
+    }
     try {
       const policy = await getCompactionPolicy()
       const params = thread?.assistants?.[0]?.parameters as
@@ -123,21 +134,23 @@ export function useChatCompaction({
       ) {
         return false
       }
-      // Without the partial reply: it is regenerated below, and a summary
-      // boundary on a message that is about to be replaced would be lost.
+      // Without the partial reply: it goes on below, and a summary boundary
+      // on a message that may be replaced would be lost.
       const record = await compactNow(
-        chatMessagesRef.current.filter((m) => m.id !== message.id)
+        live().filter((m) => m.id !== message.id),
+        undefined,
+        turn.signal
       )
-      if (!record) return false
-      if (hasPartial(partial)) {
-        setContinueFromContentRef.current?.(partial)
-        setPendingContinueMessage(message)
-      }
-      handleRegenerate()
-      return true
+      if (!record || turn.signal.aborted) return false
+      const goesOn = handleContinue(message.id)
+      setGrowingContext(goesOn)
+      return goesOn
     } catch (e) {
       console.warn('[chat] compaction after the window filled failed', e)
       return false
+    } finally {
+      releaseToolAbort(toolCallAbortController, turn.signal)
+      useAppState.getState().setThreadBusy(threadId, false)
     }
   }
   useEffect(

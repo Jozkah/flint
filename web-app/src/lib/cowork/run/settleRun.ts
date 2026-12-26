@@ -1,7 +1,7 @@
 import type { UIMessage } from 'ai'
 import { closeBrowserSession } from '@/lib/browserTool'
 import { INTERRUPTED_BY_RUN_END } from '@/lib/coworkActivity'
-import { endRun, type RunHandle, type RunOutcome } from '@/lib/coworkRunner'
+import { NOT_WHOLE, endRun, type RunHandle, type RunOutcome } from '@/lib/coworkRunner'
 import type { RunOrigins } from '@/lib/coworkOrigins'
 import {
   deriveFromSubagent,
@@ -9,7 +9,7 @@ import {
   type FileActivityEvent,
   type FileOrigin,
 } from '@/lib/fileActivity'
-import { answerMail, finalAnswerText, type MailLedger } from '@/lib/mailAutoReply'
+import { answerMail, type MailLedger } from '@/lib/mailAutoReply'
 import { notifyAnswerFinished } from '@/lib/completionSound'
 import { useAppState } from '@/hooks/useAppState'
 import { useCoworkActivity } from '@/hooks/useCoworkActivity'
@@ -115,12 +115,14 @@ export function settleRun({
     for (const resolve of handle.pendingAsks.values()) resolve(null)
     handle.pendingAsks.clear()
     const stop = thrown?.stoppedBy ?? outcome?.stoppedBy ?? null
+    const unfinished = thrown ? undefined : outcome?.unfinished
     // Refused if this run no longer owns the session -- stopped and
     // replaced, or the session deleted -- so a late ending lands nowhere.
     const ending: RunEnding | null = stop
       ? {
           stoppedBy: stop,
           errorText: thrown?.errorText ?? outcome?.errorText,
+          ...(unfinished ? { unfinished } : {}),
         }
       : null
     useCoworkRun.getState().finishRun(sid, runId, ending)
@@ -129,8 +131,9 @@ export function settleRun({
     // run is recorded as over, and only for a run that finished on its own.
     if (stop === 'done') {
       const asked = mailLedger.unanswered()
-      if (asked.length > 0) {
-        void answerMail(sid, asked, finalAnswerText(outcome?.messages ?? []))
+      if (asked.length > 0 && outcome?.answer) {
+        const answer = unfinished ? `${NOT_WHOLE[unfinished]}\n\n${outcome.answer}` : outcome.answer
+        void answerMail(sid, asked, answer)
       }
     }
     // Only a run that finished on its own, and not one about to go on with

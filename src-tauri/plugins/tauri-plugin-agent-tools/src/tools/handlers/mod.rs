@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use futures_util::future::{BoxFuture, FutureExt};
 use ignore::WalkBuilder;
 use tokio::sync::oneshot;
 
@@ -55,6 +56,7 @@ use bash::*;
 mod bash_session;
 use bash_session::*;
 pub use bash::direct_edit_shell_start;
+pub(crate) use bash::command_of;
 pub use bash::working_folder;
 pub use bash::rebase_relative_paths;
 pub use bash::bash_result_failed;
@@ -265,6 +267,30 @@ pub async fn run_pre_tool_hooks(
     }
 }
 
+/// Runs the call of a tool so that a crash ends this one call. Left alone it
+/// takes the answer along: the app waits for it for good, and a run in the
+/// terminal is over. The call is boxed: these are too large to pass around on
+/// the stack once more.
+pub(crate) async fn caught<T>(tool: &str, call: BoxFuture<'_, T>) -> Result<T, String> {
+    std::panic::AssertUnwindSafe(call).catch_unwind().await.map_err(|crash| {
+        let said = crash.downcast_ref::<String>().map(String::as_str);
+        let said = said.or_else(|| crash.downcast_ref::<&str>().copied()).unwrap_or("no reason given");
+        log::error!("the tool '{tool}' crashed: {said}");
+        format!(
+            "ERROR: the tool '{tool}' crashed inside Flint ({said}). That is a fault in Flint, not in the call. \
+             What it had done by then may have taken effect: look first, then do it in another way."
+        )
+    })
+}
+
+/// A crash for the tests, where the arguments ask for one.
+#[cfg(test)]
+pub(crate) fn crash_if_asked(args: &serde_json::Value, how: &serde_json::Value) {
+    if &args["crash"] == how {
+        panic!("{}", how.as_str().unwrap_or("on purpose"));
+    }
+}
+
 /// Execute a built-in tool. Returns the tool-result text plus, for a `read` of
 /// an image file, the base64 `image_url` content parts the model needs to see
 /// the image. Errors are returned as a String STARTING WITH "ERROR" rather than
@@ -274,6 +300,16 @@ pub async fn execute_builtin(
     args: &serde_json::Value,
     ctx: &ToolContext<'_>,
 ) -> (String, Option<Vec<ImageContentPart>>) {
+    caught(tool.name, Box::pin(run_builtin(tool, args, ctx))).await.unwrap_or_else(|said| (said, None))
+}
+
+async fn run_builtin(
+    tool: &BuiltinTool,
+    args: &serde_json::Value,
+    ctx: &ToolContext<'_>,
+) -> (String, Option<Vec<ImageContentPart>>) {
+    #[cfg(test)]
+    crash_if_asked(args, &true.into());
     let project_root = ctx.project_root;
     let scratch = ctx.scratch_root;
 
@@ -381,20 +417,7 @@ pub async fn execute_builtin(
 
     let (mut content, images) = match crate::lifecycle::run_with_deadline(&token, limit, work).await {
         Ok(pair) => pair,
-        // Named, and distinguishable: a person reading the transcript needs to
-        // know whether they stopped this or it ran out of time.
-        Err(reason) => (
-            format!(
-                "ERROR: tool '{}' {} after {}s and was stopped. No result is available.",
-                tool.name,
-                match reason {
-                    crate::lifecycle::StopReason::Timeout => "exceeded its time limit",
-                    crate::lifecycle::StopReason::Cancelled => "was cancelled",
-                },
-                limit.as_secs()
-            ),
-            None,
-        ),
+        Err(reason) => (stopped_text(tool.name, reason, limit), None),
     };
 
     crate::shared_folder::tools::after_tool(ctx);
@@ -438,13 +461,24 @@ pub async fn execute_builtin(
     (content, images)
 }
 
+/// What the model and the transcript read when a call was ended from outside.
+/// `classify_tool` tells the two apart by these words.
+fn stopped_text(tool: &str, reason: crate::lifecycle::StopReason, limit: std::time::Duration) -> String {
+    use crate::lifecycle::StopReason;
+    let why = match reason {
+        StopReason::Timeout => format!("timed out after {}s", limit.as_secs()),
+        StopReason::Cancelled => "was cancelled before it finished".to_string(),
+    };
+    format!("ERROR: tool '{tool}' {why} and was stopped. No result is available.")
+}
+
 /// The text result for every tool except `read`. Split out so `read` can also
 /// return image parts without duplicating the remaining tool dispatch.
 /// A `git add` of a secret-looking file named in a shell command line.
 fn bash_secret_staging(command: &str) -> Option<String> {
     for simple in crate::tools::cmdscan::simple_commands(command) {
-        let tokens = crate::tools::git_tool::split_command_line(&simple)?;
-        let first = tokens.first()?;
+        let Some(tokens) = crate::tools::git_tool::split_command_line(&simple) else { continue };
+        let Some(first) = tokens.first() else { continue };
         let base = first.rsplit(['/', '\\']).next().unwrap_or(first).to_ascii_lowercase();
         if matches!(base.as_str(), "git" | "git.exe") {
             if let Some(why) = crate::tools::command_guards::secret_staging_refusal(&tokens[1..]) {
@@ -593,7 +627,10 @@ pub(crate) async fn execute_text(
         }
         "host_ssh" => crate::tools::host_ssh::run(args).await,
         "notify_user" => crate::tools::notify_user::notify_user(args).await,
-        "local_http" => crate::tools::local_http::local_http(args).await,
+        "local_http" => {
+            use crate::tools::local_http::{local_http, out_of_reach, walled_in};
+            out_of_reach(local_http(args).await, walled_in(ctx))
+        }
         "docker" => crate::tools::docker_tool::docker(args, project_root).await,
         "git_clone" => crate::tools::git_native::git_clone(args, ctx).await,
         "git" => crate::tools::git_tool::run(args, ctx).await,
@@ -617,13 +654,13 @@ pub(crate) async fn execute_text(
         "open_in_browser" => crate::access::result_json(
             "unavailable",
             serde_json::json!({
-                "message": "The browser is opened by the Flint desktop app; this surface                             cannot open one. Give the user the address instead.",
+                "message": "The browser is opened by the Flint desktop app; this surface cannot open one. Give the user the address instead.",
             }),
         ),
         "image_gen" | "image_edit" | "image_view" | "studio_list_generations" | "studio_generate_image" | "studio_open_in_editor" => crate::access::result_json(
             "unavailable",
             serde_json::json!({
-                "message": "Images are made by the image engine in the Flint desktop app;                             this surface has no access to it. Tell the user what you                             wanted to generate.",
+                "message": "Images are made by the image engine in the Flint desktop app; this surface has no access to it. Tell the user what you wanted to generate.",
             }),
         ),
         // Reaching this arm means the call came from a surface with no browser
@@ -705,6 +742,10 @@ fn apply_edits(
                 Err(e) => return Err(format!("ERROR: {shown}: edit {}: {e}", i + 1)),
             }
         }
+        // A line is found as it is, whatever ends the lines of the file. What is put
+        // in its place ends its own as the file does.
+        let in_ending = (!old_string.contains('\n')).then(|| super::fuzzy_edit::in_file_ending(&content, new_string));
+        let new_string = in_ending.as_deref().unwrap_or(new_string);
         if replace_all {
             // Rename-style replacement: every occurrence, no uniqueness guard.
             content = content.replace(old_string, new_string);
@@ -736,11 +777,15 @@ pub async fn stage_change(
 ) -> Option<(PathBuf, crate::patch::StagedPatch)> {
     let path = arg_str(args, "path")?;
     let target = resolve_path(ctx.project_root, ctx.scratch_root, path);
-    let prior = match tokio::fs::read(&target).await {
-        // Text only. A binary file has no lines to review, and refusing to
-        // stage it is not refusing the write -- the prompt still shows it.
-        Ok(bytes) => Some(String::from_utf8(bytes).ok()?),
-        Err(_) => None,
+    // The approval is checked against the bytes on the disk, whatever text they are.
+    let (prior, stamp) = match tokio::fs::read(&target).await {
+        Ok(bytes) => {
+            let stamp = crate::patch::BaseStamp::of(Some(&bytes));
+            // Text only. A binary file has no lines to review, and refusing to
+            // stage it is not refusing the write -- the prompt still shows it.
+            (Some(super::text_encoding::decode(bytes)?.text), stamp)
+        }
+        Err(_) => (None, crate::patch::BaseStamp::of(None)),
     };
     let proposed = match tool.name {
         "write" => arg_str(args, "content")?.to_string(),
@@ -750,7 +795,7 @@ pub async fn stage_change(
         }
         _ => return None,
     };
-    let patch = crate::patch::StagedPatch::stage(prior.as_deref(), &proposed);
+    let patch = crate::patch::StagedPatch::stage(prior.as_deref(), &proposed).for_file(stamp);
     (!patch.is_empty()).then_some((target, patch))
 }
 
@@ -774,8 +819,11 @@ pub async fn preview_diff(
                 return None;
             }
             let prior = match arg_str(args, "path") {
-                Some(p) => tokio::fs::read_to_string(resolve_path(project_root, scratch, p))
+                Some(p) => tokio::fs::read(resolve_path(project_root, scratch, p))
                     .await
+                    .ok()
+                    .and_then(super::text_encoding::decode)
+                    .map(|decoded| decoded.text)
                     .unwrap_or_default(),
                 None => String::new(),
             };
@@ -845,6 +893,15 @@ pub async fn secret_findings(
 /// numbers match the file as the model saw it. `None` for non-mutating tools
 /// and on error.
 pub async fn execute_builtin_with_diff(
+    tool: &BuiltinTool,
+    args: &serde_json::Value,
+    ctx: &ToolContext<'_>,
+) -> (String, Option<String>, Option<Vec<ImageContentPart>>) {
+    let call = Box::pin(run_builtin_with_diff(tool, args, ctx));
+    caught(tool.name, call).await.unwrap_or_else(|said| (said, None, None))
+}
+
+async fn run_builtin_with_diff(
     tool: &BuiltinTool,
     args: &serde_json::Value,
     ctx: &ToolContext<'_>,

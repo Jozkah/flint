@@ -1269,7 +1269,7 @@
     "stoppedSteps": "Đã dừng ở {{max}} bước. Tác tử chưa hoàn thành.",
     "keepGoing": "Tiếp tục",
     "stoppedTokens": "Đã dừng — yêu cầu này đã dùng hết hạn mức {{max}} token. Tiếp tục sẽ bắt đầu hạn mức mới.",
-    "stoppedWindow": "Đã dừng trước khi gửi: cuộc trò chuyện không còn vừa cửa sổ ngữ cảnh của mô hình ({{detail}}). Nếu mô hình chấp nhận nhiều hơn, hãy tăng Max Context Tokens trong cài đặt mô hình của trợ lý; nếu không, hãy bắt đầu phiên mới.",
+    "stoppedWindow": "Đã dừng trước khi gửi: cuộc trò chuyện không còn vừa cửa sổ ngữ cảnh của mô hình ({{detail}}).",
     "compact": "Nén",
     "compacting": "Đang nén…",
     "compactFailed": "Chưa có gì để nén.",

@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { useServiceHub } from '@/hooks/useServiceHub'
 import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
 import { resumeSessionWorktree } from '@/lib/worktreeResume'
+import { useHostedSessions } from '@/lib/coworkHosting'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { useCoworkParallel } from '@/hooks/useCoworkParallel'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
@@ -63,7 +64,13 @@ export function useAutoSessionWorktree(input: Input) {
     input.sessionId ? s.bySession[input.sessionId] : undefined
   )
   const [isGit, setIsGit] = useState<boolean | null>(null)
+  const [asking, setAsking] = useState(false)
   const inFlight = useRef<string | null>(null)
+  /** The session whose worktree it may not write to. Asked for anew when it is opened again. */
+  const refused = useRef<string | null>(null)
+  /** The same, for the page; and the last one that is over, whatever came of it. */
+  const [settingUp, setSettingUp] = useState<string | null>(null)
+  const [settled, setSettled] = useState<string | null>(null)
   const inputRef = useRef(input)
   inputRef.current = input
   const isFork = useCoworkSessions(
@@ -109,6 +116,7 @@ export function useAutoSessionWorktree(input: Input) {
     let timer: ReturnType<typeof setTimeout> | undefined
     setIsGit(null)
     const folder = input.folder
+    setAsking(!!folder)
     if (!folder) return
     // null = the check failed, not "not a repo": stay unknown and retry a
     // couple of times, so a busy backend is not remembered as a negative.
@@ -120,6 +128,7 @@ export function useAutoSessionWorktree(input: Input) {
           return
         }
         setIsGit(yes)
+        setAsking(false)
       })
     }
     check(2)
@@ -167,8 +176,10 @@ export function useAutoSessionWorktree(input: Input) {
     // A copy session resumes its copy; everything else needs Git.
     if (mark !== 'copy' && isGit === null) return
     const key = `${sid}\u0000${folder}`
-    if (inFlight.current === key) return
+    if (inFlight.current === key || refused.current === key) return
+    refused.current = null
     inFlight.current = key
+    setSettingUp(key)
     void (async () => {
       try {
         const dataFolder = await serviceHub
@@ -209,11 +220,19 @@ export function useAutoSessionWorktree(input: Input) {
           else toast.error(made.reason)
           return
         }
-        if (await attach(sid, folder, made.record.path, dataFolder))
+        if (await attach(sid, folder, made.record.path, dataFolder)) {
           parallel.mark(sid, folder, 'worktree')
-        else useCoworkWorktrees.getState().forget(sid)
+          return
+        }
+        // Another page of the session goes on with it when this one has moved on.
+        const { counts, hidden } = useHostedSessions.getState()
+        const left = inputRef.current.currentBinding().sessionId !== sid
+        if (!left) refused.current = key
+        if (!left || !(counts[sid] || hidden[sid])) useCoworkWorktrees.getState().forget(sid)
       } finally {
         inFlight.current = null
+        setSettingUp(null)
+        setSettled(key)
       }
     })()
   }, [action, input.sessionId, input.folder, isGit, mark, copyPath, serviceHub, attach])
@@ -287,8 +306,12 @@ export function useAutoSessionWorktree(input: Input) {
     parallel.mark(sid, folder, 'skipped')
   }, [serviceHub])
 
+  const inView = `${input.sessionId}\u0000${input.folder}`
+  const about = action !== 'none' && settled !== inView
   return {
     isGit,
+    /** The session is getting a worktree, or about to: a message waits for it. */
+    settingUp: settingUp === inView || (about && (asking || isGit !== null || mark === 'copy')),
     workOnCopy,
     /**
      * Why the default put this session in its own worktree, while it applies.

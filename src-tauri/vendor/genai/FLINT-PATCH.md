@@ -9,7 +9,9 @@ changed. It replaces the crates.io copy through `[patch.crates-io]` in
 
 ## What is patched
 
-Only `src/adapter/adapters/openai/streamer.rs` (search for `FLINT PATCH`).
+Three files in `src/adapter/adapters/openai/` (search for `FLINT PATCH`).
+
+In `streamer.rs`:
 
 1. Several tool calls in one SSE chunk. Upstream took `delta.tool_calls.first()`
    on a non-final chunk, so a provider that batches
@@ -28,11 +30,32 @@ Only `src/adapter/adapters/openai/streamer.rs` (search for `FLINT PATCH`).
    parallel call unindexed in its own chunk, which a plain position fallback
    merged into one call (`unindexed_parallel_tool_calls_stay_apart`).
 
+In `adapter_shared.rs`:
+
+4. A model keeps its whole name. Upstream takes a trailing `-high`, `-max`, ...
+   for an effort when none is set, and asks for `qwen3` instead of `qwen3-max`.
+7. A tool says `strict` only when it is. Upstream writes `"strict": false` for
+   every tool, a field that servers which take only what they know refuse.
+
+In `cache_policy.rs`:
+
+5. `prompt_cache_options: {"mode": "explicit"}` goes out only with a breakpoint.
+   Without one it switches caching off for GPT-5.6 and later, and servers that
+   speak OpenAI's protocol refuse the field.
+
+In `streamer.rs` and `adapter_shared.rs`:
+
+6. The signature Gemini puts on a call (`extra_content.google.thought_signature`)
+   is read into `ToolCall::thought_signatures`, and a `ThoughtSignature` part goes
+   back on the call it stands in front of. Upstream drops it both ways, and Gemini
+   3 refuses the results of a call that comes back without it.
+
 Regression tests live in `src/core/agent/genai_bridge.rs`
 (`two_tool_calls_in_one_chunk_are_both_delivered`,
 `two_tool_calls_alongside_the_finish_reason_are_both_delivered`) and the
 table-driven provider quirk suite in `src/core/agent/provider_quirks.rs`
-(batched calls, object arguments, missing index, over a real socket).
+(batched calls, object arguments, missing index, over a real socket). Those of 4
+to 7 are in `src/core/agent/refusals_tests.rs` and `refusals_tests/`.
 
 ## Upstream issue text (to file against jeremychone/rust-genai)
 

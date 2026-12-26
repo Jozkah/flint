@@ -11,6 +11,7 @@ vi.mock('@/hooks/useThreads', () => ({
 
 import {
   applyChatCompaction,
+  endsAt,
   readChatCompaction,
   registerChatCompactor,
   requestChatCompaction,
@@ -52,6 +53,25 @@ describe('chat compaction kept with the thread', () => {
     expect(summarize).not.toHaveBeenCalled()
     expect(isSummaryMessage(history[0])).toBe(true)
     expect(history.slice(1).map((m) => m.id)).toEqual(['u5', 'a5', 'u6'])
+  })
+
+  it('is found again where it ends within a reply', () => {
+    const state = (boundaryId: string) => ({
+      record: { summarizedCount: 2, summary: 's', at: 1, reason: 'manual' as const },
+      boundaryId,
+      latestRequest: null,
+    })
+    const steps = [text('u0', 'user', 'q'), text('a0_w0', 'assistant', '1'), text('a0_w1', 'assistant', '2')]
+    const kept = (boundaryId: string) =>
+      applyChatCompaction(steps, state(boundaryId)).history.slice(1).map((m) => m.id)
+    expect(kept('a0_w1')).toEqual(['a0_w1'])
+    // The reply had one step when it was summed up to there.
+    expect(kept('a0')).toEqual(['a0_w0', 'a0_w1'])
+
+    const reply = text('a0', 'assistant', 'both')
+    expect(endsAt(state('a0'), reply)).toBe(true)
+    expect(endsAt(state('a0_w1'), reply)).toBe(true)
+    expect(endsAt(state('a01'), reply)).toBe(false)
   })
 
   it('is stale once its boundary message is gone, and can be cleared', () => {

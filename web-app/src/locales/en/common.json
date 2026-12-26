@@ -1346,7 +1346,7 @@
     "stoppedSteps": "Stopped at {{max}} steps. The agent hasn’t finished.",
     "keepGoing": "Keep going",
     "stoppedTokens": "Stopped — this request used its {{max}}-token allowance. Continue starts a new allowance.",
-    "stoppedWindow": "Stopped before sending: the conversation no longer fits the model's context window ({{detail}}). If the model accepts more, raise Max Context Tokens in the assistant's model settings; otherwise start a new session.",
+    "stoppedWindow": "Stopped before sending: the conversation no longer fits the model's context window ({{detail}}).",
     "compact": "Compact",
     "compacting": "Compacting…",
     "compactFailed": "Nothing to compact yet.",

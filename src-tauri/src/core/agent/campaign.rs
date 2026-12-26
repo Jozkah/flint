@@ -278,6 +278,14 @@ pub struct TaskCheck {
     pub exit_code: Option<i32>,
     pub timed_out: bool,
     pub passed: bool,
+    /// Why a check that did not pass says nothing about the work: it could not
+    /// be run, or lacked a package. A person decides then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undecided: Option<String>,
+    /// It fails in the same way without the task's work, so what fails was there
+    /// before and does not count against the task.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub as_before: bool,
     /// The tail of the output, size-capped.
     pub output: String,
     pub at: String,
@@ -472,6 +480,15 @@ impl Campaign {
         self.tasks.iter().find(|t| t.id == id)
     }
 
+    /// A task that was due and could not be started; its `detail` says why.
+    /// One that is held up by another task is blocked too, but not for a person
+    /// to try again. Twin of `couldNotStart` in `campaignView.ts`.
+    #[cfg(feature = "cli")]
+    pub(crate) fn could_not_start(&self, t: &CampaignTask) -> bool {
+        t.status == TaskStatus::Blocked
+            && t.depends_on.iter().filter_map(|d| self.task(d)).all(|d| d.status == TaskStatus::Merged)
+    }
+
     pub(crate) fn task_mut(&mut self, id: &str) -> Result<&mut CampaignTask, CampaignError> {
         self.tasks
             .iter_mut()
@@ -647,6 +664,60 @@ pub fn validate_plan(tasks: &[PlanTask]) -> Result<(), Vec<String>> {
     }
 }
 
+/// [`validate_plan`] with what the project at `root` shows: a task that names a
+/// file which only another task makes has to wait for it. Tasks of one plan start
+/// from the same state, so it would work, and be checked, without that file.
+pub fn validate_plan_in(tasks: &[PlanTask], root: &Path) -> Result<(), Vec<String>> {
+    validate_plan(tasks)?;
+    let mut issues = Vec::new();
+    for t in tasks {
+        let told: Vec<&str> = [&t.title, &t.brief].into_iter().chain(&t.acceptance).map(String::as_str).collect();
+        let told = told.join("\n").to_lowercase().replace('\\', "/");
+        let own = effective_paths(t);
+        for maker in tasks.iter().filter(|m| m.id != t.id) {
+            let new = maker.paths.iter().find(|p| {
+                normalize_path(p).is_some_and(|name| {
+                    // A bare word such as `docs` is no proof that the folder is meant.
+                    name.contains(['/', '.'])
+                        && names_path(&told, &name)
+                        && !own.iter().any(|o| !o.is_empty() && covers(o, &name))
+                }) && !root.join(p.trim()).exists()
+            });
+            let Some(new) = new else { continue };
+            if !ancestors(tasks, &t.id).contains(&maker.id) && !ancestors(tasks, &maker.id).contains(&t.id) {
+                issues.push(format!(
+                    "task {} names {}, which does not exist until task {} is merged; add {} to its depends_on, or leave the \
+                     file out of its brief",
+                    t.id, new, maker.id, maker.id
+                ));
+            }
+        }
+    }
+    if issues.is_empty() { Ok(()) } else { Err(issues) }
+}
+
+/// Whether a text names `path`, and not only one that begins or ends alike.
+fn names_path(text: &str, path: &str) -> bool {
+    let of_a_name = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    text.match_indices(path).any(|(at, _)| {
+        !text[..at].chars().next_back().is_some_and(of_a_name) && !text[at + path.len()..].chars().next().is_some_and(of_a_name)
+    })
+}
+
+/// Every task that `id` waits for, directly or by way of another.
+fn ancestors(tasks: &[PlanTask], id: &str) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![id.to_string()];
+    while let Some(cur) = todo.pop() {
+        for d in tasks.iter().filter(|t| t.id == cur).flat_map(|t| &t.depends_on) {
+            if seen.insert(d.clone()) {
+                todo.push(d.clone());
+            }
+        }
+    }
+    seen
+}
+
 fn find_cycle(tasks: &[PlanTask]) -> Option<Vec<String>> {
     let deps: BTreeMap<&str, Vec<&str>> = tasks
         .iter()
@@ -708,27 +779,14 @@ fn effective_paths(t: &PlanTask) -> Vec<String> {
 /// Tasks that neither depends (transitively) on the other can run at the same
 /// time; declared paths of such a pair must not overlap.
 fn parallel_overlaps(tasks: &[PlanTask]) -> Vec<String> {
-    let deps: BTreeMap<&str, &Vec<String>> = tasks.iter().map(|t| (t.id.as_str(), &t.depends_on)).collect();
-    let ancestors = |id: &str| -> BTreeSet<String> {
-        let mut seen = BTreeSet::new();
-        let mut todo = vec![id.to_string()];
-        while let Some(cur) = todo.pop() {
-            for d in deps.get(cur.as_str()).into_iter().flat_map(|v| v.iter()) {
-                if seen.insert(d.clone()) {
-                    todo.push(d.clone());
-                }
-            }
-        }
-        seen
-    };
     let mut out = Vec::new();
     for (i, a) in tasks.iter().enumerate() {
-        let a_anc = ancestors(&a.id);
+        let a_anc = ancestors(tasks, &a.id);
         for b in &tasks[i + 1..] {
             if a.kind == KIND_CHECK || b.kind == KIND_CHECK {
                 continue;
             }
-            if a_anc.contains(&b.id) || ancestors(&b.id).contains(&a.id) {
+            if a_anc.contains(&b.id) || ancestors(tasks, &b.id).contains(&a.id) {
                 continue;
             }
             'pair: for pa in effective_paths(a) {
@@ -776,7 +834,8 @@ fn task_edge(from: TaskStatus, to: TaskStatus) -> bool {
             | (Completed, Verifying | Failed)
             // Back to the claim: the verifier was interrupted.
             | (Verifying, Completed | Verified | Failed | Queued)
-            | (Verified, Merged | Conflict)
+            // Back to the claim as well: it could not be merged.
+            | (Verified, Merged | Conflict | Completed)
             | (Conflict, Verified | Queued | Failed | Resolving)
             | (Resolving, Running | Failed | Conflict | Interrupted)
             | (Failed, Queued)
@@ -862,14 +921,18 @@ fn campaign_edge(from: CampaignStatus, to: CampaignStatus) -> bool {
     )
 }
 
-/// A running campaign whose every task is merged or cancelled, with at least
-/// one merged, has nothing left to do but be reviewed. Moves it there and says
+/// Every task is merged or cancelled, with at least one merged: nothing is
+/// left to do but the review.
+fn is_all_merged(c: &Campaign) -> bool {
+    c.tasks.iter().all(|t| t.status.is_terminal()) && c.tasks.iter().any(|t| t.status == TaskStatus::Merged)
+}
+
+/// Moves a running campaign with nothing left to do to its review and says
 /// whether it did. Called after any task move, so a skipped or cancelled last
 /// task does not leave the campaign `running`.
 pub(crate) fn advance_to_review(c: &mut Campaign) -> bool {
     c.status == CampaignStatus::Running
-        && c.tasks.iter().all(|t| t.status.is_terminal())
-        && c.tasks.iter().any(|t| t.status == TaskStatus::Merged)
+        && is_all_merged(c)
         && transition_campaign(c, CampaignStatus::Reviewing).is_ok()
 }
 
@@ -1095,65 +1158,75 @@ fn read_raw(data_folder: &Path, id: &str) -> Result<Campaign, CampaignError> {
     Ok(c)
 }
 
+/// Where a task goes back to when whoever worked on it is gone.
+fn cut_off(status: TaskStatus) -> Option<TaskStatus> {
+    match status {
+        // The resolver's pane is gone with its runner.
+        s if s.is_live() || s == TaskStatus::Resolving => Some(TaskStatus::Interrupted),
+        // The worker finished; only the verifier was cut off.
+        TaskStatus::Verifying => Some(TaskStatus::Completed),
+        _ => None,
+    }
+}
+
+/// Put back every task somebody was working on. Returns the events to log.
+fn put_back(c: &mut Campaign, when: &str) -> Vec<(String, Option<String>, String)> {
+    let mut events = Vec::new();
+    for t in &mut c.tasks {
+        if let Some(to) = cut_off(t.status) {
+            events.push(("task-interrupted".into(), Some(t.id.clone()), format!("was {:?} when {when}", t.status)));
+            t.status = to;
+        }
+    }
+    events
+}
+
+/// What a campaign is once the app that ran it is gone. With all its work
+/// merged nothing but the final gate can have been cut off, so it waits for
+/// the person: with the proposal it has, or to be finalized.
+fn without_its_app(c: &Campaign) -> CampaignStatus {
+    if !matches!(c.status, CampaignStatus::Running | CampaignStatus::Merging | CampaignStatus::Interrupted) {
+        c.status
+    } else if !is_all_merged(c) {
+        CampaignStatus::Interrupted
+    } else if c.proposal_id.is_some() {
+        CampaignStatus::Merging
+    } else {
+        CampaignStatus::Reviewing
+    }
+}
+
 /// Load, and rewrite as interrupted anything another process left running.
 /// Caller holds the lock.
 pub(crate) fn load_reconciled(data_folder: &Path, id: &str) -> Result<Campaign, CampaignError> {
     let mut c = read_raw(data_folder, id)?;
-    let me = epoch();
-    // A finished campaign with no task left mid-flight has nothing to
-    // reconcile: skip the process probe and the rewrite. Without this the first
-    // `list` in every app run rewrote every historical campaign file.
-    let needs_reconcile = |t: &CampaignTask| {
-        t.status.is_live() || matches!(t.status, TaskStatus::Resolving | TaskStatus::Verifying)
-    };
-    if c.status.is_terminal() && !c.tasks.iter().any(needs_reconcile) {
+    let status = without_its_app(&c);
+    // A record with no live work (finished, paused, waiting for the person)
+    // has nothing to reconcile: skip the process probe and the rewrite. Without
+    // this the first `list` in every app run rewrote every campaign file.
+    if status == c.status && !c.tasks.iter().any(|t| cut_off(t.status).is_some()) {
         return Ok(c);
     }
     // Another live process (the desktop app and `flint serve` share a data
     // folder) is driving it: its running work is not interrupted.
-    // A record with no live work (finished, paused, pending) has nothing to
-    // reconcile: skip the process probe and the rewrite (F1a-008).
-    let has_live_work = matches!(c.status, CampaignStatus::Running | CampaignStatus::Merging)
-        || c.tasks.iter().any(|t| {
-            t.status.is_live() || matches!(t.status, TaskStatus::Resolving | TaskStatus::Verifying)
-        });
-    if !has_live_work {
+    if c.process_epoch == epoch() || epoch_alive(&c.process_epoch) {
         return Ok(c);
     }
-    if c.process_epoch == me || epoch_alive(&c.process_epoch) {
-        return Ok(c);
+    let mut events = put_back(&mut c, "the app stopped");
+    if status != c.status {
+        events.push(("campaign-interrupted".into(), None, format!("was {:?} when the app stopped", c.status)));
+        c.status = status;
     }
-    let mut changed = Vec::new();
-    for t in &mut c.tasks {
-        let to = match t.status {
-            s if s.is_live() => TaskStatus::Interrupted,
-            // The resolver's pane is gone with the process.
-            TaskStatus::Resolving => TaskStatus::Interrupted,
-            // The worker finished; only the verifier was cut off.
-            TaskStatus::Verifying => TaskStatus::Completed,
-            _ => continue,
-        };
-        changed.push((t.id.clone(), t.status));
-        t.status = to;
+    // A check may have been cut off with the user's packages in a copy.
+    let copies = c.tasks.iter().filter_map(|t| t.worktree_path.as_deref());
+    for copy in copies.chain([c.integration_worktree.as_str()]) {
+        super::campaign_integration::tidy_copy(Path::new(copy));
     }
-    let project_cut = matches!(c.status, CampaignStatus::Running | CampaignStatus::Merging);
-    if project_cut {
-        c.status = CampaignStatus::Interrupted;
-    }
-    c.process_epoch = me;
-    if project_cut || !changed.is_empty() {
-        c.updated_at = now();
-    }
-    // Nothing was interrupted: only the owner would change, and that is
-    // recorded the next time the campaign is saved for a real reason.
-    if project_cut || !changed.is_empty() {
-        save(data_folder, &c)?;
-    }
-    for (task, from) in changed {
-        append_event(data_folder, id, "task-interrupted", Some(&task), &format!("was {from:?} when the app stopped"));
-    }
-    if project_cut {
-        append_event(data_folder, id, "campaign-interrupted", None, "the app stopped while the campaign ran");
+    c.process_epoch = epoch();
+    c.updated_at = now();
+    save(data_folder, &c)?;
+    for (kind, task, detail) in events {
+        append_event(data_folder, id, &kind, task.as_deref(), &detail);
     }
     Ok(c)
 }
@@ -1215,7 +1288,7 @@ pub fn create(data_folder: &Path, input: CreateInput) -> Result<Campaign, Campai
             "a campaign's mode ceiling must be set and cannot be bypass",
         ));
     }
-    validate_plan(&input.tasks).map_err(|issues| {
+    validate_plan_in(&input.tasks, Path::new(&input.source_root)).map_err(|issues| {
         CampaignError::new(CampaignErrorKind::InvalidPlan, issues.join("; "))
     })?;
     let mut limits = input.limits.unwrap_or_default();
@@ -1352,6 +1425,34 @@ pub fn list(data_folder: &Path) -> Vec<Campaign> {
     list_with_skipped(data_folder).0
 }
 
+/// How often the window that runs a data folder's campaigns was loaded. What
+/// one page asked for is nobody's once the next one is there.
+static WINDOW_LOADS: std::sync::Mutex<BTreeMap<PathBuf, u64>> = std::sync::Mutex::new(BTreeMap::new());
+
+pub(crate) fn window_loads(data_folder: &Path) -> u64 {
+    WINDOW_LOADS.lock().unwrap_or_else(|p| p.into_inner()).get(data_folder).copied().unwrap_or(0)
+}
+
+/// The window that runs the campaigns was loaded. After a reload (F5, "refresh
+/// this page") this process still owns the records, but the runs were in the
+/// page that is gone, so their tasks are put back as after a restart. A
+/// server's campaigns have their driver, and the final gate runs natively.
+pub fn window_loaded(data_folder: &Path) {
+    *WINDOW_LOADS.lock().unwrap_or_else(|p| p.into_inner()).entry(data_folder.to_path_buf()).or_default() += 1;
+    for c in list(data_folder) {
+        if c.driver == DRIVER_SERVER
+            || c.process_epoch != epoch()
+            || !c.tasks.iter().any(|t| cut_off(t.status).is_some())
+        {
+            continue;
+        }
+        let put = update(data_folder, &c.id, |c| Ok(((), put_back(c, "the window was loaded anew"))));
+        if let Err(e) = put {
+            log::warn!("campaign {} was not put back: {}", c.id, e.message);
+        }
+    }
+}
+
 /// Reconcile one campaign explicitly (what `get` and `list` do on the way).
 pub fn reconcile(data_folder: &Path, id: &str) -> Result<Campaign, CampaignError> {
     get(data_folder, id)
@@ -1381,6 +1482,27 @@ pub struct TaskPatch {
     pub accept: Option<ManualAccept>,
 }
 
+/// Marks a `detail` that is a person's direction for the next attempt.
+pub(crate) const RETRY_HINT_PREFIX: &str = "hint: ";
+/// Marks one that is what a check found of the attempt before.
+const FOUND_PREFIX: &str = "verification ";
+
+/// Where a paragraph of `detail` begins with `mark`.
+fn marked(detail: &str, mark: &str) -> Option<usize> {
+    if detail.starts_with(mark) {
+        return Some(0);
+    }
+    detail.find(&format!("\n\n{mark}")).map(|at| at + 2)
+}
+
+/// What a task's `detail` holds for its next attempt: a person's direction, and
+/// what a check found. After a start that failed it stands behind the reason.
+pub(crate) fn for_the_next_attempt(detail: &str) -> &str {
+    // Whichever comes first: a mark inside the other's text is a part of it.
+    let at = [RETRY_HINT_PREFIX, FOUND_PREFIX].iter().filter_map(|mark| marked(detail, mark)).min();
+    at.map_or("", |at| &detail[at..])
+}
+
 fn apply_patch(t: &mut CampaignTask, p: TaskPatch) {
     let cap = |s: String, n: usize| s.chars().take(n).collect::<String>();
     if let Some(v) = p.session_id {
@@ -1407,7 +1529,18 @@ fn apply_patch(t: &mut CampaignTask, p: TaskPatch) {
         t.fingerprint = Some(cap(v, 128));
     }
     if let Some(v) = p.detail {
-        t.detail = cap(v, MAX_DETAIL);
+        let detail = cap(v, MAX_DETAIL);
+        let before = for_the_next_attempt(&t.detail);
+        let kept = if t.status == TaskStatus::Blocked {
+            // It did not start, so nobody was told.
+            before
+        } else if detail.starts_with(RETRY_HINT_PREFIX) {
+            // The next attempt is told what the check found besides the direction.
+            marked(before, FOUND_PREFIX).map_or("", |at| &before[at..])
+        } else {
+            ""
+        };
+        t.detail = if kept.is_empty() { detail } else { format!("{detail}\n\n{kept}") };
     }
 }
 
@@ -1520,6 +1653,11 @@ pub fn transition(data_folder: &Path, id: &str, input: TransitionInput) -> Resul
                     c.limits.task_access = Some(access);
                 }
             }
+            // It may have waited since an earlier start of the app. Left with that
+            // one's mark, it would be read as running when the app stopped.
+            if !epoch_alive(&c.process_epoch) {
+                c.process_epoch = epoch();
+            }
             c.updated_at = now();
             save(data_folder, &c)?;
             append_event(data_folder, id, "campaign-status", None, &format!("{from:?} -> {to:?}"));
@@ -1544,6 +1682,8 @@ pub fn transition(data_folder: &Path, id: &str, input: TransitionInput) -> Resul
             apply_patch(t, mv.patch);
             let reviewing = advance_to_review(&mut c);
             c.updated_at = now();
+            // Whoever moves its tasks runs it, whoever last put the record in order.
+            c.process_epoch = epoch();
             save(data_folder, &c)?;
             append_event(data_folder, id, "task-status", Some(&mv.id), &format!("{from:?} -> {:?}", mv.to));
             if let Some(o) = accepted {
@@ -2500,6 +2640,37 @@ pub(crate) mod tests {
         assert!(err_of(&[plan("a", &[], &["C:/x"])]).contains("not a relative path"));
     }
 
+    /// Seen live: the tests of a helper were planned beside the helper, not after
+    /// it. They ran in a copy without it, failed twice, and the campaign stood still.
+    #[test]
+    fn a_task_that_needs_what_another_makes_must_depend_on_it() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("README.md"), "x").unwrap();
+        let make = plan("make", &[], &["src/countBy.js"]);
+        let mut test = plan("test", &[], &["test/countBy.test.js"]);
+        test.brief = "Import countBy from `../src/countBy.js` and cover an empty list.".into();
+        let e = validate_plan_in(&[make.clone(), test.clone()], root.path()).unwrap_err().join("|");
+        assert!(e.contains("task test names src/countBy.js") && e.contains("task make") && e.contains("depends_on"), "{e}");
+        // A criterion counts like the brief, and a task that only checks as well.
+        let mut check = PlanTask { kind: KIND_CHECK.into(), paths: vec![], ..plan("check", &[], &[]) };
+        check.acceptance = vec!["src/countBy.js exports countBy".into()];
+        assert!(validate_plan_in(&[make.clone(), check], root.path()).is_err());
+        // In order, by way of another task too, it is fine.
+        let between = plan("between", &["make"], &["src/index.js"]);
+        test.depends_on = vec!["between".into()];
+        assert!(validate_plan_in(&[make.clone(), between, test.clone()], root.path()).is_ok());
+        test.depends_on = vec![];
+        // A name that only begins alike is another file.
+        assert!(validate_plan_in(&[plan("make", &[], &["src/count"]), test.clone()], root.path()).is_ok());
+        let mut words = plan("words", &[], &["notes.md"]);
+        words.brief = "Say in the docs how it is used.".into();
+        assert!(validate_plan_in(&[plan("make", &[], &["docs"]), words], root.path()).is_ok());
+        // What is there already can be named by anybody.
+        std::fs::create_dir(root.path().join("src")).unwrap();
+        std::fs::write(root.path().join("src/countBy.js"), "x").unwrap();
+        assert!(validate_plan_in(&[make, test], root.path()).is_ok());
+    }
+
     #[test]
     fn parallel_tasks_may_not_declare_overlapping_paths() {
         let e = err_of(&[plan("a", &[], &["src"]), plan("b", &[], &["SRC/lib.rs"])]);
@@ -3153,8 +3324,8 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
-    #[test]
-    fn work_driven_by_another_live_process_is_left_running() {
+    /// Another process that is alive, and what it writes into a record.
+    fn another_process() -> (std::process::Child, String) {
         let mut child = if cfg!(windows) {
             let mut c = std::process::Command::new("ping");
             c.args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null());
@@ -3164,9 +3335,68 @@ pub(crate) mod tests {
             c.arg("30");
             c
         };
-        let mut child = child.spawn().unwrap();
+        let child = child.spawn().unwrap();
         let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
         let theirs = format!("{ms:x}-{:x}", child.id());
+        (child, theirs)
+    }
+
+    /// `flint serve` in the same folder may be the last that put a record in
+    /// order. The app went on with it, and a task that waited for an answer when
+    /// its window was reloaded waited for good: the record was another's.
+    #[test]
+    fn who_moves_the_tasks_of_a_campaign_runs_it() {
+        let (mut child, theirs) = another_process();
+        let d = data_dir("owner");
+        create(&d, input(Some("c"), vec![plan("a", &[], &[])])).unwrap();
+        let mut c = read_raw(&d, "c").unwrap();
+        c.status = CampaignStatus::Running;
+        c.tasks[0].status = TaskStatus::Queued;
+        c.process_epoch = theirs.clone();
+        save(&d, &c).unwrap();
+        // A pause may come from one that only shows the campaign.
+        for to in [CampaignStatus::Paused, CampaignStatus::Running] {
+            let mv = TransitionInput { campaign: Some(to), task: None, integration: None };
+            assert_eq!(transition(&d, "c", mv).unwrap().process_epoch, theirs);
+        }
+        for to in [TaskStatus::Running, TaskStatus::AwaitingApproval] {
+            let task = TaskMove { id: "a".into(), to, verdict: None, patch: TaskPatch::default() };
+            transition(&d, "c", TransitionInput { campaign: None, task: Some(task), integration: None }).unwrap();
+        }
+        assert_eq!(read_raw(&d, "c").unwrap().process_epoch, epoch());
+        window_loaded(&d);
+        assert_eq!(read_raw(&d, "c").unwrap().tasks[0].status, TaskStatus::Interrupted);
+        let _ = child.kill();
+        let _ = child.wait();
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// Seen live: a plan waited for the approval when the app was closed. Approved
+    /// after the next start, the campaign was "running when the app stopped" at once
+    /// and nothing of it started, and so was a paused one that was resumed.
+    #[test]
+    fn a_campaign_from_before_a_restart_runs_when_it_is_started() {
+        for from in [CampaignStatus::Planned, CampaignStatus::Paused, CampaignStatus::Interrupted] {
+            let d = data_dir("restarted");
+            create(&d, input(Some("c"), vec![plan("a", &[], &[])])).unwrap();
+            let mut c = read_raw(&d, "c").unwrap();
+            c.status = from;
+            c.process_epoch = "an-earlier-process".into();
+            save(&d, &c).unwrap();
+            if from == CampaignStatus::Planned {
+                let approve = TransitionInput { campaign: Some(CampaignStatus::Approved), task: None, integration: None };
+                transition(&d, "c", approve).unwrap();
+            }
+            let run = TransitionInput { campaign: Some(CampaignStatus::Running), task: None, integration: None };
+            transition(&d, "c", run).unwrap();
+            assert_eq!(get(&d, "c").unwrap().status, CampaignStatus::Running, "from {from:?}");
+            std::fs::remove_dir_all(&d).ok();
+        }
+    }
+
+    #[test]
+    fn work_driven_by_another_live_process_is_left_running() {
+        let (mut child, theirs) = another_process();
         assert!(epoch_alive(&theirs));
         // The same pid with an epoch from before it started is a reused pid.
         assert!(!epoch_alive(&format!("0-{:x}", child.id())));
@@ -3182,6 +3412,9 @@ pub(crate) mod tests {
         assert_eq!(got.status, CampaignStatus::Running);
         assert_eq!(got.tasks[0].status, TaskStatus::Running);
         assert_eq!(got.process_epoch, theirs);
+        // Another app's runs go on when this one's window is loaded anew.
+        window_loaded(&d);
+        assert_eq!(read_raw(&d, "c").unwrap(), got);
 
         let _ = child.kill();
         let _ = child.wait();
@@ -3222,6 +3455,83 @@ pub(crate) mod tests {
         };
         let c = transition(&d, "c", mv).unwrap();
         assert_eq!((c.tasks[0].status, c.tasks[0].attempt), (TaskStatus::Queued, 0));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A campaign of one task per status in `tasks`, as `driver` left it.
+    fn left_at(d: &Path, id: &str, driver: &str, status: CampaignStatus, tasks: &[TaskStatus]) -> Campaign {
+        let names = ["a", "b", "v", "r"];
+        create(d, input(Some(id), names[..tasks.len()].iter().map(|n| plan(n, &[], &[])).collect())).unwrap();
+        let mut c = read_raw(d, id).unwrap();
+        c.driver = driver.into();
+        c.status = status;
+        for (t, s) in c.tasks.iter_mut().zip(tasks) {
+            t.status = *s;
+        }
+        c.process_epoch = epoch();
+        save(d, &c).unwrap();
+        c
+    }
+
+    #[test]
+    fn finished_work_waits_for_the_person_when_the_app_is_gone() {
+        use TaskStatus::{Cancelled, Merged, Pending};
+        let d = data_dir("waiting");
+        let after = |id: &str, status: CampaignStatus, tasks: &[TaskStatus], proposal: Option<&str>| {
+            let mut c = left_at(&d, id, DRIVER_RENDERER, status, tasks);
+            c.proposal_id = proposal.map(String::from);
+            c.process_epoch = "an-earlier-process".into();
+            save(&d, &c).unwrap();
+            let got = get(&d, id).unwrap();
+            assert_eq!(got, get(&d, id).unwrap(), "stable on the next read");
+            assert_eq!(got.proposal_id, c.proposal_id);
+            (got.status, got == c)
+        };
+        // The proposal is stored: nothing was cut off.
+        assert_eq!(after("proposed", CampaignStatus::Merging, &[Merged, Cancelled], Some("p1")), (CampaignStatus::Merging, true));
+        assert!(!events(&d, "proposed").unwrap().iter().any(|e| e["kind"] == "campaign-interrupted"));
+        // The final gate was cut off: it is started again from the review.
+        assert_eq!(after("gate", CampaignStatus::Merging, &[Merged], None).0, CampaignStatus::Reviewing);
+        // What a version that called both of these interrupted has left.
+        assert_eq!(after("lost", CampaignStatus::Running, &[Merged, Cancelled], Some("p1")).0, CampaignStatus::Merging);
+        assert_eq!(after("marked", CampaignStatus::Interrupted, &[Merged], Some("p1")).0, CampaignStatus::Merging);
+        assert_eq!(after("lost-gate", CampaignStatus::Running, &[Merged], None).0, CampaignStatus::Reviewing);
+        // Work that is still owed was interrupted.
+        assert_eq!(after("owed", CampaignStatus::Running, &[Merged, Pending], None).0, CampaignStatus::Interrupted);
+        assert_eq!(after("skipped", CampaignStatus::Running, &[Cancelled], None).0, CampaignStatus::Interrupted);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// F5, or the error screen's "refresh this page": the app goes on, but the
+    /// runs were in the page that is gone.
+    #[test]
+    fn work_the_window_did_is_put_back_when_the_window_is_loaded_anew() {
+        use TaskStatus::{AwaitingApproval, Completed, Interrupted, Merged, Resolving, Running, Verifying};
+        let d = data_dir("reload");
+        left_at(&d, "mine", DRIVER_RENDERER, CampaignStatus::Running, &[Running, AwaitingApproval, Verifying, Resolving]);
+        left_at(&d, "paused", DRIVER_RENDERER, CampaignStatus::Paused, &[Running, Merged]);
+        let others = [
+            // A server's driver runs in the process, not in the window.
+            left_at(&d, "servers", DRIVER_SERVER, CampaignStatus::Running, &[Running, Verifying]),
+            // The final gate runs natively and ends by itself.
+            left_at(&d, "gate", DRIVER_RENDERER, CampaignStatus::Merging, &[Merged]),
+        ];
+
+        // Reading a record says nothing about the window.
+        assert_eq!(get(&d, "mine").unwrap().tasks[0].status, Running);
+        window_loaded(&d);
+
+        let statuses = |id: &str| {
+            let c = get(&d, id).unwrap();
+            (c.status, c.tasks.iter().map(|t| t.status).collect::<Vec<_>>())
+        };
+        assert_eq!(statuses("mine"), (CampaignStatus::Running, vec![Interrupted, Interrupted, Completed, Interrupted]));
+        assert_eq!(statuses("paused"), (CampaignStatus::Paused, vec![Interrupted, Merged]));
+        for c in others {
+            assert_eq!(read_raw(&d, &c.id).unwrap(), c);
+        }
+        let told = events(&d, "mine").unwrap();
+        assert!(told.iter().any(|e| e["task"] == "b" && e["detail"] == "was AwaitingApproval when the window was loaded anew"), "{told:?}");
         std::fs::remove_dir_all(&d).ok();
     }
 

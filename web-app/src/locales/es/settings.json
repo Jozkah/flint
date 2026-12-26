@@ -1152,13 +1152,14 @@
       },
       "error": "La acción falló: {{reason}}",
       "headline": {
+        "approval": "Esperando tu aprobación",
         "planning": "Planificando el trabajo",
         "working": "Trabajando: {{done}} de {{total}} tareas hechas",
         "attention_one": "Necesita tu atención: {{count}} tarea te está esperando",
         "attention_other": "Necesita tu atención: {{count}} tareas te están esperando",
         "attention_many": "Necesita tu atención: {{count}} tareas te están esperando",
         "review": "Lista para tu revisión",
-        "merging": "Juntando los resultados",
+        "merging": "Esperando a que se apliquen los cambios",
         "paused": "En pausa: {{done}} de {{total}} tareas hechas",
         "interrupted": "Detenida al cerrarse la aplicación: {{done}} de {{total}} tareas hechas",
         "done": "Todo hecho",
@@ -1168,6 +1169,7 @@
       },
       "progressLabel": "{{done}} de {{total}} tareas hechas",
       "planning": "Planificando… esperando el plan del coordinador.",
+      "planWaits": "El coordinador pide tu aprobación en su conversación. Si se interrumpió, pulsa «{{action}}» allí y volverá a pedirla.",
       "group": {
         "needsYou": "Te necesitan",
         "working": "En curso",
@@ -1189,7 +1191,8 @@
         "skipped": "Omitida",
         "resolving": "Resolviendo un choque",
         "verifyBlocked": "Terminada, pero la comprobación no pudo decidir",
-        "waitingSkipped": "Esperando a {{tasks}}, que se omitió"
+        "waitingSkipped": "Esperando a {{tasks}}, que se omitió",
+        "notStarted": "No se pudo iniciar"
       },
       "row": {
         "open": "Abrir",
@@ -1203,12 +1206,12 @@
       "detailBranch": "Los resultados se reúnen en {{branch}}",
       "statusWord": {
         "draft": "Empezando",
-        "planned": "Empezando",
+        "planned": "Esperando tu aprobación",
         "approved": "Empezando",
         "running": "En curso",
         "paused": "En pausa",
         "reviewing": "Lista para revisar",
-        "merging": "Fusionando",
+        "merging": "Lista para revisar",
         "done": "Hecha",
         "failed": "Falló",
         "cancelled": "Cancelada",
@@ -1233,13 +1236,16 @@
           "noOutput": "No se escribió nada.",
           "stoppedPlain": "Detenida sin terminar.",
           "finishedNoFiles": "Terminada sin cambiar ningún archivo.",
+          "checkFailed": "No superó la comprobación.",
           "working_one": "En ello: {{count}} paso hasta ahora.",
           "working_other": "En ello: {{count}} pasos hasta ahora.",
           "working_many": "En ello: {{count}} pasos hasta ahora.",
           "starting": "Acaba de empezar.",
           "conflict": "Terminada, pero sus cambios chocan con lo que escribieron otras tareas.",
           "waiting": "Esperando a que {{tasks}} termine primero.",
+          "notStarted": "No se pudo iniciar.",
           "queued": "Empieza en cuanto haya hueco.",
+          "planned": "Empieza cuando hayas aprobado el plan.",
           "needsInput": "En pausa: te hizo una pregunta.",
           "needsApproval": "En pausa: necesita tu aprobación para continuar.",
           "skipped": "Omitida.",
@@ -1272,6 +1278,7 @@
         },
         "next": {
           "retry": "Inténtalo de nuevo y dile qué debe hacer de otra manera.",
+          "start": "Inténtalo de nuevo. Si vuelve a fallar, el motivo de arriba dice qué lo impide.",
           "conflict": "Abre la conversación y pídele que lo rehaga sobre los últimos resultados, o omítela.",
           "open": "Ha agotado sus reintentos. Abre la conversación para ver dónde se atascó, o omítela.",
           "answer": "Abre la conversación y responde a su pregunta.",
@@ -1379,6 +1386,7 @@
         "fix": "Arreglarlo automáticamente",
         "retry": "Ejecutar las comprobaciones de nuevo",
         "reviewAnyway": "Revisar de todos modos",
+        "proposeAnyway": "Crear la propuesta de todos modos",
         "reviewWarning": "Las comprobaciones finales fallaron. Revisa los cambios teniéndolo en cuenta."
       },
       "recheck": {

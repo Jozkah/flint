@@ -20,6 +20,10 @@ use tauri_plugin_llamacpp::state::LlamacppState;
 use tokio::sync::{mpsc, Mutex};
 
 use crate::core::agent::events::StreamEvent;
+use crate::core::agent::genai_bridge::{
+    is_local_endpoint, keys_to_try, provider_retry_after, stream_idle_timeout, Cause, ChatPlan,
+    Failure, Sending, Wire,
+};
 use crate::core::openai_schema::normalize_openai_tool_parameters_schema;
 use crate::core::server::converters::UpstreamConverter;
 #[cfg(not(feature = "cli"))]
@@ -284,7 +288,7 @@ fn sanitize_invalid_json_escapes(s: &str) -> String {
 /// `dirty` is false only when the text already parsed as an object untouched.
 /// Tries the text as-is, then with lone backslashes re-escaped; each pass also
 /// accepts a leading object followed only by unmatched trailing `}`.
-fn recover_args_str(t: &str) -> Option<(Value, bool)> {
+pub(super) fn recover_args_str(t: &str) -> Option<(Value, bool)> {
     if let Ok(v @ Value::Object(_)) = serde_json::from_str::<Value>(t) {
         return Some((v, false));
     }
@@ -344,7 +348,7 @@ fn strip_code_fence(t: &str) -> Option<&str> {
 
 /// Outside JSON strings: drop a comma that directly precedes `}` or `]`, and
 /// spell Python's `True`/`False`/`None` as JSON. `None` when nothing changed.
-fn loosen_json_literals(t: &str) -> Option<String> {
+pub(super) fn loosen_json_literals(t: &str) -> Option<String> {
     let chars: Vec<char> = t.chars().collect();
     let mut out = String::with_capacity(t.len());
     let (mut i, mut in_str, mut esc, mut changed) = (0, false, false, false);
@@ -399,7 +403,7 @@ fn loosen_json_literals(t: &str) -> Option<String> {
 /// The first brace-balanced `{...}` substring of `s`, quote- and
 /// escape-aware, or None when the braces never balance. Braces inside string
 /// values (a path, a code snippet in a `content` field) do not end it.
-fn first_json_object(s: &str) -> Option<&str> {
+pub(super) fn first_json_object(s: &str) -> Option<&str> {
     let start = s.find('{')?;
     let mut depth = 0i32;
     let mut in_str = false;
@@ -578,6 +582,8 @@ pub(crate) struct MalformedCall {
     /// argument text. Two turns with equal fingerprints repeated the same
     /// broken call.
     pub signature: String,
+    /// Whether the reply ended in the middle of it, because of its length.
+    pub cut_off: bool,
 }
 
 /// Makes the current turn's malformed tool calls safe to keep in the live
@@ -600,43 +606,65 @@ pub(crate) fn neutralize_malformed_tool_calls(
 ) -> Vec<MalformedCall> {
     let mut out = Vec::new();
     for (index, call) in calls.iter_mut().enumerate() {
-        let Some(reason) = malformed_arguments_reason(call) else {
-            continue;
-        };
-        let name = call
-            .get("function")
-            .and_then(|f| f.get("name"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let raw = match call.get("function").and_then(|f| f.get("arguments")) {
-            Some(serde_json::Value::String(s)) => s.clone(),
-            Some(other) => other.to_string(),
-            None => String::new(),
-        };
-        let id = match call
-            .get("id")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-        {
-            Some(id) => id.to_string(),
-            None => format!("call_invalid_{turn}_{index}"),
-        };
-        if let Some(obj) = call.as_object_mut() {
-            obj.insert("id".to_string(), serde_json::json!(id));
-            if let Some(func) = obj.get_mut("function").and_then(|f| f.as_object_mut()) {
-                func.insert("arguments".to_string(), serde_json::json!("{}"));
-            }
+        if let Some(reason) = malformed_arguments_reason(call) {
+            out.push(neutralize(call, index, turn, reason));
         }
-        out.push(MalformedCall {
-            signature: format!("{name}\u{0}{raw}"),
-            id,
-            name,
-            raw,
-            reason,
-        });
     }
     out
+}
+
+/// The same for the last call of a reply that ended because of its length. That
+/// call was cut off, however whole it looks: a server may close the brackets of
+/// what there is. The calls before it are whole.
+pub(crate) fn neutralize_cut_off_call(
+    calls: &mut [serde_json::Value],
+    turn: usize,
+) -> Option<MalformedCall> {
+    let index = calls.len().checked_sub(1)?;
+    let reason = "the reply reached its length limit before the call was complete".to_string();
+    let call = neutralize(&mut calls[index], index, turn, reason);
+    Some(MalformedCall { cut_off: true, ..call })
+}
+
+fn neutralize(
+    call: &mut serde_json::Value,
+    index: usize,
+    turn: usize,
+    reason: String,
+) -> MalformedCall {
+    let name = call
+        .get("function")
+        .and_then(|f| f.get("name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let raw = match call.get("function").and_then(|f| f.get("arguments")) {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+        None => String::new(),
+    };
+    let id = match call
+        .get("id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        Some(id) => id.to_string(),
+        None => format!("call_invalid_{turn}_{index}"),
+    };
+    if let Some(obj) = call.as_object_mut() {
+        obj.insert("id".to_string(), serde_json::json!(id));
+        if let Some(func) = obj.get_mut("function").and_then(|f| f.as_object_mut()) {
+            func.insert("arguments".to_string(), serde_json::json!("{}"));
+        }
+    }
+    MalformedCall {
+        signature: format!("{name}\u{0}{raw}"),
+        id,
+        name,
+        raw,
+        reason,
+        cut_off: false,
+    }
 }
 
 /// Drops "poisoned" tool calls: an assistant `tool_calls` entry whose
@@ -1118,10 +1146,10 @@ pub(crate) async fn resolve_api_type_for_model(
             }
             pc.get(model_id).map(|c| c.provider.clone())
         });
-    let cfg = provider_name.and_then(|p| pc.get(&p).cloned());
-    drop(pc);
-
-    cfg.as_ref().and_then(|c| c.api_type.clone())
+    let cfg = pc.get(&provider_name?)?;
+    let bare = strip_provider_prefix(model_id, &pc);
+    let is_its_own = cfg.models.iter().any(|m| m == model_id);
+    cfg.api_type_for(if is_its_own { model_id } else { &bare }).map(String::from)
 }
 
 pub(crate) fn copy_optional_chat_params(
@@ -2041,24 +2069,40 @@ pub(crate) async fn call_openai_chat_completions(
 /// via an HTTP error body rather than the streamed deltas.
 pub(crate) const CONTEXT_OVERFLOW_MARKER: &str = "context-overflow";
 
+/// How services say that a request is too long, one entry per wording. The app
+/// knows the same ones (`LENGTH_TEXT` in `web-app/src/lib/compaction.ts`).
+const OVERFLOW_WORDS: &[&str] = &[
+    "context_length_exceeded",
+    "context length",
+    "context window",
+    "maximum context",
+    "exceed context",
+    "exceeds the context",
+    "exceeds the available context",
+    "exceed_context_size_error",
+    "exceeds the maximum number of tokens",
+    "prompt is too long",
+    "input is too long",
+    "prompt exceeds max length",
+    "maximum prompt length",
+    "range of input length",
+    "configured context size",
+    "input tokens exceed",
+    "exceeded model token limit",
+    "reduce the length of the messages",
+    "max_new_tokens` must be",
+    // Groq's and OpenAI's words for a request larger than the plan takes in a
+    // whole minute: waiting never helps, less text does.
+    "request too large for",
+];
+
 /// True when a provider error body reads like a context/prompt-length overflow.
-/// Matches the OpenAI `context_length_exceeded` code, Anthropic's "prompt is too
-/// long", Google's token-limit phrasing, and llama-server's context messages.
 pub(crate) fn is_context_overflow_body(body: &str) -> bool {
     let b = body.to_lowercase();
-    b.contains("context_length_exceeded")
-        || b.contains("maximum context length")
-        || b.contains("prompt is too long")
-        || b.contains("exceeds the maximum number of tokens")
-        || b.contains("the request exceeds the available context")
-        || b.contains("exceeds the available context size")
-        || b.contains("exceed_context_size_error")
-        || b.contains("exceed context")
-        || b.contains("context window")
+    OVERFLOW_WORDS.iter().any(|words| b.contains(words))
         || (b.contains("context") && b.contains("too long"))
-        || b.contains("context length")
-        || b.contains("maximum context")
-        || b.contains("exceeds the context")
+        || (b.contains("n_keep") && b.contains("n_ctx"))
+        || (b.contains("token count of") && b.contains("exceeds"))
         // Bare "too many tokens" is also how Bedrock words throttling ("Too many
         // tokens, please wait before trying again"), so it counts only next to
         // a word that says the prompt/context is what is too big.
@@ -2082,22 +2126,7 @@ pub(crate) fn is_context_overflow_error(err: &str) -> bool {
 /// Requires both the field name and a rejection phrase: a body that merely
 /// echoes the request must not be read as a rejection of it.
 pub(crate) fn is_reasoning_field_error(err: &str) -> bool {
-    let e = err.to_lowercase();
-    e.contains("reasoning_content")
-        && [
-            "unsupported",
-            "unrecognized",
-            "unknown",
-            "not permitted",
-            "not allowed",
-            "unexpected",
-            "additional",
-            "extra input",
-            "extra field",
-            "invalid",
-        ]
-        .iter()
-        .any(|phrase| e.contains(phrase))
+    super::refusals::takes_no_thinking(err)
 }
 
 /// Every message in an error's `source()` chain, outermost cause first.
@@ -2106,7 +2135,6 @@ pub(crate) fn is_reasoning_field_error(err: &str) -> bool {
 /// connection, TLS mismatch, dropped socket) is one or more sources down and is
 /// otherwise lost to the user. Consecutive duplicates are collapsed: hyper and
 /// its io error often stringify identically.
-#[cfg(any(not(feature = "cli"), test))]
 fn error_source_chain(err: &dyn std::error::Error) -> Vec<String> {
     let mut chain = Vec::new();
     let mut cur = err.source();
@@ -2207,8 +2235,9 @@ pub(crate) fn agent_http_client() -> reqwest13::Client {
     super::genai_bridge::shared_http_client()
 }
 
-/// The converted native-wire path can rotate through configured credentials on
-/// the same auth failures as the desktop proxy.
+/// A rejected or rate-limited key is worth another configured one, as in the
+/// desktop proxy.
+#[cfg(not(feature = "cli"))]
 fn should_try_next_api_key(status: reqwest::StatusCode) -> bool {
     matches!(
         status,
@@ -2222,7 +2251,6 @@ fn should_try_next_api_key(status: reqwest::StatusCode) -> bool {
 /// routinely carry credentials). A proxy set in the environment is a common
 /// reason a request fails for Flint and for nothing else, and it is invisible in
 /// the error itself.
-#[cfg(not(feature = "cli"))]
 fn proxy_env_hint() -> Option<String> {
     proxy_env_hint_in(|name| std::env::var_os(name))
 }
@@ -2231,7 +2259,6 @@ fn proxy_env_hint() -> Option<String> {
 /// without setting a proxy for every other test in the process: reqwest reads
 /// `HTTPS_PROXY` whenever a client is built, and a concurrent test's client
 /// would have routed through it.
-#[cfg(any(not(feature = "cli"), test))]
 fn proxy_env_hint_in(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<String> {
     const VARS: &[&str] = &[
         "HTTPS_PROXY",
@@ -2255,7 +2282,6 @@ fn proxy_env_hint_in(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option
 /// `reqwest` message, its whole cause chain, and -- for a connect or timeout
 /// failure, where the environment is usually the culprit -- which proxy
 /// variables are set.
-#[cfg(not(feature = "cli"))]
 pub(crate) fn describe_request_error(err: &reqwest::Error) -> String {
     let stage = if err.is_timeout() {
         "timed out"
@@ -2328,7 +2354,7 @@ pub(crate) async fn stream_openai_chat_completions(
     api_type: Option<&str>,
     body: &serde_json::Value,
     events: &mpsc::UnboundedSender<StreamEvent>,
-    client_request_id: Option<&str>,
+    sending: Sending<'_>,
 ) -> Result<serde_json::Value, String> {
     // A start line with no `stream: done` after it pins a hang to this call,
     // and the elapsed time tells a stall from a slow provider.
@@ -2345,7 +2371,7 @@ pub(crate) async fn stream_openai_chat_completions(
         api_type,
         body,
         events,
-        client_request_id,
+        sending,
     )
     .await;
     log::info!(
@@ -2396,6 +2422,9 @@ fn loose_converter_client() -> Client {
 /// `upstream_url` is the resolved base + "/chat/completions" (see
 /// [`resolve_upstream_for_model`]); the base is recovered by stripping that
 /// suffix and the native path appended in its place.
+///
+/// Retries, key rotation and going on with a reply that broke off are the
+/// chat/completions path's own (see [`super::genai_bridge`]).
 pub(crate) async fn stream_converted_chat_completions(
     client: &Client,
     upstream_url: &str,
@@ -2403,47 +2432,112 @@ pub(crate) async fn stream_converted_chat_completions(
     converter: &dyn UpstreamConverter,
     body: &serde_json::Value,
     events: &mpsc::UnboundedSender<StreamEvent>,
-    client_request_id: Option<&str>,
+    sending: Sending<'_>,
 ) -> Result<serde_json::Value, String> {
-    // Base is upstream_url minus the trailing "/chat/completions". Recover it
-    // the same way the proxy does when it swaps the destination path.
-    let base = upstream_url
-        .strip_suffix("/chat/completions")
-        .unwrap_or(upstream_url)
-        .trim_end_matches('/');
-    let native_path = converter.upstream_path(body);
-    let native_url = format!("{base}{native_path}");
-    // Only for an endpoint the user switched "allow invalid certificates" on
-    // for; everything else keeps the client it was given.
-    let loose = crate::core::net::tls::allows_invalid_certs_for_url(&native_url)
-        .then(loose_converter_client);
-    let client = loose.as_ref().unwrap_or(client);
+    super::patience::see_through(upstream_url, body, events, |body| {
+        Ok(plan_native(client, upstream_url, api_keys, converter, body, sending))
+    })
+    .await
+}
 
-    // Force streaming so the converter emits the SSE form and `upstream_path`
-    // (Google) selects the `?alt=sse` variant, matching the OpenAI path.
-    let mut native_body = body.clone();
-    if let Some(obj) = native_body.as_object_mut() {
-        obj.insert("stream".to_string(), serde_json::json!(true));
+pub(super) fn plan_native<'a>(
+    client: &Client,
+    upstream_url: &'a str,
+    api_keys: &'a [String],
+    converter: &'a dyn UpstreamConverter,
+    body: &serde_json::Value,
+    sending: Sending<'a>,
+) -> ChatPlan<'a> {
+    ChatPlan {
+        upstream_url,
+        keys: keys_to_try(api_keys),
+        replaceable: sending.replaceable,
+        wire: Wire::Native(NativeCall::new(
+            client,
+            upstream_url,
+            converter,
+            body,
+            sending.client_request_id,
+        )),
     }
-    let native_body = converter.convert_request(&native_body);
+}
 
-    let attempts: Vec<Option<&str>> = if api_keys.is_empty() {
-        vec![None]
-    } else {
-        api_keys.iter().map(|s| Some(s.as_str())).collect()
-    };
+/// The client for requests in a provider's own format.
+pub(super) fn converter_http_client() -> Client {
+    static CLIENT: std::sync::LazyLock<Client> = std::sync::LazyLock::new(Client::new);
+    CLIENT.clone()
+}
 
-    let mut last_err = String::new();
-    for (i, key_ref) in attempts.iter().enumerate() {
-        let mut req = client
-            .post(&native_url)
+/// One request in a provider's own format, ready to go out with any of its keys.
+pub(super) struct NativeCall<'a> {
+    client: Client,
+    url: String,
+    converter: &'a dyn UpstreamConverter,
+    body: String,
+    client_request_id: Option<&'a str>,
+    /// See [`super::genai_bridge::reply_limit_in`].
+    pub(super) reply_limit: Option<u64>,
+}
+
+impl<'a> NativeCall<'a> {
+    fn new(
+        client: &Client,
+        upstream_url: &str,
+        converter: &'a dyn UpstreamConverter,
+        body: &serde_json::Value,
+        client_request_id: Option<&'a str>,
+    ) -> Self {
+        // Base is upstream_url minus the trailing "/chat/completions". Recover it
+        // the same way the proxy does when it swaps the destination path.
+        let base = upstream_url
+            .strip_suffix("/chat/completions")
+            .unwrap_or(upstream_url)
+            .trim_end_matches('/');
+        // Force streaming so the converter emits the SSE form and `upstream_path`
+        // (Google) selects the `?alt=sse` variant, matching the OpenAI path.
+        let mut body = body.clone();
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("stream".to_string(), serde_json::json!(true));
+        }
+        let url = format!("{base}{}", converter.upstream_path(&body));
+        // Only for an endpoint the user switched "allow invalid certificates" on
+        // for; everything else keeps the client it was given.
+        let client = if crate::core::net::tls::allows_invalid_certs_for_url(&url) {
+            loose_converter_client()
+        } else {
+            client.clone()
+        };
+        let body = converter.convert_request(&body);
+        Self {
+            client,
+            url,
+            converter,
+            reply_limit: super::genai_bridge::reply_limit_in(&body),
+            body: body.to_string(),
+            client_request_id,
+        }
+    }
+
+    /// One attempt with one key. Sets `progressed` as soon as anything has been
+    /// handed to the consumer, which makes the request unsafe to send again.
+    pub(super) async fn attempt(
+        &self,
+        key: Option<&str>,
+        events: &mpsc::UnboundedSender<StreamEvent>,
+        progressed: &mut bool,
+    ) -> Result<serde_json::Value, Failure> {
+        let converter = self.converter;
+        let idle_limit = stream_idle_timeout();
+        let mut req = self
+            .client
+            .post(&self.url)
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
             .header("Accept-Encoding", "identity");
 
         // The converter decides the auth scheme (Bearer default, but Google
         // uses x-goog-api-key and Anthropic x-api-key).
-        if let Some(key) = key_ref {
+        if let Some(key) = key {
             let (auth_name, auth_value) = converter.auth_header(key);
             req = req.header(auth_name, auth_value);
             for (name, value) in converter.credential_headers(key) {
@@ -2457,33 +2551,16 @@ pub(crate) async fn stream_converted_chat_completions(
         // Correlation id, so this request is findable in the provider's usage
         // records. Harmless to a provider that does not use it: an unknown
         // request header is ignored.
-        if let Some(id) = client_request_id.filter(|id| !id.is_empty()) {
+        if let Some(id) = self.client_request_id.filter(|id| !id.is_empty()) {
             req = req.header(
                 crate::core::agent::correlation::CLIENT_REQUEST_ID_HEADER,
                 id,
             );
         }
 
-        let resp = req
-            .body(native_body.to_string())
-            .send()
-            .await
-            .map_err(|e| format!("Upstream request failed: {e}"))?;
-
-        let status = resp.status();
-        if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            last_err = format!("Upstream returned HTTP {status}: {text}");
-            if is_context_overflow_body(&text) {
-                last_err = format!("[{CONTEXT_OVERFLOW_MARKER}] {last_err}");
-            }
-            if should_try_next_api_key(status) && i + 1 < attempts.len() {
-                log::warn!(
-                    "converted stream: HTTP {status} with API key index {i}, trying next key"
-                );
-                continue;
-            }
-            return Err(last_err);
+        let resp = in_time(idle_limit, req.body(self.body.clone()).send()).await??;
+        if !resp.status().is_success() {
+            return Err(refusal(resp, idle_limit).await);
         }
 
         // Every converted call above requests a stream. Some native backends
@@ -2508,21 +2585,74 @@ pub(crate) async fn stream_converted_chat_completions(
             .map(str::to_string);
 
         let mut completion = if is_sse {
-            consume_converted_sse(resp, converter, events).await?
+            let local = is_local_endpoint(&self.url);
+            consume_converted_sse(resp, converter, events, progressed, local, idle_limit).await?
         } else {
-            let bytes = resp
-                .bytes()
-                .await
-                .map_err(|e| format!("Upstream body read failed: {e}"))?;
-            decode_converted_response(&bytes, converter)?
+            decode_converted_response(&in_time(idle_limit, resp.bytes()).await??, converter)?
         };
         if let Some(id) = execution_id {
             crate::core::agent::correlation::attach_execution_id(&mut completion, &id);
         }
-        return Ok(completion);
+        Ok(completion)
     }
+}
 
-    Err(last_err)
+/// The next thing from the provider, unless nothing comes within `limit`.
+async fn in_time<T>(
+    limit: Option<std::time::Duration>,
+    next: impl std::future::Future<Output = T>,
+) -> Result<T, Failure> {
+    match limit {
+        Some(limit) => tokio::time::timeout(limit, next)
+            .await
+            .map_err(|_| Failure::silent(limit)),
+        None => Ok(next.await),
+    }
+}
+
+impl From<reqwest::Error> for Failure {
+    fn from(err: reqwest::Error) -> Self {
+        Self {
+            cause: if err.is_connect() {
+                Cause::Unreachable
+            } else if err.is_timeout() {
+                Cause::Silence
+            } else {
+                Cause::Connection
+            },
+            said: String::new(),
+            retry_after: None,
+            certificate: crate::core::net::tls::certificate_failure(&err),
+            described: describe_request_error(&err),
+        }
+    }
+}
+
+/// A request the provider turned down. Its status decides what happens next;
+/// the words only explain it, so they are not waited for without end.
+async fn refusal(resp: reqwest::Response, limit: Option<std::time::Duration>) -> Failure {
+    let status = resp.status();
+    let retry_after = provider_retry_after(resp.headers());
+    let said = in_time(limit, resp.text()).await.ok();
+    let said = said.and_then(Result::ok).unwrap_or_default();
+    Failure {
+        cause: Cause::Status(status.as_u16()),
+        retry_after,
+        described: if said.trim().is_empty() { status.to_string() } else { said.clone() },
+        said,
+        certificate: None,
+    }
+}
+
+/// An error the provider reported after it had answered 200.
+fn reported(said: String) -> Failure {
+    Failure {
+        cause: Cause::Reported,
+        retry_after: None,
+        described: said.clone(),
+        said,
+        certificate: None,
+    }
 }
 
 /// Read a native SSE stream, translating each event through `converter` and
@@ -2532,37 +2662,45 @@ async fn consume_converted_sse(
     resp: reqwest::Response,
     converter: &dyn UpstreamConverter,
     events: &mpsc::UnboundedSender<StreamEvent>,
-) -> Result<serde_json::Value, String> {
+    progressed: &mut bool,
+    local: bool,
+    idle_limit: Option<std::time::Duration>,
+) -> Result<serde_json::Value, Failure> {
     let mut stream = resp.bytes_stream();
     let mut frame = crate::core::server::converters::SseAccumulator::new();
     let mut state = crate::core::server::converters::StreamState::default();
     // Reassembles the translated chat/completions SSE into one completion.
     let mut acc = SseAccumulator::default();
 
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("Upstream stream error: {e}"))?;
+    while let Some(chunk) = in_time(idle_limit, stream.next()).await? {
         // Bytes, not per-chunk text: a UTF-8 character split across two
         // network chunks was decoded as two replacement characters (#195).
-        for event in frame.push_bytes(&chunk) {
+        for event in frame.push_bytes(&chunk?) {
             for payload in converter.convert_stream_event(&event, &mut state) {
                 // Each payload is one chat-shaped JSON chunk or `[DONE]`.
                 acc.ingest(&payload, events);
             }
         }
+        *progressed = acc.has_any();
     }
     if let Some(event) = frame.finish() {
         for payload in converter.convert_stream_event(&event, &mut state) {
             acc.ingest(&payload, events);
         }
+        *progressed = acc.has_any();
     }
 
     if let Some(err) = acc.error.take() {
-        let msg = format!("Upstream stream error: {err}");
-        return Err(if is_context_overflow_body(&err) {
-            format!("[{CONTEXT_OVERFLOW_MARKER}] {msg}")
-        } else {
-            msg
-        });
+        return Err(reported(err));
+    }
+    // Every one of these formats says when it is done, so a stream that ends
+    // without a word was cut off. A local server gets the benefit of the doubt
+    // for plain text, as it does on the chat/completions path.
+    if !state.finished {
+        if !local || acc.content.is_empty() || !acc.tool_calls.is_empty() {
+            return Err(Failure::cut_short(*progressed));
+        }
+        log::warn!("converted stream: local stream closed without a completion signal; keeping its text");
     }
 
     Ok(acc.into_completion())
@@ -2572,24 +2710,27 @@ async fn consume_converted_sse(
 fn decode_converted_response(
     bytes: &[u8],
     converter: &dyn UpstreamConverter,
-) -> Result<serde_json::Value, String> {
-    let upstream: serde_json::Value = serde_json::from_slice(bytes)
-        .map_err(|e| format!("Upstream returned invalid JSON: {e}"))?;
+) -> Result<serde_json::Value, Failure> {
+    let upstream: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| Failure {
+        described: format!("the provider returned invalid JSON: {e}"),
+        ..Failure::cut_short(false)
+    })?;
     let completion = converter.convert_response(&upstream);
-    if let Some(err) = completion.get("error") {
-        let message = err
-            .get("message")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| err.to_string());
-        let msg = format!("Upstream stream error: {message}");
-        return Err(if is_context_overflow_body(&message) {
-            format!("[{CONTEXT_OVERFLOW_MARKER}] {msg}")
-        } else {
-            msg
-        });
+    match completion.get("error") {
+        Some(err) => Err(reported(error_words(err))),
+        None => Ok(completion),
     }
-    Ok(completion)
+}
+
+/// What an error object from a provider says: its message, with its type in
+/// front when it gives one.
+pub(super) fn error_words(err: &serde_json::Value) -> String {
+    let field = |name| err.get(name).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let message = field("message").map_or_else(|| err.to_string(), str::to_string);
+    match field("type") {
+        Some(kind) => format!("{kind}: {message}"),
+        None => message,
+    }
 }
 
 /// Rewrite repeated tool-call ids so every call in one assistant turn is
@@ -2629,6 +2770,8 @@ struct ToolCallAccum {
     /// until the first forward, which replays whatever arrived before the call
     /// could be announced.
     args_forwarded: usize,
+    /// The signature Gemini put on the call.
+    signature: Option<String>,
 }
 
 /// Accumulates OpenAI SSE deltas into a single reconstructed completion. Kept
@@ -2653,6 +2796,13 @@ struct SseAccumulator {
 }
 
 impl SseAccumulator {
+    /// Whether any of the reply has been handed to the consumer.
+    fn has_any(&self) -> bool {
+        !self.content.is_empty()
+            || !self.reasoning.is_empty()
+            || self.tool_calls.iter().any(|call| call.started_emitted)
+    }
+
     /// Parse one raw SSE line (`data: {...}`); non-`data:`/blank lines are ignored.
     #[cfg(test)]
     fn ingest_line(&mut self, line: &str, events: &mpsc::UnboundedSender<StreamEvent>) {
@@ -2679,16 +2829,7 @@ impl SseAccumulator {
         };
 
         if let Some(err) = json.get("error").filter(|e| !e.is_null()) {
-            let message = err
-                .get("message")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| err.to_string());
-            let kind = err.get("type").and_then(|v| v.as_str());
-            self.error = Some(match kind {
-                Some(t) if !t.is_empty() => format!("{t}: {message}"),
-                _ => message,
-            });
+            self.error = Some(error_words(err));
             return;
         }
 
@@ -2764,6 +2905,9 @@ impl SseAccumulator {
                     if !id.is_empty() {
                         slot.id = id.to_string();
                     }
+                }
+                if let Some(signature) = super::refusals::signature_of(tc) {
+                    slot.signature = Some(signature.to_string());
                 }
                 let func = tc.get("function");
                 if let Some(name) = func
@@ -2868,11 +3012,15 @@ impl SseAccumulator {
                 } else {
                     t.id
                 };
-                serde_json::json!({
+                let mut call = serde_json::json!({
                     "id": id,
                     "type": "function",
                     "function": { "name": t.name, "arguments": t.arguments }
-                })
+                });
+                if let Some(signature) = t.signature {
+                    super::refusals::sign(&mut call, &signature);
+                }
+                call
             })
             .collect();
         uniquify_tool_call_ids(&mut tool_calls);
@@ -3654,7 +3802,7 @@ mod tests {
             None,
             &json!({ "model": "m", "messages": [] }),
             &tx,
-            None,
+            Sending::default(),
         )
         .await
         .expect("the retry carries the turn");
@@ -3713,7 +3861,7 @@ mod tests {
                 "messages": [{"role": "user", "content": "hi"}],
             }),
             &tx,
-            Some("jan-session-7"),
+            Sending { client_request_id: Some("jan-session-7"), ..Default::default() },
         )
         .await
         .expect("request");
@@ -3730,6 +3878,40 @@ mod tests {
             Some("exec-abc".to_string()),
             "the execution id must be read off the response headers"
         );
+    }
+
+    /// A provider that goes quiet without closing the connection.
+    #[tokio::test]
+    async fn a_native_provider_that_says_nothing_is_not_waited_for_forever() {
+        let limit = Some(std::time::Duration::from_millis(20));
+        let failure = in_time(limit, std::future::pending::<()>()).await.expect_err("silent");
+        assert!(failure.cause == Cause::Silence, "{}", failure.described);
+        assert!(in_time(limit, async {}).await.is_ok());
+        assert!(in_time(None, tokio::time::sleep(std::time::Duration::from_millis(40))).await.is_ok());
+    }
+
+    /// A proxy that turns a request down and then never finishes its page.
+    #[tokio::test]
+    async fn a_refusal_that_never_finishes_what_it_says_still_counts() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}/", listener.local_addr().expect("addr"));
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let _ = socket.read(&mut [0u8; 4096]).await.expect("request");
+            let head = "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 7\r\nContent-Length: 100\r\n\r\nSorry";
+            socket.write_all(head.as_bytes()).await.expect("head");
+            socket
+        });
+        let resp = Client::new().get(&url).send().await.expect("answered");
+        let _open = server.await.expect("server");
+        let limit = Some(std::time::Duration::from_millis(50));
+        let failure = tokio::time::timeout(std::time::Duration::from_secs(5), refusal(resp, limit))
+            .await
+            .expect("not waited for forever");
+        assert!(failure.cause == Cause::Status(503), "{}", failure.described);
+        assert_eq!(failure.retry_after, Some(std::time::Duration::from_secs(7)));
     }
 
     /// No session means no correlation id, and the header must then be absent
@@ -3768,7 +3950,7 @@ mod tests {
             converter.as_ref(),
             &json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]}),
             &tx,
-            None,
+            Sending::default(),
         )
         .await
         .expect("request");
@@ -3826,6 +4008,32 @@ mod tests {
         let api = resolve_api_type_for_model("shared-model", Arc::new(Mutex::new(configs.clone())))
             .await;
         assert_eq!(api, picked.1.api_type);
+    }
+
+    #[tokio::test]
+    async fn a_model_can_need_the_responses_api_where_its_neighbours_do_not() {
+        let api_of = |model: &'static str, api_type: Option<&str>| {
+            let config = ProviderConfig {
+                provider: "mine".into(),
+                base_url: Some("https://mine.example/v1".into()),
+                models: vec!["both".into(), "there".into(), "mine/odd".into()],
+                responses_models: vec!["there".into(), "mine/odd".into()],
+                api_type: api_type.map(Into::into),
+                ..Default::default()
+            };
+            let configs = HashMap::from([("mine".to_string(), config)]);
+            async move { resolve_api_type_for_model(model, Arc::new(Mutex::new(configs))).await }
+        };
+        assert_eq!(api_of("there", None).await.as_deref(), Some("openai-responses"));
+        assert_eq!(api_of("there", Some("openai")).await.as_deref(), Some("openai-responses"));
+        assert_eq!(api_of("both", None).await, None);
+        // As the terminal lets a person name one of several providers.
+        assert_eq!(api_of("mine/there", None).await.as_deref(), Some("openai-responses"));
+        assert_eq!(api_of("mine/both", None).await, None);
+        // The name of a model can begin with one.
+        assert_eq!(api_of("mine/odd", None).await.as_deref(), Some("openai-responses"));
+        // A provider with a protocol of its own keeps it.
+        assert_eq!(api_of("there", Some("anthropic")).await.as_deref(), Some("anthropic"));
     }
 
     /// A model served both by a Flint desktop API server (reachable over HTTP) and
@@ -4494,6 +4702,39 @@ mod tests {
         ));
     }
 
+    /// Each in its service's own words. One that is not recognised ends the run
+    /// where the conversation could have been shortened. The app knows the same
+    /// ones (`isContextLengthError` in `web-app/src/lib/compaction.ts`).
+    #[test]
+    fn detects_an_overflow_in_every_services_words() {
+        for (service, words) in [
+            ("Anthropic", "input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000"),
+            ("OpenAI", "Input tokens exceed the configured limit of 272000 tokens. Your messages resulted in 281273 tokens."),
+            ("xAI", "This model's maximum prompt length is 131072 but the request contains 537812 tokens."),
+            ("Groq", "Please reduce the length of the messages or completion."),
+            ("Copilot", "prompt token count of 140000 exceeds the limit of 128000"),
+            ("LM Studio", "Trying to keep the first 5291 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens"),
+            ("LM Studio, MLX", "The number of tokens to keep from the initial prompt is greater than the context: n_keep (5291) >= n_ctx (4096)"),
+            ("Kimi", "Invalid request: Your request exceeded model token limit: 262144 (requested: 300000)"),
+            ("Mistral", "Prompt contains 40000 tokens and 0 draft tokens, too large for model with 32768 maximum context length"),
+            ("a gateway", "Prompt has 140,000 tokens, but the configured context size is 131,072 tokens"),
+            ("z.ai", "Prompt exceeds max length"),
+            ("Qwen", "Range of input length should be [1, 129024]"),
+            ("Bedrock", "Input is too long for requested model."),
+            ("TGI", "Input validation error: `inputs` tokens + `max_new_tokens` must be <= 4096"),
+            ("Groq, free plan", "Request too large for model `llama-3.3-70b` on tokens per minute (TPM): Limit 6000, Requested 6294"),
+        ] {
+            assert!(is_context_overflow_body(words), "{service}: {words}");
+        }
+        for words in [
+            "Rate limit reached for gpt-4o on tokens per min (TPM): Limit 30000, Used 29000, Requested 2000.",
+            "You exceeded your current quota, please check your plan and billing details.",
+            "max_tokens is too large: 999999. This model supports at most 16384 completion tokens.",
+        ] {
+            assert!(!is_context_overflow_body(words), "{words}");
+        }
+    }
+
     #[test]
     fn overflow_marker_round_trips() {
         let err = format!("[{CONTEXT_OVERFLOW_MARKER}] Upstream returned HTTP 400: ...");
@@ -4518,6 +4759,10 @@ mod tests {
         }
         assert!(!is_reasoning_field_error(
             "Upstream returned HTTP 500: reasoning_content was truncated"
+        ));
+        // DeepSeek asks for it, in an error of the type "invalid request".
+        assert!(!is_reasoning_field_error(
+            r#"Upstream returned HTTP 400: {"error":{"message":"The `reasoning_content` in the thinking mode must be passed back to the API.","type":"invalid_request_error"}}"#
         ));
         assert!(!is_reasoning_field_error(
             "Upstream returned HTTP 400: property 'audio' is unsupported"

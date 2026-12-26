@@ -325,9 +325,13 @@ fn digest(c: &Campaign) -> Value {
             "resolver": t.resolver.as_ref().map(|r| json!({ "attempts": r.attempts, "files": r.files })),
             "merged_sha": t.merged_sha,
             "detail": (!t.detail.is_empty()).then(|| t.detail.clone()),
-            "needs_decision": (t.status == TaskStatus::Completed
-                && t.verdict == Some(campaign::TaskVerdict::Blocked))
-                .then_some("verification blocked: run campaign_verify again, or tell the user; only the user can accept it anyway or skip it"),
+            "needs_decision": if t.status == TaskStatus::Completed && t.verdict == Some(campaign::TaskVerdict::Blocked) {
+                Some("verification blocked: run campaign_verify again, or tell the user; only the user can accept it anyway or skip it")
+            } else if c.could_not_start(t) {
+                Some("could not be started (detail says why): tell the user, who can try again on the campaign page, or skip it")
+            } else {
+                None
+            },
             "accepted_by": t.manual_override.as_ref().map(|o| o.by.clone()),
         })).collect::<Vec<_>>(),
         "task_access": c.limits.task_access,
@@ -712,6 +716,20 @@ mod tests {
         }
         let declared = ts.matches("_TOOL_NAME =").count();
         assert_eq!(declared, TOOL_NAMES.len());
+    }
+
+    #[test]
+    fn the_coordinator_is_told_which_task_could_not_be_started() {
+        use crate::core::agent::campaign::tests::{campaign, plan};
+        let mut c = campaign(vec![plan("a", &[], &["p"]), plan("b", &["a"], &["q"])]);
+        for t in &mut c.tasks {
+            t.status = TaskStatus::Blocked;
+            t.detail = "could not start: no such model".into();
+        }
+        let told = digest(&c);
+        let decide = |i: usize| told["tasks"][i]["needs_decision"].as_str().unwrap_or("").to_owned();
+        assert!(decide(0).contains("could not be started"), "{told}");
+        assert_eq!(decide(1), "", "it waits for the first one");
     }
 
     #[test]

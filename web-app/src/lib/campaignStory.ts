@@ -6,7 +6,7 @@
  */
 import type { Campaign, CampaignTask } from '@/lib/campaignModel'
 import type { ToolActivityItem } from '@/lib/toolActivity'
-import { dotOf, wordOf } from '@/lib/campaignView'
+import { dotOf, isVerificationFailed, wordOf } from '@/lib/campaignView'
 import { formatDuration as formatTime, type TimeTranslate } from '@/lib/time'
 
 // ---------------------------------------------------------------------------
@@ -111,13 +111,18 @@ export type HeadlineKind =
   | 'wroteStopped'
   | 'stoppedFailing'
   | 'stoppedPlain'
+  | 'wroteCheckFailed'
+  | 'checkFailed'
   | 'finishedNoFiles'
   | 'working'
   | 'starting'
   | 'conflict'
   | 'verifyBlocked'
   | 'waiting'
+  | 'notStarted'
   | 'queued'
+  /** Starts when the plan it belongs to is approved. */
+  | 'planned'
   | 'needsInput'
   | 'needsApproval'
   | 'skipped'
@@ -168,6 +173,8 @@ export function headlineOf(
   switch (word) {
     case 'waiting':
       return make('waiting')
+    case 'notStarted':
+      return make('notStarted')
     case 'queued':
       return make('queued')
     case 'skipped':
@@ -183,6 +190,9 @@ export function headlineOf(
     case 'writing':
       return make(story.steps.length > 0 ? 'working' : 'starting')
     case 'failed':
+      if (isVerificationFailed(task)) {
+        return make(story.files > 0 ? 'wroteCheckFailed' : 'checkFailed')
+      }
       if (story.files > 0) return make('wroteStopped')
       return make(failures > 0 ? 'stoppedFailing' : 'stoppedPlain')
     default:
@@ -196,6 +206,7 @@ export function headlineOf(
 // ---------------------------------------------------------------------------
 
 export type NextStep =
+  | 'start'
   | 'retry'
   | 'conflict'
   | 'open'
@@ -215,6 +226,8 @@ export function nextStepOf(
     return canRetry ? 'help' : 'open'
   }
   switch (task.status) {
+    case 'blocked':
+      return canRetry ? 'start' : null
     case 'awaiting_input':
       return 'answer'
     case 'awaiting_approval':
@@ -320,8 +333,11 @@ export function effortPercent(
         return 0.9
       case 'verifying':
         return 0.75
-      case 'running':
       case 'needs-you':
+        // One that waits for a person before it even began has done nothing.
+        if (t.status === 'blocked' || t.status === 'pending') return 0
+        return 0.35
+      case 'running':
         return 0.35
       default:
         return 0

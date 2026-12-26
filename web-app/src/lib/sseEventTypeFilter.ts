@@ -9,8 +9,12 @@
  *
  * Per the SSE spec an event's type defaults to "message"; a client with no
  * handler for other types must ignore them. This filter drops every frame
- * whose event type is not the default before the SDK ever parses it.
+ * whose event type is not the default before the SDK ever parses it. Only
+ * `error` is kept, as an event like any other: LM Studio tells a failure so, and
+ * without it the reply just ended, empty, and nobody knew the prompt was too long.
  */
+import { distinct } from '@/lib/model/callIds'
+import { isWholeObject } from '@/lib/toolCallRepair'
 
 const FRAME_SEPARATOR = /\r\n\r\n|\n\n|\r\r/
 
@@ -27,8 +31,12 @@ function eventTypeOf(frame: string): string {
   return type
 }
 
-const isDefaultEvent = (frame: string): boolean =>
-  eventTypeOf(frame) === 'message'
+/** What the SDK is given of a frame. */
+const kept = (frame: string): string => {
+  const type = eventTypeOf(frame)
+  if (type === 'message') return frame
+  return type === 'error' ? frame.replace(/^event:[^\r\n]*(\r\n|\n|\r)/gm, '') : ''
+}
 
 /**
  * Stateful, chunk-boundary-safe filter over the raw SSE text. Feed decoded
@@ -59,8 +67,7 @@ export class SseEventTypeFilter {
       this.position = end
       this.lineStart = end
       if (emptyLine) {
-        const frame = this.buffer.slice(0, end)
-        if (isDefaultEvent(frame)) out += frame
+        out += kept(this.buffer.slice(0, end))
         this.buffer = this.buffer.slice(end)
         this.position = 0
         this.lineStart = 0
@@ -75,7 +82,7 @@ export class SseEventTypeFilter {
     this.buffer = ''
     this.position = 0
     this.lineStart = 0
-    return isDefaultEvent(frame) ? frame : ''
+    return kept(frame)
   }
 }
 
@@ -102,84 +109,97 @@ export function filterDefaultSseEvents(
   )
 }
 
-type OpenAiToolCall = {
-  index?: unknown
-  function?: { name?: unknown; [key: string]: unknown }
-  [key: string]: unknown
+type Piece = {
+  index?: number | null
+  id?: string | null
+  function?: { name?: string | null; arguments?: unknown } | null
 }
+type Call = { index: number; id: Piece['id']; name: string; args: string }
+
+const textOf = (args: unknown): string =>
+  typeof args === 'string' ? args : args == null ? '' : JSON.stringify(args)
 
 /**
- * vLLM can emit parallel tool-call deltas with `function.name: null` before it
- * has produced a real function call. The AI SDK validates each delta as an
- * OpenAI chunk and aborts the whole response at that point. Keep legitimate
- * continuation deltas (which omit a name after an earlier named delta), but
- * drop a new tool-call index that has no usable name to associate with it.
+ * Puts the pieces of a reply's tool calls in order for the SDK: each call under
+ * a number and an id of its own, named once, its arguments as text.
+ *
+ * Servers leave the number out, give two calls the same one, file the end of a
+ * call under the next, or announce one that never gets a name (vLLM). The SDK
+ * gives a whole reply up over some of these, and loses a call, or half of it,
+ * over others.
  */
 class OpenAiToolCallSseSanitizer {
   private buffer = ''
-  private readonly names = new Map<number, string>()
+  private readonly calls: Call[] = []
+  /** The call the server means by each of its numbers. */
+  private readonly numbered = new Map<number, Call>()
+
+  /** `used`: the ids of the conversation's calls so far, to which these are added. */
+  constructor(private readonly used: Set<string>) {}
+
+  /** The call a piece belongs to, and whether it is the first of it. */
+  private callOf({ index, id }: Piece, name: string, args: string): [Call | undefined, boolean] {
+    const last = this.calls[this.calls.length - 1] as Call | undefined
+    const call =
+      index != null
+        ? this.numbered.get(index)
+        : id
+          ? this.calls.find((c) => c.id === id)
+          : last
+    // Under a number of no call: the rest of what is being written, or nothing.
+    if (!name) return [call ?? (args ? last : undefined), false]
+    if (call?.name === name) {
+      const otherId = !!id && id !== call.id
+      const another = isWholeObject(call.args)
+        ? otherId || args.trim() !== ''
+        : otherId && args.trimStart().startsWith('{')
+      if (!another) return [call, false]
+    }
+    const begun = { index: this.calls.length, id, name, args: '' }
+    this.calls.push(begun)
+    return [begun, true]
+  }
+
+  private inOrder(piece: Piece | null): object[] {
+    if (!piece || typeof piece !== 'object') return []
+    const { index, function: said } = piece
+    const given = textOf(said?.arguments)
+    const [call, first] = this.callOf(piece, said?.name?.trim() ? said.name : '', given)
+    // Nothing belongs to arguments that are whole.
+    if (!call || isWholeObject(call.args)) return []
+    // An empty object to begin with only holds the place of what follows.
+    const args = !call.args && given.trim() === '{}' ? '' : given
+    if (!first && !args) return []
+    if (index != null) this.numbered.set(index, call)
+    call.args += args
+    return [
+      {
+        ...piece,
+        index: call.index,
+        id: first ? distinct(piece.id ?? '', this.used) : undefined,
+        function: { name: first ? call.name : undefined, arguments: args },
+      },
+    ]
+  }
 
   private sanitizeFrame(frame: string): string {
+    // Most frames are plain text deltas: skip the JSON parse for them.
+    if (!frame.includes('"tool_calls"')) return frame
     const lines = frame.split(/\r\n|\n|\r/)
     const dataIndex = lines.findIndex((line) => line.startsWith('data:'))
     if (dataIndex < 0) return frame
-    const raw = lines[dataIndex]!.slice('data:'.length).trimStart()
-    if (!raw || raw === '[DONE]') return frame
-    // Most frames are plain text deltas: skip the JSON parse for them.
-    if (!raw.includes('"tool_calls"')) return frame
-
-    let payload: { choices?: unknown }
     try {
-      payload = JSON.parse(raw) as { choices?: unknown }
+      const payload = JSON.parse(lines[dataIndex].slice('data:'.length)) as {
+        choices?: ({ delta?: { tool_calls?: unknown } | null } | null)[] | null
+      }
+      const delta = payload.choices?.[0]?.delta
+      if (!Array.isArray(delta?.tool_calls)) return frame
+      delta.tool_calls = delta.tool_calls.flatMap((piece) => this.inOrder(piece as Piece | null))
+      lines[dataIndex] = `data: ${JSON.stringify(payload)}`
+      return lines.join('\n')
     } catch {
       return frame
     }
-    if (!Array.isArray(payload.choices)) return frame
-
-    let changed = false
-    const choices = payload.choices.flatMap((choice) => {
-      if (!choice || typeof choice !== 'object') return [choice]
-      const record = choice as { delta?: { tool_calls?: unknown; [key: string]: unknown } }
-      const calls = record.delta?.tool_calls
-      if (!Array.isArray(calls)) return [choice]
-
-      const kept = calls.flatMap((call) => {
-        if (!call || typeof call !== 'object') {
-          changed = true
-          return []
-        }
-        const toolCall = call as OpenAiToolCall
-        const index = typeof toolCall.index === 'number' ? toolCall.index : undefined
-        const name = toolCall.function?.name
-        if (typeof name === 'string' && name.trim()) {
-          if (index !== undefined) this.names.set(index, name)
-          return [call]
-        }
-        const known = index === undefined ? undefined : this.names.get(index)
-        if (!known) {
-          changed = true
-          return []
-        }
-        changed = true
-        return [{ ...toolCall, function: { ...toolCall.function, name: known } }]
-      })
-
-      if (kept.length > 0) {
-        return [{ ...record, delta: { ...record.delta, tool_calls: kept } }]
-      }
-      // A delta containing only invalid calls has no useful protocol content.
-      if (Object.keys(record.delta ?? {}).every((key) => key === 'tool_calls')) {
-        changed = true
-        return []
-      }
-      return [{ ...record, delta: { ...record.delta, tool_calls: kept } }]
-    })
-
-    if (!changed) return frame
-    if (choices.length === 0) return ''
-    const next = JSON.stringify({ ...payload, choices })
-    lines[dataIndex] = `data: ${next}`
-    return lines.join('\n')
   }
 
   process(chunk: string): string {
@@ -203,11 +223,12 @@ class OpenAiToolCallSseSanitizer {
   }
 }
 
-/** Removes malformed OpenAI-compatible tool-call deltas before AI SDK parsing. */
+/** Puts the tool calls of an OpenAI-compatible reply in order before the SDK reads it. */
 export function sanitizeOpenAiToolCallSseEvents(
-  body: ReadableStream<Uint8Array>
+  body: ReadableStream<Uint8Array>,
+  used = new Set<string>()
 ): ReadableStream<Uint8Array> {
-  const sanitizer = new OpenAiToolCallSseSanitizer()
+  const sanitizer = new OpenAiToolCallSseSanitizer(used)
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
   const emit = (text: string, controller: TransformStreamDefaultController<Uint8Array>) => {

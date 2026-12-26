@@ -1,7 +1,30 @@
 import { describe, expect, it } from 'vitest'
-import { SMALL_CONTEXT_WINDOW, smallContextActive } from '../smallContext'
+import {
+  SMALL_CONTEXT_WINDOW,
+  smallContextActive,
+  smallWindowOf,
+  TINY_CONTEXT_WINDOW,
+} from '../smallContext'
 import { toolsForWindow } from '../leanTools'
 import { skillCatalogBlock } from '../skillCatalog'
+
+describe('smallWindowOf', () => {
+  it('tells a window with little room from one with next to none', () => {
+    expect(smallWindowOf('auto', SMALL_CONTEXT_WINDOW + 1)).toBeUndefined()
+    expect(smallWindowOf('auto', SMALL_CONTEXT_WINDOW)).toBe('small')
+    expect(smallWindowOf('auto', TINY_CONTEXT_WINDOW + 1)).toBe('small')
+    expect(smallWindowOf('auto', TINY_CONTEXT_WINDOW)).toBe('tiny')
+    expect(smallWindowOf('auto', 8192)).toBe('tiny')
+    expect(smallWindowOf('auto', null)).toBeUndefined()
+  })
+
+  it('goes by the setting', () => {
+    expect(smallWindowOf('never', 8192)).toBeUndefined()
+    expect(smallWindowOf('always', 262_144)).toBe('small')
+    expect(smallWindowOf('always', null)).toBe('small')
+    expect(smallWindowOf('always', 8192)).toBe('tiny')
+  })
+})
 
 describe('smallContextActive', () => {
   it('auto: on at or below 64K, off above, off when the window is unknown', () => {

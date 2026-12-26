@@ -56,11 +56,13 @@ fn is_dense_script(c: char) -> bool {
     )
 }
 
-/// Estimate the tokens a wire message will cost, counting text content, tool-call
-/// names and arguments, and tool results. Non-text parts (images) are counted at
-/// a flat, deliberately conservative cost rather than zero.
+/// Estimate the tokens a wire message will cost, counting text content, what was
+/// thought before it, tool-call names and arguments, and tool results. Non-text
+/// parts (images) are counted at a flat, deliberately conservative cost rather
+/// than zero.
 pub fn estimate_message_tokens(msg: &Value) -> u64 {
     let mut total: u64 = 4; // per-message role/framing overhead.
+    total += msg[THINKING].as_str().map_or(0, estimate_tokens_str);
     match msg.get("content") {
         Some(Value::String(text)) => total += estimate_tokens_str(text),
         Some(Value::Array(parts)) => {
@@ -174,10 +176,32 @@ impl WindowConfig {
 /// The computed trigger points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Thresholds {
+    pub context_window: u64,
     /// `context_window - reserved_output_tokens`: the input budget.
     pub effective_window: u64,
     /// Compact once estimated usage reaches this.
     pub compact_at: u64,
+}
+
+/// What a conversation needs before summing it up is worth it: a summary, the
+/// step just done, and room for the next.
+const MIN_CONVERSATION_TOKENS: u64 = 2_048;
+/// The least of a window that stays free for the reply, and the longest summary
+/// asked for: folding less than that saves nothing.
+const MIN_REPLY_TOKENS: u64 = 512;
+
+impl Thresholds {
+    /// The same in a run whose every request carries `fixed` tokens of
+    /// instructions and tools. In a small window those alone can pass the
+    /// trigger, and each step was summed up; here the conversation has enough
+    /// to work in before it is.
+    pub fn beside(self, fixed: u64) -> Self {
+        let left = self.context_window.saturating_sub(fixed);
+        let least = MIN_CONVERSATION_TOKENS
+            .min(left.saturating_sub(MIN_REPLY_TOKENS))
+            .max(MIN_REPLY_TOKENS);
+        Self { compact_at: self.compact_at.max(fixed + least), ..self }
+    }
 }
 
 /// Compute the compaction thresholds, or `Ok(None)` when compaction is disabled.
@@ -222,6 +246,7 @@ pub fn thresholds(cfg: &WindowConfig) -> Result<Option<Thresholds>, String> {
     };
 
     Ok(Some(Thresholds {
+        context_window: cfg.context_window,
         effective_window: effective,
         compact_at,
     }))
@@ -254,40 +279,21 @@ impl UsageAnchor {
             estimate: estimate_tokens(sent),
         })
     }
+
+    /// Whether what was measured still opens `messages`, unchanged.
+    pub fn holds_for(&self, messages: &[Value]) -> bool {
+        self.messages <= messages.len()
+            && estimate_tokens(&messages[..self.messages]) == self.estimate
+    }
 }
 
 /// The provider-reported prompt size plus an estimate of what was appended
 /// since, or the plain estimate when there is no usable anchor.
 pub fn calibrated_tokens(messages: &[Value], anchor: Option<&UsageAnchor>) -> u64 {
-    if let Some(a) = anchor {
-        if a.messages <= messages.len() && estimate_tokens(&messages[..a.messages]) == a.estimate {
-            return a.prompt_tokens + estimate_tokens(&messages[a.messages..]);
-        }
+    match anchor.filter(|a| a.holds_for(messages)) {
+        Some(a) => a.prompt_tokens + estimate_tokens(&messages[a.messages..]),
+        None => estimate_tokens(messages),
     }
-    estimate_tokens(messages)
-}
-
-/// The calibrated size of `before` once it has become `after` (microcompaction
-/// rewrote it): the provider-reported figure less what the estimate says was
-/// freed. Using the plain estimate here instead would compare a number that
-/// leaves out the system prompt and tool schemas to a trigger measured with
-/// them, and call a still-full window "under the threshold".
-pub fn calibrated_tokens_after(
-    before: &[Value],
-    after: &[Value],
-    anchor: Option<&UsageAnchor>,
-) -> u64 {
-    calibrated_tokens(before, anchor)
-        .saturating_sub(estimate_tokens(before).saturating_sub(estimate_tokens(after)))
-}
-
-/// [`should_compact`], measured from the last provider-reported usage.
-pub fn should_compact_calibrated(
-    messages: &[Value],
-    anchor: Option<&UsageAnchor>,
-    t: &Thresholds,
-) -> bool {
-    calibrated_tokens(messages, anchor) >= t.compact_at
 }
 
 // ---------------------------------------------------------------------------
@@ -327,6 +333,8 @@ pub struct MicrocompactStats {
     pub offloaded: usize,
     /// Number of images from older messages replaced by a text marker.
     pub images: usize,
+    /// Number of older replies whose thinking was dropped.
+    pub thoughts: usize,
     /// Estimated tokens removed (before minus after).
     pub tokens_removed: u64,
 }
@@ -470,6 +478,58 @@ pub fn spill_large_result(
     )
 }
 
+/// What a shortened tool result keeps at least, with the note that it is one:
+/// many that came back together may have little room to share.
+const CLIP_FLOOR_TOKENS: u64 = 60;
+/// What that note comes to.
+const CLIP_NOTE_TOKENS: u64 = 25;
+
+/// `messages` with about `over` tokens less in its largest tool results, each
+/// cut in the middle, or `None` when none is worth cutting.
+///
+/// For what no summary can do: the newest result can fill a small window by
+/// itself, with nothing older left to fold.
+pub fn clip_tool_results(messages: &[Value], over: u64) -> Option<Vec<Value>> {
+    let mut left = over;
+    let mut keep: std::collections::BTreeMap<usize, u64> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| role(m) == "tool" && m.get("content").is_some_and(Value::is_string))
+        .map(|(at, m)| (at, estimate_message_tokens(m)))
+        .filter(|(_, size)| *size > CLIP_FLOOR_TOKENS)
+        .collect();
+    let mut cut = std::collections::BTreeSet::new();
+    // Always the largest, by half at most: several large ones share the loss.
+    while left > 0 {
+        let Some((&at, &size)) = keep.iter().max_by_key(|(_, size)| **size) else { break };
+        let kept = size.saturating_sub(left).max(size / 2).max(CLIP_FLOOR_TOKENS);
+        if kept >= size {
+            break;
+        }
+        left -= size - kept;
+        keep.insert(at, kept);
+        cut.insert(at);
+    }
+    if cut.is_empty() {
+        return None;
+    }
+    let mut out = messages.to_vec();
+    for at in cut {
+        let text = messages[at]["content"].as_str().unwrap_or_default();
+        let total = text.chars().count();
+        let text_tokens = keep[&at].saturating_sub(CLIP_NOTE_TOKENS);
+        let share = text_tokens as f64 / estimate_message_tokens(&messages[at]).max(1) as f64;
+        let half = (total as f64 * share / 2.0) as usize;
+        let head: String = text.chars().take(half).collect();
+        let tail: String = text.chars().skip(total - half).collect();
+        out[at]["content"] = Value::String(format!(
+            "{head}\n\n[... {} characters left out to fit the context window; read a smaller part to see them ...]\n\n{tail}",
+            total - 2 * half
+        ));
+    }
+    Some(out)
+}
+
 fn is_pointer(content: &str) -> bool {
     content.starts_with(POINTER_PREFIX) && content.ends_with(POINTER_SUFFIX)
 }
@@ -574,6 +634,7 @@ pub fn microcompact_offloading(
         out.push(msg.clone());
     }
     let images = drop_stale_images(&mut out, KEEP_RECENT_IMAGE_MESSAGES);
+    let thoughts = drop_stale_thinking(&mut out, cfg.protect_recent_results);
     let after = estimate_tokens(&out);
     (
         out,
@@ -581,9 +642,38 @@ pub fn microcompact_offloading(
             condensed,
             offloaded,
             images,
+            thoughts,
             tokens_removed: before.saturating_sub(after),
         },
     )
+}
+
+/// Where a reply has what the model thought before it.
+const THINKING: &str = "reasoning_content";
+
+/// Drop what was thought in turns that are over, and in all but the last steps
+/// of the one under way: those that `fresh` tool results or fewer came after.
+/// It can be many times what was said, and the least useful part once that
+/// stands. A server that asks for it gets the stand-in of a reply that has none
+/// (`refusals/thinking.rs`). Returns how many replies lost theirs.
+fn drop_stale_thinking(messages: &mut [Value], fresh: usize) -> usize {
+    let (mut later, mut own, mut turn_is_over) = (0usize, 0usize, false);
+    let mut dropped = 0;
+    for message in messages.iter_mut().rev() {
+        match role(message) {
+            "tool" => own += 1,
+            "user" => turn_is_over = true,
+            "assistant" => {
+                let stale = turn_is_over || later >= fresh;
+                if stale && message.as_object_mut().is_some_and(|m| m.remove(THINKING).is_some()) {
+                    dropped += 1;
+                }
+                later += std::mem::take(&mut own);
+            }
+            _ => {}
+        }
+    }
+    dropped
 }
 
 /// The newest messages that carry an image keep theirs; the model is likely
@@ -836,6 +926,13 @@ impl RefillGuard {
         CompactionDecision::Proceed
     }
 
+    /// How much a run has for its conversation. In a small room a compaction
+    /// that frees a quarter of it counts, though it is few tokens.
+    pub fn in_room_of(&mut self, conversation: u64) {
+        let least = RefillLimits::default().min_tokens_freed;
+        self.limits.min_tokens_freed = least.min(conversation / 4);
+    }
+
     /// Record that a turn advanced without compaction (used to measure refills).
     pub fn on_turn(&mut self) {
         self.turns_since_last_compaction = self.turns_since_last_compaction.saturating_add(1);
@@ -928,14 +1025,6 @@ mod tests {
         convo.push(msg(&"c".repeat(400)));
         let appended = estimate_tokens(&convo[2..]);
         assert_eq!(calibrated_tokens(&convo, anchor.as_ref()), 5_000 + appended);
-        // After a rewrite that freed some, the calibrated size drops by the estimate's difference.
-        let shrunk = vec![convo[0].clone(), msg("tiny"), convo[2].clone()];
-        let freed = estimate_tokens(&convo).saturating_sub(estimate_tokens(&shrunk));
-        assert!(freed > 0);
-        assert_eq!(
-            calibrated_tokens_after(&convo, &shrunk, anchor.as_ref()),
-            (5_000 + appended).saturating_sub(freed)
-        );
         // A rewritten prefix, even at the same length, falls back to the estimate.
         convo[0] = msg("short");
         assert_eq!(calibrated_tokens(&convo, anchor.as_ref()), estimate_tokens(&convo));
@@ -1018,6 +1107,7 @@ mod tests {
     #[test]
     fn should_compact_reflects_estimated_usage() {
         let t = Thresholds {
+            context_window: 1_200,
             effective_window: 1_000,
             compact_at: 100,
         };
@@ -1080,6 +1170,45 @@ mod tests {
         let (again, stats2) = microcompact_offloading(&out, &MicrocompactConfig::default(), None);
         assert_eq!(stats2.images, 0);
         assert_eq!(again, out);
+    }
+
+    // --- stale thinking ---
+
+    #[test]
+    fn microcompact_keeps_the_thinking_of_the_last_steps_only() {
+        let step = |id: &str| json!({
+            "role": "assistant", "content": null, "reasoning_content": format!("thought {id}"),
+            "tool_calls": [{ "id": id, "type": "function", "function": { "name": "read", "arguments": "{}" } }],
+        });
+        let mut convo = vec![
+            json!({ "role": "user", "content": "hi" }),
+            json!({ "role": "assistant", "content": "hello", "reasoning_content": "thought hello" }),
+            json!({ "role": "user", "content": "go" }),
+        ];
+        for id in ["a", "b", "c", "d", "e", "f"] {
+            convo.extend([step(id), json!({ "role": "tool", "tool_call_id": id, "content": "ok" })]);
+        }
+        let (out, stats) = microcompact(&convo, &MicrocompactConfig::default());
+        assert_eq!(stats.thoughts, 3);
+        assert!(stats.tokens_removed > 0, "{stats:?}");
+        let kept: Vec<_> = out.iter().filter_map(|m| m["reasoning_content"].as_str()).collect();
+        assert_eq!(kept, ["thought c", "thought d", "thought e", "thought f"]);
+        // Nothing else of them goes, and a second pass finds nothing.
+        assert_eq!(out[1], json!({ "role": "assistant", "content": "hello" }));
+        assert!(out[3]["tool_calls"].is_array());
+        assert_eq!(microcompact(&out, &MicrocompactConfig::default()).1.thoughts, 0);
+        // The step just done keeps its own, however much it called for.
+        let mut many = vec![step("a")];
+        many.extend((0..6).map(|i| json!({ "role": "tool", "tool_call_id": i.to_string(), "content": "ok" })));
+        assert_eq!(microcompact(&many, &MicrocompactConfig::default()).1.thoughts, 0);
+    }
+
+    #[test]
+    fn a_message_costs_what_was_thought_for_it_too() {
+        let said = json!({ "role": "assistant", "content": "yes" });
+        let mut thought = said.clone();
+        thought["reasoning_content"] = json!("Hm. ".repeat(500));
+        assert_eq!(estimate_message_tokens(&thought), estimate_message_tokens(&said) + 500);
     }
 
     // --- microcompaction ---

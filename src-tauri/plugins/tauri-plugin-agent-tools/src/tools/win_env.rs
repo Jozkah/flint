@@ -129,7 +129,8 @@ pub const SANDBOX_MARKER: &str = "FLINT_SANDBOX";
 /// there to answer: git's credential prompt and pager, a pager of any kind,
 /// and colour codes. A command that waits for a keystroke holds the whole tool
 /// call until its deadline, so every shell this tool starts is given these,
-/// unless the caller already chose a value.
+/// unless the caller already chose a value. The last one makes Python write to a
+/// pipe what is read from it, UTF-8, not the system's code page.
 pub const NON_INTERACTIVE_ENV: &[(&str, &str)] = &[
     ("GIT_TERMINAL_PROMPT", "0"),
     ("GCM_INTERACTIVE", "never"),
@@ -137,6 +138,8 @@ pub const NON_INTERACTIVE_ENV: &[(&str, &str)] = &[
     ("PAGER", "cat"),
     ("CI", "1"),
     ("NO_COLOR", "1"),
+    #[cfg(windows)]
+    ("PYTHONIOENCODING", "utf-8"),
 ];
 
 /// What `NODE_OPTIONS` carries inside the container.

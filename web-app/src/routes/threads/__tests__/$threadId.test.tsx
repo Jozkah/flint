@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
 import { render, screen, act, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import React from 'react'
+import { forgetAllServerLimits, serverReportedLimit } from '@/lib/contextLimitRecovery'
 
 // -----------------------------------------------------------------------------
 // Hoisted shared state + mocks (needed because vi.mock factory runs first)
@@ -33,6 +34,8 @@ const h = vi.hoisted(() => {
         model: { id: 'gpt-x', provider: 'openai' },
       },
     },
+    // The chat in view, as the store has it once the route is mounted.
+    currentThreadId: 'thread-1',
     setCurrentThreadId: vi.fn(),
     updateThread: vi.fn(),
   }
@@ -99,7 +102,15 @@ const h = vi.hoisted(() => {
     sessionDataById: {} as Record<string, { tools: unknown[] }>,
     getSessionData: vi.fn((sessionId: string) => {
       if (!chatSessionsState.sessionDataById[sessionId]) {
-        chatSessionsState.sessionDataById[sessionId] = { tools: [] }
+        chatSessionsState.sessionDataById[sessionId] = {
+          tools: [],
+          turn: {
+            toolAbort: { current: null },
+            approvals: { current: new Map() },
+            replyParent: { current: null },
+            continues: { current: null },
+          },
+        }
       }
       return chatSessionsState.sessionDataById[sessionId]
     }),
@@ -233,9 +244,14 @@ vi.mock('@/containers/MessageItem', () => ({
   MessageItem: ({
     message,
     versionInfo,
+    view,
     actions: { onRegenerate, onEdit, onDelete, onSwitchVersion } = {},
   }: any) => (
-    <div data-testid={`message-${message.id}`} data-role={message.role}>
+    <div
+      data-testid={`message-${message.id}`}
+      data-role={message.role}
+      data-goes-on={view?.runGoesOn || undefined}
+    >
       <span>{message.id}</span>
       {versionInfo && (
         <span data-testid={`version-${message.id}`}>
@@ -400,7 +416,10 @@ vi.mock('@/hooks/useMessages', () => ({ useMessages: h.useMessagesMock }))
 vi.mock('@/hooks/useTools', () => ({ useTools: vi.fn() }))
 vi.mock('@/hooks/useAppState', () => ({ useAppState: h.useAppStateMock }))
 vi.mock('@/hooks/useModelProvider', () => ({ useModelProvider: h.useModelProviderMock }))
-vi.mock('@/stores/chat-session-store', () => ({ useChatSessions: h.useChatSessionsMock }))
+vi.mock('@/stores/chat-session-store', () => ({
+  useChatSessions: h.useChatSessionsMock,
+  isSessionBusy: () => false,
+}))
 // The redaction seam. `@/lib/redactToolOutput` itself is NOT mocked: the point
 // of the test below is that the route routes tool output through it, so only
 // the IPC call underneath is replaced.
@@ -552,12 +571,11 @@ describe('ThreadDetail route', () => {
     expect(h.threadsState.setCurrentThreadId).toHaveBeenLastCalledWith(undefined)
   })
 
-  it('clears this thread pending tool approvals on unmount', () => {
+  // The question stays with the chat and is answered on return.
+  it('leaves this thread pending tool approvals alone on unmount', () => {
     const { unmount } = renderComponent()
     unmount()
-    expect(h.toolApprovalState.clearPendingForThread).toHaveBeenCalledWith('thread-1', {
-      notify: true,
-    })
+    expect(h.toolApprovalState.clearPendingForThread).not.toHaveBeenCalled()
   })
 
   it('renders messages passed through useChat', () => {
@@ -568,6 +586,18 @@ describe('ThreadDetail route', () => {
     renderComponent()
     expect(screen.getByTestId('message-m-a')).toBeInTheDocument()
     expect(screen.getByTestId('message-m-b')).toBeInTheDocument()
+  })
+
+  it('does not take a reply the user steered for one that ended there', () => {
+    h.chatState.messages = [
+      { id: 'm-a', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+      { id: 'm-b', role: 'assistant', parts: [{ type: 'tool-read', state: 'output-available' }] },
+      { id: 'm-c', role: 'user', metadata: { steered: true }, parts: [{ type: 'text', text: 'no, the other file' }] },
+      { id: 'm-d', role: 'assistant', parts: [{ type: 'text', text: 'yo' }] },
+    ]
+    renderComponent()
+    expect(screen.getByTestId('message-m-b').dataset.goesOn).toBe('true')
+    expect(screen.getByTestId('message-m-d').dataset.goesOn).toBeUndefined()
   })
 
   it('submits user text via ChatInput -> sendMessage', async () => {
@@ -1260,6 +1290,35 @@ describe('ThreadDetail route', () => {
     }
   })
 
+  // Stored with the reply, it is shown again after a restart, and still stands
+  // there when another model is picked. Whose window it names, nobody knows.
+  it('does not take the window in an old refusal for that of the model picked now', () => {
+    forgetAllServerLimits()
+    h.messagesState.messages = {
+      'thread-1': [
+        {
+          id: 'a1',
+          role: 'assistant',
+          content: [],
+          metadata: {
+            contextError:
+              "This model's maximum context length is 4096 tokens. However, you requested 5000 tokens.",
+          },
+        },
+      ],
+    }
+    try {
+      renderComponent()
+      const { selectedProvider: provider, selectedModel } = h.modelProviderState
+      const baseUrl = h.modelProviderState.getProviderByName(provider)?.base_url ?? ''
+      expect(
+        serverReportedLimit({ provider, baseUrl, model: selectedModel.id })
+      ).toBeFalsy()
+    } finally {
+      delete h.messagesState.messages
+    }
+  })
+
   // janhq/jan#9393: a reply that fills a local model's context is resumed by
   // Increase Context Size from everything it generated, reasoning included,
   // and from the stored partial when nothing is held in memory.
@@ -1293,21 +1352,25 @@ describe('ThreadDetail route', () => {
     // text yet, and the reasoning is what to resume from.
     it('replays the reasoning of a reply that filled the window', async () => {
       h.modelProviderState.selectedProvider = 'llamacpp'
+      const message = {
+        id: 'a-len',
+        role: 'assistant',
+        parts: [{ type: 'reasoning', text: 'still thinking' }],
+        metadata: {
+          finishReason: 'length',
+          usage: { inputTokens: 3000, outputTokens: 1096 },
+        },
+      }
+      h.chatState.messages = [message]
+      // The marks put on it while it is shown; what is read from disk is not it.
+      h.mockSetChatMessages.mockImplementation((next: any) => {
+        if (typeof next === 'function')
+          h.chatState.messages = next(h.chatState.messages)
+      })
+      onTestFinished(() => void h.mockSetChatMessages.mockReset())
       renderComponent()
       act(() => {
-        ;(h as any).capturedOnFinish({
-          message: {
-            id: 'a-len',
-            role: 'assistant',
-            parts: [{ type: 'reasoning', text: 'still thinking' }],
-            metadata: {
-              finishReason: 'length',
-              usage: { inputTokens: 3000, outputTokens: 1096 },
-            },
-          },
-          isAbort: false,
-          isError: false,
-        })
+        ;(h as any).capturedOnFinish({ message, isAbort: false, isError: false })
       })
       await waitFor(() =>
         expect(screen.getByText(increaseLabel)).toBeInTheDocument()
@@ -1434,7 +1497,7 @@ describe('ThreadDetail route', () => {
   describe('characterization', () => {
     // useId values differ by tree position; they are not what is pinned here.
     const normalized = (html: string) =>
-      html.replace(/(«|:)r[0-9a-z]+(»|:)/g, 'ID')
+      html.replace(/(«|:)r[0-9a-z]+(»|:)|_r_[0-9a-z]+_/g, 'ID')
 
     it('renders the same tree', () => {
       h.chatState.messages = [

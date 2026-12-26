@@ -526,7 +526,7 @@
           ]
         },
         {
-          "description": "The upstream request failed before anything streamed and is about to be\nsent again after `delay_ms`. `attempt` is the 1-based attempt that\nfollows the wait, out of `max_attempts`; `reason` is the failure that\nprompted it. Sent once per retry so a consumer can say \"retrying\" rather\nthan show a spinner that looks like a slow model. Display-only and never\njournaled; the turn continues with the next event or ends in `Error`.",
+          "description": "The upstream request failed and is about to be sent again after\n`delay_ms`. `attempt` is the 1-based attempt that follows the wait, out\nof `max_attempts`; `reason` is the failure that prompted it. When part of\nthe reply had already streamed, what follows goes on from its text rather\nthan repeating it, and a tool call that was only started is void. Sent\nonce per retry so a consumer can say \"retrying\" rather than show a spinner\nthat looks like a slow model. Display-only and never journaled; the turn\ncontinues with the next event or ends in `Error`.",
           "type": "object",
           "properties": {
             "attempt": {

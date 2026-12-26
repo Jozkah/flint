@@ -5,6 +5,7 @@ import {
   resolveApiFormat,
   shouldSwitchApiFormat,
 } from '../apiFormat'
+import wordings from '../model/needsResponses.fixtures.json'
 
 const apiError = (statusCode: number, message: string, url = '') =>
   Object.assign(new Error(message), { statusCode, url, responseBody: message })
@@ -120,6 +121,15 @@ describe('shouldSwitchApiFormat', () => {
     expect(
       shouldSwitchApiFormat(apiError(400, 'This is not a chat model and thus not supported in the v1/chat/completions endpoint.'), 'chat')
     ).toBe(true)
+    const azure = 'The chatCompletion operation does not work with the specified model, gpt-5.3-codex. Please choose different model and try again.'
+    expect(shouldSwitchApiFormat(apiError(400, azure), 'chat')).toBe(true)
+  })
+  // The terminal agent reads the same list.
+  it.each(wordings.needs)('goes over to Responses when told: %s', (words) => {
+    expect(shouldSwitchApiFormat(apiError(400, words), 'chat')).toBe(true)
+  })
+  it.each(wordings.other)('stays on Chat when told: %s', (words) => {
+    expect(shouldSwitchApiFormat(apiError(400, words), 'chat')).toBe(false)
   })
   it('finds the status on a wrapped cause', () => {
     const wrapped = new Error('Failed', { cause: apiError(404, 'Unknown endpoint', 'https://g/v1/responses') })

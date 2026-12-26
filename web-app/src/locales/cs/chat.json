@@ -359,22 +359,24 @@
   },
   "rawToolCallNotice": "Volání nástroje bylo vypsáno jako text. Žádný nástroj se nespustil. Zkontrolujte podporu nástrojů u tohoto modelu a zkuste to znovu.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} na tomto serveru neumí zároveň přemýšlet a používat nástroje, proto se zapnutými nástroji odpovídá bez přemýšlení.",
+    "littleCredit": "Zbývající kredit u tohoto poskytovatele stačí na odpovědi modelu {{model}} do délky asi {{tokens}} tokenů. Delší budou přerušeny.",
     "noUserMessage": "Tato konverzace neobsahuje žádnou zprávu uživatele, na kterou by šlo odpovědět. Přidejte zprávu nebo vygenerujte znovu od tahu, který obsahuje váš dotaz.",
     "promptHooksStopped": "Tah byl zastaven během běhu jeho hooků promptu, proto nebyl prompt odeslán.",
     "reasoningLoop": "Uvažování se zastavilo po opakování stejného textu. Zkuste jiný model nebo nižší rozpočet na uvažování.",
+    "replyLoop": "Odpověď byla zastavena, protože stále opakovala stejný text. Zkuste to znovu, nebo použijte jiný model.",
     "serviceUnavailable": "Služba modelů není připravená, nebo není vybrán žádný model či poskytovatel.",
     "contextUsed": "(Využito {{used}} z {{total}} tokenů kontextu.)",
-    "imageOmitted": "(obrázek vynechán: model nemá zrak)"
+    "imageOmitted": "(obrázek vynechán: model nemá zrak)",
+    "toolLeftOut": "{{model}} na tomto serveru nepřijímá nástroj {{tool}}, proto odpovídá bez něj.",
+    "toolsLeftOut": "{{model}} na tomto serveru nepřijímá nástroje, proto odpovídá bez nich."
   },
   "chainOfThought": {
     "fallbackTool": "tool"
   },
   "turnRecovery": {
     "restarting": "Engine modelu se zastavil. Model se znovu načítá…",
-    "retrying": "Model je znovu načten. Zpráva se odesílá znovu…",
-    "recovered": "Obnoveno: engine modelu se zastavil, byl restartován a na zprávu přišla odpověď.",
-    "retryFailed": "Engine modelu se znovu zastavil. Flint to jednou zkusil znovu; pro další pokus použijte Vygenerovat znovu.",
-    "restartFailed": "Model se nepodařilo automaticky znovu načíst. Použijte Vygenerovat znovu nebo model vyberte znovu."
+    "retryFailed": "Engine modelu se znovu zastavil. Flint to jednou zkusil znovu; pro další pokus použijte Vygenerovat znovu."
   },
   "guest": {
     "share": "Sdílet s hostem",

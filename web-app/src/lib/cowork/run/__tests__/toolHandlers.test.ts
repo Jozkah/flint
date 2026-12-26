@@ -37,6 +37,7 @@ const make = (over: Partial<Parameters<typeof createToolHandlers>[0]> = {}) => {
     openedGroups: [] as never,
     advertisedGroups: [] as never,
     openGroupsNow: vi.fn(() => [] as string[]),
+    lacksRoomFor: vi.fn((): string | undefined => undefined),
   }
   let lane: CoworkTurn[] = []
   const ctx = {
@@ -70,6 +71,17 @@ describe('createToolHandlers, characterized', () => {
     const out = handlers.onEnableTools({})
     expect(out.isError).toBe(true)
     expect(out.output).toMatch(/^ERROR: /)
+  })
+
+  it('loads nothing there is no room for, and says so', () => {
+    const { handlers, transport } = make()
+    transport.heldGroups = ['browser'] as never
+    transport.lacksRoomFor.mockReturnValue('no room for browser')
+    expect(handlers.onEnableTools({ groups: ['browser'] })).toEqual({
+      output: 'ERROR: no room for browser',
+      isError: true,
+    })
+    expect(transport.openGroupsNow).not.toHaveBeenCalled()
   })
 
   it('records a todo update against the run prompt', async () => {

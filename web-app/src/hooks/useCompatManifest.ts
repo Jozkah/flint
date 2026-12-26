@@ -55,6 +55,8 @@ export function useCompatManifest(input: {
   rescan: () => void
   /** The MCP definitions as found on disk, for consent to bind against. */
   mcpProbes: readonly McpProbe[]
+  /** The first scan of a folder whose configuration is switched on is not over. */
+  awaitsScan: boolean
 } {
   const { binding, enabledSkills, availableTools, savedAgentNames } = input
   const approvedUserSkillRoots = input.approvedUserSkillRoots ?? []
@@ -73,6 +75,7 @@ export function useCompatManifest(input: {
   const [manifest, setManifest] = useState<CompatibilityManifest>(() =>
     emptyManifest(binding)
   )
+  const [scanned, setScanned] = useState<string | null>(null)
   const [nonce, setNonce] = useState(0)
   const lastProbes = useRef<readonly McpProbe[]>([])
   const rescan = useCallback(() => setNonce((n) => n + 1), [])
@@ -214,7 +217,9 @@ export function useCompatManifest(input: {
       lastScan.current = { key: startedFor, probes }
 
       setManifest(resolveFrom(probes))
-    })()
+    })().finally(() => {
+      if (alive) setScanned(startedFor)
+    })
 
     return () => {
       alive = false
@@ -224,5 +229,6 @@ export function useCompatManifest(input: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folder, binding.sessionId, enabled, consent, runtime, nonce])
 
-  return { manifest, rescan, mcpProbes: lastProbes.current }
+  const awaitsScan = !!folder && enabled && scanned !== bindingKey(binding)
+  return { manifest, rescan, mcpProbes: lastProbes.current, awaitsScan }
 }

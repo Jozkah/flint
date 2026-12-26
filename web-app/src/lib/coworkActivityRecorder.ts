@@ -18,6 +18,7 @@ import {
   taskIdFor,
   type ActivityTask,
 } from '@/lib/coworkActivity'
+import { userRequests } from '@/lib/appNotes'
 import { backgroundJobId } from '@/lib/coworkTasks'
 import { deriveTaskTitle } from '@/lib/taskTitle'
 import { PLAN_EXECUTE_INSTRUCTION } from '@/lib/coworkPlanReview'
@@ -39,9 +40,7 @@ import type { UIMessage } from 'ai'
 export function lastUserQuestion(
   messages: UIMessage[] | undefined
 ): string | undefined {
-  for (let i = (messages?.length ?? 0) - 1; i >= 0; i--) {
-    const message = messages![i]
-    if (message.role !== 'user') continue
+  for (const message of userRequests(messages ?? []).reverse()) {
     // A request Flint wrote itself (the result card's Continue).
     if ((message.metadata as { hidden?: boolean } | undefined)?.hidden) continue
     const text = message.parts

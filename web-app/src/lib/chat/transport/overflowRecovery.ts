@@ -1,18 +1,21 @@
 import { type UIMessageChunk } from 'ai'
 import { resolveAutoCompact, isContextLengthError } from '@/lib/compaction'
 import { parseServerContextLimit } from '@/lib/contextLimitRecovery'
+import { refusesTools } from '@/lib/model/refusedTools'
 import { isContextOverflowMessage } from '@/utils/error'
 import { getCompactionPolicy } from '@/lib/compactionPolicy'
 
-// Recovery from a provider refusing a request for its length, moved out of
-// `CustomChatTransport` unchanged. The class state it touches goes through
-// `OverflowRecoveryHost`; the class method delegates here.
+// Recovery from a provider refusing a request for its length, or for the tools
+// it offers. The class state it touches goes through `OverflowRecoveryHost`; the
+// class method delegates here.
 
 export interface OverflowRecoveryHost<O> {
   /** False for Cowork, which compacts and retries in its own run loop. */
   compactsAtThreshold: boolean
   /** Set while a resend is in flight so the compaction runs harder. */
   overflowRetry: { learnedWindow: number | null } | null
+  /** Has the next request offer no tools. False when the last one offered none. */
+  leaveToolsOut(): boolean
   sendWithFallback(options: O): Promise<ReadableStream<UIMessageChunk>>
   getActiveInferenceParams(): Record<string, unknown>
 }
@@ -32,7 +35,6 @@ export async function sendMessagesCore<O extends { abortSignal?: AbortSignal }>(
     const message =
       failure instanceof Error ? failure.message : String(failure ?? '')
     return (
-      !options.abortSignal?.aborted &&
       (isContextLengthError(failure) || isContextOverflowMessage(message)) &&
       (await canRecoverFromOverflow(host))
     )
@@ -54,19 +56,41 @@ export async function sendMessagesCore<O extends { abortSignal?: AbortSignal }>(
     }
   }
 
-  let first: ReadableStream<UIMessageChunk>
-  try {
-    first = await host.sendWithFallback(options)
-  } catch (error) {
-    if (!(await refusedForLength(error))) throw error
-    first = await resend(error)
-    return first
+  /**
+   * The request once more, changed the way the refusal asks for, or null when
+   * nothing can be done about the failure. Each change is tried once.
+   */
+  const tried = new Set<'length' | 'tools'>()
+  const instead = async (
+    failure: unknown
+  ): Promise<(() => Promise<ReadableStream<UIMessageChunk>>) | null> => {
+    if (options.abortSignal?.aborted) return null
+    if (!tried.has('tools') && refusesTools(failure) && host.leaveToolsOut()) {
+      tried.add('tools')
+      return () => host.sendWithFallback(options)
+    }
+    if (!tried.has('length') && (await refusedForLength(failure))) {
+      tried.add('length')
+      return () => resend(failure)
+    }
+    return null
   }
 
-  let source = first.getReader()
+  let source: ReadableStreamDefaultReader<UIMessageChunk>
+  for (let send = () => host.sendWithFallback(options); ; ) {
+    try {
+      source = (await send()).getReader()
+      break
+    } catch (error) {
+      const again = await instead(error)
+      if (!again) throw error
+      send = again
+    }
+  }
+
   let retried = false
   // Chunks pass straight through. An error before any reply content that is
-  // a length refusal is swallowed instead, and the resent request's stream
+  // such a refusal is swallowed instead, and the resent request's stream
   // continues in its place (its opening chunks were already delivered).
   let sawContent = false
   let sentStart = false
@@ -80,13 +104,14 @@ export async function sendMessagesCore<O extends { abortSignal?: AbortSignal }>(
         } catch (error) {
           // Some providers reject the reader instead of emitting an error
           // chunk. Use the same one-time recovery for either representation.
-          if (sawContent || retried || !(await refusedForLength(error))) {
+          const again = sawContent ? null : await instead(error)
+          if (!again) {
             controller.error(error)
             return
           }
           retried = true
           try {
-            source = (await resend(error)).getReader()
+            source = (await again()).getReader()
           } catch (retryError) {
             controller.error(retryError)
             return
@@ -98,16 +123,13 @@ export async function sendMessagesCore<O extends { abortSignal?: AbortSignal }>(
           controller.close()
           return
         }
-        if (
-          !sawContent &&
-          !retried &&
-          value.type === 'error' &&
-          (await refusedForLength(value.errorText))
-        ) {
+        const again =
+          !sawContent && value.type === 'error' ? await instead(value.errorText) : null
+        if (again) {
           retried = true
           void source.cancel().catch(() => {})
           try {
-            source = (await resend(value.errorText)).getReader()
+            source = (await again()).getReader()
           } catch (error) {
             controller.error(error)
             return

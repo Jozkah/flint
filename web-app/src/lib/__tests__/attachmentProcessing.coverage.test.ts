@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
-import { processAttachmentsForSend } from '../attachmentProcessing'
+import {
+  ATTACHMENT_FAILED_NOTICE,
+  describeAttachmentFailure,
+  processAttachmentsForSend,
+} from '../attachmentProcessing'
+import { toast } from 'sonner'
 
 // Mock sonner toast
 vi.mock('sonner', () => ({
@@ -38,6 +43,32 @@ describe('processAttachmentsForSend - additional coverage', () => {
         parsePreference: 'auto',
       })
     ).rejects.toThrow('upload failed')
+  })
+
+  // Of four files one was damaged, and nothing said which.
+  it('names the document that could not be read, and leaves the caller to say it once', async () => {
+    const ingest = vi.fn(async (_thread: string, doc: { name: string }) => {
+      if (doc.name === 'b.pdf') throw new Error('Could not read this PDF.')
+      return { id: doc.name, size: 1, chunkCount: 1 }
+    })
+    const hub = {
+      uploads: () => ({ ingestFileAttachment: ingest }),
+      rag: () => ({ parseDocument: vi.fn().mockResolvedValue(undefined) }),
+    }
+    const files = ['a.pdf', 'b.pdf'].map((name) => ({ name, type: 'document' as const, path: `/${name}` }))
+    const failed = await processAttachmentsForSend({
+      attachments: files,
+      threadId,
+      serviceHub: hub as any,
+      parsePreference: 'embeddings',
+    }).catch((e) => e)
+    expect(describeAttachmentFailure(failed)).toBe('b.pdf: Could not read this PDF.')
+    // Cowork names the file beside the reason itself.
+    expect(failed.message).toBe('Could not read this PDF.')
+    expect(vi.mocked(toast.error).mock.lastCall?.[1]).toEqual({
+      id: ATTACHMENT_FAILED_NOTICE,
+      description: 'b.pdf: Could not read this PDF.',
+    })
   })
 
   it('throws on document ingest failure', async () => {

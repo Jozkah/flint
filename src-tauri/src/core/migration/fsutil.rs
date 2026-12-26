@@ -4,6 +4,10 @@
 //! copy that preserves modification times, and a mtime reader. No external
 //! crate (walkdir/filetime) is pulled in — `File::set_modified` (stable since
 //! Rust 1.75) covers timestamp preservation.
+//!
+//! No walk calls itself for a folder, here or elsewhere: one that was copied
+//! into itself is thousands of folders deep, and an overflowing stack ends the
+//! whole app. Each keeps a list of what is still to be looked at instead.
 
 use std::fs;
 use std::io;
@@ -22,25 +26,23 @@ pub fn is_linked_dir(path: &Path) -> bool {
 /// Copying skips such links, so a Move that removed the source would lose
 /// whatever they point to unless the caller refuses first.
 pub fn find_linked_dir(root: &Path) -> Option<std::path::PathBuf> {
-    if is_linked_dir(root) {
-        return Some(root.to_path_buf());
-    }
-    if !root.is_dir() {
-        return None;
-    }
-    let rd = fs::read_dir(root).ok()?;
-    for entry in rd.flatten() {
-        let child = entry.path();
-        if is_linked_dir(&child) {
-            return Some(child);
+    let mut left = vec![root.to_path_buf()];
+    while let Some(path) = left.pop() {
+        if is_linked_dir(&path) {
+            return Some(path);
         }
-        if child.is_dir() {
-            if let Some(found) = find_linked_dir(&child) {
-                return Some(found);
-            }
-        }
+        left.extend(entries_of(&path));
     }
     None
+}
+
+/// What is in the folder at `path`, the last first: a list is taken from its
+/// end. Nothing for a file, or for a folder that cannot be read.
+fn entries_of(path: &Path) -> Vec<std::path::PathBuf> {
+    let mut entries: Vec<_> =
+        fs::read_dir(path).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    entries.reverse();
+    entries
 }
 
 /// Canonicalize `p` even when it does not exist yet: the deepest existing
@@ -83,26 +85,15 @@ pub fn count_files(path: &Path) -> usize {
 /// Detection reports both for every legacy item; walking a large models or
 /// `.npx` cache twice doubled the time the assistant spent loading.
 pub fn tree_stats(path: &Path) -> (u64, usize) {
-    let meta = match fs::metadata(path) {
-        Ok(m) => m,
-        Err(_) => return (0, 0),
-    };
-    if meta.is_file() {
-        return (meta.len(), 1);
-    }
-    if !meta.is_dir() {
-        return (0, 0);
-    }
     let (mut size, mut count) = (0u64, 0usize);
-    if let Ok(rd) = fs::read_dir(path) {
-        for entry in rd.flatten() {
-            let child = entry.path();
-            if is_linked_dir(&child) {
-                continue;
-            }
-            let (s, c) = tree_stats(&child);
-            size = size.saturating_add(s);
-            count += c;
+    let mut left = vec![path.to_path_buf()];
+    while let Some(path) = left.pop() {
+        let Ok(meta) = fs::metadata(&path) else { continue };
+        if meta.is_file() {
+            size = size.saturating_add(meta.len());
+            count += 1;
+        } else if meta.is_dir() {
+            left.extend(entries_of(&path).into_iter().filter(|child| !is_linked_dir(child)));
         }
     }
     (size, count)
@@ -112,24 +103,15 @@ pub fn tree_stats(path: &Path) -> (u64, usize) {
 /// included when it is a file. Order is directory-traversal order.
 pub fn list_files(root: &Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
-    collect_files(root, &mut out);
-    out
-}
-
-fn collect_files(path: &Path, out: &mut Vec<std::path::PathBuf>) {
-    if path.is_file() {
-        out.push(path.to_path_buf());
-        return;
-    }
-    if let Ok(rd) = fs::read_dir(path) {
-        for entry in rd.flatten() {
-            let child = entry.path();
-            if is_linked_dir(&child) {
-                continue;
-            }
-            collect_files(&child, out);
+    let mut left = vec![root.to_path_buf()];
+    while let Some(path) = left.pop() {
+        if path.is_file() {
+            out.push(path);
+        } else {
+            left.extend(entries_of(&path).into_iter().filter(|child| !is_linked_dir(child)));
         }
     }
+    out
 }
 
 /// Read a path's modification time, if available.
@@ -180,18 +162,21 @@ pub fn copy_tree_preserving_mtime(src: &Path, dst: &Path) -> io::Result<()> {
             format!("source not found: {}", src.display()),
         ));
     }
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let child_src = entry.path();
-        let child_dst = dst.join(entry.file_name());
-        if is_linked_dir(&child_src) {
-            continue;
-        }
-        if child_src.is_dir() {
-            copy_tree_preserving_mtime(&child_src, &child_dst)?;
-        } else {
-            copy_file_preserving_mtime(&child_src, &child_dst)?;
+    let mut left = vec![(src.to_path_buf(), dst.to_path_buf())];
+    while let Some((src, dst)) = left.pop() {
+        fs::create_dir_all(&dst)?;
+        for entry in fs::read_dir(&src)? {
+            let entry = entry?;
+            let child_src = entry.path();
+            let child_dst = dst.join(entry.file_name());
+            if is_linked_dir(&child_src) {
+                continue;
+            }
+            if child_src.is_dir() {
+                left.push((child_src, child_dst));
+            } else {
+                copy_file_preserving_mtime(&child_src, &child_dst)?;
+            }
         }
     }
     Ok(())
@@ -205,10 +190,60 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// For the tests of everything that walks folders.
+#[cfg(test)]
+pub(crate) mod deep {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// What `Copy-Item -Recurse . backup` leaves behind: a folder in itself, in
+    /// itself. It goes on for as long as a path may get, which is 1,024
+    /// characters on one system. Returns how many files there are.
+    pub(crate) fn copied_into_itself(root: &Path) -> usize {
+        let levels = 400;
+        let mut dir = PathBuf::from(root);
+        fs::create_dir_all(&dir).unwrap();
+        for level in 0..levels {
+            if level % 100 == 0 {
+                fs::write(dir.join("f"), "x").unwrap();
+            }
+            dir.push("b");
+            fs::create_dir(&dir).unwrap();
+        }
+        levels / 100
+    }
+
+    /// Overflowing the stack ends the whole program, so a red test here is a
+    /// crash. With little of it, the depth above is enough for that.
+    pub(crate) fn on_a_small_stack(check: impl FnOnce() + Send) {
+        std::thread::scope(|scope| {
+            let small = std::thread::Builder::new().stack_size(256 * 1024);
+            small.spawn_scoped(scope, check).unwrap().join().unwrap();
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn a_folder_copied_into_itself_is_walked_to_its_end() {
+        let td = tempfile::tempdir().unwrap();
+        let (root, copy) = (td.path().join("a"), td.path().join("c"));
+        let files = deep::copied_into_itself(&root);
+        deep::on_a_small_stack(|| {
+            assert_eq!(tree_stats(&root), (files as u64, files));
+            assert_eq!(list_files(&root).len(), files);
+            assert_eq!(find_linked_dir(&root), None);
+            copy_tree_preserving_mtime(&root, &copy).unwrap();
+            assert_eq!(count_files(&copy), files);
+        });
+        // What is that deep can be deleted, too.
+        fs::remove_dir_all(&root).unwrap();
+        assert!(!root.exists());
+    }
 
     fn write(path: &Path, bytes: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();

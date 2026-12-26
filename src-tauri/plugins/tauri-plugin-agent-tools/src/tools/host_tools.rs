@@ -532,8 +532,7 @@ pub fn unquoted_assignment(command: &str, name: &str) -> Option<String> {
         }
         // The target left of `=` must be a variable: `$name` or `$env:NAME`.
         let head = command[..eq].trim_end();
-        let start = head.rfind(|c: char| c.is_whitespace() || c == ';').map_or(0, |s| s + 1);
-        let target = &head[start..];
+        let target = head.rsplit(|c: char| c.is_whitespace() || c == ';').next().unwrap_or_default();
         let is_var = target.starts_with('$')
             && target.len() > 1
             && target[1..]
@@ -1330,6 +1329,10 @@ mod missing_hint_tests {
         assert!(unquoted_assignment("node --version", "node").is_none());
         assert!(unquoted_assignment("go build -tags=local ./...", "local").is_none());
         assert!(unquoted_assignment("$x = local", "local").is_some());
+        // A space of another kind, as it comes along with a text that was copied.
+        for space in ['\u{a0}', '\u{202f}', '\u{3000}'] {
+            assert!(unquoted_assignment(&format!("echo{space}$x = local"), "local").is_some());
+        }
     }
 
     #[test]

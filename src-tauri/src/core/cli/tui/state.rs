@@ -1826,8 +1826,8 @@ pub(super) struct App {
     /// session budget), and since when. Display-only: unlike `compacting` it
     /// gates nothing, because the run that compacts is the one already going.
     pub(super) run_compacting: Option<Instant>,
-    /// The running turn's upstream request failed before anything streamed and
-    /// the loop is waiting to resend it. Display-only; cleared by the next event
+    /// The running turn's upstream request failed and the loop is waiting to
+    /// send it again. Display-only; cleared by the next event
     /// of the parent run, and by the run ending or being cancelled.
     pub(super) retrying: Option<RetryWait>,
     /// The in-flight compaction was triggered by a context-overflow error, so
@@ -4353,7 +4353,8 @@ impl App {
         }
         // Reasoning effort: forwarded to the upstream via
         // `copy_optional_chat_params` so compatible providers (OpenAI, Gemini)
-        // adjust their reasoning depth. Incompatible providers ignore it.
+        // adjust their reasoning depth. A model that refuses it is asked again
+        // without (`agent::refusals`).
         body["reasoning_effort"] = serde_json::json!(self.reasoning_effort);
         body
     }

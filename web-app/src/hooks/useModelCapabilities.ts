@@ -17,6 +17,7 @@ import {
 import { getLocalPropsExtension } from '@/lib/llamacppRouterProps'
 import { modelMetadata, modelOverride } from '@/lib/modelLimits'
 import { reconcileServerLimit } from '@/lib/contextLimitRecovery'
+import { listedWindow } from '@/lib/listedWindows'
 
 type ModelLike = { id?: string | null } & Record<string, unknown>
 
@@ -79,8 +80,15 @@ export function useModelCapabilities(
         resolveModelCapabilities({ ...inputs, serverReported: null }).contextTokens
       )
     : null
-  return resolveModelCapabilities({
+  const caps = resolveModelCapabilities({
     ...inputs,
     serverReported: learned ? { n_ctx: learned.contextTokens } : null,
   })
+  // What the endpoint's own model list said beats a guess from the name, as in
+  // Chat (`knownContextWindowDetail`).
+  if (caps.contextTokens == null || caps.source === 'bundled') {
+    const listed = listedWindow(provider?.base_url as string | undefined, modelId)
+    if (listed != null) return { ...caps, contextTokens: listed, source: 'provider-metadata' }
+  }
+  return caps
 }

@@ -7,8 +7,9 @@
  * budget runs out.
  */
 
+import { basenameOf } from '@/lib/coworkPreview'
 import { sameFolder } from '@/lib/coworkFolders'
-import { INSPECT_AND_PROPOSE_ADDENDUM } from '@/lib/coworkContinuity'
+import { FIRST_MESSAGE_ADDENDUM, INSPECT_AND_PROPOSE_ADDENDUM } from '@/lib/coworkContinuity'
 import {
   DELEGATE_WHEN,
   DO_NOT_DELEGATE,
@@ -206,6 +207,8 @@ export type CoworkPromptOptions = {
    * this is one turn's posture, decided per request and gone once they answer.
    */
   openingInspection?: boolean
+  /** The first message on a repository, left to the model to place. */
+  openingJudged?: boolean
   /** False when no OS sandbox enforces, in which case `bash` is not offered. */
   bashAvailable: boolean
   subagentNames: string[]
@@ -410,15 +413,17 @@ function instructionsBlock(
 }
 
 /** Marker text matches chat's, so the same renderer turns it into source chips. */
-const WEB_BLOCK = [
-  '# Web',
-  '',
-  'You can search with `web_search` and read pages with `web_fetch`. Use them',
-  'whenever the task needs current or external information. When a statement',
-  'rests on a source, cite it inline right after that statement as',
-  '[[cite:URL]], using the full URL from a `web_search` result. Do not add a',
-  'separate sources section. `image_search` finds a cover or photo to show.',
-].join('\n')
+const webBlock = (opts: CoworkPromptOptions) =>
+  [
+    '# Web',
+    '',
+    'You can search with `web_search` and read pages with `web_fetch`. Use them',
+    'whenever the task needs current or external information. When a statement',
+    'rests on a source, cite it inline right after that statement as',
+    '[[cite:URL]], using the full URL from a `web_search` result. Do not add a',
+    'separate sources section.' +
+      (hasTool(opts, 'image_search') ? ' `image_search` finds a cover or photo to show.' : ''),
+  ].join('\n')
 
 function workspaceBlock(opts: CoworkPromptOptions): string {
   const lines = ['# Workspace', '']
@@ -531,7 +536,9 @@ function workspaceBlock(opts: CoworkPromptOptions): string {
         : [
             'It is mounted READ-ONLY. You can read, search and list inside it, but every',
             'write, edit or shell command targeting it will be refused. To work on one of',
-            'its files, copy it into your workspace first and edit the copy there. Do not',
+            'its files, copy it into your workspace first, to the path it has in the project,',
+            'and edit the copy there. A copy of the whole project goes into a folder named',
+            `\`${basenameOf(opts.readOnlyFolder)}\`: the user applies your files by their path. Do not`,
             'retry a refused write against the original path. When the task is to change the',
             'project, deliver it as a change the user can apply: say which files you changed',
             'in your workspace and give a unified diff against the originals, or ask the user',
@@ -643,7 +650,7 @@ export function buildCoworkSystemPrompt(opts: CoworkPromptOptions): string {
   if (opts.readOnlyFolder && opts.projectTooling?.trim()) {
     blocks.push(opts.projectTooling.trim())
   }
-  if (opts.webSearch && hasTool(opts, 'web_search') && hasTool(opts, 'web_fetch')) blocks.push(WEB_BLOCK)
+  if (opts.webSearch && hasTool(opts, 'web_search') && hasTool(opts, 'web_fetch')) blocks.push(webBlock(opts))
   if (subagentsOffered(opts)) {
     blocks.push(subagentGuide(opts.subagentNames, { team: hasTool(opts, 'team') }))
     const hint = sweepHint(opts.userRequest)
@@ -662,6 +669,7 @@ export function buildCoworkSystemPrompt(opts: CoworkPromptOptions): string {
   // the opening turn's, the narrower of the two, is sent.
   if (opts.openingInspection) blocks.push(INSPECT_AND_PROPOSE_ADDENDUM)
   else if (opts.planMode) blocks.push(PLAN_ADDENDUM)
+  else if (opts.openingJudged) blocks.push(FIRST_MESSAGE_ADDENDUM)
   // Last, so the project's own instructions are the final word the model
   // reads before the conversation starts.
   const compat = (opts.compatInstructions ?? []).filter((one) =>
@@ -710,7 +718,7 @@ export function buildSubagentSystemPrompt(
     // A child probes for runtimes as readily as its parent, so it is told
     // the same environment facts.
     ...(environment ? [environment] : []),
-    ...(opts.webSearch ? [WEB_BLOCK] : []),
+    ...(opts.webSearch ? [webBlock({ ...opts, planMode: false, subagentNames: [] })] : []),
     [
       '# Scope',
       '',

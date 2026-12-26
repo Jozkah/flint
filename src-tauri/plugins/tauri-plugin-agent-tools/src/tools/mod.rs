@@ -24,7 +24,8 @@ pub mod host_package;
 pub mod host_powershell;
 pub mod host_ssh;
 pub mod host_wsl;
-pub mod node_runner;
+#[cfg(windows)]
+mod node_sandbox;
 pub mod notify_user;
 pub mod clipboard;
 pub mod computer;
@@ -36,6 +37,7 @@ pub mod handlers;
 pub mod patch_format;
 pub(crate) mod nofollow;
 pub mod syntax_check;
+pub mod text_encoding;
 pub mod host_tools;
 pub mod image;
 pub mod ocr;

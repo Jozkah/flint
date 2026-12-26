@@ -315,6 +315,32 @@ describe('campaign_plan', () => {
     expect(raw.runner.kick).toHaveBeenCalledWith('new1')
   })
 
+  // The run ended while the question stood open: the app was closed, or Stop was
+  // pressed. The coordinator made its plan anew, and the first one waited for ever.
+  it('closes the plan it made before that nobody can approve any more', async () => {
+    const { d, raw, records } = deps()
+    records.push(
+      campaign({ id: 'old', status: 'planned' }),
+      campaign({ id: 'elsewhere', status: 'planned', coordinatorSession: 'another' })
+    )
+    await executeCampaignTool(call('campaign_plan', PLAN), ctx(), d)
+    expect(raw.api.cancel.mock.calls).toEqual([['old', 'replaced by a newer plan']])
+  })
+
+  it('leaves a plan open whose approval is being asked for', async () => {
+    const { d, raw, records } = deps()
+    let answer = (_: boolean) => {}
+    const waits = ctx({ onApprove: vi.fn(() => new Promise<boolean>((r) => (answer = r))) })
+    const first = executeCampaignTool(call('campaign_plan', PLAN), waits, d)
+    await vi.waitFor(() => expect(waits.onApprove).toHaveBeenCalled())
+    records.push(campaign({ id: 'new1', status: 'planned' }))
+    raw.api.create.mockResolvedValueOnce(campaign({ id: 'new2', status: 'planned' }))
+    await executeCampaignTool(call('campaign_plan', PLAN), ctx(), d)
+    expect(raw.api.cancel).not.toHaveBeenCalled()
+    answer(true)
+    expect((await first).isError).toBeFalsy()
+  })
+
   it('puts the task-access choice on the card, recommended by default, and records it', async () => {
     const first = deps()
     const c = ctx({ mode: 'ask' })
@@ -438,6 +464,31 @@ describe('the rest of the tools', () => {
     const body = JSON.parse(out.output)
     expect(body.campaign_id).toBe('c1')
     expect(body.tasks[0]).toMatchObject({ id: 'a', status: 'running' })
+  })
+
+  it('status tells a long finding with its end, where the defect stands', async () => {
+    const { d, records } = deps()
+    const detail = `verification FAIL: - first ${'- met.\n'.repeat(500)}- the last tide is lost`
+    records[0] = campaign({ tasks: [baseTask({ status: 'failed', detail })] })
+    const out = await executeCampaignTool(call('campaign_status', {}), ctx(), d)
+    const told: string = JSON.parse(out.output).tasks[0].detail
+    expect(told).toMatch(/^verification FAIL: - first/)
+    expect(told).toMatch(/- the last tide is lost$/)
+    expect(told.length).toBeLessThan(1_700)
+  })
+
+  it('status says which task could not be started, and what can be done', async () => {
+    const { d, records } = deps()
+    records[0] = campaign({
+      tasks: [
+        baseTask({ status: 'blocked', detail: 'worktree: disk full' }),
+        baseTask({ id: 'b', status: 'blocked', dependsOn: ['a'] }),
+      ],
+    })
+    const out = await executeCampaignTool(call('campaign_status', {}), ctx(), d)
+    const [first, waits] = JSON.parse(out.output).tasks
+    expect(first.needs_decision).toContain('could not be started')
+    expect(waits.needs_decision).toBeNull()
   })
 
   it('collect fences handoffs as untrusted data', async () => {
@@ -711,6 +762,30 @@ describe('campaign_plan: revision and estimate', () => {
     expect(payload.estimate.expected).toBe(120000)
     expect(options.reason).toContain('rough cost 120k tokens')
     expect(JSON.parse(out.output).estimate.expected).toBe(120000)
+  })
+
+  // Seen live after a restart: the plan was still there, its question was not, and
+  // the coordinator only described it. Nobody could approve it any more.
+  it('says how to ask again for a plan that nobody is asked about', async () => {
+    const { d, raw, records } = deps()
+    records.push(campaign({ id: 'p1', status: 'planned' }))
+    const planUpdate = async () => campaign({ id: 'p1', status: 'planned' })
+    ;(raw.api as unknown as { planUpdate: unknown }).planUpdate = planUpdate
+    const decision = async () => {
+      const out = await executeCampaignTool(call('campaign_status', { campaign_id: 'p1' }), ctx(), d)
+      return JSON.parse(out.output).needs_decision
+    }
+    expect(await decision()).toMatch(/campaign_plan .*campaign_id/)
+
+    let whileAsked: unknown = 'not asked'
+    const onApprove = async () => {
+      whileAsked = await decision()
+      return false
+    }
+    await executeCampaignTool(call('campaign_plan', { ...PLAN, campaign_id: 'p1' }), ctx({ onApprove }), d)
+    expect(whileAsked).toBeNull()
+    records.find((r) => r.id === 'p1')!.status = 'running'
+    expect(await decision()).toBeNull()
   })
 
   it('revises a plan that is still planned instead of making a new one', async () => {

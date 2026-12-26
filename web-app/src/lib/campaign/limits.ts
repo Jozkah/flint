@@ -5,6 +5,7 @@
  */
 import type { CampaignApi } from '@/lib/campaignApi'
 import {
+  NOT_MERGED,
   isLiveTask,
   isServerDriven,
   type Campaign,
@@ -26,10 +27,15 @@ export type SweepContext = {
   limitReasons: Map<string, string>
   /** When this process started each task, for the pane-closed check. */
   startedAt: Map<string, number>
+  onRunEnded: (sessionId: string) => Promise<void>
+  integrate: (id: string) => Promise<unknown>
+  resolveWaiting: (id: string) => Promise<void>
 }
 
 export function createSweeper(ctx: SweepContext) {
   const { host, api, now, tick, announce, limitReasons, startedAt } = ctx
+  /** Since when a live task is known to have no run, and one that ended. */
+  const endedSince = new Map<string, number>()
 
   /**
    * One pass over a campaign's live tasks: stop a run that went over its
@@ -53,6 +59,7 @@ export function createSweeper(ctx: SweepContext) {
         const running = live.has(sid)
 
         if (running) {
+          endedSince.delete(sid)
           const info = host.runInfo?.(sid)
           if (info) {
             const secs = c.limits.wallClockSecs
@@ -93,9 +100,18 @@ export function createSweeper(ctx: SweepContext) {
           continue
         }
 
-        // No run. If it ended, onRunEnded settles it. If it never began and
-        // nobody can see the session, the pane was closed: queue it again.
-        if (host.hasEnded?.(sid)) continue
+        // No run. If it ended, onRunEnded settles it, and it is asked once more
+        // where that did not work out or what was to follow never began. If it
+        // never began and nobody can see the session, the pane was closed: queue
+        // it again.
+        if (host.hasEnded?.(sid)) {
+          const since = endedSince.get(sid) ?? t0
+          if (host.goesOn?.(sid)) endedSince.delete(sid)
+          else endedSince.set(sid, since)
+          if (t0 - since >= START_GRACE_MS) void ctx.onRunEnded(sid)
+          continue
+        }
+        endedSince.delete(sid)
         if (host.isShown?.(sid) !== false) continue
         const began = startedAt.get(t.id)
         if (began !== undefined && t0 - began < START_GRACE_MS) continue
@@ -113,6 +129,11 @@ export function createSweeper(ctx: SweepContext) {
           .catch(() => undefined)
       }
       await tick(id).catch(() => undefined)
+      // Git was busy, for one. The backend counts, and stops this after a second try.
+      if (c.tasks.some((t) => t.status === 'verified' && t.detail.startsWith(NOT_MERGED))) {
+        void ctx.integrate(id).catch(() => undefined)
+      }
+      void ctx.resolveWaiting(id).catch(() => undefined)
       await announce(await api.get(id)).catch(() => undefined)
       return undefined
     })

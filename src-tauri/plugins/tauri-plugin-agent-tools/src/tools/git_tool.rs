@@ -897,7 +897,34 @@ fn classify_stash(plan: &mut GitPlan, rest: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `git config`: reading only, never another file's scope.
+/// The settings of a repository that this tool may change: who commits, line
+/// endings and how pull and push behave. None of them names a program, a file
+/// or a host, which is what makes the others dangerous out of the sandbox.
+const SETTABLE_CONFIG: &[&str] = &[
+    "user.name",
+    "user.email",
+    "core.autocrlf",
+    "core.eol",
+    "core.longpaths",
+    "pull.rebase",
+    "pull.ff",
+    "push.default",
+    "push.autosetupremote",
+];
+
+/// Whether this sets or removes one of [`SETTABLE_CONFIG`] and nothing else.
+fn sets_harmless_config(rest: &[String]) -> bool {
+    let words: Vec<&str> = rest.iter().map(String::as_str).filter(|w| *w != "--local").collect();
+    let settable = |key: &str| SETTABLE_CONFIG.contains(&key.to_ascii_lowercase().as_str());
+    match words[..] {
+        ["--unset" | "unset", key] => settable(key),
+        ["set", key, value] | [key, value] => settable(key) && !value.starts_with('-'),
+        _ => false,
+    }
+}
+
+/// `git config`: reading, and a few harmless settings of this repository;
+/// never another file's scope.
 fn classify_config(plan: &mut GitPlan, rest: &[String]) -> Result<(), String> {
     let first = rest.first().map(String::as_str);
     if has_opt(&rest, &["--global", "--system", "--file", "-f", "--blob", "--worktree", "--includes"]) {
@@ -908,10 +935,14 @@ fn classify_config(plan: &mut GitPlan, rest: &[String]) -> Result<(), String> {
         &["--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l", "--get-color", "--get-colorbool"],
     ) || matches!(first, Some("get") | Some("list"))
         || (rest.len() == 1 && !rest[0].starts_with('-'));
-    if !reading {
-        return Err("changing Git configuration is not allowed through this tool; ask the user to run it".into());
+    if reading {
+        plan.class = GitClass::Read;
+    } else if !sets_harmless_config(rest) {
+        return Err(format!(
+            "this tool changes no Git setting but these, one a call and for this repository only: {}. Ask the user to run the command for any other",
+            SETTABLE_CONFIG.join(", ")
+        ));
     }
-    plan.class = GitClass::Read;
     Ok(())
 }
 
@@ -2404,11 +2435,89 @@ pub(super) async fn execute_offline(plan: &GitPlan, argv: Vec<String>, cwd: &Pat
     execute_with(plan, argv, cwd, true).await
 }
 
+/// The first argument of a read that is a pattern of paths. Git takes it here for
+/// the name of one file (`GIT_LITERAL_PATHSPECS`) and finds nothing, without a word.
+pub(super) fn path_pattern(args: &[String]) -> Option<&str> {
+    let sub = args.first()?.as_str();
+    let only_paths = args.iter().position(|a| a == "--");
+    let mut texts = usize::from(sub == "grep" && !has_opt(args, &["-e", "-f"]));
+    let mut rest = args.iter().enumerate().skip(1);
+    while let Some((at, a)) = rest.next() {
+        let path = only_paths.is_some_and(|from| at > from);
+        if !path && a.starts_with('-') {
+            // Its value is a text to look for, a form to print or a date.
+            if matches!(a.as_str(), "-S" | "-G" | "-L" | "-e" | "-f" | "--grep" | "--author" | "--committer" | "--since" | "--until" | "--after" | "--before") {
+                rest.next();
+            }
+            continue;
+        }
+        if !path && texts > 0 {
+            texts -= 1;
+            continue;
+        }
+        // `:/fix.*` is a commit by its message, `:0:a.txt` a file as it is staged.
+        let magic = a.starts_with(':') && (path || matches!(sub, "ls-files" | "grep"));
+        if magic || (a.contains(['*', '?']) && !a.starts_with(":/")) {
+            return Some(a);
+        }
+    }
+    None
+}
+
+/// The most of a read that is handed on to the rest of a pipe.
+const HAND_ON_CAP: usize = 16 * 1024 * 1024;
+
+/// What a read prints for the rest of a pipe: all of it, or with `beginning` as much
+/// as there is room for. `Err` holds the tool result where there is nothing to hand on.
+pub async fn output_to_hand_on(plan: &GitPlan, cwd: &Path, beginning: bool) -> Result<String, String> {
+    let ran = run_with(plan, argv_for(plan), cwd, false, Some(HAND_ON_CAP)).await?;
+    if ran.out.stdout.len() >= HAND_ON_CAP && !beginning {
+        return Err(format!(
+            "ERROR: `{}` prints more than {} MB, too much to hand on to the rest of the pipe. Narrow it down: name paths, \
+             or use `-n`, `--stat` or `--name-only`.",
+            ran.shown,
+            HAND_ON_CAP / (1024 * 1024)
+        ));
+    }
+    if ran.out.stdout.is_empty() && !ran.out.status.success() {
+        return Err(ran.render());
+    }
+    Ok(String::from_utf8_lossy(&ran.out.stdout).into_owned())
+}
+
+/// A call that ran, with what its result is told from.
+struct Ran {
+    shown: String,
+    out: std::process::Output,
+    identity: Option<GitIdentity>,
+    url: Option<String>,
+}
+
+impl Ran {
+    fn render(&self) -> String {
+        render_output(&self.shown, &self.out, self.identity.as_ref(), self.url.as_deref())
+    }
+}
+
 async fn execute_with(plan: &GitPlan, argv: Vec<String>, cwd: &Path, offline: bool) -> String {
+    match run_with(plan, argv, cwd, offline, None).await {
+        Ok(ran) => ran.render(),
+        Err(text) => text,
+    }
+}
+
+/// `most`: stop the call when it has printed so much. Without it the rest is dropped.
+async fn run_with(
+    plan: &GitPlan,
+    argv: Vec<String>,
+    cwd: &Path,
+    offline: bool,
+    most: Option<usize>,
+) -> Result<Ran, String> {
     if plan.program == Program::Gh && plan.args.first().map(String::as_str) == Some("pr")
         && plan.args.get(1).map(String::as_str) == Some("create") {
         if let Err(reason) = pr_preflight(plan, cwd).await {
-            return format!("ERROR: pull request not opened: {reason}");
+            return Err(format!("ERROR: pull request not opened: {reason}"));
         }
     }
     let bin = match plan.program {
@@ -2416,10 +2525,10 @@ async fn execute_with(plan: &GitPlan, argv: Vec<String>, cwd: &Path, offline: bo
         Program::Gh => discover_gh(),
     };
     let Some(bin) = bin else {
-        return match plan.program {
+        return Err(match plan.program {
             Program::Git => "ERROR: Git is not installed on this machine. Ask the user to install Git for Windows (or git) and try again.".into(),
             Program::Gh => "ERROR: The GitHub CLI (`gh`) is not installed on this machine. Ask the user to install it and run `gh auth login` themselves, or use `git push` and let them open the pull request.".into(),
-        };
+        });
     };
     let mut cmd = tokio::process::Command::new(&bin);
     jan_process::HostProcessEnv::host_env(&mut cmd);
@@ -2438,12 +2547,17 @@ async fn execute_with(plan: &GitPlan, argv: Vec<String>, cwd: &Path, offline: bo
         LOCAL_TIMEOUT_SECS
     };
     let shown = crate::secrets::redact_secrets(&plan.display());
-    let out = match crate::tools::owned::output_with_timeout(&mut cmd, Duration::from_secs(secs)).await {
-        Err(_) => return format!("ERROR: `{shown}` timed out after {secs}s and was stopped"),
-        Ok(Err(e)) => return format!("ERROR: could not start {}: {e}", plan.program.as_str()),
+    let time = Duration::from_secs(secs);
+    let ran = match most {
+        Some(most) => crate::tools::owned::output_up_to(&mut cmd, time, most).await,
+        None => crate::tools::owned::output_with_timeout(&mut cmd, time).await,
+    };
+    let out = match ran {
+        Err(_) => return Err(format!("ERROR: `{shown}` timed out after {secs}s and was stopped")),
+        Ok(Err(e)) => return Err(format!("ERROR: could not start {}: {e}", plan.program.as_str())),
         Ok(Ok(out)) => out,
     };
-    render_output(&shown, &out, identity.as_ref(), url.as_deref())
+    Ok(Ran { shown, out, identity, url })
 }
 
 /// Nothing the repository's own files can name runs: no hooks, fsmonitor,
@@ -2645,6 +2759,14 @@ pub async fn run(args: &Value, ctx: &crate::tools::ToolContext<'_>) -> String {
         Ok(p) => p,
         Err(e) => return format!("ERROR: git: {e}"),
     };
+    if plan.program == Program::Git && plan.class == GitClass::Read {
+        if let Some(pattern) = path_pattern(&plan.args) {
+            return format!(
+                "ERROR: git: `{pattern}` would be taken as the name of one file: patterns do not work here. \
+                 Name the file or its folder"
+            );
+        }
+    }
     let roots = Roots::from_ctx(ctx);
     let cwd = match resolve_cwd(args.get("cwd").and_then(Value::as_str), &plan, &roots) {
         Ok(c) => c,
@@ -2965,7 +3087,6 @@ mod tests {
             &["clone", "C:/Users/x/secret"],
             &["config", "--global", "user.name", "x"],
             &["config", "core.sshCommand", "calc"],
-            &["config", "user.name", "x"],
             &["diff", "--no-index", "/etc/passwd", "x"],
             &["log", "--output=/tmp/x"],
             &["rebase", "-x", "calc", "main"],
@@ -3727,11 +3848,37 @@ mod tests {
         assert!(CONFIG_OVERRIDES.contains(&("http.sslVerify", "true")));
     }
 
+    /// `git ls-files '*.ts'` said "exit 0, no output" in a project full of them.
+    #[tokio::test]
+    async fn a_pattern_of_paths_is_named_instead_of_finding_nothing() {
+        let args = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        for (line, found) in [
+            ("ls-files *.ts", Some("*.ts")),
+            ("grep -n foo.* -- src *.rs", Some("*.rs")),
+            ("grep -e a* b?", Some("b?")),
+            ("diff -- . :!a.json", Some(":!a.json")),
+            ("log -3 src/*.rs", Some("src/*.rs")),
+            ("log --grep a.*b -S x*y -3", None),
+            ("log --format=%h*%s", None),
+            ("grep a.*b src", None),
+            ("show :/fix.*", None),
+            ("show :0:a.txt", None),
+            ("show HEAD:app/[id]/a.ts", None),
+        ] {
+            assert_eq!(path_pattern(&args(line)), found, "{line}");
+        }
+        let root = scratch_dir("patterns");
+        let ctx = crate::tools::ToolContext::new(&root, &root, &[]);
+        let said = run(&json!({ "args": ["ls-files", "*.ts"] }), &ctx).await;
+        assert!(said.starts_with("ERROR: git: `*.ts` would be taken as the name of one file"), "{said}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn split_git_piece_checks_repo_config() {
         // The null-device split path in handlers/bash.rs must call the same check.
         let src = include_str!("handlers/bash.rs");
-        let at = src.find("Piece::Git { args: argv, dir } =>").expect("split git arm");
+        let at = src.find("async fn host_git_step(").expect("split git step");
         assert!(src[at..at + 1500].contains("check_repo_config"));
         // And that check refuses a planted filter driver in a real repository.
         let Some(bin) = crate::tools::git_native::discover_git() else { return };

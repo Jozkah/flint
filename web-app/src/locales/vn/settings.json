@@ -979,13 +979,14 @@
       },
       "error": "Thao tác thất bại: {{reason}}",
       "headline": {
+        "approval": "Đang chờ bạn phê duyệt",
         "planning": "Đang lập kế hoạch công việc",
         "working": "Đang làm: xong {{done}} trên {{total}} tác vụ",
         "attention_one": "Cần bạn chú ý: {{count}} tác vụ đang chờ bạn",
         "attention_other": "Cần bạn chú ý: {{count}} tác vụ đang chờ bạn",
         "attention_many": "Cần bạn chú ý: {{count}} tác vụ đang chờ bạn",
         "review": "Sẵn sàng để bạn xem xét",
-        "merging": "Đang tổng hợp kết quả",
+        "merging": "Đang chờ các thay đổi được áp dụng",
         "paused": "Đã tạm dừng: xong {{done}} trên {{total}} tác vụ",
         "interrupted": "Đã dừng khi ứng dụng đóng: xong {{done}} trên {{total}} tác vụ",
         "done": "Đã xong tất cả",
@@ -995,6 +996,7 @@
       },
       "progressLabel": "Xong {{done}} trên {{total}} tác vụ",
       "planning": "Đang lập kế hoạch… chờ kế hoạch của bộ điều phối.",
+      "planWaits": "Bộ điều phối xin bạn phê duyệt trong cuộc trò chuyện của nó. Nếu cuộc trò chuyện bị gián đoạn, hãy nhấn “{{action}}” ở đó và nó sẽ hỏi lại.",
       "group": {
         "needsYou": "Cần bạn",
         "working": "Đang làm",
@@ -1016,7 +1018,8 @@
         "skipped": "Đã bỏ qua",
         "resolving": "Đang giải quyết xung đột",
         "verifyBlocked": "Đã xong, nhưng bước kiểm tra không thể quyết định",
-        "waitingSkipped": "Đang chờ {{tasks}}, tác vụ đã bị bỏ qua"
+        "waitingSkipped": "Đang chờ {{tasks}}, tác vụ đã bị bỏ qua",
+        "notStarted": "Không thể bắt đầu"
       },
       "row": {
         "open": "Mở",
@@ -1030,12 +1033,12 @@
       "detailBranch": "Kết quả được gom về {{branch}}",
       "statusWord": {
         "draft": "Đang bắt đầu",
-        "planned": "Đang bắt đầu",
+        "planned": "Đang chờ bạn phê duyệt",
         "approved": "Đang bắt đầu",
         "running": "Đang làm",
         "paused": "Đã tạm dừng",
         "reviewing": "Sẵn sàng để xem xét",
-        "merging": "Đang hợp nhất",
+        "merging": "Sẵn sàng để xem xét",
         "done": "Xong",
         "failed": "Thất bại",
         "cancelled": "Đã hủy",
@@ -1060,13 +1063,16 @@
           "noOutput": "Chưa ghi gì cả.",
           "stoppedPlain": "Đã dừng mà chưa hoàn tất.",
           "finishedNoFiles": "Đã xong mà không thay đổi tệp nào.",
+          "checkFailed": "Không vượt qua bước kiểm tra.",
           "working_one": "Đang thực hiện: đã làm {{count}} bước.",
           "working_other": "Đang thực hiện: đã làm {{count}} bước.",
           "working_many": "Đang thực hiện: đã làm {{count}} bước.",
           "starting": "Vừa mới bắt đầu.",
           "conflict": "Đã xong, nhưng thay đổi của nó xung đột với những gì các tác vụ khác đã viết.",
           "waiting": "Đang chờ {{tasks}} hoàn tất trước.",
+          "notStarted": "Không thể bắt đầu.",
           "queued": "Sẽ bắt đầu ngay khi có chỗ.",
+          "planned": "Sẽ bắt đầu khi bạn phê duyệt kế hoạch.",
           "needsInput": "Đã tạm dừng: nó đã hỏi bạn một câu.",
           "needsApproval": "Đã tạm dừng: cần bạn phê duyệt để tiếp tục.",
           "skipped": "Đã bỏ qua.",
@@ -1099,6 +1105,7 @@
         },
         "next": {
           "retry": "Hãy thử lại và cho nó biết cần làm khác đi thế nào.",
+          "start": "Hãy thử lại. Nếu vẫn không được, lý do ở trên cho biết điều gì đang cản trở.",
           "conflict": "Mở cuộc trò chuyện và yêu cầu nó làm lại dựa trên kết quả mới nhất, hoặc bỏ qua.",
           "open": "Nó đã hết lượt thử. Hãy mở cuộc trò chuyện để xem nó bị kẹt ở đâu, hoặc bỏ qua.",
           "answer": "Mở cuộc trò chuyện và trả lời câu hỏi của nó.",
@@ -1206,6 +1213,7 @@
         "fix": "Tự động sửa",
         "retry": "Chạy lại kiểm tra",
         "reviewAnyway": "Vẫn xem xét",
+        "proposeAnyway": "Vẫn tạo đề xuất",
         "reviewWarning": "Kiểm tra cuối cùng thất bại. Hãy xem xét các thay đổi với điều đó trong đầu."
       },
       "recheck": {

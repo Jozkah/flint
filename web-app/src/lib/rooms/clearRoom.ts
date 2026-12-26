@@ -25,7 +25,7 @@ export const clearsScratch = (scope: ClearScope): boolean => scope === 'everythi
  * workspace to delete, and the transcript is already gone by now.
  */
 export async function clearRoomScratch(roomId: string): Promise<void> {
-  useToolApprovalRequests.getState().clearPendingForThread(roomId, { notify: false })
+  useToolApprovalRequests.getState().clearPendingForThread(roomId)
   try {
     const dataFolder = await getServiceHub().app().getJanDataFolder()
     if (!dataFolder) return

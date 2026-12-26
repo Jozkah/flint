@@ -47,7 +47,6 @@ const base = {
   fileDiffs: [],
   openToolPath: vi.fn(),
   workspacePath: '/proj',
-  applyFolders: [],
   sandboxApply: undefined,
   displayToolPath: (p: string) => p,
   resolveToolPath: vi.fn((p: string) => ({ kind: 'sandbox', rel: p })),

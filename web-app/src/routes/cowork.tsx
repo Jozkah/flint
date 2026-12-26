@@ -2,6 +2,7 @@ import { promptReplaceModels } from '@/hooks/useModelReplacePrompt'
 import { modelKey, unavailableModels } from '@/lib/modelReplace'
 import { markConversationOpened } from '@/lib/messageEntry'
 import { useRemoteComposer } from '@/lib/remote/composer'
+import { docsFromPhone } from '@/lib/remote/queuedSend'
 import { AgentBrowserWindow } from '@/containers/AgentBrowserWindow'
 import { BrowserVerifyPanel } from '@/containers/BrowserVerifyPanel'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -45,6 +46,7 @@ import { PageHeaderRow } from '@/containers/PageHeaderRow'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { selectionForThreadModel } from '@/hooks/useConversationPane'
 import { useModelCapabilities } from '@/hooks/useModelCapabilities'
+import { planningCapabilities } from '@/lib/runningWindow'
 import { useAutoScroll } from '@/hooks/useAutoScroll'
 import { useCoworkActiveWork, type WorkKind } from '@/hooks/useCoworkActiveWork'
 import { DirectEditConfirmDialog } from '@/containers/dialogs/DirectEditConfirmDialog'
@@ -55,7 +57,8 @@ import { CoworkPinnedProgress } from '@/containers/CoworkPinnedProgress'
 import { CoworkSessionDetails } from '@/containers/CoworkSessionDetails'
 import { usePrompt } from '@/hooks/usePrompt'
 import { type PromptSnapshotRef } from '@/lib/providerFetch'
-import { type SubmittedFile } from '@/lib/coworkAttachments'
+import { ATTACHMENTS_ONLY, type SubmittedFile } from '@/lib/coworkAttachments'
+import type { Attachment } from '@/types/attachment'
 import { useChatAttachments } from '@/hooks/useChatAttachments'
 import {
   NO_SESSION,
@@ -89,6 +92,7 @@ import {
   recoveryHidden,
   } from '@/lib/coworkWorktrees'
 import { useSkills } from '@/hooks/useSkills'
+import { useWaitAtMost } from '@/hooks/useWaitAtMost'
 import {
   accessOf,
   effectiveAccess,
@@ -98,6 +102,7 @@ import { useDirectEditGrants } from '@/hooks/useDirectEditGrants'
 import { type ContextAccounting, type InstructionFile } from '@/lib/coworkReadiness'
 import { CoworkChatTransport } from '@/lib/coworkTransport'
 import { runCoworkRequest, type RunRequestArgs } from '@/lib/cowork/run/runRequest'
+import { contextIsResizable } from '@/lib/knownContextWindow'
 import {
   useCoworkWorktrees,
   type WorktreeRecord,
@@ -105,6 +110,7 @@ import {
 import { useAutoSessionWorktree } from '@/hooks/useAutoSessionWorktree'
 import { type RunOutcome } from '@/lib/coworkRunner'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
+import { useMessageQueue } from '@/stores/message-queue-store'
 import {
   allowedRemoteModes,
   serverPageMode,
@@ -148,6 +154,13 @@ function CoworkRoute() {
 }
 
 /** Same shape the other Cowork surfaces use; kept local, as they do. */
+
+/** A folder that cannot be read in this time does not hold a message up. */
+const FOLDER_READ_LIMIT_MS = 5_000
+/** A worktree that nobody is setting up is not coming. */
+const WORKTREE_LIMIT_MS = 10_000
+/** That of a large repository takes a while. */
+const WORKTREE_SETUP_LIMIT_MS = 180_000
 
 /** Stable empty lane, so a session with no run does not re-render per write. */
 const NO_LIVE_TURNS: CoworkTurn[] = []
@@ -196,9 +209,11 @@ export function CoworkPage() {
   // By session: the sink reports which session a dispatch was for, and a
   // snapshot from one session's run must not be stamped on another's reply.
   const lastSnapshotRef = useRef<Record<string, PromptSnapshotRef>>({})
-  const modelCapabilities = useModelCapabilities(
-    selectedModel as never,
-    selectedProvider as never
+  const providerInUse = modelProviders.find((p) => p.provider === selectedProvider)
+  const modelCapabilities = planningCapabilities(
+    useModelCapabilities(selectedModel as never, providerInUse as never),
+    null,
+    providerInUse
   )
 
   // Same selector as `viewedModel` above: one subscription, one name.
@@ -366,7 +381,11 @@ export function CoworkPage() {
   const [instructionFiles, setInstructionFiles] = useState<InstructionFile[]>(
     []
   )
-  const { skills: availableSkills, enabled: enabledSkills } = useSkills(folder)
+  const {
+    skills: availableSkills,
+    enabled: enabledSkills,
+    awaitsList: awaitsSkills,
+  } = useSkills(folder)
   const composerPrompt = usePrompt((s) => s.prompt)
   /**
    * How many tools the last run advertised.
@@ -500,6 +519,7 @@ export function CoworkPage() {
     skillRoots,
     janDataFolder,
     rescanCompat,
+    awaitsScan,
     sessionDetailsSummary,
     browserReports,
     referenceSources,
@@ -594,14 +614,13 @@ export function CoworkPage() {
     handleScroll: handleReasoningScroll,
     forceScrollToBottom: forceScrollReasoningToBottom,
   } = useAutoScroll()
-  useCoworkFolderScans({
+  const { awaitsFolder } = useCoworkFolderScans({
     setSubagentDefs,
     folder,
     setGitBranch,
     setTooling,
     setInstructionFiles,
     setProjectInstructions,
-    sessionIdRef,
     serviceHub,
     instructionsVersion,
   })
@@ -666,6 +685,7 @@ export function CoworkPage() {
     showPromptSnapshot,
     sandboxApply,
     directEditFacts,
+    awaitsGrant,
   } = useCoworkEditAuthority({
     session,
     git,
@@ -739,11 +759,6 @@ export function CoworkPage() {
         delete next[sid]
         return next
       })
-      // The run ended to take this folder: carry on in a new one with it.
-      if (restartAfterFolderRef.current[sid]) {
-        delete restartAfterFolderRef.current[sid]
-        void runRequestRef.current(null)
-      }
       return
     }
     const choice = pendingAccess[sid]
@@ -884,22 +899,58 @@ export function CoworkPage() {
   const runRequestRef = useRef(runRequest)
   runRequestRef.current = runRequest
 
+  // What is sent the moment the session opens waits for what a run needs: the right
+  // to edit, and what the folder, its skills and the saved agents say. The task of a
+  // campaign began without the project's own instructions otherwise, and a message
+  // typed at once was answered with "the folder is read-only".
+  const opened = `${session?.id} ${folder}`
+  const reading = useWaitAtMost(
+    awaitsFolder || awaitsScan || awaitsSkills,
+    FOLDER_READ_LIMIT_MS,
+    opened
+  )
+  // One that is not coming back by itself, as after a restart, is not waited for.
+  const awaitsWorktree = useWaitAtMost(
+    access === 'managed-worktree' && effective.destination !== 'managed',
+    WORKTREE_LIMIT_MS,
+    opened
+  )
+  const settingUp = useWaitAtMost(autoWorktree.settingUp, WORKTREE_SETUP_LIMIT_MS, opened)
+  const opening = reading || awaitsGrant || awaitsWorktree || settingUp
+  /** Into the queue of this session, from where it is sent once it can be. */
+  const queueHere = (
+    sid: string,
+    text: string,
+    files: SubmittedFile[],
+    docs: Attachment[],
+    held = false
+  ) =>
+    useMessageQueue.getState().enqueue(sid, {
+      id: crypto.randomUUID(),
+      text,
+      createdAt: Date.now(),
+      held,
+      ...(files.length + docs.length > 0 ? { attachments: { files, docs } } : {}),
+      ...(opening && { opening }),
+    })
   const handleSubmit = (
     text: string,
     files?: SubmittedFile[],
-    onRefused?: () => void
+    onRefused?: () => void,
+    /** Its documents, where the composer may hold those of the next message. */
+    given?: Attachment[]
   ) => {
     // Read the staged documents now: the composer clears them as soon as this
     // returns.
     const sid = session?.id
-    const docs = sid
-      ? useChatAttachments
-          .getState()
-          .getAttachments(sid)
-          .filter((a) => a.type === 'document')
-      : []
+    const staged = sid ? useChatAttachments.getState().getAttachments(sid) : []
+    const docs = given ?? staged.filter((a) => a.type === 'document')
+    if (sid && opening) {
+      queueHere(sid, text, files ?? [], docs)
+      return
+    }
     const hasFiles = docs.length > 0 || (files?.length ?? 0) > 0
-    const body = text.trim() || !hasFiles ? text : 'Please look at the attached file(s).'
+    const body = text.trim() || !hasFiles ? text : ATTACHMENTS_ONLY
     void runRequest(
       body,
       undefined,
@@ -908,8 +959,32 @@ export function CoworkPage() {
       onRefused
     )
   }
-  // A paired phone's message to the session in view takes the same path.
-  useRemoteComposer('cowork', session?.id, handleSubmit)
+  // A run ended to take the folder picked for it: carry on in a new one with it,
+  // once that may be edited.
+  useEffect(() => {
+    const sid = session?.id
+    if (!sid || running || opening || pendingFolder[sid]) return
+    if (!restartAfterFolderRef.current[sid]) return
+    delete restartAfterFolderRef.current[sid]
+    void runRequestRef.current(null)
+  }, [session?.id, running, opening, pendingFolder])
+  // A paired phone's message to the session in view takes the same path. It has
+  // no composer to go back to when it is refused, so it waits in the queue then:
+  // behind a run that is in the way, else for the user.
+  useRemoteComposer('cowork', session?.id, (text, files = []) => {
+    if (!session) return
+    // Taken back as soon as this returns.
+    const docs = docsFromPhone(session.id)
+    if (opening) queueHere(session.id, text, files, docs)
+    else {
+      handleSubmit(
+        text,
+        files,
+        () => queueHere(session.id, text, files, docs, !useCoworkRun.getState().runs[session.id]),
+        docs
+      )
+    }
+  })
   // A widget's button sends its prompt as the user's next message, once the
   // run in view has ended.
   const widgetBusyRef = useRef(false)
@@ -947,6 +1022,7 @@ export function CoworkPage() {
     handleRegenerate,
     respondAsk,
     compactNow,
+    growContextNow,
     compacting,
     slashBuiltins,
     currentRunId,
@@ -958,6 +1034,7 @@ export function CoworkPage() {
     selectedModel,
     selectedProvider,
     modelCapabilities,
+    serviceHub,
     t,
     runRequestRef,
     handleSubmit: stableSubmit,
@@ -979,6 +1056,7 @@ export function CoworkPage() {
     phoneStrip,
   } = useCoworkViewState({
     running,
+    opening,
     session,
     runRequestRef,
     transcriptRef,
@@ -1287,6 +1365,9 @@ export function CoworkPage() {
   runRequestRef={runRequestRef}
   runError={runError}
   compactNow={compactNow}
+  growContextNow={
+    contextIsResizable(selectedProvider) ? growContextNow : undefined
+  }
   compacting={compacting}
   sidePaneIdRef={sidePaneIdRef}
   paneSessionIdRef={paneSessionIdRef}
@@ -1420,7 +1501,6 @@ export function CoworkPage() {
             fileDiffs={fileDiffs}
             openToolPath={openToolPath}
             workspacePath={workspacePath}
-            applyFolders={applyFolders}
             sandboxApply={sandboxApply}
             displayToolPath={displayToolPath}
             resolveToolPath={resolveToolPath}

@@ -2,7 +2,7 @@ import {
   buildContinuationMessages,
   continuationStrategy,
 } from '@/lib/chat/transport/continuation'
-import { budgetMcpTools } from '@/lib/mcp-orchestrator/tool-budget'
+import { budgetMcpTools, takeHeldTool } from '@/lib/mcp-orchestrator/tool-budget'
 import { useMCPServers } from '@/hooks/useMCPServers'
 import { hasAgentToolImages } from '@/lib/toolOutputImages'
 import { pluginInventoryLine } from '@/lib/pluginInventory'
@@ -45,13 +45,14 @@ import {
   userMessageText,
   withPromptContext,
 } from '@/lib/ccContextHooks'
-import { fetchServerWindow, resolveServerWindowHeaders } from '@/lib/serverWindow'
+import { parseServerContextLimit, serverReportedLimit } from '@/lib/contextLimitRecovery'
+import { learnServerLimit, serverRunningWindow } from '@/lib/runningWindow'
+import { isOllamaProvider, shouldNoticeOllamaTruncation } from '@/lib/ollamaWindow'
 import {
-  fetchOllamaWindow,
-  isOllamaProvider,
-  shouldNoticeOllamaTruncation,
-} from '@/lib/ollamaWindow'
-import { knownContextWindowDetail } from '@/lib/knownContextWindow'
+  guessIsPlannedFor,
+  knownContextWindowDetail,
+  statedContextWindow,
+} from '@/lib/knownContextWindow'
 import { useUsageStats } from '@/stores/usage-stats-store'
 import { useGeneralSetting } from '@/hooks/useGeneralSetting'
 import { fallbackRef, resolveFallbackChain, shouldFallback } from '@/lib/fallbackChain'
@@ -72,14 +73,20 @@ import {
   type Tool,
   type LanguageModelUsage,
   InvalidToolInputError,
+  NoSuchToolError,
 } from 'ai'
 import { repairToolArgs } from './toolCallRepair'
 import { streamCutOff } from './streamFinish'
 import { createIdleWatchdog, STREAM_IDLE_TIMEOUT_MS, streamIdleMessage } from './streamIdle'
-import { ReasoningLoopGuard } from './reasoningLoopGuard'
 import { recordMemoryUses } from './memoryUses'
 import { getServiceHub, useServiceStore } from '@/hooks/useServiceHub'
 import { DISPATCH_PARAM_KEY, ModelFactory } from './model-factory'
+import { ABANDONED_CALL, attend } from './model/attendModel'
+import { DEFAULT_PATIENCE_MS } from './model/patientModel'
+import { patientFor, reviving } from './model/patientFor'
+import { mostTools } from './model/refusedDefinitions'
+import { explainMissingModel } from './model/missingModel'
+import { explainRefusedTools, noteToolsRefused, toolsRefused } from './model/refusedTools'
 import { resolveThreadModelSelection } from '@/hooks/useConversationPane'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useAssistant } from '@/hooks/useAssistant'
@@ -88,6 +95,7 @@ import { useAgentToolsConfig } from '@/hooks/useAgentToolsConfig'
 import { SHELL_TOOL_NAME } from '@/lib/agentTools'
 import { useChatShell } from '@/hooks/useChatShell'
 import { routeRefusedToolCalls } from '@/lib/disabledToolCalls'
+import { MIN_REPLY_RESERVE } from '@/lib/coworkBudget'
 import { subagentGuide } from '@/lib/coworkPrompt'
 import { truncateStaleWidgetCode } from '@/lib/visualize/history'
 import { errorText } from '@/lib/errorText'
@@ -142,6 +150,7 @@ import {
 } from './context-manager'
 import {
   estimateHistoryTokens,
+  isContextLengthError,
   resolveAutoCompact,
   ASSUMED_WINDOW_TOKENS,
   DEFAULT_KEEP_RECENT,
@@ -162,6 +171,7 @@ import {
 } from '@/lib/chat/transport/compaction'
 import {
   getCompactionPolicy,
+  replyCapWithin,
   replyReserve,
   DEFAULT_COMPACTION_POLICY,
   compactThresholdFor,
@@ -169,11 +179,16 @@ import {
 import { toolsForWindow } from '@/lib/leanTools'
 import {
   chatGroupsToOffer,
+  fitChatTools,
   recordChatHeldGroups,
   splitChatTools,
+  type ChatToolGroupId,
   type ChatToolSplit,
 } from '@/lib/chatToolGroups'
-import { SMALL_CONTEXT_MEMORY_CHARS, smallContextActive } from '@/lib/smallContext'
+import { formatMcpInstructions, mcpInstructionRoom } from '@/lib/mcpInstructions'
+import type { ServerSummary } from '@/services/mcp/types'
+import { SMALL_CONTEXT_MEMORY_CHARS, smallContextActive, smallWindowOf } from '@/lib/smallContext'
+import { ROOM_TO_WORK, roomForTools } from '@/lib/toolRoom'
 import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
 import {
   chatAwaitsTools,
@@ -202,7 +217,7 @@ import { mergeRequestParams } from '@/lib/chat/transport/requestParams'
 import { withModelLimits } from '@/lib/modelLimits'
 import { recordGeneration } from '@/stores/engine-activity-store'
 import { canRecoverFromOverflow, sendMessagesCore } from '@/lib/chat/transport/overflowRecovery'
-import { isValidToolName, normalizeToolInputSchema, normalizeToolSet } from '@/lib/chat/transport/toolSchema'
+import { isValidToolName, normalizeToolInputSchema } from '@/lib/chat/transport/toolSchema'
 import {
   BUILTIN_WEB_TOOLS,
   recordMcpSet,
@@ -230,6 +245,7 @@ import {
   coalesceMessagesForAlternation,
   hasGenuineUserQuery,
   extractLatestUserText,
+  failingStream,
   prependContinuationToUIStream,
 } from '@/lib/chat/transport/messageShaping'
 import {
@@ -345,6 +361,8 @@ type SendOptions = {
   chatId: string
   messages: UIMessage[]
   abortSignal: AbortSignal | undefined
+  /** The stopped reply this request goes on with, through every try of it. */
+  continuing?: ContinuationContent & { newTurn: boolean }
 } & {
   trigger: 'submit-message' | 'regenerate-message'
   messageId: string | undefined
@@ -453,11 +471,91 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     return this.toolServers.get(toolName)
   }
   /**
+   * What a request with `messages` sends of `tools`. MCP tools beyond a share of
+   * the window are held behind `mcp_find_tools` instead of making the request
+   * impossible.
+   */
+  protected toolsThatFit(
+    tools: Record<string, Tool>,
+    windowTokens: number,
+    messages: UIMessage[]
+  ): Record<string, Tool> {
+    const { selectedProvider, selectedModel } = this.getModelSelection()
+    // Weighed with what every server says, so that the choice does not hang on the last one.
+    this.serversOffered = null
+    const sent = budgetMcpTools(
+      tools,
+      (name) => this.mcpServerOf(name),
+      this.threadId ?? '',
+      windowTokens,
+      messages,
+      {
+        routed: useMCPServers.getState().settings.enableSmartToolRouting,
+        most: mostTools(
+          useModelProvider.getState().getProviderByName(selectedProvider),
+          selectedModel?.id ?? ''
+        ),
+        prompt: () => estimateTokens(this.buildSystemPrompt(messages) ?? ''),
+        upTo: Math.floor((windowTokens - ROOM_TO_WORK) / this.seenRatio()),
+      }
+    )
+    this.serversOffered = new Set(Object.keys(sent).map((name) => this.mcpServerOf(name)))
+    return sent
+  }
+  /**
    * Whether this transport compacts a conversation at the threshold itself.
    * Cowork compacts in its run loop, where the summary is persisted, and turns
    * this off so a request is never compacted twice.
    */
   protected compactsAtThreshold = true
+  /**
+   * Set for a run that sums its own conversation up. Nothing is left out of it
+   * here: the model would not know that it had done it, and do it again.
+   */
+  sumsUpItself = false
+  /**
+   * The model the last request went to. `standsIn`: one of the fallback models,
+   * because the chosen one was down. Its window is its own.
+   */
+  askedOf: { provider: string; baseUrl: string; model: string; standsIn: boolean } | null = null
+  /** The request in flight goes to a fallback model. */
+  private standsIn = false
+
+  /**
+   * Whether a request goes without tools where the server refuses them. Cowork
+   * turns this off: an agent without tools only tells of work it never did.
+   */
+  protected goesOnWithoutTools = true
+
+  /**
+   * Whether a reply with nothing in it is asked for again. Cowork turns this
+   * off: its run sees to that itself, with a word that stays in the history.
+   */
+  protected asksForWords = true
+
+  /**
+   * Whether a message of the user's that was never answered still goes with the
+   * next one. Cowork turns this on, where it is the task.
+   */
+  protected keepsUnanswered = false
+
+  /** The server and model the last request offered tools to, if it did. */
+  private toolsWentTo: { baseUrl: string | undefined; modelId: string } | null = null
+
+  /**
+   * The window the engine or server said it runs the model in, when the last
+   * request was built. Null when only a setting, a list or a guess is known.
+   */
+  runningWindow: number | null = null
+
+  /** The request about to be built goes to a small window: a transport that keeps its own tool set can cut it down here. */
+  protected fitSmallWindow(messages: UIMessage[], windowTokens: number): void {
+    void messages
+    void windowTokens
+  }
+
+  /** How long a model server that is down is waited for. */
+  protected patienceMs = DEFAULT_PATIENCE_MS
 
   /**
    * Whether a length refusal of this request would be compacted and sent
@@ -482,6 +580,15 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    */
   lastPreflightRefusal: Error | null = null
   private contextEstimate = new ContextEstimate()
+  private estimateKey = ''
+  /** How many tokens the model's server counts for one that this app estimates. */
+  estimateRatio(): number {
+    return this.contextEstimate.ratio(this.estimateKey)
+  }
+  /** The same without slack: what the last requests really came to. */
+  protected seenRatio(): number {
+    return this.contextEstimate.seen(this.estimateKey)
+  }
   /** A compaction this request made, announced on its reply's metadata. */
   private announcedCompaction: CompactionRecord | null = null
   /**
@@ -525,6 +632,10 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   private sentCompaction: CompactionRecord | null = null
   /** HTTP status of the failure `onError` last reported, for the fallback decision. */
   private lastFailureStatus: number | undefined
+  /** What the last request failed with, as the provider's layer raised it. */
+  lastFailure: unknown
+  /** The next request has a fallback model behind it. */
+  private hasFallback = false
   /** One a failed attempt made, for the retry's reply to announce. */
   private carriedCompaction: CompactionRecord | null = null
   public model: LanguageModel | null = null
@@ -538,11 +649,15 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   protected delegationNames: string[] = []
   /** Tools held back from the request being built (`lib/chatToolGroups.ts`). */
   private heldChatTools: ChatToolSplit<Tool>['held'] = []
+  /** The tool groups the last request in a small window offered. */
+  private chatGroupsOffered: ReadonlySet<ChatToolGroupId> | undefined
   private toolsCacheKey: string | null = null
   /** Kept until the set changes again, so the prompt prefix stays stable. */
   private mcpChangeText: string | null = null
   protected mcpStartingText: string | null = null
-  protected mcpInstructionsText: string | null = null
+  protected mcpInstructions: ServerSummary[] = []
+  /** The servers with a tool on offer; null before that is worked out. */
+  private serversOffered: ReadonlySet<string | undefined> | null = null
   // Smart tool routing selects tools from the latest user message, which would
   // change the tool set (and thus the cached prompt prefix) every turn. Freeze
   // the routed set for the thread's lifetime so the prefix stays stable;
@@ -571,6 +686,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   protected memorySelection: ScopedMemoryRetrieved | null = null
   /** Small-context mode is on for the request being built (`lib/smallContext.ts`). */
   protected smallContext = false
+  /** The window that request is planned for; 0 where nobody knows it. */
+  private plannedWindow = 0
+  /** The window the prompt has to be short for; null where there is room enough. */
+  protected get smallWindow(): number | null {
+    return this.smallContext ? this.plannedWindow : null
+  }
   /** Tokens small-context mode saved on the request being built (prompt and tool schemas). */
   protected smallContextSaved: number | (() => number) = 0
   /**
@@ -846,6 +967,13 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     )
   }
 
+  /** The most a reply may run to, as the model's entry or the assistant says. */
+  replyCap(): number | undefined {
+    const params = this.getActiveInferenceParams()
+    const cap = Number(params.max_output_tokens ?? params.max_tokens ?? NaN)
+    return Number.isNaN(cap) ? undefined : cap
+  }
+
   private getAssistantInferenceParams(): Record<string, unknown> {
     const thread = this.threadId
       ? useThreads.getState().threads[this.threadId]
@@ -923,6 +1051,26 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    */
   protected chatShellWithheld(): boolean {
     return this.appliesChatToolGating() && !useChatShell.getState().shellEnabled
+  }
+
+  /** Holds back what a small window has no room for of the app's own tools. */
+  private fitChatTools(windowTokens: number, messages: UIMessage[]): void {
+    const prompt = estimateTokens(this.buildSystemPrompt(messages) ?? '')
+    const fitted = fitChatTools(
+      { tools: this.tools, held: this.heldChatTools, heldGroups: [] },
+      messages,
+      {
+        tiny: smallWindowOf('always', windowTokens) === 'tiny',
+        room: roomForTools(Math.floor(windowTokens / this.estimateRatio()), prompt),
+        most: Math.floor((windowTokens - ROOM_TO_WORK) / this.seenRatio()) - prompt,
+        before: this.chatGroupsOffered,
+      },
+      (name) => this.toolServers.has(name)
+    )
+    this.tools = fitted.tools as Record<string, Tool>
+    this.heldChatTools = fitted.held
+    this.chatGroupsOffered = fitted.offered
+    recordChatHeldGroups(this.threadId, fitted.heldGroups, fitted.hasRoomFor)
   }
 
   /** Tools this surface holds back from the request, for the context popover. */
@@ -1189,7 +1337,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       get lastUserMessage() { return self.lastUserMessage },
       get hasDocuments() { return self.hasDocuments },
       get ragFeatureAvailable() { return self.ragFeatureAvailable },
-      get modelSupportsTools() { return self.modelSupportsTools },
       get model() { return self.model },
       get routerModel() { return self.routerModel },
       set routerModel(v) { self.routerModel = v },
@@ -1211,11 +1358,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       set frozenRoutedSig(v) { self.frozenRoutedSig = v },
       get mcpStartingText() { return self.mcpStartingText },
       set mcpStartingText(v) { self.mcpStartingText = v },
-      get mcpInstructionsText() { return self.mcpInstructionsText },
-      set mcpInstructionsText(v) { self.mcpInstructionsText = v },
+      get mcpInstructions() { return self.mcpInstructions },
+      set mcpInstructions(v) { self.mcpInstructions = v },
       get mcpChangeText() { return self.mcpChangeText },
       set mcpChangeText(v) { self.mcpChangeText = v },
       getModelSelection: () => self.getModelSelection(),
+      offersTools: () => self.offersTools(),
       chatShellWithheld: () => self.chatShellWithheld(),
       recordMcpSet: (advertised, listed) => self.recordMcpSet(advertised, listed),
     }
@@ -1234,8 +1382,17 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   }
 
   protected mcpPromptNotes(): string[] {
+    const small = this.smallWindow
+    const instructions =
+      small === null
+        ? formatMcpInstructions(this.mcpInstructions)
+        : formatMcpInstructions(
+            // Of no use while none of the server's tools is on offer.
+            this.mcpInstructions.filter((s) => this.serversOffered?.has(s.name) ?? true),
+            mcpInstructionRoom(small)
+          )
     // The instructions change least, so they come first.
-    return [this.mcpInstructionsText, this.mcpChangeText, this.mcpStartingText].filter(
+    return [instructions, this.mcpChangeText, this.mcpStartingText].filter(
       (s): s is string => typeof s === 'string' && s.length > 0
     )
   }
@@ -1258,6 +1415,9 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       typeof content === 'string' ? { text: content } : content
     this.continueFromContent =
       normalized.text || normalized.reasoning ? normalized : null
+    // Asked for by the person, so by the model they have chosen now. The run
+    // that was stopped may have been stopped for its model.
+    this.runModel = undefined
   }
 
   /**
@@ -1399,8 +1559,10 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     } catch {
       // Defaults: a compaction was asked for either way.
     }
+    // Step by step, as they are sent: the summary is found again by the id of
+    // the step it ends at, and a long reply can be cut within.
     const { history, stale } = applyChatCompaction(
-      messages,
+      splitAssistantToolWaves(messages),
       readChatCompaction(threadId)
     )
     if (stale) writeChatCompaction(threadId, null)
@@ -1445,17 +1607,16 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     const selection = this.getModelSelection()
     const modelId = selection.selectedModel?.id
     if (!modelId || isAcpProvider(selection.selectedProvider)) return null
+    const provider = useModelProvider.getState().getProviderByName(selection.selectedProvider)
     let model = this.model
     if (!model) {
-      const provider = useModelProvider
-        .getState()
-        .getProviderByName(selection.selectedProvider)
       if (!provider) return null
       model = await ModelFactory.createModel(modelId, provider, {})
     }
     return askSideQuestion({
       model,
       modelId,
+      window: statedContextWindow(selection.selectedModel, provider),
       session: threadId,
       messages,
       question,
@@ -1476,9 +1637,28 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     // refresh, context measuring, compaction) can take seconds. Stop ends the
     // wait at once; a stream that still arrives afterwards is cancelled, which
     // also ends its request at the server.
-    return untilAborted(this.prepareAndSend(options), options.abortSignal, (stream) => {
+    const cancel = (stream: ReadableStream<UIMessageChunk>) => {
       void stream.cancel().catch(() => {})
-    })
+    }
+    const partial = this.continueFromContent
+    if (!partial) {
+      return untilAborted(this.prepareAndSend(options), options.abortSignal, cancel)
+    }
+    // Taken now, for this request and every try of it. Left for the first one
+    // to use up, a second try started the reply over, and a request that failed
+    // before that put the old reply into the next message.
+    this.continueFromContent = null
+    const continuing = { ...partial, newTurn: false }
+    const sent = untilAborted(
+      this.prepareAndSend({ ...options, continuing }),
+      options.abortSignal,
+      cancel
+    )
+    // An external agent answers the whole message again.
+    if (isAcpProvider(this.getModelSelection().selectedProvider)) return sent
+    return sent
+      .catch((error: unknown) => failingStream(error))
+      .then((stream) => prependContinuationToUIStream(stream, continuing))
   }
 
   private async prepareAndSend(
@@ -1587,11 +1767,33 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         get compactsAtThreshold() { return self.compactsAtThreshold },
         get overflowRetry() { return self.overflowRetry },
         set overflowRetry(v) { self.overflowRetry = v },
+        leaveToolsOut: () => self.leaveToolsOut(),
         sendWithFallback: (o) => self.sendWithFallback(o),
         getActiveInferenceParams: () => self.getActiveInferenceParams(),
       },
       options
     )
+  }
+
+  /** Whether the model of the next request may be offered tools. */
+  private offersTools(): boolean {
+    const { selectedModel, selectedProvider } = this.getModelSelection()
+    const able =
+      (selectedModel?.capabilities?.includes('tools') ?? this.modelSupportsTools) ||
+      threadToolsGranted(this.threadId)
+    if (!able || !this.goesOnWithoutTools) return able
+    const baseUrl = useModelProvider.getState().getProviderByName(selectedProvider)?.base_url
+    return !toolsRefused({ baseUrl, modelId: selectedModel?.id ?? '' })
+  }
+
+  /** See `OverflowRecoveryHost.leaveToolsOut`. The user is told once. */
+  private leaveToolsOut(): boolean {
+    const server = this.toolsWentTo
+    if (!server) return false
+    if (noteToolsRefused(server)) {
+      toast.info(i18n.t('chat:transport.toolsLeftOut', { model: server.modelId }))
+    }
+    return true
   }
 
   private async sendWithFallback(
@@ -1638,6 +1840,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       ) {
         next = moved.index
         this.turnModel = chain[next - 1]
+        this.standsIn = true
         currentProvider = chain[next - 1].selectedProvider
       } else {
         primaryDown.delete(threadKey)
@@ -1653,6 +1856,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       this.lastFailureStatus = undefined
       const held: UIMessageChunk[] = []
       let reader: ReadableStreamDefaultReader<UIMessageChunk> | undefined
+      this.hasFallback = chain[next] !== undefined
       try {
         const stream = await this.sendOnce(options)
         reader = stream.getReader()
@@ -1725,6 +1929,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       next++
       this.carriedCompaction = this.sentCompaction ?? this.carriedCompaction
       this.turnModel = target
+      this.standsIn = true
       currentProvider = target.selectedProvider
       // Entries of threads that never send again would otherwise stay forever.
       if (primaryDown.size > 100) {
@@ -1750,7 +1955,9 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       // message) starts from the chosen model again. The stream built above
       // reads nothing from here, so it stays on the model that answered it.
       this.turnModel = original
+      this.standsIn = false
       this.carriedCompaction = null
+      this.hasFallback = false
     }
   }
 
@@ -1807,8 +2014,16 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     const providerId = selection.selectedProvider
     const effectiveProviderName = providerId
     const provider = useModelProvider.getState().getProviderByName(providerId)
+    const hasFallback = this.hasFallback
+    this.lastFailure = undefined
     if (!this.serviceHub || !modelId || !provider) {
       throw new Error(i18n.t('chat:transport.serviceUnavailable'))
+    }
+    this.askedOf = {
+      provider: providerId,
+      baseUrl: provider.base_url ?? '',
+      model: modelId,
+      standsIn: this.standsIn,
     }
 
     this.lastUserMessage = extractLatestUserText(options.messages)
@@ -1901,14 +2116,25 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         slotParams:
           providerId === 'llamacpp' ? this.slotParams(threadId) : undefined,
       })
-      this.model = await this.createModelOrAbort(
-        modelId,
-        updatedProvider ?? provider,
-        mergedParams,
-        providerId,
-        options.abortSignal,
-        requestId
-      )
+      // The cap goes out with the request, once the window it has to fit is
+      // known. Among these it would overrule that one.
+      for (const key of ['max_output_tokens', 'max_tokens']) {
+        if (Number(mergedParams[key]) > 0) delete mergedParams[key]
+      }
+      const create = (signal: AbortSignal | undefined) =>
+        this.createModelOrAbort(
+          modelId,
+          updatedProvider ?? provider,
+          mergedParams,
+          providerId,
+          signal,
+          requestId
+        )
+      this.model = patientFor(await create(options.abortSignal), provider, {
+        forMs: this.patienceMs,
+        fallback: hasFallback,
+        revive: reviving(modelId, updatedProvider ?? provider, create),
+      })
       useAppState.getState().updateLoadingModel(false)
       useAppState.getState().updateThreadLoadingModel(threadId, false)
       useAppState.getState().updateModelLoadProgress(undefined)
@@ -1954,13 +2180,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     if (ccContext.interrupted) {
       throw new Error(i18n.t('chat:transport.promptHooksStopped'))
     }
-    const maxOutputTokens: number | undefined = (() => {
-      const raw = inferenceParams.max_output_tokens ?? inferenceParams.max_tokens
-      if (raw === undefined || raw === null) return undefined
-      const n = typeof raw === 'number' ? raw : Number(raw)
-      return isNaN(n) ? undefined : n
-    })()
-
     // Zero means "not known", never "a window with no room in it". It reaches
     // `effectiveContextWindow` and then the `> 0` guard below, which is what
     // lets an undiscoverable window still dispatch: Flint's own budgets still
@@ -1979,28 +2198,27 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       } catch {
         // The router has not loaded the model yet. Preserve the configured limit.
       }
+    } else {
+      // A server of the user's own says what it runs the model in: it refuses
+      // more, or drops it without a word (janhq/jan#9476), whatever the
+      // settings, its model list or an earlier answer say.
+      liveContextTokens =
+        (await serverRunningWindow(provider, modelId, options.abortSignal)) ??
+        // One that does not say, or is not asked, may have named it in a refusal.
+        serverReportedLimit({
+          provider: providerId,
+          baseUrl: provider?.base_url ?? '',
+          model: modelId,
+        })?.contextTokens
     }
+    this.runningWindow = usableContextValue(liveContextTokens)
+    const ollamaWindow = isOllamaProvider(provider) ? this.runningWindow : null
     // A model with no window of its own (a custom OpenAI-compatible one) still
     // has a best available one: what the provider describes, what its model
-    // list named, the last one this chat showed, or what the server says now.
+    // list named, or the last one this chat showed.
     const providerWindow = knownContextWindowDetail(selectedModel, provider)
-    // Ollama keeps only its loaded `num_ctx` of a prompt (janhq/jan#9476).
-    const ollama = isOllamaProvider(provider)
-    let ollamaWindow: number | null = null
-    const resolvedWindow = await resolveCompactionWindow({
-      known: effectiveContextWindow(
-        configuredContextTokens,
-        liveContextTokens,
-        providerId === 'llamacpp'
-      ),
-      fetchLoaded: ollama
-        ? async () =>
-            (ollamaWindow = await fetchOllamaWindow(
-              provider?.base_url,
-              modelId,
-              await resolveServerWindowHeaders(provider)
-            ))
-        : undefined,
+    const resolvedWindow = resolveCompactionWindow({
+      known: effectiveContextWindow(configuredContextTokens, liveContextTokens, true),
       provider: providerWindow.bundled ? null : providerWindow.tokens,
       bundled: providerWindow.bundled ? providerWindow.tokens : null,
       listed: listedWindow(provider?.base_url, modelId),
@@ -2009,14 +2227,11 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         threadId,
         modelId
       ),
-      fetchServer: async () =>
-        fetchServerWindow(
-          provider?.base_url,
-          modelId,
-          await resolveServerWindowHeaders(provider)
-        ),
     })
-    const knownContextTokens = resolvedWindow.tokens
+    // What models of this name usually have is not what this one has: it says
+    // at most when to compact, and never that a request does not fit.
+    const guess = resolvedWindow.source === 'guess' ? resolvedWindow.tokens : 0
+    const knownContextTokens = guess ? 0 : resolvedWindow.tokens
     // The resend after a length refusal plans against what the refusal named
     // when that is smaller, and against an assumed window when nothing is
     // known: a request that was refused has to shrink, not be sent again.
@@ -2026,8 +2241,10 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         ? retryWindow != null && retryWindow < knownContextTokens
           ? retryWindow
           : knownContextTokens
-        : (retryWindow ?? ASSUMED_WINDOW_TOKENS)
-      : knownContextTokens
+        : (retryWindow ?? (guess || ASSUMED_WINDOW_TOKENS))
+      : knownContextTokens || (guessIsPlannedFor(provider) ? guess : 0)
+    const onlyGuessed = guess > 0 && retryWindow == null
+    const maxOutputTokens = replyCapWithin(maxContextTokens, this.replyCap())
     // AH-076: the shared compaction policy -- the same file the desktop agent
     // loop and the CLI read. A policy file the backend refuses fails the
     // request rather than silently compacting at a default point.
@@ -2060,10 +2277,15 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     // A small window is not spent on tools a small model rarely needs (the
     // plugin list, image search, widgets), unless the user keeps them on.
     // Before the prompt is built: the prompt only teaches what is offered.
+    this.plannedWindow = maxContextTokens
     this.smallContext = smallContextActive(
       useLeanToolsConfig.getState().smallContextMode,
       maxContextTokens
     )
+    // The tools a run keeps are for its own model.
+    if (this.smallContext && !this.standsIn) {
+      this.fitSmallWindow(messagesToConvert, maxContextTokens)
+    }
     // Memory is read once the window is known: a small window takes less of it.
     await this.refreshMemory(this.smallContext ? SMALL_CONTEXT_MEMORY_CHARS : undefined)
     const leanWindows = useLeanToolsConfig.getState().leanSmallWindows
@@ -2073,13 +2295,14 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     // without them there is nothing worth a loader tool. Chat only: Cowork
     // has its own groups and must not get a second filter on top.
     this.heldChatTools = []
+    const holdsBack =
+      this.appliesChatToolGating() &&
+      useLeanToolsConfig.getState().leanSpecialist &&
+      useAgentToolsConfig.getState().agentToolsEnabled
     if (this.appliesChatToolGating()) {
       const split = splitChatTools(
         this.tools,
-        useLeanToolsConfig.getState().leanSpecialist &&
-          useAgentToolsConfig.getState().agentToolsEnabled
-          ? chatGroupsToOffer(messagesToConvert)
-          : undefined,
+        holdsBack ? chatGroupsToOffer(messagesToConvert) : undefined,
         (name) => this.toolServers.has(name)
       )
       this.tools = split.tools as Record<string, Tool>
@@ -2102,21 +2325,11 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         isExternal
       )
     }
-    // MCP tools beyond a share of the window are held behind
-    // `mcp_find_tools` instead of making the request impossible. Every
-    // surface: Cowork and Rooms used to send every connected tool.
-    if (useMCPServers.getState().settings.enableSmartToolRouting) {
-      this.tools = budgetMcpTools(
-        this.tools,
-        (name) => this.mcpServerOf(name),
-        this.threadId ?? '',
-        maxContextTokens,
-        messagesToConvert
-      ) as typeof this.tools
+    if (holdsBack && this.smallContext && maxContextTokens > 0) {
+      this.fitChatTools(maxContextTokens, messagesToConvert)
     }
-    const modelSupportsTools =
-      (selectedModel?.capabilities?.includes('tools') ?? this.modelSupportsTools) ||
-      threadToolsGranted(this.threadId)
+    this.tools = this.toolsThatFit(this.tools, maxContextTokens, messagesToConvert)
+    const modelSupportsTools = this.offersTools()
     const documents = await listChatDocuments(this.threadId)
     this.searchableDocuments =
       documents?.scope === 'project' &&
@@ -2153,19 +2366,44 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       (saved ??= this.measureSmallContextSaving(fullTools, toolsKept, messagesToConvert))
     this.publishContextBreakdown(effectiveSystem, messagesToConvert)
 
-    // Room kept for the reply: a local model keeps only its own reply cap (or
-    // a small share of the window); a hosted one keeps the policy headroom.
     const localServer = isLocalChatServer(providerId, provider?.base_url)
-    const reserveTokens = replyReserve(maxContextTokens, maxOutputTokens, compaction, localServer)
     let effectiveMessages = messagesToConvert
     const estimateKey = `${provider?.base_url ?? providerId}:${modelId}`
+    this.estimateKey = estimateKey
     const estimateRatio = this.contextEstimate.ratio(estimateKey)
     const estimatedWindow = Math.floor(maxContextTokens / estimateRatio)
     const toolSchemaTokens =
-      Object.keys(this.tools).length > 0 &&
-      (selectedModel?.capabilities?.includes('tools') ?? this.modelSupportsTools)
+      Object.keys(this.tools).length > 0 && modelSupportsTools
         ? estimateToolSchemaTokens(this.tools)
         : 0
+    // A vision model is also sent the recent browser screenshots (kept beside
+    // the transcript, see lib/toolScreenshots.ts): their cost is reserved here
+    // because the pictures are added after the history is fitted.
+    const screenshotTokens = (selectedModel?.capabilities?.includes('vision') ?? false)
+      ? screenshotsToAttach(messagesToConvert) * SCREENSHOT_TOKEN_ESTIMATE
+      : 0
+    // Tool definitions are sent on every request, independently of history.
+    // Reserving only the system text lets large MCP catalogs bypass the cap.
+    const systemPromptTokens =
+      (effectiveSystem ? estimateTokens(effectiveSystem) + 4 : 0) +
+      (ccContext.promptSubmit.length ? estimateTokens(ccContext.promptSubmit.join('\n')) + 8 : 0) +
+      (this.documentText ? estimateTokens(this.documentText) + 4 : 0) +
+      (options.continuing ? estimateTokens(
+        (options.continuing.text ?? '') + (options.continuing.reasoning ?? '')
+      ) + 4 : 0) +
+      toolSchemaTokens +
+      screenshotTokens
+    // Room kept for the reply: a local model keeps only its own reply cap (or
+    // a small share of the window); a hosted one keeps the policy headroom.
+    const reserveTokens = replyReserve(
+      maxContextTokens,
+      maxOutputTokens,
+      compaction,
+      localServer,
+      maxContextTokens -
+        contextSafetyMargin(maxContextTokens, estimateRatio) -
+        Math.ceil(systemPromptTokens * estimateRatio)
+    )
     if (maxContextTokens > 0) {
       const contextConfig: ContextManagerConfig = {
         // History is measured in estimated tokens; the user's cap and reply
@@ -2175,27 +2413,11 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         // larger, still wins.
         maxOutputTokens: Math.ceil(reserveTokens / estimateRatio),
         autoCompact: !!autoCompact,
+        safetyMargin: contextSafetyMargin(estimatedWindow, estimateRatio),
       }
 
       // Context Shift only shifts llama.cpp's KV cache after generation starts.
       // Keep the submitted chat history under the live router context window first.
-      // A vision model is also sent the recent browser screenshots (kept beside
-      // the transcript, see lib/toolScreenshots.ts): their cost is reserved here
-      // because the pictures are added after the history is fitted.
-      const screenshotTokens = (selectedModel?.capabilities?.includes('vision') ?? false)
-        ? screenshotsToAttach(messagesToConvert) * SCREENSHOT_TOKEN_ESTIMATE
-        : 0
-      // Tool definitions are sent on every request, independently of history.
-      // Reserving only the system text lets large MCP catalogs bypass the cap.
-      const systemPromptTokens =
-        (effectiveSystem ? estimateTokens(effectiveSystem) + 4 : 0) +
-        (ccContext.promptSubmit.length ? estimateTokens(ccContext.promptSubmit.join('\n')) + 8 : 0) +
-        (this.documentText ? estimateTokens(this.documentText) + 4 : 0) +
-        (this.continueFromContent ? estimateTokens(
-          (this.continueFromContent.text ?? '') + (this.continueFromContent.reasoning ?? '')
-        ) + 4 : 0) +
-        toolSchemaTokens +
-        screenshotTokens
       this.announcedCompaction = this.carriedCompaction
       if (
         autoCompact &&
@@ -2209,7 +2431,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
             window: estimatedWindow,
             trimReserveTokens:
               contextConfig.maxOutputTokens +
-              contextSafetyMargin(estimatedWindow),
+              contextSafetyMargin(estimatedWindow, estimateRatio),
             threshold: compactThresholdFor(compaction, DEFAULT_COMPACT_THRESHOLD),
             systemPromptTokens,
             keepRecent: compaction.keepRecent || DEFAULT_KEEP_RECENT,
@@ -2222,12 +2444,20 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
           }
         )
       }
-      // A backstop either way: what still does not fit after compaction (or
-      // with compaction off) is trimmed from the oldest end, as before.
-      {
+      // What still does not fit is trimmed from the oldest end. After a
+      // compaction that end is the summary, so then only what the window has
+      // no room for at all goes, not what a long reply might need. A run sums
+      // up for its own model, not for one that stands in for it.
+      if (!this.sumsUpItself || this.standsIn) {
         const trimResult = trimMessages(
           effectiveMessages,
-          contextConfig,
+          autoCompact && compaction.strategy === 'summarize' && this.compactsAtThreshold
+            ? {
+                ...contextConfig,
+                maxOutputTokens: Math.min(contextConfig.maxOutputTokens, MIN_REPLY_RESERVE),
+                safetyMargin: 0,
+              }
+            : contextConfig,
           systemPromptTokens
         )
         effectiveMessages = trimResult.messages
@@ -2323,15 +2553,17 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
               )
             )
           )
-        )
+        ),
+        { keepUnanswered: this.keepsUnanswered }
       )
     )
 
     // If continuing a truncated response, append the partial assistant content as a
     // prefill so the model resumes from where it left off rather than regenerating.
-    const continueContent = this.continueFromContent
-    this.continueFromContent = null
+    const continueContent = options.continuing
     const strategy = continuationStrategy(provider)
+    // A resume that starts a new turn needs spacing between the pieces.
+    if (continueContent) continueContent.newTurn = strategy === 'user-turn'
     const modelMessages = continueContent
       ? buildContinuationMessages(
           baseMessages,
@@ -2367,6 +2599,20 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     }
     const dispatchedEstimate = estimateParts.systemPrompt + estimateParts.tools +
       estimateParts.history + estimateParts.latest
+    // A cap goes out with the request, and the provider counts it. Where the
+    // room for it gave way to the conversation, it is what is left.
+    const capFits = !maxOutputTokens || reserveTokens >= maxOutputTokens
+    const replyLimit = capFits
+      ? maxOutputTokens
+      : Math.min(
+          maxOutputTokens,
+          Math.max(
+            MIN_REPLY_RESERVE,
+            maxContextTokens -
+              Math.ceil(dispatchedEstimate * estimateRatio) -
+              contextSafetyMargin(maxContextTokens, estimateRatio)
+          )
+        )
     // The trimmer preserves a newest message even when that one message is
     // larger than the budget. Refuse that payload instead of silently sending
     // it past the chosen cap. Overflow recovery may compact it once more.
@@ -2379,25 +2625,38 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     // checked here (with no reserve: a request that fits the window without it
     // is never refused).
     this.lastPreflightRefusal = null
-    if (!localServer) {
+    if (onlyGuessed) {
+      // Nobody stated a window: the server's own answer decides.
+    } else if (!localServer) {
       const check = {
-        source: this.overflowRetry ? 'the last refusal' : resolvedWindow.source,
+        source: this.overflowRetry
+          ? 'the last refusal'
+          : this.runningWindow === maxContextTokens
+            ? 'server'
+            : resolvedWindow.source,
         breakdown: estimateParts,
       }
       const strict = this.overflowRetry != null || !(await this.lengthRecoveryAvailable())
+      // History is folded to leave room for a long reply, but nothing is refused
+      // for the lack of one: what fits is sent.
+      const replyNeeds =
+        maxOutputTokens && capFits
+          ? reserveTokens
+          : Math.min(reserveTokens, MIN_REPLY_RESERVE)
       // What the strict check says, kept even when this send goes out on the
       // lenient one: a run loop whose compaction then has nothing to fold
       // ends on this explanation instead of resending (`preflightRefusal`).
       try {
         assertEstimatedContextFits(dispatchedEstimate, estimateRatio, maxContextTokens,
-          reserveTokens, { ...check, strict: true })
+          replyNeeds, { ...check, strict: true })
       } catch (refusal) {
         if (strict) throw refusal
         this.lastPreflightRefusal = refusal as Error
       }
-      assertEstimatedContextFits(dispatchedEstimate, estimateRatio, maxContextTokens, reserveTokens, {
+      assertEstimatedContextFits(dispatchedEstimate, estimateRatio, maxContextTokens, replyNeeds, {
         ...check,
         strict: false,
+        seen: this.seenRatio(),
       })
     } else if (this.overflowRetry) {
       assertEstimatedContextFits(dispatchedEstimate, estimateRatio, maxContextTokens, 0, {
@@ -2417,6 +2676,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     // Include tools only if we have tools loaded AND model supports them
     const hasTools = Object.keys(this.tools).length > 0
     const shouldEnableTools = hasTools && modelSupportsTools
+    this.toolsWentTo = shouldEnableTools ? { baseUrl: provider?.base_url, modelId } : null
 
     // Cloud providers take reasoning via the AI SDK's per-request
     // providerOptions (native thinking config), not the raw body.
@@ -2466,17 +2726,27 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     if (options.abortSignal?.aborted) forwardStop()
     else options.abortSignal?.addEventListener('abort', forwardStop, { once: true })
 
+    let askedOn = false
+    const attended = attend(this.model, {
+      onWait: (wait) =>
+        useAppState.getState().updateThreadConnectionWait(threadId, wait),
+      onAskedOn: () => {
+        askedOn = true
+      },
+      abandoned: (id, name) => this.abandonedCall(id, name),
+      // The rest of a reply may be nothing: it was at its end.
+      wantsWords: this.asksForWords && !continueContent?.text,
+    })
     const result = streamText({
-      model: this.model,
+      model: attended.model,
       messages: modelMessages,
       abortSignal: requestAbort.signal,
-      // Hosted providers keep the SDK's two backoff retries for transient
-      // 429/5xx; local servers fail at once (see isLocalChatServer).
-      maxRetries: isLocalChatServer(providerId, provider.base_url) ? 0 : 2,
-      tools: shouldEnableTools ? normalizeToolSet(this.tools) : undefined,
+      // The model waits for its server itself (`withPatience`).
+      maxRetries: 0,
+      tools: shouldEnableTools ? this.tools : undefined,
       toolChoice: shouldEnableTools ? this.toolChoiceForStep() : undefined,
       system: requestSystem,
-      ...(maxOutputTokens !== undefined && maxOutputTokens > 0 ? { maxOutputTokens } : {}),
+      ...(replyLimit !== undefined && replyLimit > 0 ? { maxOutputTokens: replyLimit } : {}),
       ...(() => {
         const providerOptions = mergeProviderOptions(
           reasoningProviderOptions,
@@ -2484,7 +2754,15 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         )
         return providerOptions ? { providerOptions } : {}
       })(),
-      experimental_repairToolCall: async ({ toolCall, error }) => {
+      experimental_repairToolCall: async ({ toolCall, tools, error }) => {
+        if (NoSuchToolError.isInstance(error)) {
+          const held = takeHeldTool(this.threadId ?? '', toolCall.toolName)
+          if (!held) return null
+          // Where the SDK looks the returned call up.
+          tools[toolCall.toolName] = held
+          const args = repairToolArgs(toolCall.input)
+          return args ? { ...toolCall, input: JSON.stringify(args) } : toolCall
+        }
         // Windows paths (`C:\Users\...`) contain invalid JSON escapes that make
         // the SDK's argument parse fail. Re-escape lone backslashes and retry
         // so the tool receives the intended path instead of looping on failure.
@@ -2621,7 +2899,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
             finishReason: string
           }
           const usage = usageCollector.total(finishPart.totalUsage)
-          if (estimateIsComplete) {
+          // The prompt for the rest of a reply has its beginning in it.
+          if (estimateIsComplete && !askedOn) {
             this.contextEstimate.observe(estimateKey, dispatchedEstimate, usage.inputTokens)
           }
           const durationMs = streamStartTime ? Date.now() - streamStartTime : 0
@@ -2800,6 +3079,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         // The error can be reported again, bare, by a stream wrapper; keep the
         // status the first report carried.
         if (httpStatus !== undefined) this.lastFailureStatus = httpStatus
+        if (typeof unwrapped !== 'string') this.lastFailure ??= unwrapped
         const rawMessage = unwrapped == null
           ? 'Unknown error'
           : typeof unwrapped === 'string'
@@ -2807,7 +3087,23 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
             : unwrapped instanceof Error
               ? unwrapped.message
               : JSON.stringify(unwrapped)
-        const baseMessage = stripRetryErrorWrapper(rawMessage)
+        // The window a refusal names is kept. With nothing else to plan with,
+        // every later message would go out whole and be refused like this one.
+        const limit =
+          this.compactsAtThreshold && isContextLengthError(unwrapped)
+            ? parseServerContextLimit(
+                (unwrapped as { data?: unknown } | null)?.data ?? null,
+                rawMessage
+              )
+            : null
+        if (limit && (!maxContextTokens || limit.contextTokens < maxContextTokens)) {
+          learnServerLimit(
+            { provider: providerId, baseUrl: provider?.base_url ?? '', model: modelId },
+            limit
+          )
+        }
+        const said = explainMissingModel(stripRetryErrorWrapper(rawMessage), modelId)
+        const baseMessage = this.goesOnWithoutTools ? said : explainRefusedTools(said, modelId)
         // Say why the turn failed, not only that it did.
         if (myRun) endChatRun(threadId, 'error', baseMessage, myRun)
 
@@ -2852,28 +3148,17 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       },
     })
 
-    // When continuing a truncated response, inject the partial content as the
-    // very first text-delta so the new message immediately shows it and the
-    // user sees a seamless continuation rather than an empty box.
-    const continuedStream = continueContent
-      ? prependContinuationToUIStream(uiStream, continueContent, {
-          // A resume that starts a new turn needs spacing between the pieces.
-          joinFirstDelta: strategy === 'user-turn',
-        })
-      : uiStream
-
     // A call to the shell while the composer has it switched off is not in
     // `this.tools`, so the SDK would reject it and end the turn. Hand it to the
     // tool loop instead, which answers it with the "turned off" refusal.
     const finalStream = routeRefusedToolCalls(
-      continuedStream,
+      attended.through(uiStream),
       (toolName) =>
         toolName === SHELL_TOOL_NAME &&
         !(toolName in (this.tools ?? {})) &&
         this.chatShellWithheld()
     )
 
-    const reasoningGuard = new ReasoningLoopGuard()
     let idle: ReturnType<typeof createIdleWatchdog> | undefined
     const endIdle = () => {
       idle?.stop()
@@ -2889,16 +3174,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         },
         transform(chunk, controller) {
           idle?.touch()
-          if (chunk.type === 'reasoning-delta' && reasoningGuard.add(chunk.delta)) {
-            const loopError = new Error(i18n.t('chat:transport.reasoningLoop'))
-            endIdle()
-            // Stop the request too, as the idle watchdog does: erroring only the
-            // downstream stream leaves the model generating the same text on the
-            // engine, and the abort is what runs the run cleanup.
-            requestAbort.abort(loopError)
-            controller.error(loopError)
-            return
-          }
           if (chunk.type === 'finish' || chunk.type === 'error' || chunk.type === 'abort') endIdle()
           controller.enqueue(chunk)
         },
@@ -2908,6 +3183,24 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         ...({ cancel: endIdle } as object),
       })
     )
+  }
+
+  /**
+   * What the reply's stream says of a tool call it lost half-written: that it
+   * failed, and that a new step begins. The chat asks for another request when
+   * every call of the last step is settled, and nothing new came of this one.
+   */
+  protected abandonedCall(toolCallId: string, toolName: string): UIMessageChunk[] {
+    return [
+      {
+        type: 'tool-input-error',
+        toolCallId,
+        toolName,
+        input: {},
+        errorText: ABANDONED_CALL,
+      },
+      { type: 'start-step' },
+    ]
   }
 
   async reconnectToStream(
@@ -2954,6 +3247,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       threadId: this.threadId,
       smallContext: this.smallContext,
       shellWithheld: () => this.chatShellWithheld(),
+      isHeld: (tool) => this.heldChatTools.some(({ name }) => name === tool),
     })
   }
 

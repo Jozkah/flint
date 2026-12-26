@@ -4,6 +4,7 @@ import {
 } from '@/hooks/useBrowserToolMirror'
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -12,7 +13,7 @@ import { useCoworkLayout } from '@/hooks/cowork/useCoworkLayout'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useMessageQueue } from '@/stores/message-queue-store'
 import { drainIdleSession } from '@/lib/mailboxDelivery'
-import { sendQueuedViaComposer } from '@/lib/remote/queuedSend'
+import { HiddenHostContext } from '@/lib/coworkHosting'
 import { addSnapshotSink, type PromptSnapshotRef } from '@/lib/providerFetch'
 import { useCoworkView, type CoworkRail } from '@/hooks/useCoworkView'
 import { recordEvents } from '@/lib/eventLog'
@@ -20,13 +21,15 @@ import { useCoworkRun } from '@/hooks/useCoworkRun'
 import type { CoworkSession } from '@/hooks/useCoworkSessions'
 import type { RefObject } from 'react'
 import type { QueuedMessageSender } from '@/stores/message-queue-store'
-import type { CoworkAttachmentInput } from '@/lib/coworkAttachments'
+import { ATTACHMENTS_ONLY, type CoworkAttachmentInput } from '@/lib/coworkAttachments'
 import type { Dispatch } from 'react'
 import type { SetStateAction } from 'react'
 import type { CodeOpenOptions } from '@/lib/codeOpen'
 
 export type CoworkViewStateArgs = {
   running: boolean
+  /** The session may not write yet where it is to work: a moment after it is opened. */
+  opening: boolean
   session: CoworkSession | null
   runRequestRef: RefObject<(text: string | null, from?: QueuedMessageSender | undefined, hidden?: boolean | undefined, attachmentInput?: CoworkAttachmentInput | undefined, onRefused?: (() => void) | undefined) => Promise<void>>
   transcriptRef: RefObject<HTMLDivElement | null>
@@ -42,6 +45,7 @@ export type CoworkViewStateArgs = {
 
 export function useCoworkViewState({
   running,
+  opening,
   session,
   runRequestRef,
   transcriptRef,
@@ -54,6 +58,8 @@ export function useCoworkViewState({
   openToolPath,
   rail,
 }: CoworkViewStateArgs) {
+  // A page that nobody sees leaves what was asked of the window to the one in view.
+  const unseen = useContext(HiddenHostContext)
 
   /**
    * Queued messages belong to the session they were typed in. When the session
@@ -101,34 +107,30 @@ export function useCoworkViewState({
       : 0
   )
   const idleDrainRef = useRef(false)
+  const shownRef = useRef(session?.id)
+  shownRef.current = session?.id
   useEffect(() => {
-    if (running || !session?.id || idleDrainRef.current) return
+    // The platform is asked and the grant is fetched when a session is opened.
+    // A run before that is refused, or may only read.
+    if (running || opening || !session?.id || idleDrainRef.current) return
     // Held input waits for the user; only what is ready goes. Mail is claimed
     // first, so a reply a tool already consumed is not sent again.
     idleDrainRef.current = true
     // The message is sent only into the session it was drained from; see
     // drainIdleSession.
     const sid = session.id
-    void drainIdleSession(sid, (text, from, attachments) => {
-      // A phone's message queued with attachments goes through the
-      // session's composer entry, as a phone's send to an idle session does.
-      if (attachments) {
-        void sendQueuedViaComposer('cowork', sid, text, attachments).then(
-          (sent) => {
-            if (!sent) void runRequestRef.current(text, from)
-          }
-        )
-        return
-      }
-      void runRequestRef.current(text, from)
-    })
+    void drainIdleSession(sid, (text, from, attachments, refused) => {
+      // Its own files, whatever the composer holds by now.
+      const body = attachments ? text.trim() || ATTACHMENTS_ONLY : text
+      void runRequestRef.current(body, from, false, attachments, refused)
+    }, undefined, () => shownRef.current === sid)
       .then(() => {
         idleDrainRef.current = false
       })
       .catch(() => {
         idleDrainRef.current = false
       })
-  }, [running, session?.id, readyCount, runRequestRef])
+  }, [running, opening, session?.id, readyCount, runRequestRef])
 
   /**
    * Where the transcript was scrolled to, kept across a trip to Settings.
@@ -165,14 +167,14 @@ export function useCoworkViewState({
   // detached, so an unmount remembered nothing.
   useLayoutEffect(() => {
     const sid = session?.id
-    if (!sid) return
+    if (!sid || unseen) return
     return () => {
       const node = scrollNode()
       if (node) {
         useCoworkView.getState().rememberScroll(sid, node.scrollTop)
       }
     }
-  }, [session?.id, scrollNode])
+  }, [session?.id, scrollNode, unseen])
 
   // Snapshots are taken in the transport, which has nowhere to return them to
   // -- the AI SDK owns the call. It hands them here instead, and they land on
@@ -212,19 +214,24 @@ export function useCoworkViewState({
   }, [lastSnapshotRef])
 
   // A run outlives this component, so unmounting must not stop it.
-  useEffect(() => () => useCoworkRun.getState().clearPendingPreview(), [])
+  useEffect(
+    () => () => {
+      if (!unseen) useCoworkRun.getState().clearPendingPreview()
+    },
+    [unseen]
+  )
 
   // The artifacts library selects a session, parks the path here and navigates.
   // Consumed once, so returning to Cowork later does not reopen it.
   const pendingPreview = useCoworkRun((s) => s.pendingPreview)
   useEffect(() => {
-    if (!pendingPreview || !session?.id) return
+    if (!pendingPreview || !session?.id || unseen) return
     if (pendingPreview.sessionId !== session.id) return
     setLastPreviewPath(pendingPreview.path)
     setLastPreviewRoot(workspacePath ?? undefined)
     setRail({ kind: 'preview', path: pendingPreview.path, root: workspacePath ?? undefined })
     useCoworkRun.getState().clearPendingPreview()
-  }, [pendingPreview, session?.id, setRail, workspacePath, setLastPreviewPath, setLastPreviewRoot])
+  }, [pendingPreview, session?.id, setRail, workspacePath, setLastPreviewPath, setLastPreviewRoot, unseen])
 
   // The file-activity view parks a request the same way, for a path it wants
   // shown but cannot open itself. Consumed once.
@@ -232,16 +239,16 @@ export function useCoworkViewState({
   // because this is where a session can be bound to what it returns.
   const attachFolderRequested = useCoworkRun((s) => s.attachFolderRequested)
   useEffect(() => {
-    if (!attachFolderRequested) return
+    if (!attachFolderRequested || unseen) return
     // Cleared before the picker opens, not after: the dialog is awaited, and a
     // request left standing would reopen it on the next render.
     useCoworkRun.getState().clearAttachFolderRequest()
     void attachFolder()
-  }, [attachFolderRequested, attachFolder])
+  }, [attachFolderRequested, attachFolder, unseen])
 
   const pendingCodeOpen = useCoworkRun((s) => s.pendingCodeOpen)
   useEffect(() => {
-    if (!pendingCodeOpen || !session?.id) return
+    if (!pendingCodeOpen || !session?.id || unseen) return
     if (pendingCodeOpen.sessionId !== session.id) return
     if (pendingCodeOpen.as === 'diff') {
       setRail({ kind: 'diff' })
@@ -250,7 +257,7 @@ export function useCoworkViewState({
       openToolPath(pendingCodeOpen.path)
     }
     useCoworkRun.getState().clearPendingCodeOpen()
-  }, [pendingCodeOpen, session?.id, openToolPath, setRail])
+  }, [pendingCodeOpen, session?.id, openToolPath, setRail, unseen])
 
   // Nothing to show once the session changes: every panel describes the session
   // it was opened from.

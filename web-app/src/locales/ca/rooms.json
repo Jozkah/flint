@@ -639,6 +639,7 @@
     "modelUnavailable": "El model “{{model}}” no està disponible a “{{provider}}”.",
     "contextTooSmall": "La finestra de context del model ({{window}} tokens) és massa petita per a la indicació de la sala i la resposta ({{minimum}} tokens).",
     "noTools": "El model de {{name}} no admet eines, així que {{name}} funciona sense eines.",
+    "noToolRoom": "La finestra de context del model de {{name}} és massa petita per a eines, així que {{name}} funciona sense eines.",
     "breachCeiling": "La sala ha arribat al límit màxim de crides al model per execució.",
     "breachTurns": "La sala ha arribat al límit de torns.",
     "breachRounds": "La sala ha arribat al límit de rondes.",

@@ -43,6 +43,8 @@
   "serverStartModelFailed": "モデルを起動できませんでした",
   "serverStartFailed": "サーバーを起動できませんでした",
   "azureEndpointMissing": "{{provider}} のエンドポイントが設定されていません。設定 > モデルプロバイダ でベース URL を設定してください。",
+  "unreadableReply": "モデルが、サーバーで読み取れない返信を繰り返し書きました。もう一度試すか、モデルを切り替えてください。",
+  "modelNotOffered": "このサービスは {{model}} を提供していないか、提供を終了したか、お使いのキーではアクセスできません。別のモデルを選ぶか、設定 > モデルプロバイダ でモデル一覧を更新してください。",
   "emptyReply": "モデルが応答を返さずに終了しました。再生成するか、プロバイダー設定を確認してください。",
   "gpuCrashCpuFallbackTitle": "GPU ドライバーがクラッシュしました",
   "gpuCrashCpuFallbackQuestion": "このモデルの読み込み中に GPU ドライバーがクラッシュしました。代わりに CPU で読み込みますか？動作は遅くなります。",

@@ -344,22 +344,24 @@
   },
   "rawToolCallNotice": "L’appel d’outil a été émis sous forme de texte. Aucun outil n’a été exécuté. Vérifiez la prise en charge des outils par ce modèle et réessayez.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} ne peut pas réfléchir et utiliser des outils en même temps sur ce serveur ; il répond donc sans réfléchir tant que les outils sont activés.",
+    "littleCredit": "Le crédit restant chez ce fournisseur couvre des réponses de {{model}} jusqu'à environ {{tokens}} tokens. Les plus longues seront coupées.",
     "noUserMessage": "Cette conversation ne contient aucun message utilisateur auquel répondre. Ajoutez un message ou régénérez à partir d’un tour qui contient votre question.",
     "promptHooksStopped": "Le tour a été arrêté pendant l’exécution de ses hooks de prompt, le prompt n’a donc pas été envoyé.",
     "reasoningLoop": "Le raisonnement s’est arrêté après avoir répété le même texte. Essayez un autre modèle ou un budget de réflexion plus bas.",
+    "replyLoop": "La réponse a été arrêtée, car elle répétait sans cesse le même texte. Réessayez ou utilisez un autre modèle.",
     "serviceUnavailable": "Le service de modèles n’est pas prêt, ou aucun modèle ou fournisseur n’est sélectionné.",
     "contextUsed": "({{used}} jetons de contexte utilisés sur {{total}}.)",
-    "imageOmitted": "(image omise : le modèle n’a pas de vision)"
+    "imageOmitted": "(image omise : le modèle n’a pas de vision)",
+    "toolLeftOut": "{{model}} n'accepte pas l'outil {{tool}} sur ce serveur et répond donc sans lui.",
+    "toolsLeftOut": "{{model}} n'accepte pas d'outils sur ce serveur et répond donc sans eux."
   },
   "chainOfThought": {
     "fallbackTool": "tool"
   },
   "turnRecovery": {
     "restarting": "Le moteur du modèle s'est arrêté. Rechargement du modèle…",
-    "retrying": "Modèle rechargé. Nouvel envoi de votre message…",
-    "recovered": "Rétabli : le moteur du modèle s'était arrêté, il a été redémarré et votre message a obtenu une réponse.",
-    "retryFailed": "Le moteur du modèle s'est de nouveau arrêté. Flint a réessayé une fois ; utilisez Régénérer pour réessayer.",
-    "restartFailed": "Impossible de recharger le modèle automatiquement. Utilisez Régénérer ou sélectionnez de nouveau le modèle."
+    "retryFailed": "Le moteur du modèle s'est de nouveau arrêté. Flint a réessayé une fois ; utilisez Régénérer pour réessayer."
   },
   "guest": {
     "share": "Partager avec un invité",

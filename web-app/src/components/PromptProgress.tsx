@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react'
 import { formatElapsed, STOP_TOOL_AFTER_MS, type RunStatus } from '@/lib/runStatus'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { ModelLoader } from '@/containers/loaders/ModelLoader'
+import { ConnectionWait } from '@/containers/ConnectionWait'
 
 const LOADED_HOLD_MS = 1200
 const FAILED_HOLD_MS = 6000
@@ -169,8 +170,12 @@ export function PromptProgress({
     stateKey || !threadId ? undefined : state.modelLoadFailures?.[threadId]
   )
   const failedMs = useFailedFor(failedAt, loadingModel)
+  const wait = useAppState((state) =>
+    threadId ? state.connectionWaits?.[threadId] : undefined
+  )
   const labelRef = useRef<HTMLSpanElement>(null)
   useTextOverflow(labelRef)
+  if (wait) return <ConnectionWait wait={wait} />
   if (failedMs !== null && !loadingModel) {
     return (
       <ModelLoader status="failed" elapsedMs={failedMs} className="min-w-56" />

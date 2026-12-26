@@ -5,8 +5,7 @@ import {
   isAudioFile,
   isVideoFile,
   missingMediaCapabilities,
-  pastedImageFiles,
-  pastedMediaFiles,
+  pastedFiles,
   pasteIsTextFirst,
   pickedImageMime,
   rejectionLines,
@@ -66,30 +65,22 @@ describe('missingMediaCapabilities', () => {
   })
 })
 
-describe('pastedMediaFiles', () => {
-  it('sorts by item type and skips items without a file', () => {
-    const a = file('a.wav')
-    const v = file('v.mp4')
-    const out = pastedMediaFiles([
-      item('audio/x-wav', a),
-      item('video/mp4', v),
-      item('audio/mpeg', null),
-      item('image/png', file('p.png')),
-    ])
-    expect(out.audio).toEqual([a])
-    expect(out.video).toEqual([v])
+describe('pastedFiles', () => {
+  it('takes every file, whatever its type', () => {
+    const files = [file('a.wav'), file('p.png'), file('lease.pdf'), file('Makefile')]
+    const types = ['audio/x-wav', 'image/png', 'application/pdf', '']
+    const items = files.map((f, i) => item(types[i], f))
+    expect(pastedFiles([item('text/plain', null), ...items])).toEqual({ found: true, files })
   })
-})
 
-describe('pastedImageFiles', () => {
-  it('reports no image items, image items with files, and image items without', () => {
-    expect(pastedImageFiles([item('text/plain', null)])).toEqual({ found: false, files: [] })
+  it('reports no files, and pictures that give none', () => {
+    expect(pastedFiles([item('text/plain', null)])).toEqual({ found: false, files: [] })
     const p = file('p.png')
-    expect(pastedImageFiles([item('image/png', p), item('image/png', null)])).toEqual({
+    expect(pastedFiles([item('image/png', p), item('image/png', null)])).toEqual({
       found: true,
       files: [p],
     })
-    expect(pastedImageFiles([item('image/png', null)])).toEqual({ found: true, files: [] })
+    expect(pastedFiles([item('image/png', null)])).toEqual({ found: true, files: [] })
   })
 })
 
@@ -155,19 +146,27 @@ describe('rejectionLines', () => {
 })
 
 describe('pasteIsTextFirst', () => {
-  const data = (types: string[], text = '') => ({
-    types,
+  const picture = file('image.png', 'image/png')
+  const data = (text: string, ...files: File[]) => ({
+    items: [
+      item('text/plain', null),
+      ...files.map((f) => item(f.type, f)),
+    ] as unknown as DataTransferItemList,
     getData: (t: string) => (t === 'text/plain' ? text : ''),
   })
   it('keeps the text of a spreadsheet or Office selection that also carries a picture', () => {
-    expect(pasteIsTextFirst(data(['text/plain', 'text/html', 'image/png'], 'a	b'))).toBe(true)
+    expect(pasteIsTextFirst(data('a	b', picture))).toBe(true)
+    expect(pasteIsTextFirst(data('a	b'))).toBe(true)
   })
   it('attaches a pasted image when there is no text', () => {
-    expect(pasteIsTextFirst(data(['image/png']))).toBe(false)
-    expect(pasteIsTextFirst(data(['text/plain', 'image/png'], '  '))).toBe(false)
+    expect(pasteIsTextFirst(data('', picture))).toBe(false)
+    expect(pasteIsTextFirst(data('  ', picture))).toBe(false)
   })
   it('attaches a copied file even when a file name comes as text', () => {
-    expect(pasteIsTextFirst(data(['Files', 'text/plain', 'image/png'], 'x.png'))).toBe(false)
+    const photo = file('x.png', 'image/png')
+    expect(pasteIsTextFirst(data('x.png', photo))).toBe(false)
+    expect(pasteIsTextFirst(data('y.png\r\nx.png', file('y.png', 'image/png'), photo))).toBe(false)
+    expect(pasteIsTextFirst(data('something else', file('a.pdf', 'application/pdf')))).toBe(false)
   })
   it('handles a missing clipboard', () => {
     expect(pasteIsTextFirst(null)).toBe(false)

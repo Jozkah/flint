@@ -4,6 +4,7 @@ import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useFileActivity } from '@/hooks/useFileActivity'
 import { useToolCallRuntime } from '@/hooks/useToolCallRuntime'
+import { APP_NOTE } from '@/lib/appNotes'
 import {
   recordJobCollected,
   recordShellOutcome,
@@ -153,9 +154,7 @@ export function createStepHandlers(ctx: StepHandlersContext) {
         answeredBy && turn0.role === 'assistant' && !turn0.assistant
           ? { ...turn0, assistant: answeredBy }
           : turn0
-      return turn.role === 'assistant' &&
-      turn.content === result.text &&
-      generation
+      return turn.role === 'assistant' && generation
         ? {
             ...turn,
             tokenSpeed: {
@@ -235,6 +234,7 @@ export function createStepHandlers(ctx: StepHandlersContext) {
             id: `${sid}-notice-${Date.now().toString(36)}`,
             role: 'user',
             parts: [{ type: 'text', text: renderNotices(notices) }],
+            metadata: APP_NOTE,
           } as UIMessage,
         ]
       : []

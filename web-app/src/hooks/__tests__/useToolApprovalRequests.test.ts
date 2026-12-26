@@ -310,6 +310,25 @@ describe('useToolApprovalRequests', () => {
     )
   })
 
+  it('a standing bash grant covers code on the command line that deletes nothing', async () => {
+    act(() => {
+      useToolApproval.getState().approveToolEverywhere('bash')
+    })
+    const { result } = renderHook(() => useToolApprovalRequests())
+    const ask = (id: string, command: string) =>
+      result.current.requestApproval(id, 'bash', 'thread-1', undefined, {
+        input: { command },
+        workspaceLabel: '/home/me/project',
+      })
+    let plain: Promise<boolean>
+    act(() => {
+      plain = ask('tc-e', 'node -e "console.log(1)"')
+      void ask('tc-del', 'node -e "fs.rmSync(\'src\')"')
+    })
+    await expect(plain!).resolves.toBe(true)
+    expect(result.current.pending['tc-del'].taskContext).toMatch(/deletes files/)
+  })
+
   it('judges absolute paths against the given workspace roots', async () => {
     act(() => {
       useToolApproval.getState().approveToolEverywhere('bash')

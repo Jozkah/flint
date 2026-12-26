@@ -1244,7 +1244,7 @@
     "stoppedSteps": "Berhenti pada {{max}} langkah. Agen belum selesai.",
     "keepGoing": "Lanjutkan",
     "stoppedTokens": "Dihentikan — permintaan ini telah memakai jatah {{max}} token. Lanjutkan memulai jatah baru.",
-    "stoppedWindow": "Dihentikan sebelum dikirim: percakapan tidak lagi muat di jendela konteks model ({{detail}}). Jika model menerima lebih, naikkan Max Context Tokens di pengaturan model asisten; jika tidak, mulai sesi baru.",
+    "stoppedWindow": "Dihentikan sebelum dikirim: percakapan tidak lagi muat di jendela konteks model ({{detail}}).",
     "compact": "Padatkan",
     "compacting": "Memadatkan…",
     "compactFailed": "Belum ada yang perlu dipadatkan.",

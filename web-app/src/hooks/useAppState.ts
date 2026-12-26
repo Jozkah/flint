@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { ThreadMessage } from '@janhq/core'
 import { MCPTool } from '@/types/completion'
+import type { Waiting } from '@/lib/model/patientModel'
 
 export type PromptProgress = {
   cache: number
@@ -54,6 +55,8 @@ type AppState = {
   /** Threads whose last model load failed, with when; cleared on the next load. */
   modelLoadFailures: Record<string, number>
   promptProgresses: Record<string, PromptProgress>
+  /** Conversations, Cowork's too, whose model server is being waited for. */
+  connectionWaits: Record<string, Waiting>
   liveTokenStatsByThread: Record<string, LiveTokenStats>
   modelLoadProgressByThread: Record<string, ModelLoadProgress>
   cancelToolCalls: Record<string, () => void>
@@ -97,6 +100,7 @@ type AppState = {
     threadId: string,
     progress: PromptProgress | undefined
   ) => void
+  updateThreadConnectionWait: (threadId: string, wait: Waiting | null) => void
   updateThreadLiveTokenStats: (
     threadId: string,
     stats: LiveTokenStats | undefined
@@ -135,6 +139,7 @@ export const useAppState = create<AppState>()((set) => ({
   loadingModels: {},
   modelLoadFailures: {},
   promptProgresses: {},
+  connectionWaits: {},
   liveTokenStatsByThread: {},
   modelLoadProgressByThread: {},
   cancelToolCalls: {},
@@ -282,6 +287,14 @@ export const useAppState = create<AppState>()((set) => ({
       else delete next[threadId]
       return { modelLoadFailures: next }
     }),
+  updateThreadConnectionWait: (threadId, wait) =>
+    set((state) => {
+      if (!wait && !(threadId in state.connectionWaits)) return state
+      const next = { ...state.connectionWaits }
+      if (wait) next[threadId] = wait
+      else delete next[threadId]
+      return { connectionWaits: next }
+    }),
   updateThreadPromptProgress: (threadId, progress) =>
     set((state) => {
       const next = { ...state.promptProgresses }
@@ -322,6 +335,7 @@ export const useAppState = create<AppState>()((set) => ({
       const streamingContents = { ...state.streamingContents }
       const loadingModels = { ...state.loadingModels }
       const promptProgresses = { ...state.promptProgresses }
+      const connectionWaits = { ...state.connectionWaits }
       const liveTokenStatsByThread = { ...state.liveTokenStatsByThread }
       const modelLoadProgressByThread = { ...state.modelLoadProgressByThread }
       const cancelToolCalls = { ...state.cancelToolCalls }
@@ -335,6 +349,7 @@ export const useAppState = create<AppState>()((set) => ({
       delete streamingContents[threadId]
       delete loadingModels[threadId]
       delete promptProgresses[threadId]
+      delete connectionWaits[threadId]
       delete liveTokenStatsByThread[threadId]
       delete modelLoadProgressByThread[threadId]
       delete cancelToolCalls[threadId]
@@ -345,6 +360,7 @@ export const useAppState = create<AppState>()((set) => ({
         streamingContents,
         loadingModels,
         promptProgresses,
+        connectionWaits,
         liveTokenStatsByThread,
         modelLoadProgressByThread,
         cancelToolCalls,

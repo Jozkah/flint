@@ -423,7 +423,9 @@ pub fn project_key(path: &str) -> String {
 }
 
 /// Every proposal for `project`, newest first. `project` may be spelled with or
-/// without the verbatim prefix the backend stores it under.
+/// without the verbatim prefix the backend stores it under. It may also be a folder
+/// in the project a proposal is for: a copy is one of the whole repository, and a
+/// session or a campaign can be on a part of that.
 pub fn list(data_folder: &Path, project: &str) -> Vec<ProposalRecord> {
     let key = project_key(project);
     let Ok(entries) = std::fs::read_dir(proposals_root(data_folder)) else {
@@ -434,7 +436,7 @@ pub fn list(data_folder: &Path, project: &str) -> Vec<ProposalRecord> {
         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
         .filter_map(|t| serde_json::from_str::<ProposalRecord>(&t).ok())
-        .filter(|r| project_key(&r.scope.project) == key)
+        .filter(|r| key.strip_prefix(&project_key(&r.scope.project)).is_some_and(|in_it| in_it.is_empty() || in_it.starts_with('\\')))
         .collect();
     out.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(b.id.cmp(&a.id)));
     out
@@ -1663,6 +1665,21 @@ mod tests {
         assert_eq!(project_key("C:/tmp/flint-qa/repo/"), want);
         assert_eq!(project_key(r"\\?\UNC\srv\share\p"), project_key(r"\\srv\share\p"));
         assert_ne!(project_key(r"C:\tmp\other"), want);
+    }
+
+    /// A campaign in `packages/helpers` proposes its change to the repository. Its
+    /// page asked for proposals to `packages/helpers`, and found none to apply.
+    #[test]
+    fn a_proposal_to_a_repository_is_listed_for_a_folder_in_it() {
+        let (data, dest) = dirs("part");
+        std::fs::write(dest.join("a.txt"), "x\n").unwrap();
+        let input = FileInput { path: "a.txt".into(), base: Some(b"x\n".to_vec()), proposed: Some(b"y\n".to_vec()) };
+        create(&data, scope(&dest), "base", vec![input]).unwrap();
+        let of = |project: std::path::PathBuf| list(&data, &project.to_string_lossy()).len();
+        assert_eq!(of(dest.join("packages").join("helpers")), 1);
+        let beside = format!("{}-two", dest.file_name().unwrap().to_string_lossy());
+        assert_eq!(of(dest.with_file_name(beside)), 0);
+        assert_eq!(of(dest.parent().unwrap().to_path_buf()), 0);
     }
 
     #[test]

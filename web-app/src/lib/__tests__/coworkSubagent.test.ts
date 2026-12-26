@@ -643,12 +643,12 @@ describe('runSubagent', () => {
 
     it('is continued, and the parent gets both halves', async () => {
       endingWith([
-        { text: 'The bug is in hv.', finishReason: 'length' },
-        { text: 'cpp, line 40.', finishReason: 'stop' },
+        { text: 'The bug is in', finishReason: 'length' },
+        { text: 'hv.cpp, line 40.', finishReason: 'stop' },
       ])
       const out = await runSubagent(baseOpts())
       expect(streamText).toHaveBeenCalledTimes(2)
-      expect(lastSent(1)).toContain('cut off by the output limit')
+      expect(lastSent(1)).toContain('Your last message was cut off')
       expect(out.output).toBe('The bug is in hv.cpp, line 40.')
     })
 
@@ -688,6 +688,38 @@ describe('runSubagent', () => {
     mockSteps([[{ type: 'finish', messageMetadata: {} }]])
     const out = await runSubagent(baseOpts())
     expect(out.output).toContain('no answer')
+  })
+
+  const cutOff = (text: string) => [
+    { type: 'text-delta', delta: text },
+    { type: 'finish', messageMetadata: { finishReason: 'length' } },
+  ]
+
+  // The model says the word again that it was cut off in.
+  it('puts an answer together that the reply limit cut in pieces', async () => {
+    mockSteps([cutOff('It is printed with pri'), textStep('print(x).')])
+    const opts = baseOpts()
+    const out = await runSubagent(opts)
+    expect(out.isError).toBeFalsy()
+    expect(out.output).toBe('It is printed with print(x).')
+    const shown = opts.events.onInner.mock.calls.map(([event]) => (event.type === 'token' ? event.text : ''))
+    expect(shown.join('')).toBe(out.output)
+  })
+
+  it('says that the answer is not whole when the reply limit kept cutting it off', async () => {
+    mockSteps(['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'].map((n) => cutOff(`${n} is done. `)))
+    const out = await runSubagent(baseOpts())
+    expect(out.isError).toBe(true)
+    expect(out.output).toMatch(/not complete.*reply limit/)
+    expect(out.output).toContain('One is done.')
+    expect(out.output).toContain('Eight is done.')
+  })
+
+  it('does not pass for an answer what the child said before it fell silent', async () => {
+    mockSteps([[{ type: 'text-delta', delta: 'I will look.' }, ...toolStep('c1', 'read', { path: 'a' })]])
+    const out = await runSubagent(baseOpts())
+    expect(out.isError).toBe(true)
+    expect(out.output).toMatch(/gave no answer.*I will look\./s)
   })
 
   it('defaults to eight concurrent children', () => {

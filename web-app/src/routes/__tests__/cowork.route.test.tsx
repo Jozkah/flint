@@ -44,6 +44,8 @@ const h = vi.hoisted(() => ({
   directEditRevokeSession: vi.fn(async () => true),
   projectListDir: vi.fn(async () => []),
   projectReadFile: vi.fn(async () => ''),
+  awaitsSkills: false,
+  attached: vi.fn((_given: { docs: { name: string }[] }) => {}),
   bashJobsList: vi.fn(async () => []),
   executeAgentTool: vi.fn(async () => ({ content: 'ok' })),
   loadGitStatus: vi.fn(async () => ({
@@ -68,9 +70,12 @@ const h = vi.hoisted(() => ({
   deps: null as any,
   runTurn: vi.fn(),
   listSubagents: vi.fn(async () => []),
-  toast: { error: vi.fn(), success: vi.fn(), message: vi.fn() },
+  toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), message: vi.fn() }),
   /** What the composer sends. Tests change it to drive the classifier. */
   text: 'do the thing',
+  /** What the server of a custom provider says it runs a model in. */
+  serverWindow: vi.fn(async (): Promise<number | null> => null),
+  updateModelSettings: vi.fn(async () => {}),
   /** Replaces compactHistory when set (characterization of runRequest). */
   compactHistory: null as null | ((...args: any[]) => any),
 }))
@@ -138,11 +143,16 @@ vi.mock('@/lib/claudeCompatDiscovery', () => ({
 
 vi.mock('@/hooks/useSkills', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  useSkills: () => ({ skills: [], enabled: [], loading: false }),
+  useSkills: () => ({ skills: [], enabled: [], loading: false, awaitsList: h.awaitsSkills }),
 }))
 
 vi.mock('@/lib/coworkSubagentRegistry', () => ({
   listSubagents: h.listSubagents,
+}))
+
+vi.mock('@/lib/serverWindow', async (orig) => ({
+  ...(await orig<typeof import('@/lib/serverWindow')>()),
+  fetchServerWindow: h.serverWindow,
 }))
 
 vi.mock('@/hooks/useServiceHub', () => {
@@ -150,6 +160,7 @@ vi.mock('@/hooks/useServiceHub', () => {
     app: () => ({ getJanDataFolder: h.dataFolder }),
     dialog: () => ({ open: h.pickFolder }),
     events: () => ({ listen: vi.fn(async () => () => {}) }),
+    models: () => ({ updateModelSettings: h.updateModelSettings }),
   }
   return { useServiceHub: () => hub, getServiceHub: () => hub }
 })
@@ -165,8 +176,18 @@ vi.mock('@/hooks/useModelProvider', () => {
     selectedProvider: 'llamacpp',
     // A run resolves its model from the providers (janhq/jan#8905), not
     // from the bare selection.
-    providers: [{ provider: 'llamacpp', active: true, models: [selectedModel] }],
+    providers: [
+      { provider: 'llamacpp', active: true, models: [selectedModel] },
+      // A llama-server of the user's own: nothing says its window but itself.
+      {
+        provider: 'mine',
+        active: true,
+        base_url: 'http://127.0.0.1:8080/v1',
+        models: [{ id: 'qwen3-4b', capabilities: ['tools'] }],
+      },
+    ],
     selectModelProvider: () => {},
+    updateProvider: () => {},
     getProviderByName: (name: string) =>
       state.providers.find((p: { provider: string }) => p.provider === name),
   }
@@ -221,6 +242,8 @@ vi.mock('@/lib/coworkTransport', () => ({
     setMemoryBinding(binding: { projectRoot?: string; temporary?: boolean }) {
       this.memoryBinding = binding
     }
+    neededGroups: string[] = []
+    fitTools = vi.fn()
     async refreshTools() {}
     measureContext() {
       return {
@@ -260,12 +283,12 @@ vi.mock('@/lib/coworkRunner', async (orig) => {
       // Captured, not called: each test drives the dispatcher itself, which is
       // exactly the seam a model would exercise.
       h.deps = opts.deps
-      await h.runTurn(opts)
       return {
         messages: opts.messages,
         steps: 1,
         usage: null,
         sessionTokens: 0,
+        ...(await h.runTurn(opts)),
       }
     },
   }
@@ -282,6 +305,14 @@ vi.mock('@/lib/compaction', async (orig) => {
         : actual.compactHistory(...args),
   }
 })
+
+vi.mock('@/lib/coworkAttachments', async (orig) => ({
+  ...(await orig<typeof import('@/lib/coworkAttachments')>()),
+  prepareCoworkAttachments: async (given: { docs: { name: string }[] }) => {
+    h.attached(given)
+    return { modelSuffix: '', shownNote: '', keptImages: [], parts: [], failed: [], truncated: [] }
+  },
+}))
 
 // Heavy chrome, replaced by the smallest thing that keeps the seam.
 vi.mock('@/containers/ChatInput', () => ({
@@ -375,12 +406,17 @@ import { useCoworkActivity } from '@/hooks/useCoworkActivity'
 import { useClaudeCompat } from '@/hooks/useClaudeCompat'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { useModelProvider } from '@/hooks/useModelProvider'
+import { isAppNote } from '@/lib/appNotes'
 import { CoworkPaneContext, PaneChromeContext } from '@/hooks/useCoworkPane'
 import { useCoworkView } from '@/hooks/useCoworkView'
 import { useSplitConversation } from '@/hooks/useSplitConversation'
 import { useMessageQueue } from '@/stores/message-queue-store'
+import { HiddenHostContext } from '@/lib/coworkHosting'
+import { useChatAttachments } from '@/hooks/useChatAttachments'
 import { useInterfaceSettings } from '@/hooks/useInterfaceSettings'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
+import { forgetAllServerLimits, rememberServerLimit } from '@/lib/contextLimitRecovery'
+import { UnfittableRequestError } from '@/lib/cowork/run/unfittable'
 import { Route, CoworkPage as PanePage } from '@/routes/cowork'
 
 const CoworkPage = (Route as any).component as () => React.ReactElement
@@ -484,6 +520,7 @@ beforeEach(() => {
   })
   h.executeAgentTool.mockResolvedValue({ content: 'ok' })
   h.text = 'do the thing'
+  h.serverWindow.mockResolvedValue(null)
   h.compactHistory = null
   useDirectEditGrants.setState({
     capability: { known: false, reason: 'loading' },
@@ -764,6 +801,270 @@ describe('what a run carries, decided by the route', () => {
     expect(useDirectEditGrants.getState().bySession[SESSION]).toBeUndefined()
   })
 
+  // Mail from another session, or a phone's message, opens the session it is for
+  // and is sent at once, while the grant is only being asked for.
+  it('waits with a queued message until the folder it may edit is granted', async () => {
+    seedSession({ access: 'edit-folder' })
+    useMessageQueue.getState().enqueue(SESSION, { id: 'm1', text: 'fix it', createdAt: 1 })
+    let deps: any // eslint-disable-line @typescript-eslint/no-explicit-any
+    h.runTurn.mockImplementation(async (opts: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      deps = opts.deps
+    })
+    await renderRoute()
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    await deps.dispatch(call('write', { path: 'a.ts', content: 'x' }))
+    expect(h.executeAgentTool).toHaveBeenCalledWith(
+      'write',
+      expect.anything(),
+      SESSION,
+      expect.objectContaining({ readOnlyProject: FOLDER, writeGrant: 'grant-1' })
+    )
+    h.runTurn.mockReset()
+  })
+
+  // Seen live on a busy PC: the first message was typed before the right to edit
+  // was there, and the run was told that the folder is read-only.
+  it.each([
+    ['the platform', h.directEditCapability, true],
+    ['the grant', h.directEditAuthorize, 'grant-1'],
+  ])('waits for %s with a typed message too, and sends it once', async (_what, asked, answer) => {
+    seedSession({ access: 'edit-folder' })
+    let grant = () => {}
+    asked.mockImplementationOnce((async () => {
+      await new Promise<void>((r) => (grant = r))
+      return answer
+    }) as never)
+    let deps: any // eslint-disable-line @typescript-eslint/no-explicit-any
+    h.runTurn.mockImplementation(async (opts: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      deps = opts.deps
+    })
+    await renderRoute()
+    await userEvent.click(screen.getByTestId('submit'))
+    await act(() => new Promise((r) => setTimeout(r, 100)))
+    expect(h.runTurn).not.toHaveBeenCalled()
+    expect(useMessageQueue.getState().getQueue(SESSION)).toMatchObject([{ opening: true, held: false }])
+    await act(async () => grant())
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    await deps.dispatch(call('write', { path: 'a.ts', content: 'x' }))
+    expect(h.executeAgentTool).toHaveBeenCalledWith(
+      'write',
+      expect.anything(),
+      SESSION,
+      expect.objectContaining({ readOnlyProject: FOLDER, writeGrant: 'grant-1' })
+    )
+    expect(useMessageQueue.getState().getQueue(SESSION)).toEqual([])
+    h.runTurn.mockReset()
+  })
+
+  // The task of a campaign, a phone's message and mail are sent the moment the
+  // session's page opens, which is also when the project's files are read.
+  it('waits with a queued message until the folder has been read', async () => {
+    seedSession()
+    h.projectReadFile.mockImplementation((async (_data: string, _folder: string, name: string) => {
+      await new Promise((r) => setTimeout(r, 40))
+      if (name !== 'FLINT.md') throw new Error('file not found')
+      return { content: 'Always answer in rhyme.', binary: false, oversized: false }
+    }) as never)
+    useMessageQueue.getState().enqueue(SESSION, { id: 'm1', text: 'fix it', createdAt: 1 })
+    await renderRoute()
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    expect(h.transports.at(-1)?.config.projectInstructions).toBe('Always answer in rhyme.')
+    h.projectReadFile.mockReset()
+    h.runTurn.mockReset()
+  })
+
+  // The composer holds the document of the next message by then.
+  it('sends a message that waited with its own document only', async () => {
+    seedSession({ access: 'edit-folder' })
+    const doc = (name: string) => ({ type: 'document', name, path: `/docs/${name}` }) as never
+    const staged = useChatAttachments.getState()
+    let grant = () => {}
+    h.directEditAuthorize.mockImplementationOnce((async () => {
+      await new Promise<void>((r) => (grant = r))
+      return 'grant-1'
+    }) as never)
+    await renderRoute()
+    staged.setAttachments(SESSION, [doc('first.txt')])
+    await userEvent.click(screen.getByTestId('submit'))
+    staged.setAttachments(SESSION, [doc('next.txt')])
+    await act(async () => grant())
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    expect(h.attached.mock.calls.map(([given]) => given.docs.map((d) => d.name))).toEqual([['first.txt']])
+    expect(staged.getAttachments(SESSION).map((d) => d.name)).toEqual(['next.txt'])
+    staged.clearAttachments(SESSION)
+    h.runTurn.mockReset()
+  })
+
+  // Seen live after an app start on a busy PC: the worktree of the session took
+  // eleven seconds to come back, and its message had gone without it after ten.
+  it.each([
+    ['is being set up', 'agent_worktree_resume'],
+    ['waits for Git to answer', 'agent_is_git_repo'],
+  ])('waits for a worktree as long as it %s', async (_what, slow) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      seedSession({ access: 'managed-worktree', turns: PRIOR_TURNS })
+      let found = () => {}
+      const answers = { agent_is_git_repo: true, agent_worktree_resume: worktreeRecord() }
+      const answer = (cmd: keyof typeof answers) => async () => {
+        if (cmd === slow) await new Promise<void>((r) => (found = r))
+        return answers[cmd]
+      }
+      installInvoke({
+        agent_is_git_repo: answer('agent_is_git_repo'),
+        agent_worktree_resume: answer('agent_worktree_resume'),
+      })
+      await renderRoute()
+      await act(async () => void (await vi.advanceTimersByTimeAsync(500)))
+      fireEvent.click(screen.getByTestId('submit'))
+      await act(async () => void (await vi.advanceTimersByTimeAsync(40_000)))
+      expect(h.runTurn).not.toHaveBeenCalled()
+      await act(async () => found())
+      await act(async () => void (await vi.advanceTimersByTimeAsync(500)))
+      expect(h.runTurn).toHaveBeenCalledTimes(1)
+      await h.deps.dispatch(call('write', { path: 'a.ts', content: 'x' }))
+      expect(h.executeAgentTool).toHaveBeenCalledWith(
+        'write',
+        expect.anything(),
+        SESSION,
+        expect.objectContaining({ readOnlyProject: WORKTREE })
+      )
+    } finally {
+      vi.useRealTimers()
+      h.runTurn.mockReset()
+    }
+  })
+
+  // Two dropped files with the same name have the same path here: only the name.
+  it('sends a message that waited with its own file, not one of the same name', async () => {
+    seedSession({ access: 'edit-folder' })
+    const doc = (size: number) => ({ type: 'document', name: 'index.ts', path: 'index.ts', size }) as never
+    const staged = useChatAttachments.getState()
+    let grant = () => {}
+    h.directEditAuthorize.mockImplementationOnce((async () => {
+      await new Promise<void>((r) => (grant = r))
+      return 'grant-1'
+    }) as never)
+    await renderRoute()
+    staged.setAttachments(SESSION, [doc(1)])
+    await userEvent.click(screen.getByTestId('submit'))
+    staged.setAttachments(SESSION, [doc(2)])
+    await act(async () => grant())
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    expect(h.attached.mock.calls[0][0].docs).toEqual([doc(1)])
+    expect(staged.getAttachments(SESSION)).toEqual([doc(2)])
+    staged.clearAttachments(SESSION)
+    h.runTurn.mockReset()
+  })
+
+  // It goes on with a session that was left; what was asked of the window is for the
+  // page that is seen.
+  it('leaves a request for a folder to the page in view', async () => {
+    seedSession()
+    useCoworkRun.setState({ attachFolderRequested: true })
+    const hidden = render(
+      <HiddenHostContext.Provider value={true}>
+        <CoworkPage />
+      </HiddenHostContext.Provider>
+    )
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))))
+    expect(h.pickFolder).not.toHaveBeenCalled()
+    expect(useCoworkRun.getState().attachFolderRequested).toBe(true)
+    useCoworkRun.setState({ pendingPreview: { sessionId: SESSION, path: 'a.html' } as never })
+    hidden.unmount()
+    expect(useCoworkRun.getState().pendingPreview).toMatchObject({ path: 'a.html' })
+    useCoworkRun.setState({ attachFolderRequested: false, pendingPreview: null as never })
+  })
+
+  // Both show the same folder, and what had been read for it was thrown away because
+  // another session had started the reading.
+  it('knows the instructions of a folder in the session that was opened meanwhile', async () => {
+    seedSession()
+    const [first] = useCoworkSessions.getState().sessions
+    useCoworkSessions.setState({ sessions: [first, { ...first, id: 'sess-2' }] })
+    let read = () => {}
+    const reading = new Promise<void>((r) => (read = r))
+    h.projectReadFile.mockImplementation((async (_data: string, _folder: string, name: string) => {
+      await reading
+      if (name !== 'FLINT.md') throw new Error('file not found')
+      return { content: 'Always answer in rhyme.', binary: false, oversized: false }
+    }) as never)
+    await renderRoute()
+    act(() => useCoworkSessions.setState({ currentId: 'sess-2' }))
+    await act(async () => read())
+    await userEvent.click(screen.getByTestId('submit'))
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    expect(h.transports.at(-1)?.config.projectInstructions).toBe('Always answer in rhyme.')
+    h.projectReadFile.mockReset()
+    h.runTurn.mockReset()
+  })
+
+  // The right to edit the folder before was still there, and the message went with it.
+  it('waits for the grant of a folder that was picked instead of the last one', async () => {
+    seedSession({ access: 'edit-folder' })
+    await renderRoute()
+    await waitFor(() => expect(useDirectEditGrants.getState().bySession[SESSION]?.grantId).toBe('grant-1'))
+    let revoked = () => {}
+    h.directEditRevoke.mockImplementationOnce((() => new Promise((r) => (revoked = () => r(true)))) as never)
+    h.directEditAuthorize.mockResolvedValue('grant-2')
+    act(() => {
+      const [session] = useCoworkSessions.getState().sessions
+      useCoworkSessions.setState({ sessions: [{ ...session, folder: '/other' }] })
+    })
+    await userEvent.click(screen.getByTestId('submit'))
+    await act(() => new Promise((r) => setTimeout(r, 100)))
+    expect(h.runTurn).not.toHaveBeenCalled()
+    await act(async () => revoked())
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    expect(useDirectEditGrants.getState().bySession[SESSION]).toMatchObject({ grantId: 'grant-2', folder: '/other' })
+    h.runTurn.mockReset()
+  })
+
+  // The answer for a session that was left counted as the one for the session in view.
+  it('does not wait for ever when the grant of another session comes late', async () => {
+    seedSession({ access: 'edit-folder' })
+    const [first] = useCoworkSessions.getState().sessions
+    useCoworkSessions.setState({ sessions: [first, { ...first, id: 'sess-2' }] })
+    let grant = () => {}
+    h.directEditAuthorize.mockImplementation((async (_data: string, sid: string) => {
+      if (sid !== SESSION) throw new Error('gone')
+      await new Promise<void>((r) => (grant = r))
+      return 'grant-1'
+    }) as never)
+    await renderRoute()
+    await waitFor(() => expect(h.directEditAuthorize).toHaveBeenCalledTimes(1))
+    act(() => useCoworkSessions.setState({ currentId: 'sess-2' }))
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalled())
+    await act(async () => grant())
+    await userEvent.click(screen.getByTestId('submit'))
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    h.runTurn.mockReset()
+  })
+
+  it('waits with a queued message until the skills it may name are listed', async () => {
+    h.awaitsSkills = true
+    seedSession()
+    useMessageQueue.getState().enqueue(SESSION, { id: 'm1', text: '/deploy it', createdAt: 1 })
+    await renderRoute()
+    await act(() => new Promise((r) => setTimeout(r, 200)))
+    h.awaitsSkills = false
+    expect(h.runTurn).not.toHaveBeenCalled()
+    expect(useMessageQueue.getState().getQueue(SESSION)).toHaveLength(1)
+    useMessageQueue.setState({ queues: {} })
+  })
+
+  it.each([
+    ['cannot be granted', () => h.directEditAuthorize.mockRejectedValueOnce(new Error('gone'))],
+    ['this platform cannot protect', () => h.directEditCapability.mockResolvedValue(false)],
+  ])('does not wait for ever for a folder that %s', async (_, given) => {
+    seedSession({ access: 'edit-folder' })
+    given()
+    useMessageQueue.getState().enqueue(SESSION, { id: 'm1', text: 'fix it', createdAt: 1 })
+    await renderRoute()
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    h.runTurn.mockReset()
+  })
+
   it('writes nowhere in review only, whatever the folder is', async () => {
     await renderRoute()
     const deps = await runOneTurn()
@@ -913,7 +1214,7 @@ describe('what a run carries, decided by the route', () => {
     // The stale reply: the picker moved the session while the backend was
     // still answering. A grant kept here would be authority nobody asked for.
     let release: (id: string) => void = () => {}
-    h.directEditAuthorize.mockImplementation(
+    h.directEditAuthorize.mockImplementationOnce(
       () => new Promise<string>((resolve) => (release = resolve))
     )
     await renderRoute()
@@ -933,7 +1234,13 @@ describe('what a run carries, decided by the route', () => {
     await waitFor(() =>
       expect(h.directEditRevoke).toHaveBeenCalledWith('grant-late')
     )
-    expect(useDirectEditGrants.getState().bySession[SESSION]).toBeUndefined()
+    // The folder they are on gets one of its own.
+    await waitFor(() =>
+      expect(useDirectEditGrants.getState().bySession[SESSION]).toMatchObject({
+        folder: '/somewhere-else',
+        grantId: 'grant-1',
+      })
+    )
   })
 })
 
@@ -1325,6 +1632,21 @@ describe('a repository that brings its own configuration', () => {
     inert: [],
   }
 
+  it('has its instructions in a run that starts as the page opens', async () => {
+    h.discoverCompatibility.mockImplementation((async () => {
+      await new Promise((r) => setTimeout(r, 40))
+      const file = { name: 'CLAUDE.md', path: `${FOLDER}/CLAUDE.md`, content: 'Use tabs.', canonicalInside: true }
+      return { ...withAgent, instructions: [file] }
+    }) as never)
+    useClaudeCompat.setState({ folders: { [FOLDER]: { enabled: true } }, skillRoots: [] } as never)
+    seedSession()
+    useMessageQueue.getState().enqueue(SESSION, { id: 'm1', text: 'fix it', createdAt: 1 })
+    await renderRoute()
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    expect(h.transports.at(-1)?.config.compatInstructions).toEqual([{ name: 'CLAUDE.md', content: 'Use tabs.' }])
+    h.runTurn.mockReset()
+  })
+
   it('dispatches an imported agent, with the tools it was granted', async () => {
     h.discoverCompatibility.mockResolvedValue(withAgent as any)
     useClaudeCompat.setState({
@@ -1442,6 +1764,60 @@ describe('the folder the session is bound to', () => {
         '/another/repo'
       )
     )
+  })
+})
+
+describe('a folder that is attached while a run is going', () => {
+  const untilStopped = (signal: AbortSignal) =>
+    new Promise((_, reject) => {
+      const stopped = Object.assign(new Error('aborted'), { name: 'AbortError' })
+      signal.addEventListener('abort', () => reject(stopped))
+    })
+  const written = () =>
+    h.executeAgentTool.mock.calls.filter(([name]) => name === 'write').map((args) => args[3])
+  const soon = (check: () => void) => waitFor(check, { timeout: 5000 })
+  afterEach(() => h.runTurn.mockReset())
+
+  it('may be edited by the run that goes on in it', async () => {
+    seedSession({ folder: null })
+    h.pickFolder.mockResolvedValue('/another/repo')
+    h.runTurn.mockImplementation(async ({ deps, signal }: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      if (h.runTurn.mock.calls.length === 1) await untilStopped(signal)
+      await deps.dispatch(call('write', { path: 'a.ts', content: 'x' }))
+    })
+    await renderRoute()
+    await userEvent.click(screen.getByTestId('submit'))
+    await soon(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    await userEvent.click(screen.getByRole('button', { name: 'common:workspace.a11yNoFolder' }))
+    await userEvent.click(await screen.findByText('common:workspace.attach'))
+    await userEvent.click(await screen.findByRole('button', { name: /workspace\.pendingNote/ }))
+    await userEvent.click(await screen.findByText('common:workspace.pendingApplyNow'))
+
+    await soon(() => expect(written()).toHaveLength(1))
+    expect(written()[0]).toMatchObject({ readOnlyProject: '/another/repo', writeGrant: 'grant-1' })
+  })
+
+  it('does not hold up what is sent after a run that began without the right to edit it', async () => {
+    seedSession({ access: 'review-only' })
+    let finish = () => {}
+    h.runTurn.mockImplementation(async ({ deps }: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      if (h.runTurn.mock.calls.length === 1) await new Promise<void>((done) => (finish = done))
+      else await deps.dispatch(call('write', { path: 'a.ts', content: 'x' }))
+    })
+    await renderRoute()
+    await userEvent.click(screen.getByTestId('submit'))
+    await soon(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    act(() => {
+      useCoworkSessions.setState((s) => ({
+        sessions: s.sessions.map((x) => ({ ...x, access: 'edit-folder' as const })),
+      }))
+      useMessageQueue.getState().enqueue(SESSION, { id: 'q', text: 'next', createdAt: 1 })
+    })
+    await act(async () => finish())
+
+    await soon(() => expect(h.runTurn).toHaveBeenCalledTimes(2))
+    await soon(() => expect(written()).toHaveLength(1))
+    expect(written()[0]).toMatchObject({ writeGrant: 'grant-1' })
   })
 })
 
@@ -1738,6 +2114,68 @@ describe('the scroll position, when the page goes away', () => {
   })
 })
 
+describe('the window a run is planned for', () => {
+  const mine = { model: { id: 'qwen3-4b', provider: 'mine' } }
+  const binding = {
+    provider: 'mine',
+    baseUrl: 'http://127.0.0.1:8080/v1',
+    model: 'qwen3-4b',
+  }
+  const run = async () => {
+    const before = h.transports.length
+    await userEvent.click(screen.getByTestId('submit'))
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalled())
+    return h.transports[before]
+  }
+  beforeEach(() => {
+    forgetAllServerLimits()
+    h.runTurn.mockImplementation(async () => {})
+  })
+  afterEach(() => {
+    h.runTurn.mockReset()
+    forgetAllServerLimits()
+  })
+
+  // 14K tokens of tools and instructions left a 16K model no room to work.
+  it('is the one its server states: a small one is sent fewer tools', async () => {
+    h.serverWindow.mockResolvedValue(16384)
+    seedSession(mine)
+    await renderRoute()
+    expect((await run()).fitTools).toHaveBeenCalledWith(expect.any(Array), 16384)
+    expect(h.serverWindow).toHaveBeenCalledWith(binding.baseUrl, 'qwen3-4b', undefined)
+  })
+
+  it('is not the one its name suggests: a large one gets them all', async () => {
+    h.serverWindow.mockResolvedValue(131072)
+    seedSession(mine)
+    await renderRoute()
+    expect((await run()).fitTools).toHaveBeenCalledWith(expect.any(Array), 131072)
+  })
+
+  it('is the one an earlier run was refused at, when the server states none', async () => {
+    rememberServerLimit(binding, {
+      contextTokens: 100_000,
+      requestTokens: 101_000,
+      via: 'structured-field',
+    })
+    seedSession(mine)
+    await renderRoute()
+    // Not the 32,768 every Qwen3 is taken for.
+    expect((await run()).fitTools).toHaveBeenCalledWith(expect.any(Array), 100_000)
+  })
+
+  // 13,000 tokens of tools whatever the task was: none could start in 16K.
+  it('leaves tools out for a session of a campaign too, but not those it runs on', async () => {
+    h.serverWindow.mockResolvedValue(16384)
+    seedSession({ ...mine, campaign: { id: 'c1', role: 'coordinator' } })
+    await renderRoute()
+    const { config, fitTools } = await run()
+    expect(config.slim).toBe('coordinator')
+    expect(config.offerGroups).toEqual(['campaign'])
+    expect(fitTools).toHaveBeenCalledWith(expect.any(Array), 16384)
+  })
+})
+
 describe("a session whose saved model no longer resolves", () => {
   it("runs with the picker's model and saves it on the session", async () => {
     seedSession({ model: { provider: 'removed-provider', id: 'qwen3.8-27b' } })
@@ -1758,6 +2196,48 @@ describe("a session whose saved model no longer resolves", () => {
  * orchestrator can be moved out of the route (lib/cowork/run) without any
  * change in call order or side effects. A diff here is a behaviour change.
  */
+describe('a run its model has no room for', () => {
+  const grow = 'common:outOfContextError.increaseContextSize'
+  const refusal =
+    'The estimated request exceeds the available context size. Most of it is the tool definitions.'
+  afterEach(() => {
+    h.runTurn.mockReset()
+  })
+
+  // "Try again" failed the same way, and so did a new session.
+  it('offers a larger context, and goes on with it', async () => {
+    h.runTurn.mockImplementationOnce(async () => {
+      throw new UnfittableRequestError(refusal)
+    })
+    seedSession()
+    await renderRoute()
+    await userEvent.click(screen.getByTestId('submit'))
+    await userEvent.click(await screen.findByText(grow))
+    expect(h.updateModelSettings).toHaveBeenCalledWith('local/qwen', { ctx_len: 16384 })
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(2), { timeout: 3000 })
+    expect(screen.queryByText(grow)).toBeNull()
+  })
+
+  it('does not where the server owns the window, or for another failure', async () => {
+    h.runTurn.mockImplementationOnce(async () => {
+      throw new UnfittableRequestError(refusal)
+    })
+    seedSession({ model: { id: 'qwen3-4b', provider: 'mine' } })
+    await renderRoute()
+    await userEvent.click(screen.getByTestId('submit'))
+    await screen.findAllByText(/tool definitions/)
+    expect(screen.queryByText(grow)).toBeNull()
+
+    seedSession()
+    h.runTurn.mockImplementationOnce(async () => {
+      throw new Error('boom')
+    })
+    await userEvent.click(screen.getByTestId('submit'))
+    await screen.findAllByText('boom')
+    expect(screen.queryByText(grow)).toBeNull()
+  })
+})
+
 describe('runRequest, characterized', () => {
   let trace: string[] = []
   const restore: Array<() => void> = []
@@ -1873,6 +2353,23 @@ describe('runRequest, characterized', () => {
     ])
   })
 
+  it('cut off: goes on with a request that is not taken for one of the user', async () => {
+    seedSession({ turns: PRIOR_TURNS })
+    h.runTurn.mockImplementation(async ({ deps }: any) => {
+      const text = 'It is printed with pri'
+      const turns = [{ role: 'assistant', content: text }]
+      deps.onStep({ step: 1, result: { text, toolCalls: [] }, turns, outcomes: new Map() })
+      return { stoppedBy: 'done', answer: text, unfinished: 'cut' }
+    })
+    await renderRoute()
+    await send()
+    await userEvent.click(await screen.findByRole('button', { name: 'common:continue' }))
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(2))
+    const request = h.runTurn.mock.calls[1][0].messages.at(-1)
+    expect(JSON.stringify(request.parts)).toContain('It is printed with')
+    expect(isAppNote(request)).toBe(true)
+  })
+
   it('approval: a mutation in Ask mode waits for the user before it runs', async () => {
     seedSession({ turns: PRIOR_TURNS, mode: 'ask' })
     h.runTurn.mockImplementation(async ({ deps }: any) => {
@@ -1962,7 +2459,11 @@ describe('runRequest, characterized', () => {
     h.runTurn.mockImplementation(async (opts: any) => {
       trace.push('runTurn')
       compacted = await opts.deps.compact(
-        opts.messages,
+        [
+          { id: 'p1', role: 'user', parts: [{ type: 'text', text: 'earlier question' }] },
+          { id: 'p2', role: 'assistant', parts: [{ type: 'text', text: 'earlier answer' }] },
+          ...opts.messages,
+        ],
         'context-error',
         new AbortController().signal,
         new Error('context length exceeded')

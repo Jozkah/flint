@@ -195,14 +195,15 @@ pub fn discard(project: &str, id: &str, force: bool) -> Result<(), String> {
             why.push_str("\nMerge it (`worktree merge`), or pass --force to discard it anyway.");
             return Err(why);
         }
+        let own = run_git(&c.path, &["rev-parse", "--absolute-git-dir"])?;
+        if Path::new(own.trim()).join("modules").exists() {
+            return Err(format!(
+                "worktree {id} has submodules, and what is committed in them there would be lost with it; \
+                 pass --force to discard it anyway"
+            ));
+        }
     }
-    let path = c.path.to_string_lossy().to_string();
-    let mut remove = vec!["worktree", "remove"];
-    if force {
-        remove.push("--force");
-    }
-    remove.push(&path);
-    run_git(&repo, &remove)?;
+    crate::core::agent::worktree::remove_checkout(&repo, &c.path)?;
     // Only the branch Flint made for it; a branch with another name is left.
     if c.branch == branch_for(&c.id) || c.branch.starts_with(crate::core::agent::worktree::BRANCH_PREFIX) {
         let _ = run_git(&repo, &["branch", if force { "-D" } else { "-d" }, &c.branch]);
@@ -329,6 +330,7 @@ mod tests {
         let repo = repo_dir.path();
         git_ok(repo, &["init", "-q", "-b", "main"]);
         std::fs::write(repo.join("a.txt"), "one").unwrap();
+        std::fs::write(repo.join(".gitignore"), "node_modules").unwrap();
         git_ok(repo, &["add", "."]);
         git_ok(repo, &["commit", "-q", "-m", "first"]);
         let elsewhere = tempfile::tempdir().unwrap();
@@ -339,11 +341,55 @@ mod tests {
         let found = checkouts(&root).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].branch, "jan/cowork/child-1");
+        // The agent linked a folder of the user's; only the link goes.
+        let own = elsewhere.path().join("own");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("keep.txt"), "x").unwrap();
+        crate::core::agent::worktree::link_folder(&own, &path.join("node_modules"));
+
         let project = repo.to_string_lossy().to_string();
         discard(&project, "child-1", false).unwrap();
         assert!(!path.exists());
+        assert!(own.join("keep.txt").exists());
         let branches = Command::new("git").arg("-C").arg(repo).args(["branch", "--list", "jan/cowork/*"]).output().unwrap();
         assert!(String::from_utf8_lossy(&branches.stdout).trim().is_empty());
+        match prev {
+            Some(p) => std::env::set_var("JAN_HOME", p),
+            None => std::env::remove_var("JAN_HOME"),
+        }
+    }
+
+    /// What is committed in a submodule of a worktree is kept with the worktree
+    /// alone, and goes with it.
+    #[test]
+    fn a_checkout_with_submodules_is_only_discarded_when_told_so() {
+        let _g = crate::core::server::provider_secrets::TEST_ENV_LOCK.lock();
+        let home = tempfile::tempdir().unwrap();
+        let prev = std::env::var_os("JAN_HOME");
+        std::env::set_var("JAN_HOME", home.path());
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, part) = (dir.path().join("repo"), dir.path().join("part"));
+        for new in [&repo, &part] {
+            std::fs::create_dir_all(new).unwrap();
+            git_ok(new, &["init", "-q", "-b", "main"]);
+            std::fs::write(new.join("a.txt"), "one").unwrap();
+            git_ok(new, &["add", "."]);
+            git_ok(new, &["commit", "-q", "-m", "first"]);
+        }
+        let local = "protocol.file.allow=always";
+        git_ok(&repo, &["-c", local, "submodule", "--quiet", "add", &part.to_string_lossy(), "part"]);
+        git_ok(&repo, &["commit", "-q", "-m", "with a part"]);
+        let path = dir.path().join("child-1");
+        let root = git::repo_root(&repo).unwrap();
+        git::worktree_add(&root, &path, "jan/cowork/child-1", "HEAD").unwrap();
+        git_ok(&path, &["-c", local, "submodule", "--quiet", "update", "--init"]);
+
+        let project = repo.to_string_lossy().to_string();
+        let error = discard(&project, "child-1", false).unwrap_err();
+        assert!(error.contains("submodule"), "{error}");
+        assert!(path.join("part").join("a.txt").exists());
+        discard(&project, "child-1", true).unwrap();
+        assert!(!path.exists());
         match prev {
             Some(p) => std::env::set_var("JAN_HOME", p),
             None => std::env::remove_var("JAN_HOME"),

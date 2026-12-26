@@ -54,9 +54,38 @@ import {
   type LanguageModel,
   type LanguageModelMiddleware,
 } from 'ai'
+import type { LanguageModelV3 } from '@ai-sdk/provider'
 import { createOpenAI } from '@ai-sdk/openai'
-import { isGenuineOpenAIHost, resolveApiFormat, type ApiFormat } from '@/lib/apiFormat'
+import {
+  isAzureV1Endpoint,
+  isGenuineOpenAIHost,
+  resolveApiFormat,
+  type ApiFormat,
+} from '@/lib/apiFormat'
 import { withApiFormatFallback } from '@/lib/apiFormatFallback'
+import { throughProfile } from '@/lib/model/bedrockProfiles'
+import { distinctCallIds, plainCallIds } from '@/lib/model/callIds'
+import { callSignatures, keepsCallSignatures } from '@/lib/model/callSignatures'
+import {
+  chatThinking,
+  marksThinkingThatGoesBack,
+  sealedThinking,
+} from '@/lib/model/earlierThinking'
+import { plainContents } from '@/lib/model/refusedContents'
+import { refusedDefinitions } from '@/lib/model/refusedDefinitions'
+import { refusedSettings } from '@/lib/model/refusedSettings'
+import { optionalArguments } from '@/lib/model/optionalArguments'
+import { selfContainedHistory } from '@/lib/model/selfContainedHistory'
+import { withQuirks } from '@/lib/model/serverQuirks'
+import { withoutSilentTurns } from '@/lib/model/silentTurns'
+import { boundToChat, thinkingBesideTools } from '@/lib/model/thinkingBesideTools'
+import { plainTools } from '@/lib/model/plainTools'
+import { endsWithoutAWord } from '@/lib/model/unendedReplies'
+import {
+  pastCallsNeedTools,
+  toolsStayInView,
+  withCallsOff,
+} from '@/lib/model/turnsWithoutCalls'
 import { requestUrlOf } from '@/lib/model/transportErrors'
 import { rememberApiFormat } from '@/lib/apiFormatMemory'
 import {
@@ -96,6 +125,7 @@ import { textToolCallMiddleware } from '@/lib/textToolCallMiddleware'
 const httpFetch = providerFetch
 import { isPlatformTauri } from '@/lib/platform/utils'
 import { providerRemoteApiKeyChain } from '@/lib/provider-api-keys'
+import { registersWithoutKey } from '@/lib/providerKeyStatus'
 import { paramsSettings } from '@/lib/predefinedParams'
 import {
   isGroqEndpoint,
@@ -112,7 +142,9 @@ import { useGeneralSetting } from '@/hooks/useGeneralSetting'
 import { ensureAnthropicHeaders } from '@/lib/anthropicHeaders'
 import { anthropicCacheMiddleware } from '@/lib/anthropicCacheMiddleware'
 import { emptyTextMiddleware } from '@/lib/emptyTextMiddleware'
-import { applyCustomHeaders } from '@/lib/customHeaders'
+import { anthropicReplyCap, replyCapMiddleware } from '@/lib/anthropicReplyCap'
+import { modelContextWindow } from '@/lib/modelLimits'
+import { applyCustomHeaders, secretHeaderValues } from '@/lib/customHeaders'
 import { createCustomFetch } from '@/lib/model/customFetch'
 import { createApiKeyRotatingFetch } from '@/lib/model/keyRotation'
 import {
@@ -488,27 +520,28 @@ function withAssistantReasoningStripped(
 
 // An empty apiKey still puts an empty auth header on the wire, which upstreams
 // answer with misleading 401s (e.g. Anthropic's "x-api-key header is
-// required"). Fail here with an actionable message instead.
+// required"). Fail here with an actionable message instead, unless none is
+// needed: on the user's own network, or behind a gateway with a secret header
+// of its own.
 function requireRemoteApiKey(
   provider: ProviderObject,
   keyChain: string[]
 ): string {
-  const key = keyChain[0] ?? provider.api_key?.trim()
-  if (!key) {
-    throw new Error(
-      `No API key configured for ${provider.provider}. Add one in Settings > Model Providers.`
-    )
-  }
-  return key
+  if (keyChain.length > 0) return keyChain[0]
+  if (registersWithoutKey(provider) || secretHeaderValues(provider).length > 0) return ''
+  throw new Error(
+    `No API key configured for ${provider.provider}. Add one in Settings > Model Providers.`
+  )
 }
 
-/** True for the `/openai/v1` style Azure endpoint (no deployment path or query). */
-export function isAzureV1Endpoint(baseUrl: string | undefined): boolean {
-  try {
-    const url = new URL(baseUrl ?? '')
-    return !url.search && !/\/deployments(\/|$)/i.test(url.pathname)
-  } catch {
-    return false
+/** The runtime's fetch, which sends no key where there is none. */
+function fetchWithKey(keyChain: string[]): typeof globalThis.fetch {
+  const inner = getRuntimeFetch()
+  if (keyChain.length > 0) return inner
+  return (input, init) => {
+    const headers = new Headers(init?.headers)
+    for (const name of ['authorization', 'x-api-key', 'x-goog-api-key']) headers.delete(name)
+    return inner(input, { ...init, headers: Object.fromEntries(headers) })
   }
 }
 
@@ -568,6 +601,18 @@ function getReasoningTagName(modelId: string): string {
     }
   }
   return DEFAULT_REASONING_TAG
+}
+
+/**
+ * The makers' own services make sense of every call of their models: what looks
+ * like one in a reply of theirs is part of the answer.
+ */
+function readsItsCalls({ provider, base_url }: ProviderObject): boolean {
+  const name = provider.toLowerCase()
+  if (name === 'google' || name === 'gemini') return true
+  const url = base_url?.trim()
+  if (!url) return name === 'openai' || name === 'anthropic'
+  return isGenuineOpenAIHost(url) || /^https:\/\/api\.anthropic\.com\b/i.test(url)
 }
 
 /**
@@ -637,6 +682,26 @@ export class ModelFactory {
     modelId: string,
     provider: ProviderObject,
     parameters: Record<string, unknown> = {},
+    streamThreadId?: string
+  ): Promise<LanguageModel> {
+    const model = await this.createFor(modelId, provider, parameters, streamThreadId)
+    return wrapLanguageModel({
+      model: model as LanguageModelV3,
+      middleware: [
+        withoutSilentTurns(),
+        plainTools(),
+        distinctCallIds(),
+        endsWithoutAWord(),
+        // A call the server could not make sense of otherwise ends the work.
+        ...(readsItsCalls(provider) ? [] : [textToolCallMiddleware()]),
+      ],
+    })
+  }
+
+  private static async createFor(
+    modelId: string,
+    provider: ProviderObject,
+    parameters: Record<string, unknown>,
     streamThreadId?: string
   ): Promise<LanguageModel> {
     const providerName = provider.provider.toLowerCase()
@@ -749,13 +814,33 @@ export class ModelFactory {
         : this.createOpenAICompatibleModel(modelId, provider, parameters)
     }
     const primary = build(decision.format)
-    if (decision.source === 'override' || (isAzure && !azureV1)) return primary
+    const server = { baseUrl: provider.base_url, modelId }
+    if (decision.source === 'override' || (isAzure && !azureV1)) {
+      if (decision.format === 'chat') boundToChat(server)
+      return primary
+    }
     return withApiFormatFallback(primary, {
       format: decision.format,
       buildAlternate: build,
+      onStuck: (refusal) => boundToChat(server, refusal),
       onSwitched: (format, from) =>
         rememberApiFormat(provider.provider, modelId, format, from),
     })
+  }
+
+  /**
+   * How to reach one of Flint's own engines. The chat template of the model
+   * decides what it takes, and refuses the rest as a server elsewhere would;
+   * what was learned of it holds whatever port the engine is on.
+   */
+  private static engineFetch(engine: string, modelId: string): typeof globalThis.fetch {
+    const server = { baseUrl: `http://127.0.0.1/${engine}`, modelId }
+    return withQuirks(httpFetch, [
+      chatThinking(server),
+      plainContents(server),
+      plainCallIds(server),
+      refusedDefinitions(server),
+    ])
   }
 
   /**
@@ -812,7 +897,7 @@ export class ModelFactory {
     // but never for a preserve_thinking model: its template re-emits prior
     // <think> from that field, so stripping it would diverge the KV-cache prefix.
     let customFetch = createCustomFetch(
-      httpFetch,
+      this.engineFetch('llamacpp', modelId),
       parameters,
       true,
       onLlamacppServerError,
@@ -824,6 +909,7 @@ export class ModelFactory {
     ) {
       customFetch = withAssistantReasoningStripped(customFetch)
     }
+    customFetch = withContinueFinalMessage(customFetch)
 
     const llamaConfig = {
       provider: 'llamacpp',
@@ -850,16 +936,9 @@ export class ModelFactory {
       return new OpenAICompatibleCompletionLanguageModel(modelId, llamaConfig)
     }
 
-    const llamaModel = new OpenAICompatibleChatLanguageModel(modelId, {
+    return new OpenAICompatibleChatLanguageModel(modelId, {
       ...llamaConfig,
       metadataExtractor: createProviderMetadataExtractor(streamThreadId),
-    })
-
-    // A model whose tool-call syntax the server could not parse otherwise
-    // leaves the call as text and no tool runs.
-    return wrapLanguageModel({
-      model: llamaModel,
-      middleware: textToolCallMiddleware(),
     })
   }
 
@@ -910,7 +989,7 @@ export class ModelFactory {
     // raw stream) with every other provider, then layer MLX's /cancel-on-abort
     // on top.
     let baseCustomFetch = createCustomFetch(
-      httpFetch,
+      this.engineFetch('mlx', modelId),
       parameters,
       false,
       undefined,
@@ -959,14 +1038,10 @@ export class ModelFactory {
 
     return wrapLanguageModel({
       model: model,
-      middleware: [
-        // Outermost, so it sees text after reasoning has been split out.
-        textToolCallMiddleware(),
-        extractReasoningMiddleware({
-          tagName: getReasoningTagName(modelId),
-          separator: '\n',
-        }),
-      ],
+      middleware: extractReasoningMiddleware({
+        tagName: getReasoningTagName(modelId),
+        separator: '\n',
+      }),
     })
   }
 
@@ -988,28 +1063,45 @@ export class ModelFactory {
     ensureAnthropicHeaders(provider, headers)
 
     const keyChain = providerRemoteApiKeyChain(provider)
+    const server = { baseUrl: provider.base_url, modelId }
+    const thinking = sealedThinking(server)
+    const sendFetch = withQuirks(fetchWithKey(keyChain), [
+      thinking,
+      pastCallsNeedTools(server),
+      plainCallIds(server),
+      refusedDefinitions(server),
+      refusedSettings({ ...server, capRequired: true }),
+    ])
     const fetchImpl =
       keyChain.length > 1
         ? createApiKeyRotatingFetch(
-            getRuntimeFetch(),
+            sendFetch,
             keyChain,
             parameters,
             'x-api-key'
           )
-        : createCustomFetch(getRuntimeFetch(), parameters)
+        : createCustomFetch(sendFetch, parameters)
 
-    const anthropic = createAnthropic({
-      apiKey: requireRemoteApiKey(provider, keyChain),
-      baseURL: provider.base_url,
-      headers: Object.keys(headers).length > 0 ? headers : undefined,
-      fetch: fetchImpl,
-    })
+    const modelOver = (fetch: typeof globalThis.fetch) =>
+      createAnthropic({
+        apiKey: requireRemoteApiKey(provider, keyChain),
+        baseURL: provider.base_url,
+        headers: Object.keys(headers).length > 0 ? headers : undefined,
+        fetch,
+      })(modelId)
 
+    const window = modelContextWindow(provider.models?.find((m) => m.id === modelId))
     // Anthropic rejects empty text blocks outright. They go first: the cache
     // marker belongs on the last message that is really sent.
     return wrapLanguageModel({
-      model: anthropic(modelId),
-      middleware: [emptyTextMiddleware(), anthropicCacheMiddleware()],
+      model: modelOver(fetchImpl),
+      middleware: [
+        marksThinkingThatGoesBack(thinking),
+        replyCapMiddleware(anthropicReplyCap(modelId, window)),
+        emptyTextMiddleware(),
+        anthropicCacheMiddleware(),
+        toolsStayInView(modelOver(withCallsOff(fetchImpl))),
+      ],
     })
   }
 
@@ -1031,10 +1123,16 @@ export class ModelFactory {
 
     const keyChain = providerRemoteApiKeyChain(provider)
     // The shim sits under the parameter merge, so it sees the final body.
+    const server = { baseUrl: provider.base_url, modelId }
+    const sendFetch = withQuirks(fetchWithKey(keyChain), [
+      ...(mode === 'chat' ? [thinkingBesideTools(server)] : []),
+      sealedThinking(server),
+      plainCallIds(server),
+      refusedDefinitions(server),
+      refusedSettings(server),
+    ])
     const baseFetch = withReasoningRejectionRetry(
-      mode === 'responses'
-        ? withResponsesBodyShim(getRuntimeFetch())
-        : getRuntimeFetch(),
+      mode === 'responses' ? withResponsesBodyShim(sendFetch) : sendFetch,
       () => rememberReasoningRejected(provider.provider, modelId)
     )
     const fetchImpl =
@@ -1059,7 +1157,12 @@ export class ModelFactory {
     // that returns reasoning summaries. Custom OpenAI-compatible providers route
     // through createOpenAICompatibleModel, not here, so this cannot hit a proxy
     // that only implements /chat/completions.
-    return mode === 'chat' ? openai.chat(modelId) : openai.responses(modelId)
+    return mode === 'chat'
+      ? openai.chat(modelId)
+      : wrapLanguageModel({
+          model: openai.responses(modelId),
+          middleware: [selfContainedHistory(), optionalArguments()],
+        })
   }
 
   /**
@@ -1084,14 +1187,26 @@ export class ModelFactory {
       )
     }
     // Signing must be innermost: nothing may touch the body after the SigV4
-    // hash is taken. OpenAI-style assistant params are not merged into the
+    // hash is taken, and a request sent again is signed again. OpenAI-style
+    // assistant params are not merged into the
     // Converse body (they are invalid there); only dispatch identity rides.
     const dispatchOnly: Record<string, unknown> =
       parameters[DISPATCH_PARAM_KEY] !== undefined
         ? { [DISPATCH_PARAM_KEY]: parameters[DISPATCH_PARAM_KEY] }
         : {}
     const fetchImpl = createCustomFetch(
-      createBedrockSigningFetch(getRuntimeFetch()),
+      withQuirks(
+        throughProfile(createBedrockSigningFetch(getRuntimeFetch()), {
+          region,
+          baseUrl: baseURL,
+          modelId,
+        }),
+        [
+          sealedThinking({ baseUrl: baseURL, modelId }),
+          plainCallIds({ baseUrl: baseURL, modelId }),
+          refusedDefinitions({ baseUrl: provider.base_url, modelId }),
+        ]
+      ),
       dispatchOnly
     )
     const bedrock = createAmazonBedrock({
@@ -1102,7 +1217,7 @@ export class ModelFactory {
     })
     return wrapLanguageModel({
       model: bedrock(modelId),
-      middleware: bedrockSamplingMiddleware(parameters),
+      middleware: [bedrockSamplingMiddleware(parameters), toolsStayInView()],
     })
   }
 
@@ -1123,15 +1238,21 @@ export class ModelFactory {
     applyCustomHeaders(headers, provider)
 
     const keyChain = providerRemoteApiKeyChain(provider)
+    const sendFetch = withQuirks(fetchWithKey(keyChain), [
+      plainContents({ baseUrl: provider.base_url, modelId }),
+      plainCallIds({ baseUrl: provider.base_url, modelId }),
+      refusedDefinitions({ baseUrl: provider.base_url, modelId }),
+      refusedSettings({ baseUrl: provider.base_url, modelId }),
+    ])
     const fetchImpl =
       keyChain.length > 1
         ? createApiKeyRotatingFetch(
-            getRuntimeFetch(),
+            sendFetch,
             keyChain,
             parameters,
             'authorization-bearer'
           )
-        : createCustomFetch(getRuntimeFetch(), parameters)
+        : createCustomFetch(sendFetch, parameters)
 
     const mistral = createMistral({
       apiKey: requireRemoteApiKey(provider, keyChain),
@@ -1158,15 +1279,19 @@ export class ModelFactory {
     applyCustomHeaders(headers, provider)
 
     const keyChain = providerRemoteApiKeyChain(provider)
+    const sendFetch = withQuirks(fetchWithKey(keyChain), [
+      refusedDefinitions({ baseUrl: provider.base_url, modelId }),
+      refusedSettings({ baseUrl: provider.base_url, modelId }),
+    ])
     const fetchImpl =
       keyChain.length > 1
         ? createApiKeyRotatingFetch(
-            getRuntimeFetch(),
+            sendFetch,
             keyChain,
             parameters,
             'authorization-bearer'
           )
-        : createCustomFetch(getRuntimeFetch(), parameters)
+        : createCustomFetch(sendFetch, parameters)
 
     const xai = createXai({
       apiKey: requireRemoteApiKey(provider, keyChain),
@@ -1197,15 +1322,24 @@ export class ModelFactory {
     // Rotate over configured keys on 401/402/403/429 (e.g. exhausted credit or
     // free-tier quota). The native Google client authenticates via `x-goog-api-key`, so
     // the rotating fetch must override that header — not Authorization.
+    const server = {
+      baseUrl: provider.base_url || 'https://generativelanguage.googleapis.com',
+      modelId,
+    }
+    const sendFetch = withQuirks(fetchWithKey(keyChain), [
+      callSignatures(server),
+      refusedDefinitions({ baseUrl: provider.base_url, modelId }),
+      refusedSettings(server),
+    ])
     const fetchImpl =
       keyChain.length > 1
         ? createApiKeyRotatingFetch(
-            getRuntimeFetch(),
+            sendFetch,
             keyChain,
             parameters,
             'x-goog-api-key'
           )
-        : createCustomFetch(getRuntimeFetch(), parameters)
+        : createCustomFetch(sendFetch, parameters)
 
     const rawBase = provider.base_url?.trim()
     const baseURL = rawBase
@@ -1244,10 +1378,28 @@ export class ModelFactory {
     }
 
     const imageTap = new ImageTap()
+    // Groq's API rejects assistant `reasoning` fields, whatever name the user
+    // gave the provider.
+    const server = { baseUrl: provider.base_url, modelId }
+    const thinking = chatThinking({
+      ...server,
+      strict: provider.provider === 'groq' || isGroqEndpoint(provider),
+    })
     // Under the parameter merge, so it sees the body with the effort in it: a
     // server that refuses the effort is retried without it.
-    const sendFetch = withReasoningRejectionRetry(getRuntimeFetch(), () =>
-      rememberReasoningRejected(provider.provider, modelId)
+    const sendFetch = withReasoningRejectionRetry(
+      withQuirks(getRuntimeFetch(), [
+        thinking,
+        thinkingBesideTools(server),
+        sealedThinking(server),
+        callSignatures(server),
+        pastCallsNeedTools(server),
+        plainContents(server),
+        plainCallIds(server),
+        refusedDefinitions(server),
+        refusedSettings(server),
+      ]),
+      () => rememberReasoningRejected(provider.provider, modelId)
     )
     let fetchImpl: typeof globalThis.fetch =
       keyChain.length > 1
@@ -1260,14 +1412,7 @@ export class ModelFactory {
           )
         : createCustomFetch(sendFetch, parameters, false, undefined, true)
 
-    // Groq's API rejects assistant `reasoning` fields, so it always strips
-    // regardless of the toggle, whatever name the user gave the provider; other
-    // providers honor the global setting.
-    if (
-      provider.provider === 'groq' ||
-      isGroqEndpoint(provider) ||
-      shouldStripReasoningFromContext()
-    ) {
+    if (shouldStripReasoningFromContext()) {
       fetchImpl = withAssistantReasoningStripped(fetchImpl)
     }
 
@@ -1314,8 +1459,8 @@ export class ModelFactory {
     return wrapLanguageModel({
       model,
       middleware: [
-        // Outermost, so it sees text after reasoning has been split out.
-        textToolCallMiddleware(),
+        marksThinkingThatGoesBack(thinking),
+        keepsCallSignatures(server),
         extractReasoningMiddleware({
           tagName: getReasoningTagName(modelId),
           separator: '\n',

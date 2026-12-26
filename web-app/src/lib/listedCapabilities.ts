@@ -5,14 +5,17 @@
  * `supported_parameters` (`tools`, `tool_choice`, ...) and
  * `architecture.input_modalities` (`text`, `image`, ...). Reading the list used
  * to keep the ids only, so every fetched model started with just `completion`
- * and the user had to turn tools and vision on by hand. A provider that lists
- * no such metadata yields nothing here and the caller keeps its default.
+ * and the user had to turn tools and vision on by hand. Other services say the
+ * same in words of their own. A provider that lists no such metadata yields
+ * nothing here and the caller keeps its default.
  *
  * Kept in memory per endpoint and model: it is read right after the fetch that
  * filled it.
  */
 
 const table = new Map<string, string[]>()
+/** Models described in `table` by an entry with no word on tools. */
+const silentOnTools = new Set<string>()
 
 function keyOf(baseUrl: string, modelId: string): string {
   return `${baseUrl.trim().replace(/\/+$/, '')}|${modelId}`
@@ -32,17 +35,42 @@ function isPictureTask(task: unknown): boolean {
   )
 }
 
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+}
+
+const modalitiesOf = (e: Record<string, unknown>): string[] =>
+  strings(record(e.architecture).input_modalities)
+
+/**
+ * Whether an entry says its model calls tools, or undefined where it does not
+ * say. llama-server describes what its models read (`architecture`) and never
+ * mentions tools: read as "no tools", every model taken from its list was
+ * turned away by Cowork.
+ */
+function saysTools(e: Record<string, unknown>): boolean | undefined {
+  // OpenRouter lists the parameters a model takes, Poe its features.
+  for (const list of [e.supported_parameters, e.supported_features]) {
+    if (Array.isArray(list) && (list.length > 0 || modalitiesOf(e).length > 0))
+      return list.includes('tools') || list.includes('tool_choice')
+  }
+  // Requesty and Mistral say yes or no.
+  for (const flag of [e.supports_tool_calling, record(e.capabilities).function_calling]) {
+    if (typeof flag === 'boolean') return flag
+  }
+  // Hugging Face's router says it for each host that runs the model.
+  const hosts = (Array.isArray(e.providers) ? e.providers : [])
+    .map((host) => record(host).supports_tools)
+    .filter((says) => typeof says === 'boolean')
+  return hosts.length > 0 ? hosts.includes(true) : undefined
+}
+
 /** `tools` and `vision` for one `/models` entry, or null when it says nothing. */
 export function listedEntryCapabilities(entry: unknown): string[] | null {
   if (!entry || typeof entry !== 'object') return null
   const e = entry as Record<string, unknown>
-  const params = strings(e.supported_parameters)
-  const arch = e.architecture
-  const modalities = strings(
-    arch && typeof arch === 'object'
-      ? (arch as Record<string, unknown>).input_modalities
-      : undefined
-  )
+  const tools = saysTools(e)
+  const modalities = modalitiesOf(e)
   // Requesty (and gateways shaped like it) put one boolean per ability on the
   // entry instead: `supports_tool_calling`, `supports_vision`,
   // `supports_image_generation`. A flag that is absent says nothing; a flag
@@ -52,12 +80,15 @@ export function listedEntryCapabilities(entry: unknown): string[] | null {
   if (isPictureTask(e.task ?? e.pipeline_tag)) return [...IMAGE_ONLY_CAPABILITIES]
   const flags = ['supports_tool_calling', 'supports_vision', 'supports_image_generation']
   const flagged = flags.some((f) => typeof e[f] === 'boolean')
-  if (params.length === 0 && modalities.length === 0 && !flagged) return null
+  if (tools === undefined && modalities.length === 0 && !flagged) return null
   const out: string[] = []
-  if (params.includes('tools') || params.includes('tool_choice') || e.supports_tool_calling === true) {
-    out.push('tools')
-  }
-  if (modalities.includes('image') || e.supports_vision === true) out.push('vision')
+  if (tools) out.push('tools')
+  if (
+    modalities.includes('image') ||
+    e.supports_vision === true ||
+    record(e.capabilities).vision === true
+  )
+    out.push('vision')
   // A chat model that can also draw: it keeps chatting, so say so explicitly
   // (see `initialModelCapabilities`, which drops chat for picture-only models).
   if (e.supports_image_generation === true) out.push('image_generation', 'completion')
@@ -153,7 +184,10 @@ export function recordListedCapabilities(
       const id = item.id ?? item.model ?? item.name
       const caps = listedEntryCapabilities(entry)
       if (typeof id !== 'string' || !id.trim() || caps == null) continue
-      table.set(keyOf(baseUrl, id.trim()), caps)
+      const key = keyOf(baseUrl, id.trim())
+      table.set(key, caps)
+      if (saysTools(item) === undefined) silentOnTools.add(key)
+      else silentOnTools.delete(key)
     }
   }
 }
@@ -167,7 +201,16 @@ export function listedCapabilities(
   return table.get(keyOf(baseUrl, modelId)) ?? null
 }
 
+/** The endpoint described the model and left open whether it calls tools. */
+export function listedWithoutToolWord(
+  baseUrl: string | null | undefined,
+  modelId: string | null | undefined
+): boolean {
+  return !!baseUrl && !!modelId && silentOnTools.has(keyOf(baseUrl, modelId))
+}
+
 /** Forget everything, for tests. */
 export function resetListedCapabilities(): void {
   table.clear()
+  silentOnTools.clear()
 }

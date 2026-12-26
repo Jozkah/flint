@@ -2368,9 +2368,9 @@ async fn route_orchestrations(cx: &RouteCtx<'_>, body: Incoming) -> Result<Route
             serde_json::Value::Array(conversation_messages.clone()),
         );
         completion_map.insert("stream".to_string(), serde_json::json!(false));
-        completion_map.insert("tool_choice".to_string(), serde_json::json!("auto"));
 
         if !openai_tools.is_empty() {
+            completion_map.insert("tool_choice".to_string(), serde_json::json!("auto"));
             completion_map.insert(
                 "tools".to_string(),
                 serde_json::Value::Array(openai_tools.clone()),
@@ -2590,7 +2590,7 @@ async fn route_model_in_body(cx: &RouteCtx<'_>, body: Incoming, plan: &mut Forwa
                         }
                     }
                 }
-                let provider_name = resolved.map(|(name, _)| name);
+                let (provider_name, upstream_model) = resolved.unzip();
 
                 if let Some(ref provider) = provider_name {
                     // Found a remote provider, stream the response directly
@@ -2612,7 +2612,8 @@ async fn route_model_in_body(cx: &RouteCtx<'_>, body: Incoming, plan: &mut Forwa
                         // A converter only applies to chat/completions; other
                         // paths keep verbatim forwarding.
                         let converter = if destination_path == "/chat/completions" {
-                            converter_for(provider_cfg.api_type.as_deref())
+                            let served_as = upstream_model.as_deref().unwrap_or(model_id);
+                            converter_for(provider_cfg.api_type_for(served_as))
                         } else {
                             None
                         };

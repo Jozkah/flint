@@ -8,8 +8,9 @@
 
 import { invokeCommand as invoke } from '@/lib/backend'
 import { useModelProvider } from '@/hooks/useModelProvider'
-import { ModelFactory } from '@/lib/model-factory'
-import { runUtilityAgent } from '@/lib/utilityAgents'
+import { createPatientModel } from '@/lib/model/patientFor'
+import { statedContextWindow } from '@/lib/knownContextWindow'
+import { runUtilityAgentWithin } from '@/lib/utilityWindow'
 
 export type ReviewSeverity = 'high' | 'medium' | 'low'
 
@@ -61,27 +62,36 @@ export async function runDiffReview(
   const modelId = state.selectedModel?.id
   const provider = providerName ? state.getProviderByName(providerName) : undefined
   if (!provider || !modelId) throw new Error('no model is selected')
-  const model = await ModelFactory.createModel(modelId, provider, {})
+  const model = await createPatientModel(modelId, provider)
 
+  let window = statedContextWindow(
+    provider.models?.find((m) => m.id === modelId),
+    provider
+  )
   const ask = (prompt: ReviewPrompt, maxOutputTokens: number) =>
-    runUtilityAgent({
-      kind: 'classify',
-      session: opts.sessionId,
-      model,
-      modelId,
-      system: prompt.system,
-      messages: [{ role: 'user', content: prompt.user }],
-      maxOutputTokens,
-      abortSignal: opts.signal,
-      maxRetries: 1,
-    })
+    runUtilityAgentWithin(
+      window,
+      {
+        kind: 'classify',
+        session: opts.sessionId,
+        model,
+        modelId,
+        system: prompt.system,
+        messages: [{ role: 'user', content: prompt.user }],
+        maxOutputTokens,
+        abortSignal: opts.signal,
+        // The patient model is the one that tries again.
+        maxRetries: 0,
+      },
+      (named) => (window = named)
+    )
 
   const prepared = await invoke<ReviewPrepared>('agent_review_prepare', {
     project: opts.folder,
     base: opts.base ?? null,
     security: opts.security ?? false,
   })
-  const reply = await ask(prepared.prompt, 6000)
+  const { text: reply, shortened } = await ask(prepared.prompt, 6000)
   const candidates = await invoke<ReviewFinding[]>('agent_review_parse', { reply })
 
   const kept: ReviewFinding[] = []
@@ -97,7 +107,7 @@ export async function runDiffReview(
           finding,
         })
         confirmed = await invoke<boolean | null>('agent_review_verdict', {
-          reply: await ask(prompt, 600),
+          reply: (await ask(prompt, 600)).text,
         })
       } catch (e) {
         // A cancelled review stops; a flaky second call leaves the finding
@@ -117,7 +127,7 @@ export async function runDiffReview(
   return {
     findings,
     refuted,
-    truncated: prepared.input.truncated,
+    truncated: prepared.input.truncated || shortened,
     files: prepared.input.files.length,
   }
 }

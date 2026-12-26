@@ -59,7 +59,7 @@ export async function chatDestructiveReason(
     })
     return reason ?? null
   } catch {
-    return destructiveCommandReason(command, roots)
+    return destructiveCommandReason(command, roots, { confined: true })
   }
 }
 

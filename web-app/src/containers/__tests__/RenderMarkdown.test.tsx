@@ -17,6 +17,16 @@ Object.assign(navigator, {
 })
 
 describe('RenderMarkdown', () => {
+  it('shows each line a person typed as a line, and joins the lines of a model', () => {
+    const typed = '12 High St\nBath\n\nIs `a\nb` *there\nor* not?\n\n- one\n  more\n- two'
+    const lines = (isUser: boolean) =>
+      render(<RenderMarkdown content={typed} isUser={isUser} isAnimating={false} />).container
+        .querySelectorAll('br').length
+    expect(lines(false)).toBe(0)
+    // Not within code, which has no lines of its own there.
+    expect(lines(true)).toBe(3)
+  })
+
   it('preserves line breaks in model responses (when isUser == undefined)', () => {
     const modelResponseWithNewLines = `This is line 1
     This is line 2

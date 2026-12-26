@@ -12,6 +12,9 @@
 
 use serde_json::{json, Value};
 
+/// What `bash` opens with where a POSIX shell runs it.
+pub(crate) const POSIX_SHELL_LINE: &str = "Runs one POSIX shell command.";
+
 /// Which shell `bash` really runs, said first: on Windows it is PowerShell,
 /// and a model told only "bash" writes heredocs and `&&` chains that are
 /// refused. Built per platform so each one reads only its own syntax rules.
@@ -23,7 +26,7 @@ fn shell_line() -> &'static str {
     } else if flavor == ShellFlavor::PowerShell {
         "Runs Windows PowerShell 5.1, not bash: write PowerShell syntax. Use `Set-Location 'C:\\Users\\name\\project'` only for folders the shell can reach, never `cd /c/Users/name/project`. Attached read-only folders may be readable through file tools but inaccessible to this shell; build in a managed worktree. Do not launch another PowerShell inside this tool. For Node package managers use `npm.cmd`, `npx.cmd`, or `corepack.cmd` when invoking an explicit path; PowerShell may choose blocked `.ps1` shims otherwise. No heredocs (`<<'EOF'`), no `&&`/`||` chaining (use `;`, or `if ($?) { ... }`), no `export VAR=` (use `$env:VAR = '...'`). To run a multi-line script, write it to a file with the `write` tool and run that file (`python check.py`) instead of piping it in."
     } else {
-        "Runs one POSIX shell command."
+        POSIX_SHELL_LINE
     }
 }
 
@@ -84,6 +87,55 @@ pub fn builtin_tool_schemas() -> Vec<Value> {
         function["description"] = Value::String(description);
     }
     schemas.into_iter().chain(browser_tool_schemas()).collect()
+}
+
+/// The `bash` tool runs a real shell, but on a host where no POSIX shell can
+/// start inside the sandbox (every Windows AppContainer: the MSYS2 runtime Git
+/// Bash needs cannot initialise there) the command is handed to Windows
+/// PowerShell instead. The model does not know that and writes bash syntax --
+/// `cp a b && echo done` -- which Windows PowerShell 5.1 rejects at parse time
+/// (`&&` is not a statement separator), so the call fails and the follow-up that
+/// depended on it fails too. Telling the model the real shell, in the tool's own
+/// description, is what stops it: append a short PowerShell note to `bash`.
+pub(crate) fn note_non_posix_shell(mut value: Value) -> Value {
+    const NOTE: &str = " On this machine no POSIX shell is available \
+        inside the sandbox, so commands run in Windows PowerShell, not bash. \
+        Write PowerShell, not bash syntax: sequence commands with `;` -- Windows \
+        PowerShell 5.1 does not accept `&&` or `||`; use cmdlets or their aliases \
+        (cp/Copy-Item, mv/Move-Item, rm/Remove-Item, cat/Get-Content, \
+        ls/Get-ChildItem, New-Item); and write Windows paths with backslashes. \
+        Discard output with `2>$null` or `| Out-Null` -- cmd's `2>nul`/`>nul` is \
+        refused here, because in PowerShell `nul` is a file name. To read a file, \
+        prefer the `read` tool over `cat`. Do not repeat a command that timed out.";
+    if let Some(function) = value.get_mut("function").and_then(|f| f.as_object_mut()) {
+        if let Some(updated) = function
+            .get("description")
+            .and_then(|d| d.as_str())
+            .map(|s| {
+                let s = s.replacen(
+                    POSIX_SHELL_LINE,
+                    "Runs one Windows PowerShell 5.1 command, not bash.",
+                    1,
+                );
+                format!("{s}{NOTE}")
+            })
+        {
+            function.insert("description".into(), Value::String(updated));
+        }
+    }
+    value
+}
+
+/// Make `bash`, where it is among `schemas`, name the shell that a confined
+/// call gets here. That is another one only in an AppContainer, where Git Bash
+/// cannot start however it was installed.
+pub fn name_confined_shell(schemas: &mut [Value]) {
+    if super::jail::backend() != super::jail::Backend::AppContainer {
+        return;
+    }
+    for schema in schemas.iter_mut().filter(|s| s["function"]["name"] == "bash") {
+        *schema = note_non_posix_shell(schema.take());
+    }
 }
 
 /// Schemas a surface offers only to a subagent whose allowlist names them.
@@ -402,6 +454,27 @@ mod tests {
             assert!(!desc.contains("PowerShell"), "{desc}");
         }
         assert!(desc.contains("file tools both resolve there"), "{desc}");
+    }
+
+    /// Whatever is installed: Git Bash cannot start in an AppContainer.
+    #[test]
+    fn a_confined_bash_names_the_shell_that_runs_it() {
+        use crate::tools::jail::{backend, Backend};
+        let open = builtin_tool_schemas();
+        let mut confined = open.clone();
+        name_confined_shell(&mut confined);
+        let desc = tool(&confined, "bash")["function"]["description"].as_str().unwrap();
+        if backend() == Backend::AppContainer {
+            assert!(!desc.contains("POSIX shell command"), "{desc}");
+            assert!(desc.starts_with("Runs one Windows PowerShell 5.1") || desc.starts_with("Runs Windows PowerShell"), "{desc}");
+            assert!(desc.contains("does not accept `&&`"), "{desc}");
+        } else {
+            assert_eq!(confined, open);
+        }
+        let others = |all: &[Value]| -> Vec<Value> {
+            all.iter().filter(|s| s["function"]["name"] != "bash").cloned().collect()
+        };
+        assert_eq!(others(&confined), others(&open));
     }
 
     #[test]

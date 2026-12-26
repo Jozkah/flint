@@ -33,6 +33,7 @@ import {
   compareLayout,
   findParticipant,
   messagesOf,
+  shownMessages,
   participantAttribution,
   participantColor,
   participantColorsByName,
@@ -53,6 +54,7 @@ import {
 } from '@/services/rooms'
 import { useRoomsApi } from './roomsBindings'
 import { CompactionDivider } from '@/containers/CompactionDivider'
+import { ConnectionWait } from '@/containers/ConnectionWait'
 import { WidgetCard } from '@/containers/message/WidgetCard'
 import { SHOW_WIDGET_TOOL } from '@/lib/visualize/constants'
 
@@ -875,9 +877,11 @@ function LiveCard({
     >
       <header className="flex flex-wrap items-center gap-1.5 text-xs">
         <AuthorName author={live.author} room={room} t={t} />
-        <span className="text-muted-foreground motion-safe:animate-pulse">
-          {liveStatusLabel(liveStatus(live, approvalTool), t)}
-        </span>
+        {!live.waiting && (
+          <span className="text-muted-foreground motion-safe:animate-pulse">
+            {liveStatusLabel(liveStatus(live, approvalTool), t)}
+          </span>
+        )}
       </header>
       <CappedAnswer name={authorLabel(live.author, room, t)} streamedLength={live.text.length} t={t}>
       {live.tools && live.tools.length > 0 && !quiet && <ToolTrace calls={live.tools} t={t} />}
@@ -892,6 +896,7 @@ function LiveCard({
         />
       ) : null}
       </CappedAnswer>
+      {live.waiting && <ConnectionWait wait={live.waiting} />}
     </article>
   )
 }
@@ -1089,7 +1094,7 @@ function liveStatusLabel(status: ReturnType<typeof liveStatus>, t: T): string {
 
 export function RoomTranscript({ room, journal, liveTurn, liveTurns }: RoomTranscriptProps) {
   const { t } = useTranslation()
-  const messages = useMemo(() => messagesOf(journal), [journal])
+  const messages = useMemo(() => shownMessages(messagesOf(journal)), [journal])
   const compare = isCompareRoom(room)
   const items = useMemo(() => (compare ? compareLayout(messages) : null), [compare, messages])
   const tallies = useMemo(() => voteTallies(messages), [messages])

@@ -23,6 +23,8 @@ export type RecoveryApi = Partial<{
   retryGate: (id: string) => Promise<unknown>
   /** Create the repair task for a failed final check. */
   repairGate: (id: string) => Promise<unknown>
+  /** Propose the merged work although the final check failed. */
+  proposeUnchecked: (id: string) => Promise<unknown>
   /** Skip a task and everything that waits on it. */
   skipCascade: (id: string, taskId: string) => Promise<unknown>
   /** Let the tasks that wait on a skipped task run without it. */
@@ -65,6 +67,8 @@ export type BoardDeps = {
   server?: ServerBoardDeps
   runner: {
     kick: (id: string) => Promise<unknown>
+    /** Start what waits, the tasks that were cut off included. */
+    resume: (id: string) => Promise<unknown>
     cancel: (id: string, detail?: string) => Promise<Campaign>
     /** Start the conflict resolver for the named conflicted tasks. */
     resolve?: (
@@ -190,7 +194,7 @@ export function createBoardActions(deps: BoardDeps) {
   ): Promise<ActionResult> => {
     const { c, task } = await taskOf(id, taskId)
     if (!task) return fail(`no task ${taskId}`)
-    if (!taskActionsOf(task).retry) {
+    if (!taskActionsOf(task, c.tasks).retry) {
       return fail(`task ${taskId} is ${task.status} and cannot be retried`)
     }
     if (isServerDriven(c)) {
@@ -385,6 +389,18 @@ export function createBoardActions(deps: BoardDeps) {
     return { ok: true }
   }
 
+  /**
+   * The person has seen that the final check failed and takes the work as it
+   * is. Running the check again would only lead back here.
+   */
+  const proposeAnyway = async (id: string): Promise<ActionResult> => {
+    if (!deps.api.proposeUnchecked) {
+      return fail('this version cannot create the proposal without the checks')
+    }
+    await deps.api.proposeUnchecked(id)
+    return { ok: true }
+  }
+
   const handoff = async (id: string, taskId: string): Promise<string> => {
     const ctx = await deps.api.context(id, [taskId])
     return ctx.handoffs.find((h) => h.taskId === taskId)?.text ?? ''
@@ -396,7 +412,9 @@ export function createBoardActions(deps: BoardDeps) {
 
   const resume = async (id: string) => {
     await deps.api.transition(id, { campaign: 'running' })
-    if (!(await onServer(id))) await deps.runner.kick(id)
+    // A task may have been cut off while the campaign stood still: the app was
+    // closed, or its page loaded again.
+    if (!(await onServer(id))) await deps.runner.resume(id)
   }
 
   const cancel = async (id: string) => {
@@ -445,6 +463,7 @@ export function createBoardActions(deps: BoardDeps) {
     releaseDependants,
     retryGate,
     fixChecks,
+    proposeAnyway,
     retryTask,
     resumeTask,
     verifyAgain,

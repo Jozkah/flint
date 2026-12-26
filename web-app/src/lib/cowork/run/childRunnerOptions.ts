@@ -27,6 +27,8 @@ export type ChildRunnerOptionsContext = {
   selectedModel: Model
   selectedProvider: string
   transport: CoworkChatTransport
+  /** The window the run plans against. */
+  window: () => number | null
   runAgents: ImportedAgentDefinition[]
   controller: AbortController
   liveSessionMode: (sid: string) => CoworkMode | undefined
@@ -102,6 +104,7 @@ export function childRunnerOptions(ctx: ChildRunnerOptionsContext): ChildRunnerE
     // The parent's instance: a second one would mean a second llama-server
     // load for the same model.
     model: () => transport.model,
+    window: ctx.window,
     supportsVision: () =>
       selectedModel?.capabilities?.includes('vision') ?? false,
     providerOptions: () => transport.reasoningProviderOptions(),
@@ -143,6 +146,7 @@ export function childRunnerOptions(ctx: ChildRunnerOptionsContext): ChildRunnerE
         })
     },
     parentTools: () => transport.childToolSet,
+    neededGroups: () => transport.neededGroups,
     anchorMessageId,
     lane: {
       queue: (callId, name, waiting) =>

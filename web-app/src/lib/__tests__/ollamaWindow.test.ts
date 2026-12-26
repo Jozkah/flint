@@ -11,7 +11,6 @@ import {
   resetOllamaWindowState,
   shouldNoticeOllamaTruncation,
 } from '@/lib/ollamaWindow'
-import { resolveCompactionWindow } from '@/lib/compactionWindowSource'
 
 const answer = (body: unknown, ok = true) =>
   Promise.resolve({ ok, json: () => Promise.resolve(body) })
@@ -55,38 +54,6 @@ describe('Ollama window', () => {
   it('falls back silently when the server is unreachable', async () => {
     h.fetch.mockRejectedValue(new Error('ECONNREFUSED'))
     expect(await fetchOllamaWindow('http://10.0.0.2:11434/v1', 'llama3')).toBeNull()
-    const resolved = await resolveCompactionWindow({
-      known: 0,
-      provider: 131072,
-      fetchLoaded: () => fetchOllamaWindow('http://10.0.0.3:11434/v1', 'llama3'),
-    })
-    expect(resolved).toEqual({ tokens: 131072, source: 'provider' })
-  })
-
-  it('window resolution prefers the loaded context over the described one', async () => {
-    h.fetch.mockReturnValueOnce(
-      answer({ models: [{ name: 'llama3:latest', context_length: 4096 }] })
-    )
-    const resolved = await resolveCompactionWindow({
-      known: 0,
-      provider: 131072,
-      listed: 131072,
-      fetchLoaded: () => fetchOllamaWindow('http://10.0.0.2:11434/v1', 'llama3'),
-    })
-    expect(resolved).toEqual({ tokens: 4096, source: 'server' })
-  })
-
-  it('a configured window still wins, and no loader leaves others unchanged', async () => {
-    const fetchLoaded = vi.fn(async () => 4096)
-    expect(await resolveCompactionWindow({ known: 32768, fetchLoaded })).toEqual({
-      tokens: 32768,
-      source: 'configured',
-    })
-    expect(fetchLoaded).not.toHaveBeenCalled()
-    expect(await resolveCompactionWindow({ known: 0, provider: 131072 })).toEqual({
-      tokens: 131072,
-      source: 'provider',
-    })
   })
 
   it('notices truncation once, at the threshold', () => {

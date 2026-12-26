@@ -65,6 +65,11 @@ function sessionCallbacks(sessionId: string): ChatInit<UIMessage> {
     onToolCall: (event) => latest()?.onToolCall?.(event),
     onError: (error) => latest()?.onError?.(error),
     onData: (part) => latest()?.onData?.(part),
+    // Asked after every reply and tool result. Frozen to the first view, it
+    // read that view's record of a Stop, never the one in use: a chat opened
+    // again answered each Stop with another request.
+    sendAutomaticallyWhen: (state) =>
+      latest()?.sendAutomaticallyWhen?.(state) ?? false,
   }
 }
 
@@ -86,6 +91,7 @@ export function useChat(
     onToolCall,
     onError,
     onData,
+    sendAutomaticallyWhen,
     ...chatInitOptions
   } = options ?? {}
   const ensureSession = useChatSessions((state) => state.ensureSession)
@@ -180,9 +186,13 @@ export function useChat(
   // must not leave its closures on the session.
   useLayoutEffect(() => {
     if (sessionId) {
-      useChatSessions
-        .getState()
-        .setSessionCallbacks(sessionId, { onFinish, onToolCall, onError, onData })
+      useChatSessions.getState().setSessionCallbacks(sessionId, {
+        onFinish,
+        onToolCall,
+        onError,
+        onData,
+        sendAutomaticallyWhen,
+      })
     }
   })
 
@@ -202,6 +212,7 @@ export function useChat(
           onToolCall,
           onError,
           onData,
+          sendAutomaticallyWhen,
         }),
     experimental_throttle: options?.experimental_throttle,
     resume: false,
@@ -217,8 +228,8 @@ export function useChat(
   }, [stopChat, setChatMessages])
 
   // While a turn is live, publish a per-thread controller whose abort runs the
-  // same stop as the Stop button, so other surfaces (temporary-chat discard,
-  // llama.cpp router errors, exit dialog) can end it without polling.
+  // same stop, so other surfaces (llama.cpp router errors, exit dialog) can end
+  // it without polling.
   const live =
     chatResult.status === 'submitted' || chatResult.status === 'streaming'
   useEffect(() => {
@@ -274,9 +285,9 @@ export function useChat(
 
   // Manual compaction of this conversation (`/compact`, the banner's button).
   const compactNow = useCallback(
-    async (messages: UIMessage[], focus?: string) =>
+    async (messages: UIMessage[], focus?: string, signal?: AbortSignal) =>
       sessionId && transportRef.current
-        ? transportRef.current.compactNow(sessionId, messages, undefined, focus)
+        ? transportRef.current.compactNow(sessionId, messages, signal, focus)
         : null,
     [sessionId]
   )

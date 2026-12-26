@@ -4,7 +4,16 @@ import { useTranslation } from '@/i18n/react-i18next-compat'
 
 type Props =
   | { kind: 'stopped' }
-  | { kind: 'error'; message?: string; onRetry: () => void }
+  | {
+      kind: 'error'
+      message?: string
+      onRetry: () => void
+      /**
+       * Set when the request did not fit a window Flint itself sets: gives the
+       * model a larger one and continues. Trying again would fail the same way.
+       */
+      onGrowContext?: () => void
+    }
   /**
    * A run stopped by one of its own limits. AH-019/AH-021/AH-029.
    *
@@ -22,6 +31,8 @@ type Props =
        */
       onAttachFolder?: () => void
     }
+  /** The model said nothing, and the run left nothing else to see. */
+  | { kind: 'silent'; onRetry: () => void }
 
 /**
  * How a run ended when it ended without an answer.
@@ -36,6 +47,7 @@ export function CoworkRunNotice(props: Props) {
   const { t } = useTranslation()
 
   if (props.kind !== 'stopped' && props.kind !== 'error') {
+    const { message = '', onAttachFolder } = props.kind === 'silent' ? {} : props
     return (
       <div
         role="status"
@@ -44,17 +56,17 @@ export function CoworkRunNotice(props: Props) {
       >
         <CircleSlash size={14} aria-hidden className="shrink-0" />
         <span className="min-w-0 break-words">
-          {t(`common:run.${props.kind}`)}
+          {t(props.kind === 'silent' ? 'chat:emptyRun.noReply' : `common:run.${props.kind}`)}
         </span>
-        {props.message?.trim() ? (
-          <span className="min-w-0 break-words text-fg-2">{props.message}</span>
+        {message.trim() ? (
+          <span className="min-w-0 break-words text-fg-2">{message}</span>
         ) : null}
-        {props.onAttachFolder ? (
+        {onAttachFolder ? (
           <Button
             variant="default"
             size="sm"
             className="h-7 pointer-coarse:h-11"
-            onClick={props.onAttachFolder}
+            onClick={onAttachFolder}
           >
             {t('common:run.attachFolder')}
           </Button>
@@ -99,6 +111,16 @@ export function CoworkRunNotice(props: Props) {
           <span className="text-foreground"> {props.message.trim()}</span>
         ) : null}
       </span>
+      {props.onGrowContext ? (
+        <Button
+          variant="default"
+          size="sm"
+          className="h-7 pointer-coarse:h-11"
+          onClick={props.onGrowContext}
+        >
+          {t('common:outOfContextError.increaseContextSize')}
+        </Button>
+      ) : null}
       <Button
         variant="outline"
         size="sm"

@@ -12,7 +12,7 @@ import { CoworkTurnUndo } from '@/containers/CoworkTurnUndo'
 import { useCoworkCheckpoints } from '@/hooks/useCoworkCheckpoints'
 import { absoluteChangePath } from '@/lib/codePathResolve'
 import { basenameOf } from '@/lib/coworkPreview'
-import { landedInSandbox, planSandboxApply } from '@/lib/coworkSandboxApply'
+import { landedInSandbox } from '@/lib/coworkSandboxApply'
 import { errorText } from '@/lib/errorText'
 import { toast } from 'sonner'
 
@@ -36,7 +36,6 @@ type Props = {
   fileDiffs: PanelProps['sandboxFiles']
   openToolPath: PanelProps['onOpenFile']
   workspacePath: string | null
-  applyFolders: Parameters<typeof planSandboxApply>[1]
   sandboxApply: PanelProps['applyActions']
   displayToolPath: PanelProps['displayPath']
   resolveToolPath: (path: string) => ResolvedCodePath
@@ -65,7 +64,6 @@ export function CoworkDiffRail({
   fileDiffs,
   openToolPath,
   workspacePath,
-  applyFolders,
   sandboxApply,
   displayToolPath,
   resolveToolPath,
@@ -203,7 +201,7 @@ export function CoworkDiffRail({
         }
         applyPlanFor={(path) =>
           landedInSandbox(workspacePath, path, resolveToolPath(path)?.kind ?? 'unresolved')
-            ? planSandboxApply(workspacePath, applyFolders, path)
+            ? (sandboxApply?.planFor(path) ?? null)
             : null
         }
         onApplyFile={sandboxApply?.apply}

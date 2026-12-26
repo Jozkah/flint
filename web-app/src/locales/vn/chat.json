@@ -344,22 +344,24 @@
   },
   "rawToolCallNotice": "Lệnh gọi công cụ được xuất ra dưới dạng văn bản. Không có công cụ nào chạy. Hãy kiểm tra hỗ trợ công cụ của mô hình này rồi thử lại.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} không thể vừa suy nghĩ vừa dùng công cụ trên máy chủ này, nên sẽ trả lời mà không suy nghĩ khi công cụ đang bật.",
+    "littleCredit": "Số dư còn lại ở nhà cung cấp này đủ cho các câu trả lời của {{model}} dài đến khoảng {{tokens}} token. Câu trả lời dài hơn sẽ bị ngắt.",
     "noUserMessage": "Cuộc trò chuyện này không có tin nhắn người dùng nào để trả lời. Hãy thêm tin nhắn, hoặc tạo lại từ một lượt có câu hỏi của bạn.",
     "promptHooksStopped": "Lượt này bị dừng khi các hook prompt đang chạy, nên prompt chưa được gửi.",
     "reasoningLoop": "Quá trình suy luận đã dừng vì lặp lại cùng một đoạn văn bản. Hãy thử mô hình khác hoặc ngân sách suy nghĩ thấp hơn.",
+    "replyLoop": "Câu trả lời đã bị dừng vì cứ lặp lại cùng một đoạn văn bản. Hãy thử lại hoặc dùng mô hình khác.",
     "serviceUnavailable": "Dịch vụ mô hình chưa sẵn sàng, hoặc chưa chọn mô hình hay nhà cung cấp.",
     "contextUsed": "(Đã dùng {{used}} trên {{total}} token ngữ cảnh.)",
-    "imageOmitted": "(đã bỏ qua hình ảnh: mô hình không có khả năng nhìn)"
+    "imageOmitted": "(đã bỏ qua hình ảnh: mô hình không có khả năng nhìn)",
+    "toolLeftOut": "{{model}} không nhận công cụ {{tool}} trên máy chủ này, nên trả lời mà không dùng công cụ đó.",
+    "toolsLeftOut": "{{model}} không nhận công cụ trên máy chủ này, nên trả lời mà không dùng công cụ."
   },
   "chainOfThought": {
     "fallbackTool": "tool"
   },
   "turnRecovery": {
     "restarting": "Công cụ chạy mô hình đã dừng. Đang tải lại mô hình…",
-    "retrying": "Đã tải lại mô hình. Đang gửi lại tin nhắn của bạn…",
-    "recovered": "Đã khôi phục: công cụ chạy mô hình đã dừng, đã được khởi động lại và tin nhắn của bạn đã được trả lời.",
-    "retryFailed": "Công cụ chạy mô hình lại dừng. Flint đã thử lại một lần; hãy dùng Tạo lại để thử lần nữa.",
-    "restartFailed": "Không thể tự động tải lại mô hình. Hãy dùng Tạo lại hoặc chọn lại mô hình."
+    "retryFailed": "Công cụ chạy mô hình lại dừng. Flint đã thử lại một lần; hãy dùng Tạo lại để thử lần nữa."
   },
   "guest": {
     "share": "Chia sẻ với khách",

@@ -981,13 +981,14 @@
       },
       "error": "L'acció ha fallat: {{reason}}",
       "headline": {
+        "approval": "Esperant la teva aprovació",
         "planning": "Planificant el treball",
         "working": "Treballant: {{done}} de {{total}} tasques fetes",
         "attention_one": "Necessita la teva atenció: {{count}} tasca t'està esperant",
         "attention_other": "Necessita la teva atenció: {{count}} tasques t'estan esperant",
         "attention_many": "Necessita la teva atenció: {{count}} tasques t'estan esperant",
         "review": "A punt perquè la revisis",
-        "merging": "Ajuntant els resultats",
+        "merging": "Esperant que s'apliquin els canvis",
         "paused": "En pausa: {{done}} de {{total}} tasques fetes",
         "interrupted": "Aturada en tancar l'aplicació: {{done}} de {{total}} tasques fetes",
         "done": "Tot fet",
@@ -997,6 +998,7 @@
       },
       "progressLabel": "{{done}} de {{total}} tasques fetes",
       "planning": "Planificant… esperant el pla del coordinador.",
+      "planWaits": "El coordinador et demana l'aprovació a la seva conversa. Si es va interrompre, prem «{{action}}» allà i t'ho tornarà a demanar.",
       "group": {
         "needsYou": "Et necessiten",
         "working": "Treballant",
@@ -1018,7 +1020,8 @@
         "skipped": "Omesa",
         "resolving": "Resolent un xoc",
         "verifyBlocked": "Acabada, però la comprovació no ha pogut decidir",
-        "waitingSkipped": "Esperant {{tasks}}, que s'ha omès"
+        "waitingSkipped": "Esperant {{tasks}}, que s'ha omès",
+        "notStarted": "No s'ha pogut iniciar"
       },
       "row": {
         "open": "Obre",
@@ -1032,12 +1035,12 @@
       "detailBranch": "Els resultats es recullen a {{branch}}",
       "statusWord": {
         "draft": "Començant",
-        "planned": "Començant",
+        "planned": "Esperant la teva aprovació",
         "approved": "Començant",
         "running": "Treballant",
         "paused": "En pausa",
         "reviewing": "A punt per revisar",
-        "merging": "Fusionant",
+        "merging": "A punt per revisar",
         "done": "Feta",
         "failed": "Ha fallat",
         "cancelled": "Cancel·lada",
@@ -1062,13 +1065,16 @@
           "noOutput": "No s'ha escrit res.",
           "stoppedPlain": "Aturada sense acabar.",
           "finishedNoFiles": "Acabada sense canviar cap fitxer.",
+          "checkFailed": "No ha superat la comprovació.",
           "working_one": "Treballant-hi: {{count}} pas fins ara.",
           "working_other": "Treballant-hi: {{count}} passos fins ara.",
           "working_many": "Treballant-hi: {{count}} passos fins ara.",
           "starting": "Just començant.",
           "conflict": "Acabada, però els seus canvis xoquen amb el que han escrit altres tasques.",
           "waiting": "Esperant que acabi {{tasks}} primer.",
+          "notStarted": "No s'ha pogut iniciar.",
           "queued": "Comença tan aviat com hi hagi lloc.",
+          "planned": "Comença quan hagis aprovat el pla.",
           "needsInput": "En pausa: t'ha fet una pregunta.",
           "needsApproval": "En pausa: necessita la teva aprovació per continuar.",
           "skipped": "Omesa.",
@@ -1101,6 +1107,7 @@
         },
         "next": {
           "retry": "Torna-ho a provar i digues què ha de fer de manera diferent.",
+          "start": "Torna-ho a provar. Si torna a fallar, el motiu de dalt diu què ho impedeix.",
           "conflict": "Obre la conversa i demana-li que ho refaci sobre els últims resultats, o omet-la.",
           "open": "Ha esgotat els reintents. Obre la conversa per veure on s'ha encallat, o omet-la.",
           "answer": "Obre la conversa i respon la seva pregunta.",
@@ -1208,6 +1215,7 @@
         "fix": "Arregla-ho automàticament",
         "retry": "Torna a executar les comprovacions",
         "reviewAnyway": "Revisa igualment",
+        "proposeAnyway": "Crea la proposta igualment",
         "reviewWarning": "Les comprovacions finals han fallat. Revisa els canvis tenint-ho en compte."
       },
       "recheck": {

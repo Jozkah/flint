@@ -361,7 +361,8 @@ function knownEffortProfile(
 }
 
 /** OpenAI ids that reason; the others (gpt-4o, gpt-4.1) 400 on an effort. */
-const OPENAI_REASONING_ID = /(^|[/:])(o[134](-|$)|gpt-?5)/i
+const OPENAI_REASONING_ID =
+  /(^|[/:])(o[134](-|$)|gpt-?([5-9]|[12]\d)(?!\d))/i
 
 /**
  * The effort sent when a chat has not picked one, or null for none.

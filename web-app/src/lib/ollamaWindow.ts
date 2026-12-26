@@ -14,6 +14,7 @@
  * The model's trained maximum (`model_info["<arch>.context_length"]`) is not
  * what Ollama runs at, so it is never taken as the window.
  */
+import { endpointScope } from '@/lib/endpointDiagnostics'
 import { providerFetch } from '@/lib/providerFetch'
 import { usableContextValue } from '@/lib/modelCapabilities'
 
@@ -151,6 +152,64 @@ export async function fetchOllamaWindow(
   }
 }
 
+/** A big model on a slow disk takes minutes to load. */
+const LOAD_TIMEOUT_MS = 600_000
+const loadTried = new Map<string, number>()
+
+/** Have Ollama load a model: a generate request without a prompt does just that. False when it did not. */
+async function loadModel(
+  origin: string,
+  modelId: string,
+  headers?: Record<string, string>,
+  signal?: AbortSignal
+): Promise<boolean> {
+  const controller = new AbortController()
+  const stop = () => controller.abort()
+  const timer = setTimeout(stop, LOAD_TIMEOUT_MS)
+  if (signal?.aborted) stop()
+  else signal?.addEventListener('abort', stop, { once: true })
+  try {
+    const response = await providerFetch(`${origin}/api/generate`, {
+      method: 'POST',
+      body: JSON.stringify({ model: modelId }),
+      headers: { 'Content-Type': 'application/json', ...(headers ?? {}) },
+      signal: controller.signal,
+    })
+    await response.text()
+    return response.ok
+  } catch {
+    // Stopped, or a server that cannot: the request itself will say why.
+    return false
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', stop)
+  }
+}
+
+/**
+ * {@link fetchOllamaWindow} for a model about to be sent a prompt.
+ *
+ * Ollama names the window of a loaded model only and unloads one after five idle
+ * minutes, so the first prompt after a pause was cut at a size nobody knew.
+ * Unknown, the model is loaded first, which that prompt would do anyway.
+ */
+export async function loadOllamaWindow(
+  baseUrl: string | null | undefined,
+  modelId: string | null | undefined,
+  headers?: Record<string, string>,
+  signal?: AbortSignal
+): Promise<number | null> {
+  const known = await fetchOllamaWindow(baseUrl, modelId, headers)
+  const origin = ollamaOrigin(baseUrl)
+  if (known != null || !origin || !modelId || endpointScope(baseUrl) === 'public') return known
+  const key = `${origin}|${modelId}`
+  if (Date.now() - (loadTried.get(key) ?? -Infinity) < TTL_MS) return null
+  loadTried.set(key, Date.now())
+  if (!(await loadModel(origin, modelId, headers, signal))) return null
+  cache.delete(key)
+  return fetchOllamaWindow(baseUrl, modelId, headers)
+}
+
 /** Share of the window at which the truncation notice shows. */
 export const OLLAMA_NOTICE_RATIO = 0.9
 const noticed = new Set<string>()
@@ -174,5 +233,6 @@ export function shouldNoticeOllamaTruncation(
 export function resetOllamaWindowState(): void {
   cache.clear()
   inFlight.clear()
+  loadTried.clear()
   noticed.clear()
 }

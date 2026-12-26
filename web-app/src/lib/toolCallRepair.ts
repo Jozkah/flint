@@ -236,3 +236,15 @@ export function loosenJsonLiterals(text: string): string {
 export function repairToolArgs(raw: string): Record<string, unknown> | null {
   return recoverToolArgs(raw) ?? null
 }
+
+/** Whether a call's arguments are all there: an object cut short is not JSON. */
+export function isWholeObject(input: string): boolean {
+  const text = input.trim()
+  if (!text.startsWith('{') || !text.endsWith('}')) return false
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
+}

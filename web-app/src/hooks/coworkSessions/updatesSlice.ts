@@ -308,14 +308,15 @@ export const createSessionUpdatesSlice: StateCreator<
       ),
     })),
 
-  recoverInFlight: (id, choice) => {
+  recoverInFlight: (id, choice, goOn) => {
     const session = get().sessions.find((x) => x.id === id)
     if (!session?.inFlight) return false
     const { turns, messages } = recoverInterrupted(
       session.messages ?? [],
       session.inFlight,
       choice,
-      id
+      id,
+      goOn
     )
     set((s) => ({
       sessions: s.sessions.map((x) =>

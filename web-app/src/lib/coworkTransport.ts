@@ -6,15 +6,29 @@ import { createCampaignHandler } from '@/lib/cowork/run/approvalHooks'
 import { campaignToolSchemas } from '@/lib/campaignToolSchemas'
 import type { AcpHostToolCall } from '@/lib/acp/acpStream'
 import type { ParentPersona } from '@/lib/subagentChoice'
-import type { Tool, UIMessage } from 'ai'
+import type { Tool, UIMessage, UIMessageChunk } from 'ai'
 import { CustomChatTransport } from '@/lib/custom-chat-transport'
+import { droppedCall } from '@/lib/cowork/run/runStepStream'
+import { RUN_PATIENCE_MS } from '@/lib/model/patientModel'
 import { useConversationGroups } from '@/lib/groups/store'
 import { linkedHomeGroupOfRun } from '@/lib/groups/links'
 import { useCampaignStore } from '@/hooks/useCampaigns'
 import { COWORK_SLOT_ID } from '@/constants/models'
 import { AGENT_TOOL_NAMES, sandboxEnforces } from '@/lib/agentTools'
 import { applyWebSearchToTools, buildCoworkTools, coworkToolSignature } from '@/lib/coworkTools'
-import { groupOf, withoutEnable, type ToolGroupId } from '@/lib/coworkToolGroups'
+import {
+  groupOf,
+  groupsInUse,
+  groupsToOffer,
+  smallWindowRules,
+  splitToolGroups,
+  withoutEnable,
+  type SmallWindowRules,
+  type ToolGroupId,
+} from '@/lib/coworkToolGroups'
+import { estimateTokens, estimateToolSchemaTokens } from '@/lib/context-manager'
+import { ROOM_TO_WORK } from '@/lib/toolRoom'
+import { useLeanToolsConfig } from '@/hooks/useLeanToolsConfig'
 import { refreshSkillCatalog, skillCatalogBlock } from '@/lib/skillCatalog'
 import {
   latestUserText,
@@ -60,6 +74,14 @@ export class CoworkChatTransport extends CustomChatTransport {
   protected override checksProviderBinding = false
   // The run loop compacts, and persists the summary; see `runTurn`'s `compact`.
   protected override compactsAtThreshold = false
+  protected override goesOnWithoutTools = false
+  protected override asksForWords = false
+  protected override keepsUnanswered = true
+  /** Nobody is waiting on the next word of a run, and a restart takes minutes. */
+  protected override patienceMs = RUN_PATIENCE_MS
+  protected override abandonedCall(toolCallId: string): UIMessageChunk[] {
+    return [droppedCall(toolCallId)]
+  }
   /**
    * An external agent works in the run's folder (the worktree, when the run
    * has one). It runs its own tools, so Flint cannot hold it to Review's
@@ -128,6 +150,8 @@ export class CoworkChatTransport extends CustomChatTransport {
   private heldTools: Record<string, Tool> = {}
   private builtHeld: Record<string, Tool> = {}
   private openGroups = new Set<ToolGroupId>()
+  /** The window the tools were cut down to, once it proved small, and what else is in it. */
+  private fitted: { window: number; skills: string; prompt: number } | null = null
   /**
    * MCP tools of the servers that are on right now, re-read at every request.
    * Kept apart from `frozenTools`: the built-in set stays frozen for the run,
@@ -239,6 +263,7 @@ export class CoworkChatTransport extends CustomChatTransport {
     this.frozenTools = null
     this.heldTools = {}
     this.openGroups = new Set()
+    this.fitted = null
   }
 
   /** Held groups with a tool present that nothing has opened yet. */
@@ -281,6 +306,89 @@ export class CoworkChatTransport extends CustomChatTransport {
       this.tools = this.frozenTools
     }
     return added
+  }
+
+  /**
+   * On a small window, leaves out the tools it has no room for beside the
+   * instructions and the conversation, and shortens the skill list.
+   *
+   * The choice then holds until the window turns out smaller still or other
+   * skills apply, as a change has the prompt read again from the top.
+   */
+  fitTools(messages: UIMessage[], window?: number | null): void {
+    if (!this.frozenTools || !this.config.offerGroups) return
+    const size = Math.min(window || Infinity, this.fitted?.window ?? Infinity)
+    const skills = skillActivationBlock(this.activeSkills)
+    if (this.fitted?.window === size && this.fitted.skills === skills) return
+    const mode = useLeanToolsConfig.getState().smallContextMode
+    const inUse = [...this.openGroups, ...groupsInUse(messages)]
+    const rules = (prompt: number) =>
+      smallWindowRules(
+        mode,
+        Number.isFinite(size) ? Math.floor(size / this.estimateRatio()) : null,
+        prompt,
+        inUse
+      )
+    if (!rules(0)) return
+    const started = configWithSkillGroups(this.config, this.activeSkills).offerGroups ?? []
+    const offer = [
+      ...new Set([...started, ...inUse, ...groupsToOffer({ text: '', history: messages })]),
+    ]
+    this.config = { ...this.config, offerGroups: offer }
+    this.fitted = { window: size, skills, prompt: 0 }
+    const all = { ...withoutEnable(this.frozenTools), ...this.heldTools }
+    // The instructions name the tools on offer: these are the longest they can get.
+    this.advertise(all, offer, { ...rules(0)!, room: undefined })
+    this.fitted.prompt = estimateTokens(this.buildSystemPrompt(messages))
+    this.advertise(all, offer, rules(this.fitted.prompt)!)
+  }
+
+  private advertise(
+    all: Record<string, Tool>,
+    offer: readonly ToolGroupId[],
+    rules: SmallWindowRules
+  ): void {
+    const { lean, held } = splitToolGroups(all, new Set(offer), rules)
+    this.heldTools = held
+    this.openGroups = new Set()
+    this.frozenTools = this.composeFrozen(lean)
+    this.advertised =
+      Object.keys(this.mcpOverlay).length > 0
+        ? { ...this.frozenTools, ...this.mcpOverlay }
+        : null
+    this.tools = this.advertised ?? this.frozenTools
+  }
+
+  protected override fitSmallWindow(messages: UIMessage[], windowTokens: number): void {
+    this.fitTools(messages, windowTokens)
+  }
+
+  protected override get smallWindow(): number | null {
+    return this.fitted && this.fitted.window
+  }
+
+  /** Why `groups` cannot be loaded, where that would leave the run no room to work in. */
+  lacksRoomFor(groups: readonly ToolGroupId[]): string | undefined {
+    if (!this.fitted) return undefined
+    const { window, prompt } = this.fitted
+    const wanted = Object.entries(this.heldTools).filter(([name]) =>
+      groups.includes(groupOf(name) as ToolGroupId)
+    )
+    const tools = estimateToolSchemaTokens({
+      ...this.frozenTools,
+      ...Object.fromEntries(wanted),
+    })
+    if (window - (prompt + tools) * this.seenRatio() >= ROOM_TO_WORK) return undefined
+    return (
+      `not loaded: ${groups.join(', ')}. This model's context window of ` +
+      `${window.toLocaleString('en-US')} tokens has no room for more tools beside the work itself. ` +
+      'Ask for fewer groups, or go on with the tools you have.'
+    )
+  }
+
+  /** The groups this run works with: those it started with and those it opened. */
+  get neededGroups(): ToolGroupId[] {
+    return [...new Set([...(this.config.offerGroups ?? []), ...this.openGroups])]
   }
 
   /** Lean set plus opened groups, with `enable_tools` last (or gone when none is held). */
@@ -438,7 +546,7 @@ export class CoworkChatTransport extends CustomChatTransport {
    */
   protected override skillTextsInPrompt(): string[] {
     return [
-      skillCatalogBlock(undefined, this.config.readOnlyFolder),
+      skillCatalogBlock(undefined, this.config.readOnlyFolder, !!this.fitted),
       skillActivationBlock(this.activeSkills),
     ]
   }
@@ -454,6 +562,7 @@ export class CoworkChatTransport extends CustomChatTransport {
       threadId: this.threadId,
       config: this.config,
       availableTools: Object.keys(this.advertisedTools),
+      smallWindow: !!this.fitted,
       mcp: {
         read: this.mcpRead,
         servers: this.mcpToolServers,
@@ -487,19 +596,26 @@ export class CoworkChatTransport extends CustomChatTransport {
    * does for itself. The card and the run would otherwise each assemble their
    * own idea of the payload and drift apart, which is the failure the readiness
    * manifest exists to prevent — so the number comes from the same
-   * `buildSystemPrompt` and the same `advertisedTools` that the request is
-   * built from, and cannot describe a run that is not happening.
+   * `buildSystemPrompt` and the same tools that the request is built from, and
+   * cannot describe a run that is not happening.
    */
   measureContext(
     messages: UIMessage[],
     configuredContextTokens?: number | null
   ): ContextAccounting {
+    // The tools first: what the servers say goes along only with their tools.
+    const toolSchemas = this.toolsFor(messages, configuredContextTokens)
     return measureContextPack({
       systemPrompt: this.buildSystemPrompt(messages),
-      toolSchemas: this.advertisedTools,
+      toolSchemas,
       messages,
       configuredContextTokens,
     })
+  }
+
+  /** The tools a request with `messages` sends to a model with this window. */
+  toolsFor(messages: UIMessage[], window?: number | null): Record<string, Tool> {
+    return this.toolsThatFit(this.advertisedTools, window ?? 0, messages)
   }
 
   /**
@@ -530,7 +646,7 @@ export class CoworkChatTransport extends CustomChatTransport {
     const base = this.frozenTools ?? this.tools
     this.mcpStarting = []
     this.mcpStartingText = null
-    this.mcpInstructionsText = null
+    this.mcpInstructions = []
     this.mcpWithheldLabels = []
     this.mcpRead = true
     const { overlay, servers } = await loadCoworkMcpOverlay(base, this.config.planMode, {
@@ -543,8 +659,8 @@ export class CoworkChatTransport extends CustomChatTransport {
       startingText: (text) => {
         this.mcpStartingText = text
       },
-      instructionsText: (text) => {
-        this.mcpInstructionsText = text
+      instructions: (said) => {
+        this.mcpInstructions = said
       },
       record: (offered, listed) => this.recordMcpSet(offered, listed),
     }, this.threadId)

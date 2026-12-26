@@ -28,6 +28,12 @@ export function shingles(text: string, size = 3): Set<string> {
   return out
 }
 
+/** Whether a long text is mostly the same few words, over and over. */
+export function repeatsItself(text: string): boolean {
+  const words = normaliseWords(text).length
+  return words >= 100 && shingles(text).size < words * 0.2
+}
+
 export function jaccard(a: Set<string>, b: Set<string>): number {
   if (a.size === 0 || b.size === 0) return 0
   let inter = 0

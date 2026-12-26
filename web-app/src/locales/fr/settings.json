@@ -979,13 +979,14 @@
       },
       "error": "L'action a échoué : {{reason}}",
       "headline": {
+        "approval": "En attente de votre approbation",
         "planning": "Planification du travail",
         "working": "En cours : {{done}} tâches sur {{total}} terminées",
         "attention_one": "Votre attention est requise : {{count}} tâche vous attend",
         "attention_other": "Votre attention est requise : {{count}} tâches vous attendent",
         "attention_many": "Votre attention est requise : {{count}} tâches vous attendent",
         "review": "Prête pour votre relecture",
-        "merging": "Assemblage des résultats",
+        "merging": "En attente de l'application des modifications",
         "paused": "En pause : {{done}} tâches sur {{total}} terminées",
         "interrupted": "Arrêtée à la fermeture de l'application : {{done}} tâches sur {{total}} terminées",
         "done": "Tout est terminé",
@@ -995,6 +996,7 @@
       },
       "progressLabel": "{{done}} tâches sur {{total}} terminées",
       "planning": "Planification… en attente du plan du coordinateur.",
+      "planWaits": "Le coordinateur demande votre approbation dans sa conversation. Si elle a été interrompue, appuyez-y sur « {{action}} » et il la redemandera.",
       "group": {
         "needsYou": "Besoin de vous",
         "working": "En cours",
@@ -1016,7 +1018,8 @@
         "skipped": "Ignorée",
         "resolving": "Résolution d'un conflit",
         "verifyBlocked": "Terminée, mais la vérification n'a pas pu trancher",
-        "waitingSkipped": "En attente de {{tasks}}, qui a été ignorée"
+        "waitingSkipped": "En attente de {{tasks}}, qui a été ignorée",
+        "notStarted": "N'a pas pu démarrer"
       },
       "row": {
         "open": "Ouvrir",
@@ -1030,12 +1033,12 @@
       "detailBranch": "Les résultats sont rassemblés sur {{branch}}",
       "statusWord": {
         "draft": "Démarrage",
-        "planned": "Démarrage",
+        "planned": "En attente de votre approbation",
         "approved": "Démarrage",
         "running": "En cours",
         "paused": "En pause",
         "reviewing": "Prête à relire",
-        "merging": "Fusion",
+        "merging": "Prête à relire",
         "done": "Terminée",
         "failed": "Échec",
         "cancelled": "Annulée",
@@ -1060,13 +1063,16 @@
           "noOutput": "Rien n'a été écrit.",
           "stoppedPlain": "Arrêtée sans avoir terminé.",
           "finishedNoFiles": "Terminée sans modifier aucun fichier.",
+          "checkFailed": "N'a pas passé la vérification.",
           "working_one": "En cours : {{count}} étape jusqu'ici.",
           "working_other": "En cours : {{count}} étapes jusqu'ici.",
           "working_many": "En cours : {{count}} étapes jusqu'ici.",
           "starting": "Vient de démarrer.",
           "conflict": "Terminée, mais ses modifications entrent en conflit avec ce que d'autres tâches ont écrit.",
           "waiting": "En attente de la fin de {{tasks}}.",
+          "notStarted": "N'a pas pu être démarrée.",
           "queued": "Démarre dès qu'il y a de la place.",
+          "planned": "Démarre une fois que vous avez approuvé le plan.",
           "needsInput": "En pause : elle vous a posé une question.",
           "needsApproval": "En pause : elle a besoin de votre approbation pour continuer.",
           "skipped": "Ignorée.",
@@ -1099,6 +1105,7 @@
         },
         "next": {
           "retry": "Réessayez en indiquant ce qu'elle doit faire autrement.",
+          "start": "Réessayez. Si cela échoue encore, la raison ci-dessus indique ce qui l'empêche.",
           "conflict": "Ouvrez la conversation et demandez-lui de refaire le travail à partir des derniers résultats, ou ignorez-la.",
           "open": "Elle a épuisé ses nouvelles tentatives. Ouvrez la conversation pour voir où elle a bloqué, ou ignorez-la.",
           "answer": "Ouvrez la conversation et répondez à sa question.",
@@ -1206,6 +1213,7 @@
         "fix": "Corriger automatiquement",
         "retry": "Relancer les vérifications",
         "reviewAnyway": "Relire quand même",
+        "proposeAnyway": "Créer la proposition quand même",
         "reviewWarning": "Les vérifications finales ont échoué. Relisez les modifications en en tenant compte."
       },
       "recheck": {

@@ -113,7 +113,7 @@
 ["config", "--list"]
   => Ok(GitPlan { program: Git, args: ["config", "--list"], class: Read, destructive: None, reaches_remote: false, remote: None, branch: None })
 ["config", "user.name", "x"]
-  => Err("changing Git configuration is not allowed through this tool; ask the user to run it")
+  => Ok(GitPlan { program: Git, args: ["config", "user.name", "x"], class: Local, destructive: None, reaches_remote: false, remote: None, branch: None })
 ["config", "--global", "user.name"]
   => Err("`git config --global/--system/--file` is not allowed; ask the user to change their Git configuration")
 ["worktree", "list"]

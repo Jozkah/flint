@@ -38,10 +38,11 @@ fn provider(tokens: usize, token_bytes: usize) -> String {
             std::io::Read::read_exact(&mut reader, &mut request).unwrap();
             let mut answer = String::new();
             for index in 0..tokens.max(1) {
+                // Words, each of which is passed on as it comes in.
                 let text = if index == 0 && token_bytes == 0 {
                     "stub answer".to_owned()
                 } else {
-                    "x".repeat(token_bytes.max(1))
+                    "x".repeat(token_bytes.max(1)) + " "
                 };
                 let chunk = serde_json::json!({
                     "id":"stub-1","object":"chat.completion.chunk","created":1,"model":"stub-model",
@@ -232,12 +233,11 @@ fn rpc_serves_a_session_lifecycle_after_the_handshake() {
     let turn = rpc.ask(serde_json::json!({"jsonrpc":"2.0","id":4,"method":"turn/start","params":{"sessionId":session_id,"input":"say hi"}}));
     assert!(turn["result"]["turnId"].as_str().is_some(), "{turn}");
     let mut terminal = None;
-    let mut saw_text = false;
+    let mut said = String::new();
     for _ in 0..40 {
         let record = rpc.read();
         if record["method"] == "item/token" {
-            assert_eq!(record["params"]["event"]["text"], "stub answer");
-            saw_text = true;
+            said.push_str(record["params"]["event"]["text"].as_str().unwrap());
         }
         if record["method"] == "turn/completed" {
             terminal = Some(record);
@@ -247,7 +247,7 @@ fn rpc_serves_a_session_lifecycle_after_the_handshake() {
     let terminal = terminal.expect("a terminal outcome after the streamed events");
     assert_eq!(terminal["params"]["turnId"], turn["result"]["turnId"]);
     assert_eq!(terminal["params"]["stopReason"], "completed");
-    assert!(saw_text, "the real provider's streamed token reaches RPC");
+    assert_eq!(said, "stub answer", "the real provider's streamed text reaches RPC");
     assert!(
         project
             .join(".jan/agent/threads")
@@ -512,6 +512,99 @@ fn closing_stdin_closes_the_active_turn() {
 
     // Nothing is left running: the process exits once the queue is drained.
     assert!(rpc.child.wait().unwrap().success());
+    let _ = std::fs::remove_dir_all(scratch);
+}
+
+/// A reply that calls `name`, and the one after it, from a scripted provider.
+fn calls_then_talks(name: &str, args: serde_json::Value) -> (String, std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>) {
+    let chunk = |delta: serde_json::Value, end: serde_json::Value| {
+        let choice = serde_json::json!({ "index": 0, "delta": delta, "finish_reason": end });
+        format!("data: {}\n\n", serde_json::json!({ "id": "stub-1", "object": "chat.completion.chunk", "created": 1, "model": "stub-model", "choices": [choice] }))
+    };
+    let call = serde_json::json!({ "index": 0, "id": "call-1", "type": "function", "function": { "name": name, "arguments": args.to_string() } });
+    let reply = [
+        chunk(serde_json::json!({ "tool_calls": [call] }), serde_json::Value::Null),
+        chunk(serde_json::json!({}), "tool_calls".into()),
+        "data: [DONE]\n\n".to_owned(),
+    ]
+    .concat();
+    scripted_provider(Box::leak(Box::new([&*reply.leak(), PROSE])))
+}
+
+/// Waits up to `secs` for the process to end by itself.
+fn ends_within(child: &mut Child, secs: u64) -> Option<std::process::ExitStatus> {
+    let until = std::time::Instant::now() + Duration::from_secs(secs);
+    loop {
+        match child.try_wait().unwrap() {
+            None if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
+            ended => return ended,
+        }
+    }
+}
+
+/// Allows the one question the turn asks and reads on to the turn's end. A
+/// process that says nothing for 30 seconds is ended, so that reading stops.
+fn allow_and_finish(rpc: &mut Rpc) -> serde_json::Value {
+    let pid = rpc.child.id();
+    let (done, waited) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if waited.recv_timeout(Duration::from_secs(30)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let _ = tauri_plugin_agent_tools::tools::proc::kill_tree(pid);
+        }
+    });
+    let asked = rpc
+        .read_until(|record| record["method"] == "item/permission_request")
+        .expect("the question reaches the client");
+    let request = &asked["params"]["event"]["request_id"];
+    rpc.send(serde_json::json!({"jsonrpc":"2.0","id":5,"method":"permission/respond","params":{"requestId":request,"decision":"allow_once"}}));
+    let ended = rpc.read_until(|record| record["method"] == "turn/completed").expect("the turn ends");
+    let _ = done.send(());
+    ended
+}
+
+/// The client's stdin is being read while the turn runs. On Windows whoever
+/// asks about that handle meanwhile waits for the client's next line, which a
+/// client that waits for the question never writes.
+#[test]
+fn a_question_reaches_the_client_and_its_answer_the_turn() {
+    let (provider_url, seen) = calls_then_talks("write", serde_json::json!({ "path": "out.txt", "content": "hello" }));
+    let scratch = scratch("question");
+    let (home, project) = (scratch.join("home"), scratch.join("project"));
+    configure(&home, &provider_url);
+    let mut rpc = Rpc::open(&home);
+    rpc.handshake();
+    let session_id = rpc.start_session(&project);
+    rpc.ask(serde_json::json!({"jsonrpc":"2.0","id":4,"method":"turn/start","params":{"sessionId":session_id,"input":"write it"}}));
+
+    let ended = allow_and_finish(&mut rpc);
+    assert_eq!(ended["params"]["stopReason"], "completed", "{ended}");
+    assert_eq!(std::fs::read_to_string(project.join("out.txt")).unwrap(), "hello");
+    assert_eq!(seen.lock().unwrap().len(), 2, "the model heard of it");
+    rpc.close();
+    let _ = std::fs::remove_dir_all(scratch);
+}
+
+/// A command the model left in the background goes with the process, which would
+/// otherwise wait for its output for as long as it runs.
+#[test]
+fn closing_stdin_ends_the_process_with_a_command_in_the_background() {
+    let sleep = if cfg!(windows) { "ping -n 985 127.0.0.1" } else { "sleep 985" };
+    let (provider_url, seen) = calls_then_talks("bash", serde_json::json!({ "command": sleep, "background": true }));
+    let scratch = scratch("background");
+    let home = scratch.join("home");
+    configure(&home, &provider_url);
+    let mut rpc = Rpc::open(&home);
+    rpc.handshake();
+    let session_id = rpc.start_session(&scratch.join("project"));
+    rpc.ask(serde_json::json!({"jsonrpc":"2.0","id":4,"method":"turn/start","params":{"sessionId":session_id,"input":"start it"}}));
+    allow_and_finish(&mut rpc);
+    let told = seen.lock().unwrap().last().unwrap()["messages"].to_string();
+    assert!(told.contains("continuing in the background"), "{told}");
+
+    rpc.close_stdin();
+    let ended = ends_within(&mut rpc.child, 30);
+    let _ = tauri_plugin_agent_tools::tools::proc::kill_tree(rpc.child.id());
+    assert!(ended.is_some_and(|status| status.success()), "the process did not end: {ended:?}");
     let _ = std::fs::remove_dir_all(scratch);
 }
 

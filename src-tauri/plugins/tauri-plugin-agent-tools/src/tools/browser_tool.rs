@@ -226,7 +226,8 @@ pub async fn run(args: &Value, ctx: &ToolContext<'_>) -> (String, Option<Vec<Ima
             name: format!("browser-screenshot.{ext}"),
         }]
     });
-    (reply.text, images)
+    use crate::tools::local_http::{out_of_reach, walled_in};
+    (out_of_reach(reply.text, walled_in(ctx)), images)
 }
 
 #[cfg(test)]

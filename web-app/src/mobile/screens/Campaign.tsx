@@ -5,7 +5,7 @@ import type {
   CampaignTaskWire,
   CampaignWire,
 } from '@/lib/remote/protocol'
-import { groupTasks, taskActionsOf, wordOf, TASK_GROUPS } from '@/lib/campaignView'
+import { groupOf, groupTasks, taskActionsOf, wordOf, TASK_GROUPS } from '@/lib/campaignView'
 import { TopBack } from '../shell/TopBar'
 import { Empty, Loading } from '../ui/bits'
 import { ApprovalCard } from '../ui/ApprovalCard'
@@ -41,9 +41,10 @@ function filesText(f: NonNullable<CampaignTaskWire['files']>): string {
 
 function TaskRow({ task, all, run }: { task: CampaignTaskWire; all: CampaignWire['tasks']; run: Run }) {
   const model = taskModel(task)
-  const { word, waitingFor } = wordOf(model, all.map(taskModel))
-  const can = taskActionsOf(model)
-  const hot = can.accept || ['awaiting_input', 'awaiting_approval', 'failed', 'conflict'].includes(task.status)
+  const others = all.map(taskModel)
+  const { word, waitingFor } = wordOf(model, others)
+  const can = taskActionsOf(model, others)
+  const hot = groupOf(model, others) === 'needs-you'
   const moving = ['running', 'verifying', 'completed'].includes(task.status)
   return (
     <div className="frame cptask" data-testid="campaign-task" data-status={task.status}>

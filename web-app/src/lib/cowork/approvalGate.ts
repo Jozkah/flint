@@ -248,7 +248,9 @@ export async function gateMutation(
       const destructive = command
         ? destructiveCommandReason(
             command,
-            ctx.worktreePath ?? ctx.readOnlyFolder ?? ''
+            ctx.worktreePath ?? ctx.readOnlyFolder ?? '',
+            // The shell runs in the sandbox or not at all.
+            { confined: true }
           )
         : null
       // A shell line that only reads (listing, reading, `git status`, a tool's

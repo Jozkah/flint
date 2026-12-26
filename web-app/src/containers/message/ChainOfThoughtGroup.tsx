@@ -209,6 +209,12 @@ const CompactTrace = ({
   )
 }
 
+/** Of a longer thought so many steps are drawn at first, and with each click. */
+const FIRST_STEPS = 300
+const MORE_STEPS = 1000
+/** And always so many of its last. */
+const LAST_STEPS = 100
+
 export const ChainOfThoughtGroup = memo(
   (props: ChainOfThoughtGroupProps) => {
     const {
@@ -250,6 +256,7 @@ export const ChainOfThoughtGroup = memo(
     const [view, setView] = useState<'condensed' | 'extended'>(
       verbose ? 'extended' : 'condensed'
     )
+    const [shownSteps, setShownSteps] = useState(FIRST_STEPS)
 
     if (entries.length === 0) return null
 
@@ -355,7 +362,23 @@ export const ChainOfThoughtGroup = memo(
           const segments = segmentReasoningSteps(text)
           const isLivePart = live && partIndex === totalParts - 1
           const settled = isLivePart ? segments.slice(0, -1) : segments
+          const hidden = settled.length - LAST_STEPS - shownSteps
           for (const [pi, para] of settled.entries()) {
+            if (pi >= shownSteps && pi < shownSteps + hidden) {
+              if (pi > shownSteps) continue
+              steps.push(
+                <StepRow key={`${messageId}-rm-${partIndex}`} index={steps.length}>
+                  <button
+                    type="button"
+                    className="text-xs text-muted-foreground hover:text-foreground"
+                    onClick={() => setShownSteps((shown) => shown + MORE_STEPS)}
+                  >
+                    {t('common:artifactsShowMore', { count: hidden })}
+                  </button>
+                </StepRow>
+              )
+              continue
+            }
             steps.push(
               <StepRow
                 key={`${messageId}-r-${partIndex}-${pi}`}

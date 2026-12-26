@@ -1,13 +1,12 @@
 import { errorText } from '@/lib/errorText'
 import { invokeCommand } from '@/lib/backend'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { projectReadFile } from '@janhq/tauri-plugin-agent-tools-api'
 import {
   COMPATIBILITY_INSTRUCTION_FILES,
   LEGACY_NATIVE_INSTRUCTION_FILE,
   MAX_INSTRUCTION_BYTES,
   NATIVE_INSTRUCTION_FILE,
-  bindingKey,
   classifyInstruction,
   isMissingFileError,
   type InstructionFile,
@@ -20,7 +19,6 @@ import {
 import { loadProjectTooling, type LoadedTooling } from '@/lib/projectTooling'
 import type { Dispatch } from 'react'
 import type { SetStateAction } from 'react'
-import type { RefObject } from 'react'
 import type { ServiceHub } from '@/services'
 
 export type CoworkFolderScansArgs = {
@@ -30,7 +28,6 @@ export type CoworkFolderScansArgs = {
   setTooling: Dispatch<SetStateAction<{ folder: string; loaded: LoadedTooling | null; } | null>>
   setInstructionFiles: Dispatch<SetStateAction<InstructionFile[]>>
   setProjectInstructions: Dispatch<SetStateAction<string | null>>
-  sessionIdRef: RefObject<string | null>
   serviceHub: ServiceHub
   instructionsVersion: number
 }
@@ -42,18 +39,27 @@ export function useCoworkFolderScans({
   setTooling,
   setInstructionFiles,
   setProjectInstructions,
-  sessionIdRef,
   serviceHub,
   instructionsVersion,
-}: CoworkFolderScansArgs) {
+}: CoworkFolderScansArgs): {
+  /** What a run is told of the folder and of the saved agents is still being read. */
+  awaitsFolder: boolean
+} {
+  const [agentsListed, setAgentsListed] = useState(false)
+  const [readFolder, setReadFolder] = useState<string | null>(null)
 
   // Saved definitions name the `task` tool's options. Loaded once: the list is
   // only advertised, so a definition added mid-session applies at the next run.
   useEffect(() => {
     let alive = true
-    void listSubagents().then((defs) => {
-      if (alive) setSubagentDefs(defs)
-    })
+    void listSubagents()
+      .then((defs) => {
+        if (alive) setSubagentDefs(defs)
+      })
+      .catch((e) => console.warn('the saved subagents could not be listed:', e))
+      .then(() => {
+        if (alive) setAgentsListed(true)
+      })
     return () => {
       alive = false
     }
@@ -111,9 +117,8 @@ export function useCoworkFolderScans({
       setProjectInstructions(null)
       return
     }
-    // The binding this read belongs to. A result for the previous folder must
-    // not land on the current one, so it is compared before anything is set.
-    const startedFor = bindingKey({ sessionId: sessionIdRef.current, folder })
+    // A result for the previous folder must not land on the current one. For
+    // another session on the same folder it is as good.
     let alive = true
     void (async () => {
       const probe = async (
@@ -163,23 +168,18 @@ export function useCoworkFolderScans({
         )),
       ]
       if (!alive) return
-      if (
-        bindingKey({ sessionId: sessionIdRef.current, folder }) !== startedFor
-      ) {
-        return
-      }
       const files = probes.map(classifyInstruction)
       setInstructionFiles(files)
       // The prompt gets exactly what the card calls active, from the same
       // list, so the two cannot describe different runs.
       const native = files.find((file) => file.role === 'native' && file.active)
       setProjectInstructions(native ? (nativeProbe.content ?? null) : null)
-    })()
+    })().finally(() => {
+      if (alive) setReadFolder(folder)
+    })
     return () => {
       alive = false
     }
-  }, [folder, serviceHub, instructionsVersion, sessionIdRef, setInstructionFiles, setProjectInstructions])
-  return {
-
-  }
+  }, [folder, serviceHub, instructionsVersion, setInstructionFiles, setProjectInstructions])
+  return { awaitsFolder: !agentsListed || (!!folder && readFolder !== folder) }
 }

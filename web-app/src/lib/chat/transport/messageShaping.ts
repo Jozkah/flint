@@ -2,13 +2,14 @@
 // waves, alternation, images a server cannot take, and continuations. Pure;
 // used by CustomChatTransport.
 
-import { continuationJoin } from '@/lib/chat/transport/continuation'
+import { withoutRepeats } from '@/lib/chat/transport/continuation'
 import { hasToolImageSentinel, stripToolImageSentinels } from '@/lib/tool-image-sentinel'
 import { i18n } from '@/i18n/react-i18next-compat'
 import type { UIMessage } from '@ai-sdk/react'
 import type { UIMessageChunk } from 'ai'
 import type { ContinuationContent } from '@/lib/custom-chat-transport'
 import { hasAudioSentinel } from '@/lib/audio-sentinel'
+import { isSummaryMessage } from '@/lib/compaction'
 import { limitImageParts } from '@/lib/imageLimit'
 import { hasVideoSentinel } from '@/lib/video-sentinel'
 
@@ -267,6 +268,14 @@ export function splitAssistantToolWaves(messages: UIMessage[]): UIMessage[] {
 }
 
 /**
+ * Whether a user message stands for a conversation the model no longer sees:
+ * the summary a compaction left, or the one a continued chat opens with.
+ */
+const standsForEarlier = (message: UIMessage) =>
+  isSummaryMessage(message) ||
+  !!(message.metadata as { continuedFrom?: unknown } | undefined)?.continuedFrom
+
+/**
  * Enforce strict user/assistant alternation on the message history before it
  * goes to the model.
  *
@@ -283,33 +292,39 @@ export function splitAssistantToolWaves(messages: UIMessage[]): UIMessage[] {
  *    were never answered; merging their text would resend a failed question
  *    inside the next one while the UI shows them as separate bubbles. Their
  *    attachments are carried forward (see carryAttachmentsForward).
+ *    With `keepUnanswered` they become one message instead: in Cowork the
+ *    earlier one is the task, and the later one may be Flint's own reminder.
+ *    A summary of what came before is no question, and stays either way.
  *
  * Adjacent assistant messages are intentionally left alone: the Anthropic
  * serial-tool-use wave-split in `sendMessages` deliberately produces them.
  */
 export function coalesceMessagesForAlternation(
-  messages: UIMessage[]
+  messages: UIMessage[],
+  { keepUnanswered = false } = {}
 ): UIMessage[] {
   const filtered = messages.filter((m) => !isAssistantMessageEmpty(m))
   if (filtered.length <= 1) return filtered
 
   const out: UIMessage[] = [filtered[0]]
+  /** How many parts at the start of the last message are such a summary. */
+  let kept = 0
   for (let i = 1; i < filtered.length; i++) {
     const prev = out[out.length - 1]
     const cur = filtered[i]
     if (prev.role === 'user' && cur.role === 'user') {
-      // The summary a continued chat opens with is a user turn the model must
-      // still read: keep it ahead of the next question instead of replacing it.
-      const seed = (prev.metadata as Record<string, unknown> | undefined)
-        ?.continuedFrom
+      const parts = prev.parts ?? []
+      if (keepUnanswered || standsForEarlier(prev)) kept = parts.length
       out[out.length - 1] = {
         ...cur,
-        parts: seed
-          ? [...(prev.parts ?? []), ...(cur.parts ?? [])]
-          : carryAttachmentsForward(prev.parts, cur.parts),
+        parts: [
+          ...parts.slice(0, kept),
+          ...carryAttachmentsForward(parts.slice(kept), cur.parts),
+        ],
       }
     } else {
       out.push(cur)
+      kept = 0
     }
   }
   return out
@@ -353,64 +368,94 @@ export function extractLatestUserText(messages: UIMessage[]): string {
   return ''
 }
 
+/** The stream of a request that failed before it had one. */
+export function failingStream(error: unknown): ReadableStream<UIMessageChunk> {
+  return new ReadableStream({
+    start: (controller) => controller.enqueue({ type: 'start-step' }),
+    pull: (controller) => controller.error(error),
+  })
+}
+
+/** After any of these the model may still open the block the partial goes into. */
+const MAY_STILL_WRITE =
+  /^(start|start-step|message-metadata|(reasoning|text|source|data)-.*)$/
+
 /**
  * Wraps a UIMessageChunk stream so the partial content of a resumed turn is
- * injected back into the new message right away: `reasoning` into the first
+ * injected back into the new message: `reasoning` into the first
  * `reasoning-start` block and `text` into the first `text-start` block. This
  * makes the continuation look seamless instead of dropping the partial output.
+ *
+ * A model that goes straight to a tool, says nothing or fails opens no such
+ * block. The partial then goes in blocks of its own: the reader had it already.
  */
 export function prependContinuationToUIStream(
   stream: ReadableStream<UIMessageChunk>,
-  prefix: ContinuationContent,
-  options: { joinFirstDelta?: boolean } = {}
+  prefix: ContinuationContent & {
+    /** The resume started a new turn rather than continuing mid-word. */
+    newTurn?: boolean
+  }
 ): ReadableStream<UIMessageChunk> {
   const reader = stream.getReader()
-  // The model's first words after the partial reply, spaced from it when the
-  // resume started a new turn rather than continuing mid-word.
-  let joinPending = !!options.joinFirstDelta && !!prefix.text
-  let reasoningEmitted = !prefix.reasoning
-  let textEmitted = !prefix.text
+  /** What of the partial is not in the new message yet. */
+  let reasoning = prefix.reasoning ?? ''
+  let text = prefix.text ?? ''
+  /** The text block the partial reply went into, and what the model adds to it. */
+  let resumed: { id: string; rest: ReturnType<typeof withoutRepeats> } | null = null
+  let failed: { error: unknown } | null = null
   return new ReadableStream<UIMessageChunk>({
     async pull(controller) {
+      if (failed) throw failed.error
+      const add = (kind: 'reasoning' | 'text', id: string, delta: string) =>
+        controller.enqueue({ type: `${kind}-delta`, id, delta })
+      const addBlock = (kind: 'reasoning' | 'text', words: string) => {
+        if (!words) return
+        const id = `continued-${kind}`
+        controller.enqueue({ type: `${kind}-start`, id })
+        add(kind, id, words)
+        controller.enqueue({ type: `${kind}-end`, id })
+      }
+      const addReasoning = () => {
+        addBlock('reasoning', reasoning)
+        reasoning = ''
+      }
+      const addPartial = () => {
+        addReasoning()
+        addBlock('text', text)
+        text = ''
+      }
       try {
-        const { done, value: chunk } = await reader.read()
-        if (done) {
-          controller.close()
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (resumed && value?.type === 'text-delta' && value.id === resumed.id) {
+            const piece = resumed.rest.take(value.delta)
+            // Said already: read on, or nothing would ask for the next piece.
+            if (!piece) continue
+            return add('text', resumed.id, piece)
+          }
+          const held = resumed?.rest.end()
+          if (held) add('text', resumed!.id, held)
+          if (done || !MAY_STILL_WRITE.test(value.type)) addPartial()
+          if (done) return controller.close()
+          if (value.type === 'text-start') addReasoning()
+          controller.enqueue(value)
+          if (value.type === 'reasoning-start' && reasoning) {
+            add('reasoning', value.id, reasoning)
+            reasoning = ''
+          }
+          if (value.type === 'text-start' && text) {
+            resumed = { id: value.id, rest: withoutRepeats(text, !!prefix.newTurn) }
+            add('text', value.id, text)
+            text = ''
+          }
           return
         }
-        let value = chunk
-        const type = (value as { type: string }).type
-        if (joinPending && type === 'text-delta') {
-          const delta = (value as { delta?: string }).delta ?? ''
-          if (delta) {
-            joinPending = false
-            value = {
-              ...(value as object),
-              delta: continuationJoin(prefix.text ?? '', delta) + delta,
-            } as UIMessageChunk
-          }
-        }
-        controller.enqueue(value)
-        if (!reasoningEmitted && type === 'reasoning-start') {
-          reasoningEmitted = true
-          const id = (value as { id: string }).id
-          controller.enqueue({
-            type: 'reasoning-delta',
-            id,
-            delta: prefix.reasoning,
-          } as UIMessageChunk)
-        }
-        if (!textEmitted && type === 'text-start') {
-          textEmitted = true
-          const id = (value as { id: string }).id
-          controller.enqueue({
-            type: 'text-delta',
-            id,
-            delta: prefix.text,
-          } as UIMessageChunk)
-        }
       } catch (error) {
-        controller.error(error)
+        // An error takes back what is still waiting to be read, so it follows
+        // with the next read.
+        if (!reasoning && !text) return controller.error(error)
+        failed = { error }
+        addPartial()
       }
     },
     cancel() {

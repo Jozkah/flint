@@ -100,13 +100,15 @@ export function unfinishedReply(record: InFlightRecord): string {
  * interrupted rather than left open. The unfinished reply is kept (continue)
  * or dropped (discard-partial), and a note from Flint says which -- as a user
  * turn marked as Flint's, because it has to reach the model, and the model must
- * not read a status marker in its own voice.
+ * not read a status marker in its own voice. It also says to go on, unless a
+ * message of the user's follows (`goOn` false): then that is theirs to say.
  */
 export function recover(
   base: readonly UIMessage[],
   record: InFlightRecord,
   choice: InterruptedChoice,
-  sessionId: string
+  sessionId: string,
+  goOn = true
 ): { turns: CoworkTurn[]; messages: UIMessage[] } {
   let turns = record.turns.map((t) =>
     t.role === 'tool' && isUnfinishedCall(t)
@@ -130,13 +132,18 @@ export function recover(
   if (choice === 'discard-partial' && partial) {
     turns = turns.slice(0, -1)
   }
-  const note =
-    RECOVERY_NOTE_PREFIX +
-    (!partial
-      ? 'The previous run was interrupted; every completed step above is kept. Continue the task.'
-      : choice === 'continue'
-        ? 'The previous run was interrupted while the reply above was being written; it may be incomplete. Continue the task from there.'
-        : 'The previous run was interrupted mid-reply; that unfinished reply was discarded and every completed step above is kept. Continue the task.')
+  const [state, next] = !partial
+    ? ['The previous run was interrupted; every completed step above is kept.', ' Continue the task.']
+    : choice === 'continue'
+      ? [
+          'The previous run was interrupted while the reply above was being written; it may be incomplete.',
+          ' Continue the task from there.',
+        ]
+      : [
+          'The previous run was interrupted mid-reply; that unfinished reply was discarded and every completed step above is kept.',
+          ' Continue the task.',
+        ]
+  const note = RECOVERY_NOTE_PREFIX + state + (goOn ? next : '')
   turns.push({ role: 'user', content: note })
   const messages = [
     ...base.slice(0, record.baseCount),

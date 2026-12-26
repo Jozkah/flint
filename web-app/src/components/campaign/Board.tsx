@@ -360,6 +360,7 @@ export function CampaignBoard({
   // A server-driven campaign has no coordinator session to open.
   const serverDriven = isServerDriven(campaign)
   const menuHasCoordinator = primary !== 'coordinator' && !serverDriven
+  const planWaits = status === 'planned' && campaign.tasks.length > 0
   const menuHasCancel = canCancel(status)
 
   return (
@@ -466,6 +467,12 @@ export function CampaignBoard({
           </div>
         )}
       </header>
+
+      {planWaits && !serverDriven && (
+        <p className="rounded-lg bg-muted px-3 py-2 text-xs" role="status" data-testid="campaign-plan-waits">
+          {t('settings:campaigns.board.planWaits', { action: t('common:run.interruptedContinue') })}
+        </p>
+      )}
 
       {serverDriven && campaign.status === 'planned' && (
         <ServerPlanApproval
@@ -621,6 +628,7 @@ export function CampaignBoard({
                     changedFilesOf(activity[task.sessionId ?? '']).length
                   }
                   lastActivity={updatedOf(task.sessionId)}
+                  planned={planWaits}
                   busy={busy}
                   note={notes[noteKey(campaign.id, task.id)]?.state}
                   events={events}

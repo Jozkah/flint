@@ -335,10 +335,7 @@
     "discardLabel": "移除：{{summary}}"
   },
   "toast": {
-    "trustFailed": "无法记住该服务器",
-    "cancelledOne": "{{names}} 的批准已取消",
-    "cancelledMany": "{{count}} 个批准（{{names}}）已取消",
-    "cancelledDescription": "在你回答之前已离开该聊天。请重新发送请求以重试。"
+    "trustFailed": "无法记住该服务器"
   },
   "desktopOnly": "仅在 Flint 桌面应用中可用。",
   "folderAccess": {

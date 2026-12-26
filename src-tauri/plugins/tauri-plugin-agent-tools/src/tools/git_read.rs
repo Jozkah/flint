@@ -248,7 +248,7 @@ fn check_paths(plan: &GitPlan, cwd: &Path, readable: &[PathBuf]) -> Result<(), S
 }
 
 /// `core.worktree` can put the files Git reads somewhere else entirely.
-async fn check_work_tree(cwd: &Path, readable: &[PathBuf]) -> Result<(), String> {
+pub(super) async fn check_work_tree(cwd: &Path, readable: &[PathBuf]) -> Result<(), String> {
     let Some(git) = super::git_native::discover_git() else {
         return Ok(());
     };

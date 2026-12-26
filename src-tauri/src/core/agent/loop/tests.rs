@@ -19,7 +19,7 @@ fn a_child_compact_window_only_lowers_the_trigger() {
         BODY_EFFECTIVE_WINDOW: 120_000u64,
         BODY_CHILD_COMPACT_WINDOW: 8_000u64,
     });
-    let t = read_compaction_thresholds(&body).expect("thresholds");
+    let t = room::Room::of(&body).thresholds(0).expect("thresholds");
     assert_eq!((t.compact_at, t.effective_window), (8_000, 120_000));
 }
 
@@ -182,6 +182,7 @@ fn mailbox_tools_follow_the_runs_messaging_identity() {
                 false,
                 false,
                 messaging,
+                false,
                 #[cfg(feature = "cli")]
                 &crate::core::agent::host_tools::HostToolSet::new(),
             );
@@ -271,8 +272,8 @@ impl ModelInvoker for MockModel {
 }
 
 #[derive(Default)]
-struct MockTool {
-    calls: StdMutex<Vec<Vec<serde_json::Value>>>,
+pub(super) struct MockTool {
+    pub(super) calls: StdMutex<Vec<Vec<serde_json::Value>>>,
 }
 #[async_trait]
 impl ToolInvoker for MockTool {
@@ -1280,6 +1281,76 @@ async fn a_third_empty_reply_ends_the_turn_instead_of_looping() {
     // The tool call, the empty reply, and one request per retry.
     assert_eq!(model.requests.lock().unwrap().len(), 4);
     assert!(result["choices"][0]["message"]["content"].is_null());
+}
+
+/// A model that declines has answered. Asked again it declines again, and
+/// every time is paid for.
+#[tokio::test]
+async fn a_model_that_declines_is_not_asked_again() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let declined = json!({
+        "choices": [{ "message": { "content": serde_json::Value::Null }, "finish_reason": "content_filter" }]
+    });
+    let model = MockModel::new(vec![declined.clone(), declined.clone(), declined]);
+    let result = run_turn_cycle(
+        &tx,
+        &json!({}),
+        "m",
+        &[],
+        vec![json!({ "role": "user", "content": "hi" })],
+        8,
+        &mut SessionBudget::new(None),
+        &model,
+        &MockTool::default(),
+        crate::core::agent::plan::RunMode::Normal,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(model.requests.lock().unwrap().len(), 1);
+    assert_eq!(result["choices"][0]["finish_reason"], "content_filter");
+}
+
+/// Gemini signs its calls, and refuses the results of one that comes back
+/// without its signature.
+#[tokio::test]
+async fn a_call_goes_back_as_the_model_made_it() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let call = json!({
+        "id": "c1", "type": "function", "function": { "name": "read", "arguments": "{}" },
+        "extra_content": { "google": { "thought_signature": "sealed" } },
+    });
+    let model = MockModel::new(vec![
+        json!({ "choices": [{ "message": { "content": null, "tool_calls": [call.clone()] }, "finish_reason": "tool_calls" }] }),
+        json!({ "choices": [{ "message": { "content": "done" }, "finish_reason": "stop" }] }),
+    ]);
+    run_turn_cycle(
+        &tx,
+        &json!({}),
+        "m",
+        &[],
+        vec![json!({ "role": "user", "content": "hi" })],
+        8,
+        &mut SessionBudget::new(None),
+        &model,
+        &MockTool::default(),
+        crate::core::agent::plan::RunMode::Normal,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let requests = model.requests.lock().unwrap();
+    let messages = requests[1]["messages"].as_array().unwrap();
+    let calls = messages.iter().find_map(|m| m.get("tool_calls")).unwrap();
+    assert_eq!(calls, &json!([call]));
 }
 
 /// AH-026, found by the forced-kill exercise's first attempt: the loop
@@ -3543,6 +3614,184 @@ async fn turn_cycle_compacts_and_retries_on_context_overflow() {
     );
 }
 
+/// A model with room for so many tokens, by the loop's own estimate, that keeps
+/// what it was sent.
+struct SmallWindowModel {
+    room: u64,
+    replies: StdMutex<VecDeque<serde_json::Value>>,
+    sent: StdMutex<Vec<serde_json::Value>>,
+}
+#[async_trait]
+impl ModelInvoker for SmallWindowModel {
+    async fn invoke(
+        &self,
+        request: &serde_json::Value,
+        _events: &mpsc::UnboundedSender<StreamEvent>,
+    ) -> Result<serde_json::Value, HarnessError> {
+        self.sent.lock().unwrap().push(request.clone());
+        use crate::core::agent::compaction_policy::{estimate_tokens, estimate_tokens_str};
+        let of = |key: &str| request[key].as_array().cloned().unwrap_or_default();
+        let size = estimate_tokens(&of("messages"))
+            + of("tools").iter().map(|t| estimate_tokens_str(&t.to_string())).sum::<u64>();
+        if size > self.room {
+            return Err(format!(
+                "[{}] Upstream returned HTTP 400: request ({size} tokens) exceeds the available context size ({} tokens), try increasing it",
+                crate::core::agent::upstream::CONTEXT_OVERFLOW_MARKER,
+                self.room
+            )
+            .into());
+        }
+        Ok(self.replies.lock().unwrap().pop_front().expect("a reply"))
+    }
+}
+
+/// One `read` may return more than a small window holds. There is nothing older
+/// to summarize then, and the run ended right there.
+#[tokio::test]
+async fn a_tool_result_that_fills_the_window_is_shortened() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let model = SmallWindowModel {
+        room: 8_192,
+        replies: StdMutex::new(
+            vec![json!({ "choices": [{ "message": { "content": "read it" }, "finish_reason": "stop" }] })].into(),
+        ),
+        sent: StdMutex::default(),
+    };
+    let file = format!("HEAD {} TAIL", "const a = 1\n".repeat(5_000));
+    let convo = vec![
+        json!({ "role": "system", "content": "sys" }),
+        json!({ "role": "user", "content": "what is in a.ts and b.ts?" }),
+        json!({ "role": "assistant", "content": "", "tool_calls": [
+            { "id": "c1", "type": "function", "function": { "name": "read", "arguments": "{\"path\":\"a.ts\"}" } },
+            { "id": "c2", "type": "function", "function": { "name": "read", "arguments": "{\"path\":\"b.ts\"}" } },
+        ] }),
+        json!({ "role": "tool", "tool_call_id": "c1", "content": file }),
+        json!({ "role": "tool", "tool_call_id": "c2", "content": "short" }),
+    ];
+
+    let result = run_turn_cycle(
+        &tx,
+        &json!({}),
+        "m-small-window",
+        &[],
+        convo,
+        8,
+        &mut SessionBudget::new(None),
+        &model,
+        &MockTool::default(),
+        crate::core::agent::plan::RunMode::Normal,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result["choices"][0]["message"]["content"], "read it");
+    let sent = model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2, "refused once, then made to fit");
+    let read = sent[1]["messages"][3]["content"].as_str().unwrap();
+    assert!(read.starts_with("HEAD") && read.ends_with("TAIL"), "both ends stay");
+    assert!(read.contains("left out to fit the context window"), "and it says so");
+    assert!(read.len() > 8_000, "no more is cut than has to be: {}", read.len());
+    assert_eq!(sent[1]["messages"][4]["content"], "short");
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|ev| matches!(ev, StreamEvent::MessagesUpdated { .. })),
+        "the shortened history is what the next turn starts from"
+    );
+}
+
+/// A long run in a large window is folded, and keeps the tools it was given.
+#[test]
+fn tools_crowd_a_small_window_or_fill_a_large_one() {
+    assert!(tools_crowd_out(20_000, 16_384));
+    assert!(tools_crowd_out(12_000, 32_768));
+    assert!(!tools_crowd_out(4_000, 16_384));
+    assert!(!tools_crowd_out(70_000, 200_000));
+    assert!(tools_crowd_out(210_000, 200_000));
+}
+
+/// All the tools of a run are 20K tokens: a 16K window turned the very first
+/// request down, and no shorter history makes up for that.
+#[tokio::test]
+async fn a_window_too_small_for_every_tool_goes_on_with_the_core_ones() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let call = |id: &str, name: &str| {
+        json!({ "id": id, "type": "function", "function": { "name": name, "arguments": "{}" } })
+    };
+    let model = SmallWindowModel {
+        room: 16_384,
+        replies: StdMutex::new(
+            vec![
+                json!({ "choices": [{ "message": { "content": "", "tool_calls": [call("c2", "read")] }, "finish_reason": "tool_calls" }] }),
+                json!({ "choices": [{ "message": { "content": "done" }, "finish_reason": "stop" }] }),
+            ]
+            .into(),
+        ),
+        sent: StdMutex::default(),
+    };
+    let schema = |name: &str, words: usize| {
+        json!({ "type": "function", "function": {
+            "name": name,
+            "description": "word ".repeat(words),
+            "parameters": { "type": "object", "properties": {} },
+        } })
+    };
+    let mut offered: Vec<_> = (0..40).map(|i| schema(&format!("extra_{i}"), 400)).collect();
+    offered.extend(["read", "bash", "memory"].map(|name| schema(name, 100)));
+    let convo = vec![
+        json!({ "role": "system", "content": "sys" }),
+        json!({ "role": "user", "content": "remember this" }),
+        json!({ "role": "assistant", "content": "", "tool_calls": [call("c1", "memory")] }),
+        json!({ "role": "tool", "tool_call_id": "c1", "content": "noted" }),
+        json!({ "role": "user", "content": "now read a.ts" }),
+    ];
+
+    let result = run_turn_cycle(
+        &tx,
+        &json!({}),
+        "m-few-tools",
+        &offered,
+        convo.clone(),
+        8,
+        &mut SessionBudget::new(None),
+        &model,
+        &MockTool::default(),
+        crate::core::agent::plan::RunMode::Normal,
+        None,
+        Some("extra_0"),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result["choices"][0]["message"]["content"], "done");
+    let sent = model.sent.lock().unwrap();
+    let names = |request: &serde_json::Value| -> Vec<String> {
+        request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["function"]["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(sent.len(), 3, "refused once, and not again on the next step");
+    assert_eq!(names(&sent[0]).len(), 43);
+    // The coding tools, and one this conversation has used.
+    assert_eq!(names(&sent[1]), ["read", "bash", "memory"]);
+    assert_eq!(names(&sent[2]), names(&sent[1]));
+    assert_eq!(sent[1]["messages"].as_array().unwrap().len(), convo.len(), "nothing was folded");
+    assert!(sent[1]["tool_choice"].as_object().is_none(), "no forced call of a tool that is gone");
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|ev| matches!(ev, StreamEvent::Retry { reason, .. } if reason.contains("core tools"))),
+        "the person is told"
+    );
+}
+
 /// A strict endpoint rejects the DeepSeek `reasoning_content` extension
 /// instead of ignoring it. The turn must recover by dropping the field and
 /// retrying, and hand the stripped conversation to the client so its
@@ -5028,6 +5277,7 @@ async fn a_read_host_tool_is_available_in_plan_mode() {
         false,
         false,
         false,
+        false,
         &set,
     );
     let names: Vec<&str> = tools
@@ -5623,6 +5873,13 @@ fn the_chain_only_moves_on_from_a_provider_that_never_answered() {
         ("429 Too Many Requests", ErrorKind::RateLimited, true),
         // A gateway that answered for a model that was not there.
         ("503 Service Unavailable", ErrorKind::Upstream, true),
+        // A model that is gone, however its provider put it.
+        (
+            "This service does not offer the model m (any more), or the key has no access to it. \
+             Pick another model.\n\nUpstream returned HTTP 404: Not found the model m or Permission denied",
+            ErrorKind::NotFound,
+            true,
+        ),
         // Authentication: the user's configuration, not an outage.
         ("401 Unauthorized: invalid api key", ErrorKind::Authentication, false),
         // A refusal.
@@ -5727,6 +5984,23 @@ fn each_request_gets_one_invocation_id_and_records_under_it() {
     let after = tauri_plugin_agent_tools::event_log::read_session(&data, "s-inv").unwrap();
     assert_eq!(after.len(), events.len(), "a run with no data folder wrote to the log");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_ledger_is_told_what_was_paid_for() {
+    let usage = serde_json::json!({ "usage": {
+        "prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "reread_tokens": 300,
+        "prompt_tokens_details": { "cached_tokens": 40 },
+    } });
+    let usage = Usage::from_completion(&usage).expect("usage");
+    assert_eq!(
+        usage_reported(&usage),
+        serde_json::json!({
+            "inputTokens": 400, "outputTokens": 20, "totalTokens": 420, "requests": 1, "cachedInputTokens": 40,
+        })
+    );
+    let nothing = usage_reported(&Usage::default());
+    assert_eq!((&nothing["inputTokens"], &nothing["totalTokens"]), (&serde_json::Value::Null, &serde_json::Value::Null));
 }
 
 /// AH-121: the loop's `skill_read` reaches a skill in the user's store --
@@ -6502,6 +6776,13 @@ async fn no_allowlist_refuses_nothing_as_not_offered() {
 /// The names `advertise_local_tools` puts in front of the model, for a run
 /// with `ask` offered, narrowed by `allowed` the way the run does.
 fn advertised_names(allowed: Option<&std::collections::HashSet<String>>) -> Vec<String> {
+    advertised(allowed, false)
+        .iter()
+        .filter_map(|t| t["function"]["name"].as_str().map(str::to_string))
+        .collect()
+}
+
+fn advertised(allowed: Option<&std::collections::HashSet<String>>, sandbox: bool) -> Vec<serde_json::Value> {
     let root = std::env::temp_dir();
     let mut tools = Vec::new();
     advertise_local_tools(
@@ -6517,13 +6798,33 @@ fn advertised_names(allowed: Option<&std::collections::HashSet<String>>) -> Vec<
         false,
         true,
         true,
+        sandbox,
         #[cfg(feature = "cli")]
         &crate::core::agent::host_tools::HostToolSet::new(),
     );
     tools
-        .iter()
-        .filter_map(|t| t["function"]["name"].as_str().map(str::to_string))
-        .collect()
+}
+
+/// A confined command does not run in Git Bash, installed or not. Told that it
+/// does, a model chains with `&&` and writes heredocs, which are refused.
+#[test]
+fn bash_is_described_for_the_shell_that_runs_it() {
+    use tauri_plugin_agent_tools::tools::{jail, proc};
+    let bash = |sandbox| {
+        advertised(None, sandbox)
+            .into_iter()
+            .find(|t| t["function"]["name"] == "bash")
+            .and_then(|t| t["function"]["description"].as_str().map(str::to_string))
+            .expect("bash is offered")
+    };
+    let posix = proc::shell().flavor == proc::ShellFlavor::Posix;
+    assert_eq!(bash(false).starts_with("Runs one POSIX shell command."), posix);
+    if jail::backend() == jail::Backend::AppContainer {
+        assert!(!bash(true).contains("POSIX shell command"), "{}", bash(true));
+        assert!(bash(true).contains("does not accept `&&`"), "{}", bash(true));
+    } else {
+        assert_eq!(bash(true), bash(false));
+    }
 }
 
 /// `git_read` is for a role whose allowlist names it. A run with no allowlist
@@ -8081,6 +8382,39 @@ async fn auto_approval_still_asks_before_a_destructive_command() {
         "{why}"
     );
     assert!(!commands[0].2);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Auto-approval in a shell the sandbox confines asks only about what destroys
+/// something; in any other shell also about what nobody can check.
+#[tokio::test]
+async fn auto_approval_asks_less_about_a_confined_shell() {
+    use super::composite::Gated;
+    use tauri_plugin_agent_tools::tools::gate::Decision;
+    let root = unique_project_root();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut invoker = build_prompting_invoker(root.clone(), tx, PermissionRegistry::default());
+    invoker.auto_approve = true;
+    let bash = tauri_plugin_agent_tools::tools::lookup("bash").unwrap();
+    let confines = tauri_plugin_agent_tools::tools::jail::backend().enforces();
+    for (sandbox, command, asked) in [
+        (true, "node -e \"console.log(1)\"", !confines),
+        (true, "rm -rf ~", true),
+        (false, "node -e \"console.log(1)\"", true),
+        (false, "sudo ls", true),
+        (false, "node x.js > out.txt", false),
+        (false, "cat > a.md <<'EOF'\nIt's `sudo ls`\nEOF", false),
+    ] {
+        invoker.sandbox = sandbox;
+        let args = serde_json::json!({ "command": command });
+        match invoker.gate_builtin(bash, "bash", &args, None).await {
+            Gated::Decided { decision, forced_reason, .. } => {
+                let asks = matches!(decision, Decision::Prompt(_));
+                assert_eq!(asks, asked, "{sandbox} {command}: {decision:?} {forced_reason:?}");
+            }
+            Gated::Refused(why) => panic!("{command}: {why}"),
+        }
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -9652,7 +9986,7 @@ fn advertised_tool_names_match_the_snapshot() {
                         let host = crate::core::agent::host_tools::HostToolSet::new();
                         advertise_local_tools(
                             &mut out, allowed, &permissions, &subject, root, mode, subagents, 2, true, true, mcp, false,
-                            &host,
+                            false, &host,
                         );
                         let names: Vec<&str> = out
                             .iter()

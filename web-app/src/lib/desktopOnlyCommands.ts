@@ -205,6 +205,7 @@ export const DESKTOP_ONLY_GROUPS: ReadonlyArray<{ reason: string; commands: read
       'agent_sandbox_apply_file',
       'agent_sandbox_apply_hunk',
       'agent_sandbox_apply_probe',
+      'agent_sandbox_copies',
       'agent_worktree_branch_name',
       'agent_worktree_ensure',
       'agent_worktree_export',
@@ -238,6 +239,7 @@ export const DESKTOP_ONLY_GROUPS: ReadonlyArray<{ reason: string; commands: read
       'agent_campaign_task_settle',
       'agent_campaign_verify_finish',
       'agent_campaign_verify_prepare',
+      'agent_campaign_window_loaded',
     ],
   },
   {

@@ -43,6 +43,8 @@
   "serverStartModelFailed": "Không thể khởi động mô hình",
   "serverStartFailed": "Không thể khởi động máy chủ",
   "azureEndpointMissing": "Chưa cấu hình endpoint cho {{provider}}. Hãy đặt Base URL trong Cài đặt > Nhà cung cấp mô hình.",
+  "unreadableReply": "Mô hình liên tục viết những câu trả lời mà máy chủ của nó không đọc được. Hãy thử lại hoặc đổi mô hình.",
+  "modelNotOffered": "Dịch vụ này không cung cấp (hoặc không còn cung cấp) {{model}}, hoặc khóa của bạn không có quyền truy cập mô hình này. Hãy chọn mô hình khác, hoặc làm mới danh sách mô hình trong Cài đặt > Nhà cung cấp mô hình.",
   "emptyReply": "Mô hình đã kết thúc mà không trả về phản hồi. Hãy thử tạo lại hoặc kiểm tra cài đặt nhà cung cấp.",
   "gpuCrashCpuFallbackTitle": "Trình điều khiển GPU bị lỗi",
   "gpuCrashCpuFallbackQuestion": "Trình điều khiển GPU bị lỗi khi tải mô hình này. Tải trên CPU thay thế? Sẽ chạy chậm hơn.",

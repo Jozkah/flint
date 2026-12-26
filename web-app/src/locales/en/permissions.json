@@ -336,10 +336,7 @@
     "discardLabel": "Remove: {{summary}}"
   },
   "toast": {
-    "trustFailed": "Could not remember that server",
-    "cancelledOne": "Approval for {{names}} was cancelled",
-    "cancelledMany": "{{count}} approvals ({{names}}) were cancelled",
-    "cancelledDescription": "The chat was left before you answered. Send the request again to retry."
+    "trustFailed": "Could not remember that server"
   },
   "desktopOnly": "Available in the Flint desktop app only.",
   "folderAccess": {

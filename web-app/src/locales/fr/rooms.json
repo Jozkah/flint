@@ -639,6 +639,7 @@
     "modelUnavailable": "Le modèle « {{model}} » n'est pas disponible chez « {{provider}} ».",
     "contextTooSmall": "La fenêtre de contexte du modèle ({{window}} jetons) est trop petite pour le prompt et la réponse de la room ({{minimum}} jetons).",
     "noTools": "Le modèle de {{name}} ne prend pas en charge les outils, donc {{name}} fonctionne sans outils.",
+    "noToolRoom": "La fenêtre de contexte du modèle de {{name}} est trop petite pour des outils, donc {{name}} fonctionne sans outils.",
     "breachCeiling": "La room a atteint le plafond absolu d'appels de modèle pour une exécution.",
     "breachTurns": "La room a atteint sa limite de tours.",
     "breachRounds": "La room a atteint sa limite de rounds.",

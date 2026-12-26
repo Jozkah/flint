@@ -7,6 +7,7 @@ import {
 } from '@/lib/coworkSessionStart'
 import { useFileActivity } from '@/hooks/useFileActivity'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
+import { PRIMARY_PANE, useSplitConversation } from '@/hooks/useSplitConversation'
 import {
   checkBundle,
   importedFileActivity,
@@ -93,9 +94,12 @@ export const createLifecycleSlice: StateCreator<
   },
 
   // Leaving a blank session discards it, so pressing New session and then
-  // going back to an older one does not leave an empty entry behind.
-  selectSession: (id) =>
-    set((s) => ({ sessions: dropBlanks(s.sessions, id), currentId: id })),
+  // going back to an older one does not leave an empty entry behind. The main
+  // pane shows the selected session, so it comes to the front of any other.
+  selectSession: (id) => {
+    set((s) => ({ sessions: dropBlanks(s.sessions, id), currentId: id }))
+    useSplitConversation.getState().setActivePane(PRIMARY_PANE)
+  },
 
   forkSession: (id, throughTurn) => {
     const parent = get().sessions.find((x) => x.id === id)

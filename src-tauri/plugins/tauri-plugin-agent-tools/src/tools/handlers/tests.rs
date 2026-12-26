@@ -377,6 +377,25 @@ async fn edit_matches_a_multi_line_old_string_in_a_crlf_file() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// "Insert delta after gamma": the line is found as it is, and the two that were put
+/// in its place were parted by a bare newline in a file with Windows line ends.
+#[test]
+fn what_an_edit_puts_in_ends_its_lines_as_the_file_does() {
+    let edit = |content: &str, old: &str, new: &str, all: bool| {
+        let edit = serde_json::json!({ "old_string": old, "new_string": new, "replace_all": all });
+        apply_edits(content, &[edit], "f").unwrap()
+    };
+    for all in [false, true] {
+        assert_eq!(edit("one\r\ntwo\r\n", "two", "two\nthree", all), "one\r\ntwo\r\nthree\r\n");
+        assert_eq!(edit("one\r\ntwo\r\n", "two", "two\r\nthree", all), "one\r\ntwo\r\nthree\r\n");
+        assert_eq!(edit("one\ntwo\n", "two", "two\r\nthree", all), "one\ntwo\nthree\n");
+        assert_eq!(edit("one", "one", "one\ntwo", all), "one\ntwo");
+    }
+    // Asked for the line ends themselves, it changes those.
+    assert_eq!(edit("one\r\ntwo\r\n", "\r\n", "\n", true), "one\ntwo\n");
+    assert_eq!(edit("one\ntwo\n", "\n", "\r\n", true), "one\r\ntwo\r\n");
+}
+
 #[tokio::test]
 #[cfg(windows)]
 async fn write_and_edit_refuse_names_windows_cannot_address() {
@@ -1141,8 +1160,7 @@ async fn read_extension_fallback_catches_a_misnamed_image() {
 #[tokio::test]
 async fn read_image_with_offset_falls_back_to_text_error() {
     let root = unique_root();
-    let bytes: Vec<u8> = vec![0x89, b'P', b'N', b'G'];
-    std::fs::write(root.join("pic.png"), &bytes).unwrap();
+    std::fs::write(root.join("pic.png"), b"\x89PNG\r\n\x1a\n").unwrap();
     let out = execute_builtin(
         lookup("read").unwrap(),
         &json!({"path": "pic.png", "offset": 1, "limit": 1}),
@@ -1579,6 +1597,21 @@ async fn preview_diff_does_not_write_and_matches_execution_diff() {
             .await
             .is_none()
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A crash took the answer along: the app waited for it for good, and a run in
+/// the terminal was over.
+#[tokio::test]
+async fn a_tool_that_crashes_says_so() {
+    let root = unique_root();
+    for name in ["read", "write", "bash"] {
+        let args = json!({"path": "a.txt", "content": "x", "command": "echo hi", "crash": true});
+        let (content, diff) = execute_builtin_with_diff(lookup(name).unwrap(), &args, &root).await;
+        assert!(content.starts_with(&format!("ERROR: the tool '{name}' crashed inside Flint (on purpose)")), "{content}");
+        assert_eq!(diff, None);
+        assert!(execute_builtin(lookup(name).unwrap(), &args, &root).await.starts_with("ERROR: the tool"));
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -2868,11 +2901,25 @@ async fn a_cancelled_call_stops_before_it_runs_and_says_who_stopped_it() {
 
     assert!(out.starts_with("ERROR"), "{out}");
     assert!(out.contains("was cancelled"), "{out}");
-    // Distinguishable from a deadline.
-    assert!(!out.contains("exceeded its time limit"), "{out}");
+    // The limit it never reached is not named as the time it took.
+    assert!(!out.contains("30s"), "{out}");
     // The file's contents must not leak through a cancelled call.
     assert!(!out.contains("hello"), "{out}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_call_that_ran_out_of_time_is_told_apart_from_one_that_was_stopped() {
+    use crate::harness_error::{classify_tool, ErrorKind};
+    use crate::lifecycle::StopReason;
+    let said = |reason| super::stopped_text("read", reason, std::time::Duration::from_secs(30));
+    let kind = |text: &str| classify_tool("read", text).expect("a failure").kind();
+
+    let late = said(StopReason::Timeout);
+    assert!(late.contains("30s"), "{late}");
+    assert_eq!(kind(&late), ErrorKind::Timeout, "{late}");
+    let stopped = said(StopReason::Cancelled);
+    assert_eq!(kind(&stopped), ErrorKind::Cancelled, "{stopped}");
 }
 
 #[tokio::test]
@@ -3376,13 +3423,46 @@ fn file_tool_relative_paths_follow_the_shell_into_the_worktree() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
+/// A script of SQL Server or a CSV of Excel was a "Binary file" to `read`, and
+/// `edit` refused it.
+#[tokio::test]
+async fn a_text_that_is_not_utf_8_is_read_and_edited_in_its_own_encoding() {
+    use crate::tools::text_encoding::encode;
+    let root = unique_root();
+    let text = "Straße: Hauptweg\r\nStadt: Köln\r\n";
+    for (name, encoding) in [("wide.sql", encoding_rs::UTF_16LE), ("ansi.csv", encoding_rs::WINDOWS_1252)] {
+        std::fs::write(root.join(name), encode(text, encoding).unwrap()).unwrap();
+        let (read, _) = read(&serde_json::json!({ "path": name }), &root, None, &[]).await;
+        assert!(read.starts_with(text), "{read}");
+        assert!(read.contains(&format!("[{name} is {} text", encoding.name())), "{read}");
+
+        let args = |new: &str| serde_json::json!({ "path": name, "edits": [{ "old_string": "Köln", "new_string": new }] });
+        let (tool, shown) = (lookup("edit").unwrap(), args("Bonn"));
+        let store = root.join("store");
+        let ctx = ToolContext::new(&root, &store, &[]);
+        assert!(super::preview_diff(tool, &shown, &ctx).await.unwrap().contains("Stadt: Köln"));
+        // An approval is for the file as it is on the disk, and that is no UTF-8.
+        let (target, patch) = stage_change(tool, &shown, &ctx).await.unwrap();
+        let now = crate::patch::BaseStamp::read(&target).await;
+        assert!(patch.check_base(now).is_ok(), "{}", target.display());
+        let done = edit(&args("Bonn\nLand: €"), &root, None, false, &[]).await;
+        assert!(done.starts_with("Applied 1 edit"), "{done}");
+        let now = "Straße: Hauptweg\r\nStadt: Bonn\r\nLand: €\r\n";
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), encode(now, encoding).unwrap());
+    }
+    let args = serde_json::json!({ "path": "ansi.csv", "edits": [{ "old_string": "Bonn", "new_string": "東京" }] });
+    let refused = edit(&args, &root, None, false, &[]).await;
+    assert!(refused.contains("windows-1252 text, which has no character `東`"), "{refused}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn read_and_ls_explain_the_common_mistakes() {
     let root = unique_root();
     std::fs::create_dir_all(root.join("dir")).unwrap();
     std::fs::write(root.join(".git"), "gitdir: C:/elsewhere\n").unwrap();
     std::fs::write(root.join("plain.txt"), "x").unwrap();
-    std::fs::write(root.join("blob.bin"), [0xff_u8, 0xfe, 0x00, 0x80]).unwrap();
+    std::fs::write(root.join("blob.bin"), [0x00_u8, 0x9f, 0x92, 0x96]).unwrap();
 
     let (missing, _) = read(&serde_json::json!({"path": "nope.md"}), &root, None, &[]).await;
     assert!(
@@ -3866,6 +3946,22 @@ fn spawned_shells_are_told_not_to_prompt() {
     ] {
         assert!(keys.contains(&needed), "{needed} missing");
     }
+}
+
+/// Python writes to a pipe in the system's code page: its "✓" ended the script
+/// with an UnicodeEncodeError, and "Größe" came out broken.
+#[tokio::test]
+async fn python_writes_what_is_read() {
+    let mut ctx_root = unique_root();
+    std::fs::create_dir_all(&ctx_root).unwrap();
+    ctx_root = ctx_root.canonicalize().unwrap();
+    let mut ctx = ToolContext::new(&ctx_root, &ctx_root, &[]);
+    ctx.sandbox = false;
+    let out = bash(&json!({"command": "python -c \"print('Größe ✓ Привет')\""}), &ctx).await;
+    if out.contains("not found") || out.contains("not recognized") {
+        return;
+    }
+    assert!(out.contains("Größe ✓ Привет"), "{out}");
 }
 
 #[tokio::test]
@@ -5341,4 +5437,15 @@ async fn write_and_edit_refuse_a_read_only_attached_root_even_unconfined() {
     assert!(!out.starts_with("ERROR"), "{out}");
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&ro);
+}
+
+/// The guard of secret files gave up at the first part of a line that it could not
+/// take apart, and let the rest go.
+#[test]
+fn a_secret_file_is_seen_behind_an_apostrophe() {
+    assert!(bash_secret_staging("cat > a.md <<'EOF'\nit's\nEOF\ngit add .env").is_some());
+    assert!(bash_secret_staging("git status; git add a.txt").is_none());
+    if cfg!(windows) {
+        assert!(bash_secret_staging("# Let's stage it\ngit add .env").is_some());
+    }
 }

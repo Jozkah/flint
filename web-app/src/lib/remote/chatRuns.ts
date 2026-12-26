@@ -4,15 +4,12 @@
 
 import { useAppState } from '@/hooks/useAppState'
 import { useChatSessions } from '@/stores/chat-session-store'
+import { chatIsWorking } from '@/lib/chat/liveChat'
 
 /** A reply's steps leave short gaps between them; the end is what lasts. */
 const SETTLE_MS = 600
 
-export function chatRunning(id: string): boolean {
-  return Boolean(
-    useAppState.getState().busyThreads[id] || useChatSessions.getState().sessions[id]?.isStreaming
-  )
-}
+export const chatRunning = chatIsWorking
 
 export function runningChats(): Set<string> {
   const ids = [

@@ -130,6 +130,25 @@ describe('reading a server window', () => {
     expect(await fetchServerWindow('http://127.0.0.1:8000/v1')).toBeNull()
   })
 
+  // Four questions at three seconds each held a message to a busy server back.
+  it('waits three seconds for a silent server, however much there is to ask', async () => {
+    vi.useFakeTimers()
+    try {
+      h.fetch.mockImplementation(
+        (_url: string, init: RequestInit) =>
+          new Promise((_, reject) => {
+            init.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+          })
+      )
+      const settled = vi.fn()
+      void fetchServerWindow('http://127.0.0.1:9000/v1', 'm').then(settled)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(settled).toHaveBeenCalledWith(null)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('asks once for a counter that renders often', async () => {
     h.fetch.mockReturnValue(answer({ n_ctx: 4096 }))
     await Promise.all([

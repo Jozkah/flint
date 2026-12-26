@@ -18,10 +18,13 @@ use super::confine::{browser_args, loopback_ip, running_as_root, Origin, OriginP
 
 /// A throwaway browser profile on disk. Deleted by [`ProfileDir::remove`], or
 /// when dropped, so an abandoned browser never leaves its profile behind.
-#[derive(Debug)]
 pub struct ProfileDir {
     path: PathBuf,
     removed: bool,
+    /// Has Windows end the browser in it when this process is gone, a crash or
+    /// a forced end included. On Unix the DevTools pipe closes, which ends it.
+    #[cfg(windows)]
+    _browser: Option<jan_process::confine::Job>,
 }
 
 impl ProfileDir {
@@ -31,7 +34,12 @@ impl ProfileDir {
             .tempdir()
             .map_err(|e| format!("could not create a temporary profile: {e}"))?;
         // Ownership moves to us: the guard below deletes it, with retries.
-        Ok(ProfileDir { path: dir.keep(), removed: false })
+        Ok(ProfileDir {
+            path: dir.keep(),
+            removed: false,
+            #[cfg(windows)]
+            _browser: None,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -136,7 +144,8 @@ pub struct Spawned {
 /// stopped, and has no console window.
 pub fn spawn(browser_path: &str, profile_prefix: &str, policy: &OriginPolicy) -> Result<Spawned, String> {
     use jan_process::CommandConsole;
-    let profile = ProfileDir::create(profile_prefix)?;
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut profile = ProfileDir::create(profile_prefix)?;
     let mut cmd = tokio::process::Command::new(browser_path);
     // A system Chrome loads its own libraries, not the AppImage's.
     jan_process::HostProcessEnv::host_env(&mut cmd);
@@ -151,6 +160,10 @@ pub fn spawn(browser_path: &str, profile_prefix: &str, policy: &OriginPolicy) ->
     #[cfg(not(unix))]
     let devtools = DevTools::Port;
     let child = cmd.spawn().map_err(|e| format!("could not start {browser_path}: {e}"))?;
+    #[cfg(windows)]
+    {
+        profile._browser = child.raw_handle().and_then(jan_process::confine::confine);
+    }
     // The browser has its own copies now; ours would keep the pipe open after
     // it exits, so the reader would never see the end.
     #[cfg(unix)]

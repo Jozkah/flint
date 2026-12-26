@@ -344,22 +344,24 @@
   },
   "rawToolCallNotice": "La crida a l’eina s’ha emès com a text. No s’ha executat cap eina. Comprova la compatibilitat d’aquest model amb eines i torna-ho a provar.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} no pot raonar i fer servir eines alhora en aquest servidor, així que respon sense raonar mentre les eines estan activades.",
+    "littleCredit": "El crèdit que queda amb aquest proveïdor cobreix respostes de fins a uns {{tokens}} tokens de {{model}}. Les més llargues quedaran tallades.",
     "noUserMessage": "Aquesta conversa no té cap missatge d’usuari al qual respondre. Afegeix un missatge o regenera des d’un torn que inclogui la teva pregunta.",
     "promptHooksStopped": "El torn s’ha aturat mentre s’executaven els seus hooks del prompt, de manera que el prompt no s’ha enviat.",
     "reasoningLoop": "El raonament s’ha aturat després de repetir el mateix text. Prova un altre model o un pressupost de raonament més baix.",
+    "replyLoop": "La resposta s’ha aturat perquè no parava de repetir el mateix text. Torna-ho a provar o fes servir un altre model.",
     "serviceUnavailable": "El servei de models no està a punt, o no hi ha cap model o proveïdor seleccionat.",
     "contextUsed": "(S’han fet servir {{used}} de {{total}} tokens de context.)",
-    "imageOmitted": "(imatge omesa: el model no té visió)"
+    "imageOmitted": "(imatge omesa: el model no té visió)",
+    "toolLeftOut": "{{model}} no accepta l'eina {{tool}} en aquest servidor, així que respon sense ella.",
+    "toolsLeftOut": "{{model}} no accepta eines en aquest servidor, així que respon sense elles."
   },
   "chainOfThought": {
     "fallbackTool": "tool"
   },
   "turnRecovery": {
     "restarting": "El motor del model s'ha aturat. S'està tornant a carregar el model…",
-    "retrying": "El model s'ha tornat a carregar. S'està tornant a enviar el missatge…",
-    "recovered": "Recuperat: el motor del model s'havia aturat, s'ha reiniciat i el missatge ha rebut resposta.",
-    "retryFailed": "El motor del model s'ha tornat a aturar. Flint ho ha reintentat una vegada; feu servir Regenera per tornar-ho a provar.",
-    "restartFailed": "No s'ha pogut tornar a carregar el model automàticament. Feu servir Regenera o torneu a triar el model."
+    "retryFailed": "El motor del model s'ha tornat a aturar. Flint ho ha reintentat una vegada; feu servir Regenera per tornar-ho a provar."
   },
   "guest": {
     "share": "Comparteix amb un convidat",

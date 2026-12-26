@@ -44,6 +44,7 @@ import {
 import { isReadOnly, type CoworkMode } from '@/lib/coworkMode'
 import { HOST_ASKED } from '@/lib/hostAsked'
 import { useToolApproval } from '@/hooks/useToolApproval'
+import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { isBrowserTool } from '@/lib/browserAgent'
 import { BROWSER_TOOL_NAME } from '@/lib/browserTool'
 import { isVisualizeTool } from '@/lib/visualize/constants'
@@ -1155,7 +1156,10 @@ function backendOptionsFor(
     // A `request_access` prompt is withdrawn when the run stops, and says
     // which task is asking.
     ...(toolName === 'request_access'
-      ? { signal, taskLabel: 'Cowork session' }
+      ? {
+          signal,
+          taskLabel: useCoworkSessions.getState().sessions.find((s) => s.id === ctx.sessionId)?.title,
+        }
       : toolName === 'write' || toolName === 'edit'
         ? // Stopping the run withdraws the question about a flagged line.
           { signal }

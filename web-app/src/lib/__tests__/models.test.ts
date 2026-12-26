@@ -54,11 +54,52 @@ describe('initialModelCapabilities', () => {
       'vision',
     ])
   })
-  it('keeps the bundled table for built-in providers and local engines', () => {
-    expect(initialModelCapabilities('cohere', 'command', null)).toEqual([
+  it('takes the bundled table at its word, and leaves local engines to the model file', () => {
+    expect(initialModelCapabilities('cohere', 'command-a-vision-07-2025', null)).toEqual([
+      ModelCapabilities.COMPLETION,
+      ModelCapabilities.VISION,
+    ])
+    expect(initialModelCapabilities('perplexity', 'sonar-deep-research', null)).toEqual([
       ModelCapabilities.COMPLETION,
     ])
     expect(initialModelCapabilities('llamacpp', 'x', null)).toEqual([
+      ModelCapabilities.COMPLETION,
+    ])
+    expect(initialModelCapabilities('mlx', 'x', null)).toEqual([
+      ModelCapabilities.COMPLETION,
+    ])
+  })
+  // Cowork turns a model without Tools away, Chat offers it none: "nobody told
+  // Flint" must not read as "cannot".
+  it.each([
+    ['openai', 'gpt-7-sol'],
+    ['anthropic', 'claude-opus-7'],
+    ['mistral', 'mistral-large-latest'],
+    ['ollama', 'qwen3:8b'],
+    ['ollama-cloud', 'glm-5.3'],
+    ['llmman', 'ai/qwen3'],
+    ['litellm', 'team/fast'],
+    ['azure', 'my-deployment'],
+    ['poe', 'gpt-6.1-sol'],
+    ['claude-cli', 'claude-opus-7'],
+  ])('starts a model of %s that no table knows (%s) with tools on', (provider, id) => {
+    expect(initialModelCapabilities(provider, id, null)).toEqual([
+      ModelCapabilities.COMPLETION,
+      ModelCapabilities.TOOLS,
+    ])
+  })
+  it.each([
+    'text-embedding-3-large',
+    'whisper-1',
+    'gpt-4o-mini-transcribe',
+    'gpt-4o-mini-tts',
+    'gpt-image-2',
+    'dall-e-3',
+    'omni-moderation-latest',
+    'gpt-realtime-2',
+    'sora-2',
+  ])('does not take %s for a model that calls tools', (id) => {
+    expect(initialModelCapabilities('openai', id, null)).toEqual([
       ModelCapabilities.COMPLETION,
     ])
   })
@@ -400,6 +441,30 @@ describe('getModelCapabilities', () => {
     expect(capabilities).toContain(ModelCapabilities.COMPLETION)
   })
 
+  it.each([
+    'nvidia',
+    'deepseek',
+    'moonshot',
+    'together',
+    'fireworks',
+    'cerebras',
+    'sambanova',
+    'zai',
+    'qwen',
+  ] as const)('gives every model of %s its tools', (provider) => {
+    const models = providerModels[provider].models as readonly string[]
+    expect(
+      models.filter((id) => !getModelCapabilities(provider, id).includes(ModelCapabilities.TOOLS))
+    ).toEqual([])
+  })
+
+  it("gives Groq's chat models tools, and Whisper none", () => {
+    const calls = providerModels.groq.models.filter((id) =>
+      getModelCapabilities('groq', id).includes(ModelCapabilities.TOOLS)
+    )
+    expect(calls).toEqual(['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'])
+  })
+
   it('includes vision capability when model supports it', () => {
     const capabilities = getModelCapabilities('openai', 'gpt-6-astra')
     expect(capabilities).toContain(ModelCapabilities.VISION)
@@ -478,14 +543,14 @@ describe('built-in model lists', () => {
     expect(claude).toEqual(expect.arrayContaining(['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-haiku-4-5']))
   })
 
-  it('lead each flagship provider with its current models and keep saved ids', () => {
+  it('lead each flagship provider with its current models', () => {
     const first = (p: keyof typeof providerModels) => (providerModels[p].models as readonly string[])[0]
     expect(first('openai')).toBe('gpt-6.2-sol')
-    expect(first('gemini')).toBe('gemini-4-argon')
+    expect(first('gemini')).toBe('gemini-4-carbon')
     expect(first('moonshot')).toBe('kimi-k3.1-pro')
     expect(first('qwen')).toBe('qwen4-max')
-    expect(providerModels.openai.models).toEqual(expect.arrayContaining(['gpt-6.1-sol', 'gpt-5']))
-    expect(providerModels.gemini.models).toEqual(expect.arrayContaining(['gemini-3.8-flash', 'gemini-2.5-pro']))
+    expect(providerModels.openai.models).toEqual(expect.arrayContaining(['gpt-6.1-sol', 'gpt-6-astra']))
+    expect(providerModels.gemini.models).toEqual(expect.arrayContaining(['gemini-3.8-flash', 'gemini-3.1-pro-preview']))
     expect(providerModels.mistral.models).toContain('mistral-large-4')
   })
 

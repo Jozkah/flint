@@ -8,6 +8,7 @@ exports[`large module exports > ChatInput 1`] = `
 
 exports[`large module exports > coworkRunner 1`] = `
 {
+  "NOT_WHOLE": "object",
   "NO_ARG_TOOLS": "object",
   "__testing": "object",
   "abortAll": "function",

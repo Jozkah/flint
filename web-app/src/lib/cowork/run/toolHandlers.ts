@@ -38,7 +38,7 @@ export type ToolHandlersContext = {
   handle: ReturnType<typeof beginRun>
   transport: Pick<
     CoworkChatTransport,
-    'heldGroups' | 'openedGroups' | 'advertisedGroups' | 'openGroupsNow'
+    'heldGroups' | 'openedGroups' | 'advertisedGroups' | 'openGroupsNow' | 'lacksRoomFor'
   >
   mutateLive: (apply: (turns: CoworkTurn[]) => CoworkTurn[]) => void
   t: (key: string, options?: Record<string, unknown>) => string
@@ -57,6 +57,8 @@ export function createToolHandlers(ctx: ToolHandlersContext) {
     if (typeof parsed === 'string') {
       return { output: `ERROR: ${parsed}`, isError: true }
     }
+    const lacking = transport.lacksRoomFor(parsed.groups)
+    if (lacking) return { output: `ERROR: ${lacking}`, isError: true }
     const added = transport.openGroupsNow(parsed.groups)
     return {
       output:

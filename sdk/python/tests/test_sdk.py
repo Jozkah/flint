@@ -188,7 +188,7 @@ class SdkTest(unittest.TestCase):
             events = list(turn)
             turn.result()
 
-            self.assertTrue(any(e["type"] == "token" and e["text"] == "alpha" for e in events))
+            self.assertEqual("".join(e["text"] for e in events if e["type"] == "token"), "alpha")
             self.assertEqual(noise, [], "the other session heard nothing")
 
             # A fork is its own session, with its own id - and an address the

@@ -20,22 +20,21 @@ import { ModelFactory } from '@/lib/model-factory'
 import { isAcpProvider } from '@/lib/acp/acpAgents'
 import { isAbortLike } from '@/lib/coworkRunner'
 import { notifyToolBatch } from '@/lib/agentTools'
+import { patientFor, reviving } from '@/lib/model/patientFor'
+import { listening, RUN_PATIENCE_MS } from '@/lib/model/patientModel'
+import { mostTools } from '@/lib/model/refusedDefinitions'
+import { modelMaxOutputTokens } from '@/lib/modelLimits'
 import { unloadLlamaModel } from '@janhq/tauri-plugin-llamacpp-api'
 import { defaultProviderLookup, type ProviderLookup } from './availability'
-import { buildRoomTools, roomMcpServerOf } from './roomTools'
-import { useMCPServers } from '@/hooks/useMCPServers'
-import {
-  MCP_FIND_TOOLS_NAME,
-  budgetMcpTools,
-  mcpUnlocked,
-  resetMcpDeck,
-  runMcpFindTools,
-} from '@/lib/mcp-orchestrator/tool-budget'
+import { buildRoomTools } from './roomTools'
+import { planStepTools, type StepTools } from './stepTools'
 import { applyToolBudget, dropDisabledTools, resolveToolBudget } from './toolBudget'
 import type { RoomBudgetHit } from './types'
 import { buildParticipantReasoningRequest } from './participantReasoning'
 import { NO_ROOM_NOTICE, estimateToolTokens, guardStepMessages } from './stepContext'
+import { SteppedText } from './steppedText'
 import {
+  NO_TOOL_ROOM,
   RoomCallError,
   cleanErrorMessage,
   isSlotBusyMessage,
@@ -44,6 +43,12 @@ import {
   type StreamReplyInput,
   type StreamReplyResult,
 } from './callError'
+
+/**
+ * What a reply may run to with the thinking in it, whatever the room's limit for
+ * what is said: many models write no more than this at once.
+ */
+const WITH_THINKING = 8_192
 
 const OUT_OF_STEPS_NOTICE =
   'You have used all your tool steps for this turn. Do not call any more tools: write your reply now, saying what you did, what is still open, and who should act next.'
@@ -136,11 +141,14 @@ export async function streamParticipantReply(
     )
   }
 
+  const entry = provider.models?.find((m) => m.id === input.model.id)
+  const longest = modelMaxOutputTokens(entry)
+
   // The participant's own reasoning setting, mapped per provider exactly as
   // chat maps it. Nothing is added for a participant left at the default.
   const reasoning = await buildParticipantReasoningRequest(
     input.model.provider,
-    provider.models?.find((m) => m.id === input.model.id),
+    entry,
     input.model.id,
     input.reasoning,
     input.maxOutputTokens
@@ -149,21 +157,24 @@ export async function streamParticipantReply(
   // The sampling set on the model itself (its sidebar), which a chat with it
   // sends and a room did not: the floor under the assistant's and the
   // participant's own.
-  const modelSampling = extractModelSamplingDefaults(
-    provider.models?.find((m) => m.id === input.model.id)
-  )
+  const modelSampling = extractModelSamplingDefaults(entry)
 
-  let languageModel: LanguageModel
-  try {
-    languageModel = await createModelOrAbort(
+  const load = (signal: AbortSignal = input.signal) =>
+    createModelOrAbort(
       input.model,
       provider,
-      input.signal,
+      signal,
       deps.createModel,
       // The model's own sampling, then the assistant's; the participant's own
       // reasoning setting wins where they overlap.
       { ...modelSampling, ...(input.sampling ?? {}), ...(reasoning.params ?? {}) }
     )
+  let languageModel: LanguageModel
+  try {
+    languageModel = patientFor(await load(), provider, {
+      forMs: input.patienceMs ?? RUN_PATIENCE_MS,
+      revive: reviving(input.model.id, provider, load),
+    })
   } catch (e) {
     if (isAbortLike(e, input.signal)) throw toRoomCallError(e, input.signal)
     // Every slot of the local engine is taken: a wait, never a load failure.
@@ -173,7 +184,7 @@ export async function streamParticipantReply(
     throw new RoomCallError('load-failed', 'load-failed', cleanErrorMessage(e))
   }
 
-  let text = ''
+  const said = new SteppedText(input.onText)
   let reasoningText = ''
   let streamError: unknown = null
   // What the subagents this turn started used; charged to the room below.
@@ -195,6 +206,8 @@ export async function streamParticipantReply(
       {
         model: () => languageModel,
         modelId: input.model.id,
+        providerId: input.model.provider,
+        window: contextWindow || null,
         providerOptions: () => reasoning.providerOptions as never,
         turnId: `${Date.now()}`,
         onUsage: (u) => {
@@ -213,38 +226,40 @@ export async function streamParticipantReply(
     })
     if (Object.keys(tools).length === 0) tools = undefined
   }
-  // MCP tools past a share of the window wait behind `mcp_find_tools`; the
-  // SDK's `activeTools` decides what each step sends, so a found tool is
-  // offered from the next step without rebuilding the set.
-  let mcpDeckKey: string | undefined
-  let activeToolNames: (() => string[]) | undefined
-  if (tools && useMCPServers.getState().settings.enableSmartToolRouting) {
-    const key = `room:${input.model.id}:${Date.now()}:${Math.random().toString(36).slice(2)}`
-    const sent = budgetMcpTools(tools, roomMcpServerOf, key, contextWindow, input.messages)
-    const finder = sent[MCP_FIND_TOOLS_NAME]
-    if (finder) {
-      mcpDeckKey = key
-      tools = {
-        ...tools,
-        [MCP_FIND_TOOLS_NAME]: {
-          ...finder,
-          execute: async (i: unknown) => runMcpFindTools(key, i).output,
-        } as Tool,
-      }
-      const base = Object.keys(sent)
-      activeToolNames = () => [...new Set([...base, ...mcpUnlocked(key)])]
-    } else {
-      resetMcpDeck(key)
+  // What a step has no room for waits. The SDK's `activeTools` decides what each
+  // step sends, so a tool is offered from the next one without rebuilding the set.
+  let plan: StepTools | undefined
+  if (tools) {
+    plan = planStepTools(tools, {
+      window: contextWindow,
+      system: input.system,
+      messages: input.messages,
+      maxOutputTokens: input.maxOutputTokens,
+      most: mostTools(provider, input.model.id),
+    })
+    if (!plan) {
+      throw new RoomCallError('overflow', NO_TOOL_ROOM, 'The context window has no room for tools.')
     }
+    tools = plan.tools
   }
-  const toolTokens = estimateToolTokens(
-    tools && activeToolNames
-      ? Object.fromEntries(activeToolNames().map((n) => [n, tools![n]]))
-      : tools
-  )
+  const tokensOf = (names?: string[]) =>
+    estimateToolTokens(names ? Object.fromEntries(names.map((n) => [n, tools![n]])) : tools)
+  const toolTokens = tokensOf(plan?.active())
   try {
     const result = stream({
-      model: languageModel,
+      model: listening(languageModel, {
+        onWait: input.onWait,
+        wantsWords: true,
+        roomToThink: {
+          upTo: Math.min(
+            Math.max(WITH_THINKING - input.maxOutputTokens, input.maxOutputTokens),
+            (longest ?? Infinity) - input.maxOutputTokens
+          ),
+          window: contextWindow,
+        },
+      }),
+      // The model waits for its server itself.
+      maxRetries: 0,
       system: input.system,
       messages: input.messages,
       maxOutputTokens: input.maxOutputTokens,
@@ -268,6 +283,7 @@ export async function streamParticipantReply(
               messages?: ModelMessage[]
               steps?: Array<{ usage?: { inputTokens?: number; outputTokens?: number } }>
             }) => {
+              const activeTools = plan?.active()
               const lastStep = steps?.[steps.length - 1]
               // Every tool result is added to the next request, and the request
               // is not looked at between steps by anything else: keep it inside
@@ -278,7 +294,7 @@ export async function streamParticipantReply(
                   ? guardStepMessages({
                       messages: stepMessages,
                       system: input.system,
-                      toolTokens,
+                      toolTokens: tokensOf(activeTools),
                       window: contextWindow,
                       maxOutputTokens: input.maxOutputTokens,
                       lastRequestTokens:
@@ -291,7 +307,6 @@ export async function streamParticipantReply(
               if (outOfSteps) budgetHit ??= 'steps'
               const outOfRoom = guard?.finish === true
               const trimmed = guard && (guard.cleared > 0 || guard.clipped > 0)
-              const activeTools = activeToolNames?.()
               if (!outOfSteps && !outOfRoom && !trimmed && !activeTools) return undefined
               return {
                 ...(activeTools ? { activeTools } : {}),
@@ -346,12 +361,14 @@ ${outOfSteps ? OUT_OF_STEPS_NOTICE : NO_ROOM_NOTICE}`,
         part.type === 'reasoning-delta' ||
         part.type === 'tool-input-delta'
       ) {
-        input.onStreamActivity?.()
+        input.onStreamActivity?.(
+          (part.type === 'tool-input-delta' ? part.delta : part.text)?.length ?? 0
+        )
       }
       if (part.type === 'text-delta') {
-        if (!part.text) continue
-        text += part.text
-        input.onText(part.text)
+        said.add(part.text)
+      } else if (part.type === 'start-step') {
+        said.nextStep()
       } else if (part.type === 'error') {
         throw part.error
       } else if (part.type === 'abort') {
@@ -405,16 +422,17 @@ ${outOfSteps ? OUT_OF_STEPS_NOTICE : NO_ROOM_NOTICE}`,
       // keep the default
     }
     return {
-      text,
+      text: said.text,
       usage,
       finishReason,
       ...(reasoningText.trim() ? { reasoning: reasoningText } : {}),
       toolActivity: toolActivity.length ? toolActivity : undefined,
+      ...(tools ? { toolTokens } : {}),
       ...(budgetHit ? { budgetHit } : {}),
     }
   } catch (e) {
     throw toRoomCallError(e, input.signal)
   } finally {
-    if (mcpDeckKey) resetMcpDeck(mcpDeckKey)
+    plan?.done()
   }
 }

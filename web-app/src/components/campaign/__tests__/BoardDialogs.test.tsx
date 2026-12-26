@@ -13,6 +13,7 @@ const setup = (panel: BoardPanel, over: Record<string, unknown> = {}) => {
   const actions = {
     sendNote: vi.fn(),
     finalize: vi.fn(),
+    proposeAnyway: vi.fn(),
     skipCascade: vi.fn(),
     releaseDependants: vi.fn(),
     cancel: vi.fn(),
@@ -22,7 +23,7 @@ const setup = (panel: BoardPanel, over: Record<string, unknown> = {}) => {
   })
   const onClose = vi.fn()
   const onPrimary = vi.fn()
-  render(
+  const board = (panel: BoardPanel) => (
     <BoardDialogs
       panel={panel}
       onClose={onClose}
@@ -38,7 +39,8 @@ const setup = (panel: BoardPanel, over: Record<string, unknown> = {}) => {
       {...over}
     />
   )
-  return { actions, run, onClose, onPrimary }
+  const { rerender } = render(board(panel))
+  return { actions, run, onClose, onPrimary, close: () => rerender(board(null)) }
 }
 
 describe('BoardDialogs', () => {
@@ -78,6 +80,35 @@ describe('BoardDialogs', () => {
     expect(screen.getByText(/npm test/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /review/i }))
     expect(actions.finalize).toHaveBeenCalledWith('c1')
+  })
+
+  it('does not say that nothing will be tested while the review dialog fades out', () => {
+    const css = document.head.appendChild(document.createElement('style'))
+    css.textContent = '[data-state="closed"] { animation-name: fade }'
+    const { close } = setup({ kind: 'review', command: 'npm test' })
+    close()
+    expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'closed')
+    expect(screen.queryByText(/will not be built or tested/)).toBeNull()
+    css.remove()
+  })
+
+  it('takes the work as it is after a failed final check, without running it again', async () => {
+    const { actions, onPrimary, onClose } = setup(
+      { kind: 'changes', gateFailed: true },
+      { primary: 'review' }
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Create the proposal anyway' }))
+    expect(onClose).toHaveBeenCalled()
+    expect(actions.proposeAnyway).toHaveBeenCalledWith('c1')
+    // That way leads to the check that just failed.
+    expect(onPrimary).not.toHaveBeenCalled()
+  })
+
+  it('goes on to the final check where it has not failed', async () => {
+    const { actions, onPrimary } = setup({ kind: 'changes' }, { primary: 'review' })
+    await userEvent.click(screen.getByRole('button', { name: 'Build and test, then review' }))
+    expect(onPrimary).toHaveBeenCalled()
+    expect(actions.proposeAnyway).not.toHaveBeenCalled()
   })
 
   it('shows handoff text', () => {

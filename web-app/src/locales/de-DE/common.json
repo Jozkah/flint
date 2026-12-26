@@ -1255,7 +1255,7 @@
     "stoppedSteps": "Bei {{max}} Schritten gestoppt. Der Agent ist nicht fertig.",
     "keepGoing": "Weitermachen",
     "stoppedTokens": "Gestoppt — diese Anfrage hat ihr Kontingent von {{max}} Tokens aufgebraucht. „Fortsetzen“ startet ein neues Kontingent.",
-    "stoppedWindow": "Vor dem Senden gestoppt: Die Unterhaltung passt nicht mehr in das Kontextfenster des Modells ({{detail}}). Wenn das Modell mehr verarbeiten kann, erhöhe „Max Context Tokens“ in den Modelleinstellungen des Assistenten; andernfalls starte eine neue Sitzung.",
+    "stoppedWindow": "Vor dem Senden gestoppt: Die Unterhaltung passt nicht mehr in das Kontextfenster des Modells ({{detail}}).",
     "compact": "Komprimieren",
     "compacting": "Wird komprimiert…",
     "compactFailed": "Noch nichts zu komprimieren.",

@@ -674,6 +674,34 @@ pub fn sddl_admits_app_packages(sddl: &str) -> bool {
     })
 }
 
+/// Open `path` to the container of `workspace` where it lies in `root`, one of the
+/// folders that container was given, and yet does not have the folder's
+/// permissions. `true` when that changed something.
+///
+/// The entry for the container reaches what is made in the folder. A file moved
+/// there from the same drive keeps the permissions of where it came from, and one
+/// linked there, as pnpm links its packages, those of its store.
+#[cfg(windows)]
+pub fn reopen(workspace: &Path, root: &Path, path: &Path) -> Result<bool, String> {
+    let (Ok(root), Ok(path)) = (root.canonicalize(), path.canonicalize()) else { return Ok(false) };
+    let Ok(inside) = path.strip_prefix(&root) else { return Ok(false) };
+    // Closed on purpose: Git's own files and the project's agent settings.
+    let closed = |c: std::path::Component| {
+        let name = c.as_os_str();
+        name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case(crate::tools::sandbox::JAN_DIR)
+    };
+    if inside.as_os_str().is_empty() || inside.components().any(closed) {
+        return Ok(false);
+    }
+    let sid = win::derive_sid(&moniker(workspace))?;
+    win::reopen(&root, inside, &sid)
+}
+
+#[cfg(not(windows))]
+pub fn reopen(_workspace: &Path, _root: &Path, _path: &Path) -> Result<bool, String> {
+    Ok(false)
+}
+
 /// Whether a process in the sandbox can open the NUL device on this machine.
 ///
 /// `Some(false)` means `\Device\Null`'s DACL grants `Everyone` but not `ALL
@@ -1019,6 +1047,10 @@ pub(crate) enum AclStep {
     /// stops inheriting and keeps every ACE except the container's, so
     /// nothing under it names the container. Created first when missing.
     ///
+    /// While nothing is in it, the container may look into it, and into it
+    /// alone: a program that walks the project (`Get-ChildItem -Recurse`,
+    /// Node's `readdir`) fails at a folder it cannot open.
+    ///
     /// Not a deny ACE: the AppContainer half of an access check only looks
     /// for ACEs that *allow* the package SID, and a deny ACE naming it does
     /// not stop an inherited grant (a confined shell read `.jan` through
@@ -1152,6 +1184,20 @@ fn applied_hash(listed: &str) -> String {
     format!("{:016x}", fnv1a(listed.as_bytes()))
 }
 
+/// What the marker stands for: the listed folders, and which of their `.jan`
+/// are empty, because those are granted differently ([`AclStep::IsolateJan`]).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn applied_state(listed: &str, roots: &[PathBuf], is_open: impl Fn(&Path) -> bool) -> String {
+    let open: Vec<bool> =
+        roots.iter().map(|r| is_open(&r.join(crate::tools::sandbox::JAN_DIR))).collect();
+    format!("{listed}\n{open:?}")
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_empty_dir(path: &Path) -> bool {
+    std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
+}
+
 /// Was exactly `listed` the last root set applied in full for `record`?
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn applied_matches(record: &Path, listed: &str) -> bool {
@@ -1216,6 +1262,7 @@ mod win {
         WinCapabilityPrivateNetworkClientServerSid, WELL_KNOWN_SID_TYPE, ACL, CONTAINER_INHERIT_ACE,
         DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE, PSECURITY_DESCRIPTOR, PSID,
         SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
+        UNPROTECTED_DACL_SECURITY_INFORMATION,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ALL_ACCESS, FILE_DELETE_CHILD, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ,
@@ -1381,9 +1428,8 @@ mod win {
     }
 
     /// Run `f` on `path`'s own DACL, freeing the descriptor afterwards on every
-    /// path (including a panic in `f`). Test support.
-    #[cfg(test)]
-    fn with_dacl<T>(path: &Path, f: impl FnOnce(*mut ACL) -> T) -> T {
+    /// path (including a panic in `f`).
+    fn with_dacl<T>(path: &Path, f: impl FnOnce(*mut ACL) -> T) -> Result<T, String> {
         struct Free(PSECURITY_DESCRIPTOR);
         impl Drop for Free {
             fn drop(&mut self) {
@@ -1410,15 +1456,20 @@ mod win {
             )
         };
         let _free = Free(descriptor);
-        assert_eq!(status, ERROR_SUCCESS, "GetNamedSecurityInfoW");
-        f(acl)
+        if status != ERROR_SUCCESS {
+            return Err(format!("{}: {}", path.display(), std::io::Error::from_raw_os_error(status as i32)));
+        }
+        Ok(f(acl))
+    }
+
+    /// Whether `path`'s own DACL says anything about `sid`.
+    fn names_sid(path: &Path, sid: PSID) -> Result<bool, String> {
+        entries_for(path, sid).map(|entries| !entries.is_empty())
     }
 
     /// The ACEs on `path`'s own DACL naming `sid`, as `(ace type, flags,
     /// mask)`: type 0 is allow, 1 is deny; flag 0x10 marks an inherited ACE.
-    /// Test support.
-    #[cfg(test)]
-    pub(super) fn aces_for(path: &Path, sid: PSID) -> Vec<(u8, u8, u32)> {
+    fn entries_for(path: &Path, sid: PSID) -> Result<Vec<(u8, u8, u32)>, String> {
         use windows_sys::Win32::Security::{
             AclSizeInformation, EqualSid, GetAce, GetAclInformation, ACCESS_ALLOWED_ACE,
             ACL_SIZE_INFORMATION,
@@ -1435,17 +1486,24 @@ mod win {
                     AclSizeInformation,
                 )
             };
-            assert_ne!(ok, 0, "GetAclInformation");
             let mut out = Vec::new();
+            if ok == 0 {
+                return out;
+            }
             for i in 0..info.AceCount {
                 let mut ace: *mut c_void = std::ptr::null_mut();
                 // SAFETY: `i` is below AceCount and `ace` is a local out-pointer.
                 if unsafe { GetAce(acl, i, &mut ace) } == 0 {
                     continue;
                 }
-                // Allowed and denied ACEs share this layout: header, mask, SID.
+                // Allowed, denied, audit and alarm ACEs (types 0-3) share this
+                // layout: header, mask, SID. No other kind names a container.
                 let entry = ace as *const ACCESS_ALLOWED_ACE;
-                // SAFETY: test-only: GetAce succeeded, and the folders these tests make hold only basic allow/deny ACEs, which have this layout; addr_of! takes the field address without reading.
+                // SAFETY: GetAce succeeded, so `ace` points at an ACE, which starts with its header.
+                if unsafe { (*entry).Header.AceType } > 3 {
+                    continue;
+                }
+                // SAFETY: a basic ACE has ACCESS_ALLOWED_ACE's layout; addr_of! takes the field address without reading.
                 let ace_sid = unsafe { std::ptr::addr_of!((*entry).SidStart) } as PSID;
                 // SAFETY: `ace_sid` points at the SID inside the ACE and `sid` is a valid SID from the caller.
                 if unsafe { EqualSid(ace_sid, sid) } != 0 {
@@ -1456,6 +1514,12 @@ mod win {
             }
             out
         })
+    }
+
+    /// [`entries_for`]. Test support.
+    #[cfg(test)]
+    pub(super) fn aces_for(path: &Path, sid: PSID) -> Vec<(u8, u8, u32)> {
+        entries_for(path, sid).unwrap()
     }
 
     /// Whether `path`'s own DACL holds an ACE naming `sid`. Test support.
@@ -1483,6 +1547,7 @@ mod win {
             assert_eq!(status, ERROR_SUCCESS, "GetEffectiveRightsFromAclW");
             mask
         })
+        .unwrap()
     }
 
     /// Grant `path` the pre-#124 way (FILE_ALL_ACCESS, merged). Test support.
@@ -1762,7 +1827,7 @@ mod win {
         // O05-010), the record still says so, and every isolated `.jan` is
         // still in place.
         if recorded == listed
-            && super::applied_matches(record, &listed)
+            && super::applied_matches(record, &super::applied_state(&listed, roots, super::is_empty_dir))
             && roots.iter().all(|r| r.join(crate::tools::sandbox::JAN_DIR).is_dir())
         {
             // A `git init` or a clone the last command made has no guard yet.
@@ -1774,6 +1839,7 @@ mod win {
         super::forget_applied(record);
         let (old_write, old_read) = super::parse_roots_record(&recorded);
         let previous: Vec<PathBuf> = old_write.into_iter().chain(old_read).collect();
+        let mut open = Vec::new();
         for step in root_acl_plan(&previous, roots, &read_roots, |p| p.is_dir()) {
             match step {
                 AclStep::Revoke(path) => {
@@ -1791,6 +1857,11 @@ mod win {
                             .map_err(|e| format!("{}: {e}", jan.display()))?;
                     }
                     isolate_path(&jan, sid)?;
+                    if super::is_empty_dir(&jan) {
+                        let look = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+                        set_entry(&jan, sid, SET_ACCESS, look, 0)?;
+                        open.push(jan);
+                    }
                 }
                 // Without FILE_DELETE_CHILD the shell cannot rename the
                 // cut-off `.jan` away by the parent's right and put its own
@@ -1821,8 +1892,11 @@ mod win {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
         std::fs::write(record, &listed).map_err(|e| format!("{}: {e}", record.display()))?;
-        // A failed marker write only costs the next command a full walk.
-        let _ = super::note_applied(record, &listed);
+        // As it was found above: something may have been put into it since, and
+        // the next command has to close it then. A failed marker write only
+        // costs that one a full walk.
+        let state = super::applied_state(&listed, roots, |jan| open.iter().any(|o| o == jan));
+        let _ = super::note_applied(record, &state);
         Ok(())
     }
 
@@ -1970,6 +2044,143 @@ mod win {
         Ok(())
     }
 
+    /// See [`super::reopen`]. From the root down, as a folder on the way may have
+    /// been moved as well.
+    pub(super) fn reopen(root: &Path, inside: &Path, sid: &ContainerSid) -> Result<bool, String> {
+        let mut changed = false;
+        let mut path = root.to_path_buf();
+        for part in inside {
+            path.push(part);
+            if names_sid(&path, sid.0)? {
+                continue;
+            }
+            if link_count(&path) > 1 {
+                let packages = path.ancestors().take_while(|a| *a != root).find(|a| a.ends_with(r"node_modules\.pnpm"));
+                return open_linked(packages.unwrap_or(&path)).map(|opened| changed || opened > 0);
+            }
+            inherit_again(&path)?;
+            changed |= names_sid(&path, sid.0)?;
+        }
+        Ok(changed)
+    }
+
+    /// Have `path` inherit from the folder it is in, next to the entries of its own,
+    /// so that a later change of the folder's reaches it too.
+    fn inherit_again(path: &Path) -> Result<(), String> {
+        with_dacl(path, |acl| {
+            let mut object = wide(path.as_os_str());
+            // SAFETY: `object` is a NUL-terminated wide string alive for the call and `acl` is `path`'s own DACL, kept alive by `with_dacl`.
+            let status = unsafe {
+                SetNamedSecurityInfoW(
+                    object.as_mut_ptr(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    acl,
+                    std::ptr::null_mut(),
+                )
+            };
+            if status == ERROR_SUCCESS {
+                return Ok(());
+            }
+            Err(format!("{}: {}", path.display(), std::io::Error::from_raw_os_error(status as i32)))
+        })?
+    }
+
+    /// How many names a file has. 1 for a folder and where it cannot be told.
+    fn link_count(path: &Path) -> u32 {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+        let Ok(file) = std::fs::File::open(path) else { return 1 };
+        // SAFETY: BY_HANDLE_FILE_INFORMATION is a plain C struct of integers; all-zero is valid as an out-parameter.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: the handle belongs to `file`, open until the end of this function; `info` is a local out-pointer.
+        let known = unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut info) } != 0;
+        if known { info.nNumberOfLinks } else { 1 }
+    }
+
+    /// Let every Flint container read the linked files at `path` or under it. How
+    /// many were not open yet. They keep all other entries of theirs, and none
+    /// comes from the project's folder: that one would let a command write to the
+    /// store.
+    fn open_linked(path: &Path) -> Result<usize, String> {
+        let sid = linked_files_sid()?;
+        let open = |file: &Path| -> Result<bool, String> {
+            let sid = sid.as_ptr() as PSID;
+            if link_count(file) < 2 || names_sid(file, sid)? {
+                return Ok(false);
+            }
+            isolate_path(file, sid)?;
+            set_entry(file, sid, GRANT_ACCESS, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, 0).map(|()| true)
+        };
+        if path.is_file() {
+            return open(path).map(usize::from);
+        }
+        // A large project has tens of thousands of them.
+        let folders = std::sync::Mutex::new(vec![path.to_path_buf()]);
+        let (opened, busy) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+        let next = || folders.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        use std::sync::atomic::Ordering::SeqCst;
+        std::thread::scope(|threads| {
+            for _ in 0..8 {
+                threads.spawn(|| loop {
+                    busy.fetch_add(1, SeqCst);
+                    let folder = next();
+                    for entry in folder.iter().filter_map(|f| std::fs::read_dir(f).ok()).flatten().flatten() {
+                        let Ok(kind) = entry.file_type() else { continue };
+                        if kind.is_dir() && !is_reparse_point(&entry.path()) {
+                            folders.lock().unwrap_or_else(|e| e.into_inner()).push(entry.path());
+                        } else if kind.is_file() && open(&entry.path()).unwrap_or(false) {
+                            opened.fetch_add(1, SeqCst);
+                        }
+                    }
+                    let others = busy.fetch_sub(1, SeqCst) > 1;
+                    if folder.is_none() {
+                        // Nobody is left who could still find a folder.
+                        if !others {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                });
+            }
+        });
+        Ok(opened.into_inner())
+    }
+
+    /// The capability that every container of Flint has and no other app: linked
+    /// files are opened to it, once and for all of them, not to one container.
+    fn linked_files_sid() -> Result<Vec<u8>, String> {
+        use windows_sys::Win32::Security::{CopySid, DeriveCapabilitySidsFromName, GetLengthSid};
+        let name = wide(OsStr::new("flint.linkedFiles"));
+        let (mut groups, mut sids) = (std::ptr::null_mut::<PSID>(), std::ptr::null_mut::<PSID>());
+        let (mut group_count, mut count) = (0u32, 0u32);
+        // SAFETY: `name` is a NUL-terminated wide string alive for the call; the four out-pointers are locals.
+        let ok = unsafe {
+            DeriveCapabilitySidsFromName(name.as_ptr(), &mut groups, &mut group_count, &mut sids, &mut count)
+        };
+        if ok == 0 || count == 0 {
+            return Err(format!("could not derive a capability: {}", last_error()));
+        }
+        // SAFETY: the call succeeded, so `sids` holds `count` valid SIDs; the buffer has the length the first one reports. Every SID and both arrays are LocalAlloc'd and freed once.
+        unsafe {
+            let sid = *sids;
+            let mut own = vec![0u8; GetLengthSid(sid) as usize];
+            let copied = CopySid(own.len() as u32, own.as_mut_ptr() as PSID, sid);
+            for (list, len) in [(groups, group_count), (sids, count)] {
+                for i in 0..len as usize {
+                    LocalFree(*list.add(i));
+                }
+                LocalFree(list as *mut c_void);
+            }
+            if copied == 0 {
+                return Err(format!("could not copy a capability: {}", last_error()));
+            }
+            Ok(own)
+        }
+    }
+
     /// Remove the container's ACEs from what [`guard_git`] protected.
     fn unguard_git(root: &Path, sid: PSID) -> Result<(), String> {
         let guard = crate::tools::sandbox::git_guard(root);
@@ -2089,6 +2300,21 @@ mod win {
     }
 
     fn set_access_one(path: &Path, sid: PSID, mode: ACCESS_MODE, mask: u32) -> Result<(), String> {
+        // A grant or a deny is inherited by everything under the path; a
+        // revoke has nothing to inherit.
+        let inheriting = mode != REVOKE_ACCESS;
+        let inherited = if inheriting { CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE } else { 0 };
+        set_entry(path, sid, mode, mask, inherited)
+    }
+
+    /// Set `sid`'s entry in the ACL of `path`; `inherited` says by what under it.
+    fn set_entry(
+        path: &Path,
+        sid: PSID,
+        mode: ACCESS_MODE,
+        mask: u32,
+        inherited: u32,
+    ) -> Result<(), String> {
         let mut object = wide(path.as_os_str());
         let mut existing: *mut ACL = std::ptr::null_mut();
         let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
@@ -2113,17 +2339,10 @@ mod win {
             ));
         }
 
-        // A grant or a deny is inherited by everything under the path; a
-        // revoke has nothing to inherit.
-        let inheriting = mode != REVOKE_ACCESS;
         let access = EXPLICIT_ACCESS_W {
             grfAccessPermissions: mask,
             grfAccessMode: mode,
-            grfInheritance: if inheriting {
-                CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE
-            } else {
-                0
-            },
+            grfInheritance: inherited,
             Trustee: TRUSTEE_W {
                 pMultipleTrustee: std::ptr::null_mut(),
                 MultipleTrusteeOperation: 0,
@@ -2376,12 +2595,14 @@ mod win {
         let temp = req.scratch.clone().unwrap_or_else(|| home.to_path_buf());
         // A hook is told the event and the tools through these (docs/HOOKS.md);
         // only these names, and only when the hook runner set them, so the
-        // confined shell still sees none of the host environment.
+        // confined shell still sees none of the host environment. A long command
+        // comes the same way.
         let hook_env: Vec<(&'static str, std::ffi::OsString)> = HOOK_ENV
             .iter()
+            .chain(&crate::tools::proc::LONG_COMMAND_ENV)
             .filter_map(|name| std::env::var_os(name).map(|value| (*name, value)))
             .collect();
-        win_env::build(
+        let mut env = win_env::build(
             &ProcessEnv,
             &SandboxEnvSpec {
                 home,
@@ -2408,7 +2629,13 @@ mod win {
                 )),
                 None => failure,
             }
-        })
+        })?;
+        if let Some(load) = crate::tools::node_sandbox::option(home) {
+            let mut options = env.get("NODE_OPTIONS").unwrap_or_default().to_os_string();
+            options.push(format!(" {load}"));
+            env.set("NODE_OPTIONS", options);
+        }
+        Ok(env)
     }
 
     /// `path` with every 8.3 short component expanded (`C:\Users\RUNNER~1`
@@ -2582,7 +2809,14 @@ mod win {
         // Each SID buffer must outlive the spawn: `capabilities` points into them.
         let mut internet_sid = Vec::new();
         let mut private_sid = Vec::new();
+        let mut linked_sid = linked_files_sid().unwrap_or_default();
         let mut capabilities = Vec::new();
+        if !linked_sid.is_empty() {
+            capabilities.push(SID_AND_ATTRIBUTES {
+                Sid: linked_sid.as_mut_ptr() as PSID,
+                Attributes: SE_GROUP_ENABLED,
+            });
+        }
         if req.allow_network {
             let policy_failure = |detail: String| {
                 LaunchFailure::new(Stage::SandboxPolicy, "CreateWellKnownSid", detail)
@@ -3215,6 +3449,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Every right to change a folder, what is in it, or who may.
+    #[cfg(windows)]
+    const CHANGE: u32 = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000;
+
+    /// The `.jan` made in a root without one holds nothing, but a program that
+    /// walks the project (`Get-ChildItem -Recurse`, Node's `readdir`) failed
+    /// there with "Access is denied". It can be looked into and no more, and
+    /// with the first thing in it it is closed.
+    #[cfg(windows)]
+    #[test]
+    fn an_empty_jan_can_be_looked_into_until_it_is_used() {
+        const LIST: u32 = 0x1;
+        let n = std::process::id();
+        let base = std::env::temp_dir().join(format!("jan_ac_walk_{n}"));
+        let wt = base.join("worktree");
+        std::fs::create_dir_all(&wt).unwrap();
+        let record = base.join("record");
+        let name = format!("jan.test.walk.{n}");
+        let sid = match win::test_profile(&name) {
+            Ok(sid) => sid,
+            Err(e) => {
+                eprintln!("skipped: no AppContainer profile here: {e}");
+                return;
+            }
+        };
+        let psid = win::sid_ptr(&sid);
+        let jan = wt.join(".jan");
+        let policy = jan.join("agent/agent.toml");
+        let sync = || win::sync_write_roots(&record, psid, std::slice::from_ref(&wt), &[]).unwrap();
+        for pass in 0..2 {
+            sync();
+            let rights = win::effective_rights(&jan, psid);
+            assert_ne!(rights & LIST, 0, "pass {pass}: cannot be listed: {rights:x}");
+            assert_eq!(rights & CHANGE, 0, "pass {pass}: can be changed: {rights:x}");
+        }
+        std::fs::create_dir_all(jan.join("agent")).unwrap();
+        std::fs::write(&policy, b"x").unwrap();
+        assert!(win::aces_for(&policy, psid).is_empty(), "a new file inherited the right to look");
+        sync();
+        assert_eq!(win::effective_rights(&jan, psid), 0, "stayed open with something in it");
+        assert_eq!(win::effective_rights(&policy, psid), 0, "agent.toml");
+        std::fs::remove_dir_all(jan.join("agent")).unwrap();
+        sync();
+        assert_ne!(win::effective_rights(&jan, psid) & LIST, 0, "stayed closed when empty again");
+
+        win::sync_write_roots(&record, psid, &[], &[]).unwrap();
+        assert!(win::aces_for(&jan, psid).is_empty(), "an ACE outlived the grant");
+        drop(sid);
+        win::delete_profile(&name);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// W13, on the real ACLs: after each sync the container can read git's
     /// hooks folder and config but not write, add to or delete them, while the
     /// rest of `.git` (HEAD, objects) stays writable so commit and checkout
@@ -3299,10 +3585,10 @@ mod tests {
 
         win::sync_write_roots(&record, psid, std::slice::from_ref(&wt), &[]).unwrap();
         assert!(win::acl_names(&wt, psid), "the authorized worktree was not granted");
-        // Jozkah/jan#124: its `.jan` exists and names the container nowhere.
+        // Jozkah/jan#124: its `.jan` exists and is not for the container to change.
         assert!(wt.join(".jan").is_dir(), "the worktree's .jan was not created");
-        let jan_aces = win::aces_for(&wt.join(".jan"), psid);
-        assert!(jan_aces.is_empty(), "the worktree's .jan names the container: {jan_aces:?}");
+        let rights = win::effective_rights(&wt.join(".jan"), psid);
+        assert_eq!(rights & CHANGE, 0, "the container may change the worktree's .jan: {rights:x}");
 
         win::sync_write_roots(&record, psid, std::slice::from_ref(&other), &[]).unwrap();
         assert!(!win::acl_names(&wt, psid), "the revoked worktree kept its ACE");
@@ -3359,7 +3645,8 @@ mod tests {
         );
         // O05-010: the applied set is marked on disk, for the next process.
         let listed = std::fs::read_to_string(&record).unwrap();
-        assert!(applied_matches(&record, &listed), "no applied marker after a full apply");
+        let state = applied_state(&listed, std::slice::from_ref(&repo), is_empty_dir);
+        assert!(applied_matches(&record, &state), "no applied marker after a full apply");
 
         win::revoke_recorded_roots(&name).unwrap();
         assert!(win::aces_for(&repo, psid).is_empty(), "an ACE outlived the revoke");
@@ -3367,6 +3654,53 @@ mod tests {
         assert!(!applied_marker(&record).exists(), "the applied marker outlived the revoke");
         std::fs::write(repo.join("owner.txt"), b"still mine").expect("owner keeps access");
 
+        drop(sid);
+        win::delete_profile(&name);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The container may look into an empty `.jan`. The app may put something
+    /// there while the grants are still being made; the next command closes it.
+    #[cfg(windows)]
+    #[test]
+    fn a_jan_folder_filled_while_grants_are_made_is_closed_by_the_next_command() {
+        let n = std::process::id();
+        let base = std::env::temp_dir().join(format!("jan_ac_filled_{n}"));
+        let (first, second) = (base.join("first"), base.join("second"));
+        std::fs::create_dir_all(&first).unwrap();
+        for i in 0..1500 {
+            std::fs::create_dir_all(second.join(format!("d{i}"))).unwrap();
+        }
+        let name = format!("jan.test.filled.{n}");
+        let sid = match win::test_profile(&name) {
+            Ok(sid) => sid,
+            Err(e) => {
+                eprintln!("skipped: no AppContainer profile here: {e}");
+                return;
+            }
+        };
+        let psid = win::sid_ptr(&sid);
+        let record = win::write_root_record(&name);
+        let roots = [first.clone(), second.clone()];
+        let app = std::thread::spawn({
+            let (jan, next) = (first.join(".jan"), second.join(".jan"));
+            move || {
+                while !next.exists() {
+                    std::thread::yield_now();
+                }
+                std::fs::create_dir_all(jan.join("agent")).unwrap();
+            }
+        });
+
+        win::sync_write_roots(&record, psid, &roots, &[]).unwrap();
+        app.join().unwrap();
+        assert!(!win::aces_for(&first.join(".jan"), psid).is_empty(), "it was empty when it was opened");
+        win::sync_write_roots(&record, psid, &roots, &[]).unwrap();
+        assert!(win::aces_for(&first.join(".jan"), psid).is_empty(), "the look outlived the empty folder");
+        // One that is still empty stays open.
+        assert!(!win::aces_for(&second.join(".jan"), psid).is_empty());
+
+        win::revoke_recorded_roots(&name).unwrap();
         drop(sid);
         win::delete_profile(&name);
         let _ = std::fs::remove_dir_all(&base);

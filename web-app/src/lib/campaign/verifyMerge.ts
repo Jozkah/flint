@@ -11,6 +11,7 @@ import type {
   VerifyOutcome,
 } from '@/lib/campaignApi'
 import {
+  isLiveTask,
   isServerDriven,
   taskModeFor,
   type Campaign,
@@ -26,6 +27,8 @@ import {
   parseModel,
 } from '@/lib/campaign/runnerText'
 
+const NO_ROOM = 'it starts by itself as soon as there is room for it'
+
 export type VerifyMergeContext = {
   host: RunnerHost
   api: CampaignApi
@@ -40,12 +43,16 @@ export type VerifyMergeContext = {
   kick: (id: string) => Promise<RunnerResult>
   /** When this process started each task, for the pane-closed check. */
   startedAt: Map<string, number>
+  /** Sessions that ended a run while their task was being checked. */
+  wentOn: Set<string>
 }
 
 export function createVerifyMerge(ctx: VerifyMergeContext) {
-  const { host, api, now, serialize, tellCoordinator, tick, kick, startedAt } =
+  const { host, api, now, serialize, tellCoordinator, tick, kick, startedAt, wentOn } =
     ctx
   const verifying = new Set<string>()
+  /** Conflicts whose resolver waits for room. */
+  const waiting = new Set<string>()
 
   const reviewingNotice = async (c: Campaign) => {
     await tellCoordinator(
@@ -78,6 +85,15 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
     if ((task.resolver?.attempts ?? 0) >= 1) {
       return { ok: false, reason: 'a resolver already tried this conflict' }
     }
+    // As for any task: there is a pane and a place for it, or nothing else runs. Asked
+    // before the attempt is used.
+    const live = c.tasks.filter((t) => t.sessionId && isLiveTask(t.status))
+    const busy = new Set(live.map((t) => t.sessionId as string))
+    if (live.length > 0 && (live.length >= host.maxParallel() || host.freePanes(busy) < 1)) {
+      waiting.add(`${c.id}/${task.id}`)
+      return { ok: false, reason: NO_ROOM }
+    }
+    waiting.delete(`${c.id}/${task.id}`)
     let dataFolder = ''
     try {
       dataFolder = await host.dataFolder()
@@ -125,23 +141,24 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
     } catch (e) {
       return back(`resolver mailbox: ${errorText(e)}`)
     }
+    // Without a free pane it runs in a page of `CampaignRunHost`: this is the only
+    // attempt that the conflict gets.
+    host.openPane(sessionId)
     host.enqueueSeed(sessionId, plan.brief)
-    if (host.openPane(sessionId) === 'full') {
-      return back('no free pane for the resolver')
-    }
     startedAt.set(task.id, now())
     await api.transition(c.id, { task: { id: task.id, to: 'running' } })
     return { ok: true, plan }
   }
 
   /** Start resolvers for every newly conflicted task, when that is switched on. */
-  const autoResolve = async (c: Campaign, taskIds: string[]) => {
-    if (host.autoResolve && !host.autoResolve()) return
+  const autoResolve = async (c: Campaign, taskIds: string[], asked = false) => {
+    if (!asked && host.autoResolve && !host.autoResolve()) return
     for (const taskId of taskIds) {
       const fresh = await api.get(c.id).catch(() => c)
       const task = fresh.tasks.find((t) => t.id === taskId)
       if (!task || task.status !== 'conflict' || task.resolver) continue
       const r = await resolveOne(fresh, task)
+      if (!r.ok && r.reason === NO_ROOM) continue
       await tellCoordinator(
         fresh,
         r.ok
@@ -150,6 +167,17 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
         undefined
       )
     }
+  }
+
+  /** Start the resolvers that found no room, once there is some. */
+  const resolveWaiting = async (id: string) => {
+    if (![...waiting].some((key) => key.startsWith(`${id}/`))) return
+    await serialize(id, async () => {
+      const c = await api.get(id)
+      const due = c.tasks.filter((t) => waiting.has(`${id}/${t.id}`))
+      for (const t of due) if (t.status !== 'conflict') waiting.delete(`${id}/${t.id}`)
+      await autoResolve(c, due.filter((t) => t.status === 'conflict').map((t) => t.id), true)
+    })
   }
 
   /** Resolve the named conflicted tasks (default: every conflicted one). */
@@ -204,6 +232,19 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
       if (report.merged.length > 0 && c.status === 'reviewing') {
         await reviewingNotice(c)
       }
+      const left = c.tasks.filter(
+        (t) =>
+          t.verdict === 'BLOCKED' && report.errors.some((e) => e.startsWith(`${t.id}: `))
+      )
+      if (left.length > 0) {
+        await tellCoordinator(
+          c,
+          `Campaign "${c.title}": ` +
+            left.map((t) => `task '${t.id}': ${clip(t.detail, 300)}`).join('; ') +
+            '. It waits for the user, who can check it again, accept it or skip it from the board.',
+          undefined
+        )
+      }
       return report
     })
 
@@ -233,6 +274,7 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
     const key = `${id}/${taskId}`
     if (verifying.has(key)) return { skipped: 'already being verified' }
     verifying.add(key)
+    let again = false
     try {
       const c = await api.get(id)
       if (isServerDriven(c)) return { skipped: 'the server verifies this campaign' }
@@ -241,6 +283,10 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
       if (task.status !== 'completed') {
         return { skipped: `task is ${task.status}, not completed` }
       }
+      // The end of its run asks for the check (`onRunEnded`).
+      const sid = task.sessionId ?? ''
+      if (host.liveSessions().has(sid)) return { skipped: 'its session is still at work' }
+      wentOn.delete(sid)
       if (!host.askVerifier)
         return { skipped: 'no model is available to verify' }
       const modelId = parseModel(c.model)?.id ?? ''
@@ -259,10 +305,12 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
       let reply: string | null = null
       let error: string | null = null
       let tokens = 0
+      let inPart = false
       try {
         const r = await host.askVerifier(prepared.request, c)
         reply = r.text
         tokens = r.tokens
+        inPart = r.inPart
         // No verdict in the reply: one more try with a reminder appended.
         if (!findVerdict(reply)) {
           const again = await host.askVerifier(
@@ -276,12 +324,27 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
             c
           )
           tokens += again.tokens
+          inPart ||= again.inPart
           if (findVerdict(again.text)) reply = again.text
         }
       } catch (e) {
         error = errorText(e) || 'the verifier could not run'
       }
-      const out = await api.verifyFinish(id, taskId, reply, error, tokens)
+      // What was checked is not what is there any more.
+      const working = host.liveSessions().has(sid)
+      if (working || wentOn.has(sid)) {
+        await api.transition(id, { task: { id: taskId, to: 'completed' } })
+        again = !working
+        return { skipped: 'its session went on working meanwhile' }
+      }
+      const out = await api.verifyFinish(
+        id,
+        taskId,
+        reply,
+        error,
+        tokens,
+        inPart
+      )
       const fresh = out.campaign
       if (out.next === 'verified') {
         await integrate(id).catch((e) =>
@@ -321,6 +384,7 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
       return out
     } finally {
       verifying.delete(key)
+      if (again) void verifyTask(id, taskId).catch(() => undefined)
     }
   }
 
@@ -341,5 +405,5 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
     return results
   }
 
-  return { resolve, integrate, mergeOne, verifyTask, verify }
+  return { resolve, resolveWaiting, integrate, mergeOne, verifyTask, verify }
 }

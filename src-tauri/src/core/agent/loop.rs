@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 // Agent upstream traffic runs on `genai`, which is built against reqwest 0.13;
 // the rest of the app is still on 0.12, so the two `Client` types differ.
 use reqwest13::Client;
@@ -27,11 +27,11 @@ use tauri_plugin_agent_tools::hooks::Event as HookEvent;
 use crate::core::agent::session::SessionBudget;
 use crate::core::agent::upstream::{
     arguments_are_executable, collect_mcp_openai_tools_noted,
-    copy_optional_chat_params,
+    converter_http_client, copy_optional_chat_params,
     drop_malformed_tool_calls, execute_mcp_tool_calls_spilling, extract_choice_message, extract_tool_calls,
-    load_assistant_config, neutralize_malformed_tool_calls, normalize_tool_call_args,
+    load_assistant_config, neutralize_cut_off_call, neutralize_malformed_tool_calls, normalize_tool_call_args,
     parse_openai_messages, parse_tool_args, resolve_api_type_for_model, resolve_upstream_for_model,
-    set_system_prompt, stream_openai_chat_completions, MalformedCall,
+    set_system_prompt, stream_openai_chat_completions,
 };
 use crate::core::server::converters::{converter_for, UpstreamConverter};
 
@@ -116,8 +116,10 @@ mod local_tools;
 
 mod body;
 use body::*;
+
+mod room;
 #[allow(unused_imports)]
-pub(crate) use approvals::{PermissionRegistry, approval_digest, mark_unattended_denial, record_deny_reason, secret_denied_message, secret_prompt_text, secret_unattended_msg};
+pub(crate) use approvals::{PermissionRegistry, answer_unattended, approval_digest, is_check_in, record_deny_reason, secret_denied_message, secret_prompt_text, secret_unattended_msg};
 
 /// Outstanding unsandboxed-retry offers for `bash` calls the null device
 /// refused, keyed by run. The same one-shot registry the desktop redeems
@@ -448,6 +450,22 @@ impl ToolOutcome {
             refusal: Some(HarnessRefusal::InvalidArgs),
         }
     }
+
+    /// A call that its reply ended in the middle of. Sent again as it was, it
+    /// would be cut off again.
+    fn refused_cut_off(id: String, name: &str) -> Self {
+        Self {
+            refusal: Some(HarnessRefusal::InvalidArgs),
+            ..Self::plain(
+                id,
+                format!(
+                    "ERROR: tool '{name}' was not run: the reply reached its length limit before \
+                     the call was complete. Do the work in several smaller calls, for example by \
+                     writing a long file in parts, and think only briefly before each."
+                ),
+            )
+        }
+    }
 }
 
 /// What a host tool call produced: the text summary, the content parts that
@@ -643,8 +661,13 @@ fn scripted_bash_completion(command: &str) -> serde_json::Value {
 
 /// How many times `run-end` hooks may send a run back to work.
 const MAX_RUN_END_BLOCKS: usize = 8;
-/// Times a model is asked for an answer after a reply with no text and no tool call.
+/// Times in a row a model is asked for an answer after a reply with no text and no tool call.
 const MAX_EMPTY_REPLY_RETRIES: u8 = 2;
+/// What it is told where such a reply ended because of its length: asked for its
+/// answer alone, it would think for as long again.
+const THOUGHT_TOO_LONG_NOTE: &str = "Your last reply reached its length limit before it said \
+     anything: all of it was thinking. Think only briefly, then answer or call a tool, and do long \
+     work in several smaller calls.";
 
 /// The answer to a spend pause (`[budget] pause_at_usd`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2528,6 +2551,9 @@ fn advertise_local_tools(
     // `messaging_eligible`). `stop_session` is never offered here: it needs a
     // per-call approval card, which this loop has no surface for.
     session_messaging: bool,
+    // Whether this run's shell is confined (see [`resolve_sandbox`]): on Windows
+    // that is another shell than the one `bash` is described for.
+    sandbox: bool,
     #[cfg(feature = "cli")] host_tools: &crate::core::agent::host_tools::HostToolSet,
 ) {
     let planning = run_mode == crate::core::agent::plan::RunMode::Plan;
@@ -2581,6 +2607,9 @@ fn advertise_local_tools(
                 }
             }
             openai_tools.push(schema);
+        }
+        if sandbox {
+            tauri_plugin_agent_tools::tools::schema::name_confined_shell(openai_tools);
         }
         // For a subagent role that names one. A run with no allowlist holds
         // `git`, so it is not offered the read half beside it.
@@ -2978,6 +3007,7 @@ pub(crate) async fn context_advertised_tools(
         // /context has no session identity; the four small schemas are not
         // counted.
         false,
+        project_root.is_some_and(effective_sandbox),
         host_tools,
     );
     // Sized as a run sends them: held back behind `mcp_tools` when too many.
@@ -3221,13 +3251,6 @@ async fn orchestrate_inner(
         project_root.as_deref(),
         None,
     )?;
-    let mut annotated_body = attach_compaction(json_body, &compaction);
-    // The project's "Compact instructions" steer every compaction of this run.
-    if let (Some(root), Some(map)) = (project_root.as_deref(), annotated_body.as_object_mut()) {
-        if let Some(focus) = crate::core::agent::context::compact_instructions(root) {
-            map.insert(crate::core::agent::compaction::BODY_FOCUS.into(), serde_json::json!(focus));
-        }
-    }
     // jan#8976: resolve the proactive compaction thresholds from the model
     // window and reserved output (profile-aware `[agent]` config, or the
     // documented 128K/16K defaults when unconfigured) and carry them on the
@@ -3235,7 +3258,7 @@ async fn orchestrate_inner(
     // the threshold instead of only reacting to a provider overflow. The core
     // `compaction_policy` module owns the math; a window that cannot produce a
     // safe threshold refuses the run rather than compacting at a useless point.
-    {
+    let mut annotated_body = {
         // The context window is a CLI-only `[agent]` key; elsewhere the
         // documented 128K default applies (see `thresholds_for`).
         #[cfg(feature = "cli")]
@@ -3257,16 +3280,12 @@ async fn orchestrate_inner(
                 .and_then(|m| m.as_str())
                 .and_then(crate::core::agent::learned_window::lookup),
         };
-        let resolved = thresholds_for(&compaction, ctx_window, learned)?;
-        if let (Some(t), Some(obj)) = (resolved, annotated_body.as_object_mut()) {
-            obj.insert(
-                BODY_COMPACT_AT.to_string(),
-                serde_json::json!(t.compact_at),
-            );
-            obj.insert(
-                BODY_EFFECTIVE_WINDOW.to_string(),
-                serde_json::json!(t.effective_window),
-            );
+        plan_compaction(json_body, &compaction, ctx_window, learned)?
+    };
+    // The project's "Compact instructions" steer every compaction of this run.
+    if let (Some(root), Some(map)) = (project_root.as_deref(), annotated_body.as_object_mut()) {
+        if let Some(focus) = crate::core::agent::context::compact_instructions(root) {
+            map.insert(crate::core::agent::compaction::BODY_FOCUS.into(), serde_json::json!(focus));
         }
     }
     // `[agent] final_answer_on_limit`, top-level runs only (see `turn_limit`).
@@ -3357,6 +3376,7 @@ async fn orchestrate_inner(
             todo_registry.is_some(),
             false,
             session_messaging,
+            settings.as_ref().is_some_and(|s| s.sandbox),
             #[cfg(feature = "cli")]
             host_tools,
         );
@@ -3750,6 +3770,7 @@ async fn orchestrate_inner(
         todo_registry.is_some(),
         !tool_to_server.is_empty(),
         session_messaging,
+        settings.as_ref().is_some_and(|s| s.sandbox),
         #[cfg(feature = "cli")]
         host_tools,
     );
@@ -4295,6 +4316,90 @@ async fn run_with_fast_path(
 /// overflowing request fails loudly instead of looping forever.
 const MAX_COMPACTION_ATTEMPTS: usize = 4;
 
+/// What a run keeps of its tools when its model has no room for all of them: the
+/// coding set, the way to held-back ones, and what it has already used. `None`
+/// when that would leave it with none, or with all it has.
+fn core_tools(
+    tools: &[serde_json::Value],
+    messages: &[serde_json::Value],
+) -> Option<Vec<serde_json::Value>> {
+    let name_of = |v: &serde_json::Value| {
+        v.pointer("/function/name").and_then(|n| n.as_str()).unwrap_or_default().to_string()
+    };
+    let used: std::collections::HashSet<String> = messages
+        .iter()
+        .filter_map(|m| m.get("tool_calls")?.as_array())
+        .flatten()
+        .map(name_of)
+        .collect();
+    let kept: Vec<_> = tools
+        .iter()
+        .filter(|tool| {
+            let name = name_of(tool);
+            crate::core::agent::tool_profile::MINIMAL_TOOLS.contains(&name.as_str())
+                || name == crate::core::agent::mcp_catalog::TOOL_NAME
+                || used.contains(&name)
+        })
+        .cloned()
+        .collect();
+    (!kept.is_empty() && kept.len() < tools.len()).then_some(kept)
+}
+
+/// Whether tools of this weight leave a window of `limit` too little for the
+/// work, however short its history gets: a third of a small one, most of any.
+fn tools_crowd_out(tools: u64, limit: u64) -> bool {
+    const SMALL_WINDOW: u64 = 65_536;
+    tools > limit / 4 * 3 || (limit <= SMALL_WINDOW && tools > limit / 3)
+}
+
+/// Tells whoever is watching that the run goes on with fewer tools.
+fn report_fewer_tools(events: &mpsc::UnboundedSender<StreamEvent>, all: usize, kept: usize) {
+    let reason = format!(
+        "the model's context window is too small for all {all} tools: going on with the {kept} core tools"
+    );
+    log::warn!("agent: {reason}");
+    let _ = events.send(StreamEvent::Retry { attempt: 2, max_attempts: 2, delay_ms: 0, reason });
+}
+
+fn tool_tokens(tools: &[serde_json::Value]) -> u64 {
+    tools
+        .iter()
+        .map(|tool| crate::core::agent::compaction_policy::estimate_tokens_str(&tool.to_string()))
+        .sum()
+}
+
+/// How much a refused request still has to lose, once its history `before` was
+/// folded into `after`, to be under `ceiling`. A request that nothing could be
+/// folded out of loses a quarter at least: it did not fit, whatever is
+/// estimated of it.
+fn tokens_over(
+    before: &[serde_json::Value],
+    after: &[serde_json::Value],
+    weight: room::Weight,
+    ceiling: Option<u64>,
+) -> u64 {
+    use crate::core::agent::compaction_policy::estimate_tokens;
+    let freed = estimate_tokens(before).saturating_sub(estimate_tokens(after));
+    let size = weight.all.saturating_sub(freed);
+    let over = ceiling.map_or(0, |ceiling| size.saturating_sub(ceiling));
+    if after.len() < before.len() { over } else { over.max(size / 4) }
+}
+
+/// What a request offers: the run's own tools, then those loaded on demand in
+/// the order they were loaded. The array only grows at its end, so a prefix
+/// cache over the rest still holds.
+fn offered_tools<'a>(
+    tools: &dyn ToolInvoker,
+    own: &'a [serde_json::Value],
+) -> std::borrow::Cow<'a, [serde_json::Value]> {
+    let loaded = tools.loaded_tools();
+    if loaded.is_empty() {
+        std::borrow::Cow::Borrowed(own)
+    } else {
+        std::borrow::Cow::Owned(own.iter().cloned().chain(loaded).collect())
+    }
+}
+
 /// Deep-copy `messages` with `reasoning_content` removed from every assistant
 /// turn. The request builder applies this when the caller opts out of resending
 /// reasoning ([agent].send_reasoning=false). Mirror of the desktop app's
@@ -4359,8 +4464,34 @@ fn attach_compaction(
             serde_json::json!(policy.strategy == tauri_plugin_agent_tools::compaction_policy::Strategy::Trim),
         );
         map.insert(BODY_SUMMARY_MAX_TOKENS.into(), serde_json::json!(policy.summary_max_tokens));
+        map.insert(BODY_POLICY.into(), serde_json::json!(policy));
     }
     body
+}
+
+/// [`attach_compaction`], and where compaction starts in the window this much
+/// is known of (see [`thresholds_for`]).
+fn plan_compaction(
+    body: &serde_json::Value,
+    policy: &tauri_plugin_agent_tools::compaction_policy::Policy,
+    configured: Option<u64>,
+    learned: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    let mut body = attach_compaction(body, policy);
+    let resolved = thresholds_for(policy, configured, learned)?;
+    if let Some(map) = body.as_object_mut() {
+        if let Some(window) = configured.or(learned) {
+            map.insert(BODY_WINDOW.into(), serde_json::json!(window));
+        }
+        if let Some(t) = resolved {
+            // Switched off, only a refusal has the conversation summed up.
+            if policy.auto {
+                map.insert(BODY_COMPACT_AT.into(), serde_json::json!(t.compact_at));
+            }
+            map.insert(BODY_EFFECTIVE_WINDOW.into(), serde_json::json!(t.effective_window));
+        }
+    }
+    Ok(body)
 }
 
 fn build_completion_request(
@@ -4400,6 +4531,23 @@ fn build_completion_request(
     }
     copy_optional_chat_params(json_body, &mut completion_map);
     serde_json::Value::Object(completion_map)
+}
+
+/// Counts what a completion took, and says so.
+fn charge(
+    events: &mpsc::UnboundedSender<StreamEvent>,
+    budget: &mut SessionBudget,
+    completion: &serde_json::Value,
+) -> Option<Usage> {
+    let usage = Usage::from_completion(completion);
+    if let Some(usage) = usage.clone() {
+        let _ = events.send(StreamEvent::TurnUsage {
+            usage,
+            execution_id: crate::core::agent::correlation::execution_id_of(completion),
+        });
+    }
+    budget.record(&usage);
+    usage
 }
 
 /// Tell a consumer an in-run compaction is starting or has ended. The TUI runs
@@ -4530,18 +4678,17 @@ pub(crate) async fn evaluate_goal(
 /// One stateless, tool-free model call against `model_id`, through the same
 /// provider path a turn uses (provider configs, credentials, snapshot, secret
 /// filter). Used by hosts that need a model's judgement outside a session: the
-/// server's campaign verifier and planner. Returns the chat completion.
+/// server's campaign verifier and planner. Returns the chat completion, and
+/// whether something was left out of the request to make it fit.
 #[cfg(feature = "cli")]
 pub(crate) async fn utility_completion(
     args: &OrchestrationArgs,
     model_id: &str,
     agent_name: &str,
     request: &serde_json::Value,
-) -> Result<serde_json::Value, HarnessError> {
+) -> Result<(serde_json::Value, bool), HarnessError> {
     let model = HttpModelInvoker::for_helper(args, model_id, agent_name, Default::default()).await?;
-    // The call's own tokens are not a user-facing stream.
-    let (sink, _rx) = mpsc::unbounded_channel();
-    model.invoke(request, &sink).await
+    crate::core::agent::compaction::ask_within(&model, request).await
 }
 
 /// Summary of still-open (pending/in-progress) todos, or `None` when there is
@@ -4903,6 +5050,12 @@ async fn receive_steering(
 /// for this run (disabled by config, or a caller that never set them).
 pub(crate) const BODY_COMPACT_AT: &str = "jan_compaction_compact_at";
 pub(crate) const BODY_EFFECTIVE_WINDOW: &str = "jan_compaction_effective_window";
+/// The model's window, only where it is known: the thresholds above fall back
+/// to an assumed one.
+const BODY_WINDOW: &str = "jan_compaction_window";
+/// The policy the thresholds came from, to find them again for the window a
+/// refusal names.
+const BODY_POLICY: &str = "jan_compaction_policy";
 
 /// Body key naming the run's scratch directory, where microcompaction may move
 /// stale large tool results (`compaction_policy::Offloader`). Set only when the
@@ -4933,28 +5086,6 @@ pub(crate) fn apply_child_compact_window(compact_at: u64, window: Option<u64>) -
 /// below the trigger the model's own window allows).
 pub(crate) fn child_compact_window_applied(compact_at: u64, window: Option<u64>) -> bool {
     apply_child_compact_window(compact_at, window) < compact_at
-}
-
-/// Read the proactive compaction thresholds off the request body, if present.
-fn read_compaction_thresholds(
-    json_body: &serde_json::Value,
-) -> Option<crate::core::agent::compaction_policy::Thresholds> {
-    let base_compact_at = json_body.get(BODY_COMPACT_AT)?.as_u64()?;
-    let child_window = json_body.get(BODY_CHILD_COMPACT_WINDOW).and_then(|v| v.as_u64());
-    let compact_at = apply_child_compact_window(base_compact_at, child_window);
-    // Read once per run: say when a subagent's own window moved the trigger,
-    // so a QA run can see the override took effect.
-    if child_compact_window_applied(base_compact_at, child_window) {
-        log::debug!(
-            "agent: subagent compact window applied: compact_at {base_compact_at} -> {compact_at} (definition window {})",
-            child_window.unwrap_or_default()
-        );
-    }
-    let effective_window = json_body.get(BODY_EFFECTIVE_WINDOW)?.as_u64()?;
-    Some(crate::core::agent::compaction_policy::Thresholds {
-        effective_window,
-        compact_at,
-    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5022,7 +5153,7 @@ async fn run_turn_cycle(
     // as a unit test that never set them), leaving only the reactive
     // context-overflow path below. `RefillGuard` is the circuit breaker that
     // stops the run compacting over and over without freeing meaningful room.
-    let compaction_thresholds = read_compaction_thresholds(json_body);
+    let mut room = room::Room::of(json_body);
     let mut refill_guard = crate::core::agent::compaction_policy::RefillGuard::new(
         crate::core::agent::compaction_policy::RefillLimits::default(),
     );
@@ -5061,6 +5192,16 @@ async fn run_turn_cycle(
     // ceiling returns the work it actually did rather than an error with no
     // answer in it. `None` only before the first request.
     let mut last_completion: Option<serde_json::Value> = None;
+    // The tools a model without room for all of them is offered instead. Picked
+    // once: the array opens every request, so a prefix cache rests on it. Where
+    // the window is known, no request has to be refused to find it out.
+    let mut kept_tools: Option<Vec<serde_json::Value>> = room
+        .window()
+        .filter(|window| tools_crowd_out(tool_tokens(openai_tools), *window))
+        .and_then(|_| core_tools(openai_tools, &conversation_messages));
+    if let Some(core) = &kept_tools {
+        report_fewer_tools(events, openai_tools.len(), core.len());
+    }
     // Background `bash` jobs this cycle started and has not yet been told the
     // outcome of (upstream #9033's doorbell, adapted): scanned out of the tool
     // results as they land, and announced once at the next turn boundary after
@@ -5213,14 +5354,13 @@ async fn run_turn_cycle(
         // The `RefillGuard` opens after repeated ineffective passes so a
         // conversation that refills instantly can never loop here; the reactive
         // overflow path below remains the safety net either way.
-        if let Some(thresholds) = compaction_thresholds {
+        let offered_now = offered_tools(tools, kept_tools.as_deref().unwrap_or(openai_tools));
+        let weight = room::weigh(&conversation_messages, &offered_now, usage_anchor.as_ref());
+        if let Some(thresholds) = room.thresholds(weight.fixed) {
             use crate::core::agent::compaction_policy as cpol;
             refill_guard.on_turn();
-            if cpol::should_compact_calibrated(
-                &conversation_messages,
-                usage_anchor.as_ref(),
-                &thresholds,
-            ) {
+            refill_guard.in_room_of(thresholds.compact_at.saturating_sub(weight.fixed));
+            if weight.all >= thresholds.compact_at {
                 match refill_guard.decide() {
                     cpol::CompactionDecision::Proceed => {
                         let before = cpol::estimate_tokens(&conversation_messages);
@@ -5232,23 +5372,15 @@ async fn run_turn_cycle(
                         );
                         // 2. Full compaction only if still over the threshold.
                         let mut full_shrunk = false;
-                        if cpol::calibrated_tokens_after(
-                            &conversation_messages,
-                            &projected,
-                            usage_anchor.as_ref(),
-                        ) >= thresholds.compact_at
-                        {
-                            let mut opts =
-                                crate::core::agent::compaction::CompactOptions::from_body(json_body);
+                        let condensed = before.saturating_sub(cpol::estimate_tokens(&projected));
+                        if weight.all.saturating_sub(condensed) >= thresholds.compact_at {
+                            let mut opts = room.options(json_body, weight.fixed);
                             // The request the run last sent, so the summary can
                             // reuse its prompt-cache prefix.
-                            let loaded = tools.loaded_tools();
-                            let live_tools: Vec<serde_json::Value> =
-                                openai_tools.iter().cloned().chain(loaded).collect();
                             opts.live_request = Some(build_completion_request(
                                 model_id,
                                 &conversation_messages,
-                                &live_tools,
+                                &offered_now,
                                 json_body,
                                 None,
                             ));
@@ -5320,6 +5452,7 @@ async fn run_turn_cycle(
                                         "condensed": micro_stats.condensed,
                                         "offloaded": micro_stats.offloaded,
                                         "images": micro_stats.images,
+                                        "thoughts": micro_stats.thoughts,
                                         "full": full_shrunk,
                                     }),
                                 );
@@ -5351,22 +5484,20 @@ async fn run_turn_cycle(
         // On a context-overflow error, compact the conversation and retry.
         // Compaction runs progressively (a smaller kept tail each attempt) and
         // the loop gives up if a pass fails to shrink the message list.
-        let mut completion = if let Some(scripted) = scripted_first_call.take() {
-            scripted
+        let (mut completion, charged) = if let Some(scripted) = scripted_first_call.take() {
+            (scripted, false)
         } else {
-            let policy_options = crate::core::agent::compaction::CompactOptions::from_body(json_body);
-            let mut keep_recent = policy_options.keep_recent;
+            let mut keep_recent =
+                crate::core::agent::compaction::CompactOptions::from_body(json_body).keep_recent;
             let mut attempts = 0usize;
+            // The last reply that the full window ended, and what of an answer
+            // there was by then.
+            let mut cut_off: Option<serde_json::Value> = None;
+            let mut said = String::new();
+            let mut thoughts = 0usize;
+            let mut told_to_be_brief = false;
             loop {
-                // MCP tools loaded on demand go after the run's own, in the
-                // order they were loaded: the array only grows at its end, so
-                // a prefix cache over the rest still holds.
-                let loaded = tools.loaded_tools();
-                let turn_tools: std::borrow::Cow<'_, [serde_json::Value]> = if loaded.is_empty() {
-                    std::borrow::Cow::Borrowed(openai_tools)
-                } else {
-                    std::borrow::Cow::Owned(openai_tools.iter().cloned().chain(loaded).collect())
-                };
+                let turn_tools = offered_tools(tools, kept_tools.as_deref().unwrap_or(openai_tools));
                 // A route already known to reject resent reasoning gets none,
                 // rather than one rejected request per run to find out again.
                 if body_send_reasoning(json_body)
@@ -5380,22 +5511,86 @@ async fn run_turn_cycle(
                     &conversation_messages,
                     &turn_tools,
                     json_body,
-                    (turn == 0).then_some(force_first_tool).flatten(),
+                    (turn == 0 && kept_tools.is_none()).then_some(force_first_tool).flatten(),
                 );
-                match model.invoke(&request_value, events).await {
-                    Ok(c) => break c,
+                let answer = if said.is_empty() {
+                    model.invoke(&request_value, events).await
+                } else {
+                    crate::core::agent::patience::go_on(model, &request_value, &said, events).await
+                };
+                let mut is_full = false;
+                let answer = match answer {
+                    // Like a refused request, it takes more room than there is.
+                    // The tool calls before the one cut off need no second try.
+                    Ok(reply) if room.is_filled_by(&reply) && extract_tool_calls(&reply).len() < 2 => {
+                        let text = crate::core::agent::subagent::final_assistant_text(&reply);
+                        let begun = crate::core::agent::patience::is_begun(&request_value, &text);
+                        if begun && attempts == MAX_COMPACTION_ATTEMPTS {
+                            break (reply, false);
+                        }
+                        charge(events, budget, &reply);
+                        if attempts < MAX_COMPACTION_ATTEMPTS {
+                            let _ = events.send(StreamEvent::Retry {
+                                attempt: attempts as u32 + 2,
+                                max_attempts: MAX_COMPACTION_ATTEMPTS as u32 + 1,
+                                delay_ms: 0,
+                                reason: "the model's context window was full before its reply was done".into(),
+                            });
+                        }
+                        said = if begun { text } else { String::new() };
+                        thoughts += usize::from(!begun);
+                        cut_off = Some(reply);
+                        is_full = true;
+                        Err(room.too_full(room::weigh(&conversation_messages, &turn_tools, None)))
+                    }
+                    answer => answer,
+                };
+                match answer {
+                    Ok(c) => break (c, false),
                     // AH-009: what the failure *is*, not how it was worded.
                     Err(e)
                         if e.kind() == ErrorKind::ContextOverflow
                             && attempts < MAX_COMPACTION_ATTEMPTS =>
                     {
-                        // The error often says what the limit is: keep it, so the
-                        // next run compacts before it instead of after.
+                        // A refusal often says what the limit is: keep it, so the
+                        // next run compacts before it instead of after. What a
+                        // reply that was cut off shows of it is a guess.
+                        let limit =
+                            crate::core::agent::learned_window::parse_context_limit(&e.to_string());
                         if let (Some(limit), Some(requested)) = (
-                            crate::core::agent::learned_window::parse_context_limit(&e.to_string()),
+                            limit.filter(|_| !is_full),
                             json_body.get("model").and_then(|m| m.as_str()),
                         ) {
                             crate::core::agent::learned_window::record(requested, limit);
+                        }
+                        // And the rest of this one, which is as long as it is.
+                        if let Some(limit) = limit {
+                            room.refused_at(limit);
+                        }
+                        let core = match kept_tools {
+                            None => core_tools(openai_tools, &conversation_messages),
+                            Some(_) => None,
+                        };
+                        let crowded =
+                            limit.is_some_and(|limit| tools_crowd_out(tool_tokens(&turn_tools), limit));
+                        let weight =
+                            room::weigh(&conversation_messages, &turn_tools, usage_anchor.as_ref());
+                        let too_small = room.too_small_for(weight.fixed);
+                        if let Some(core) =
+                            core.as_ref().filter(|_| crowded || too_small.is_some())
+                        {
+                            report_fewer_tools(events, openai_tools.len(), core.len());
+                            kept_tools = Some(core.clone());
+                            attempts += 1;
+                            continue;
+                        }
+                        // No summary makes room beside what every request carries.
+                        if let Some(reason) = too_small {
+                            if let Some(reply) = cut_off.take().filter(|_| !said.is_empty()) {
+                                break (reply, true);
+                            }
+                            return Err(HarnessError::new(ErrorKind::ContextOverflow, reason)
+                                .caused_by(e));
                         }
                         if let Some(record) = record {
                             record.note(
@@ -5421,7 +5616,8 @@ async fn run_turn_cycle(
                             model,
                             &crate::core::agent::compaction::CompactOptions {
                                 keep_recent,
-                                ..policy_options.clone()
+                                refused: true,
+                                ..room.options(json_body, weight.fixed)
                             },
                         )
                         .await
@@ -5446,13 +5642,46 @@ async fn run_turn_cycle(
                                 return Err(error);
                             }
                         };
-                        if compacted.len() >= conversation_messages.len() {
+                        let folded = compacted.len() < conversation_messages.len();
+                        let clipped = crate::core::agent::compaction_policy::clip_tool_results(
+                            &compacted,
+                            tokens_over(&conversation_messages, &compacted, weight, room.ceiling(weight.fixed)),
+                        );
+                        if !folded && clipped.is_none() {
                             report_compaction(
                                 events,
                                 CompactionPhase::Failed,
                                 CompactionReason::ContextOverflow,
                                 None,
                             );
+                            if let Some(core) = core {
+                                report_fewer_tools(events, openai_tools.len(), core.len());
+                                kept_tools = Some(core);
+                                attempts += 1;
+                                continue;
+                            }
+                            // What a reply has said is worth more than an error,
+                            // and one that has said nothing may think less.
+                            if let Some(reply) = cut_off.take() {
+                                if !said.is_empty() {
+                                    // What it thought is not sent again.
+                                    let said = crate::core::agent::compaction_policy::estimate_tokens_str(&said);
+                                    if is_full && room.has_room_beside(weight.all + said) {
+                                        cut_off = Some(reply);
+                                        attempts += 1;
+                                        continue;
+                                    }
+                                    break (reply, true);
+                                }
+                                if !std::mem::replace(&mut told_to_be_brief, true) {
+                                    crate::core::agent::reminder::attach(
+                                        &mut conversation_messages,
+                                        THOUGHT_TOO_LONG_NOTE,
+                                    );
+                                    attempts += 1;
+                                    continue;
+                                }
+                            }
                             // Nothing left to drop: the request is too large
                             // for this model and saying so is the honest end.
                             if let Some(record) = record {
@@ -5482,8 +5711,13 @@ async fn run_turn_cycle(
                             events,
                             CompactionPhase::Finished,
                             CompactionReason::ContextOverflow,
-                            Some(conversation_messages.len() - compacted.len()),
+                            folded.then(|| conversation_messages.len() - compacted.len()),
                         );
+                        let mut compacted = clipped.unwrap_or(compacted);
+                        // Room alone did not do.
+                        if thoughts > 1 && !std::mem::replace(&mut told_to_be_brief, true) {
+                            crate::core::agent::reminder::attach(&mut compacted, THOUGHT_TOO_LONG_NOTE);
+                        }
                         tools.observe_compaction(HookEvent::PostCompact);
                         log::info!(
                             "agent: context overflow, compacted {} -> {} messages (attempt {})",
@@ -5531,16 +5765,9 @@ async fn run_turn_cycle(
             }
         };
 
-        let turn_usage = Usage::from_completion(&completion);
         // Publish before the tool calls run: the numbers describe the request
         // that just landed, and a long tool phase shouldn't sit on them.
-        if let Some(usage) = turn_usage.clone() {
-            let _ = events.send(StreamEvent::TurnUsage {
-                usage,
-                execution_id: crate::core::agent::correlation::execution_id_of(&completion),
-            });
-        }
-        budget.record(&turn_usage);
+        let turn_usage = if charged { None } else { charge(events, budget, &completion) };
         // Right now the conversation is exactly what that request carried.
         usage_anchor = turn_usage
             .as_ref()
@@ -5576,14 +5803,18 @@ async fn run_turn_cycle(
             // than asking again until a budget runs out.
             // Twice, not once: a model whose tool call was just denied is
             // often silent on the first nudge too.
-            if final_text.trim().is_empty() && empty_retries < MAX_EMPTY_REPLY_RETRIES {
+            // Not where the model declined: that is its answer.
+            let declined = stop_reason_of(&completion) == "content_filter";
+            if final_text.trim().is_empty() && !declined && empty_retries < MAX_EMPTY_REPLY_RETRIES {
                 empty_retries += 1;
-                crate::core::agent::reminder::attach(
-                    &mut conversation_messages,
+                let note = if stop_reason_of(&completion) == "length" {
+                    THOUGHT_TOO_LONG_NOTE
+                } else {
                     "Your last reply had no answer text and no tool call, so the user saw \
                      no answer. Reply now with your answer to the user, or call a tool if \
-                     work remains.",
-                );
+                     work remains."
+                };
+                crate::core::agent::reminder::attach(&mut conversation_messages, note);
                 turn += 1;
                 continue;
             }
@@ -5907,17 +6138,18 @@ Address it and continue."
         //    model can correct itself instead of being handed the same request
         //    again. Its provider-visible arguments become `{}` so a strict
         //    upstream accepts the history; it is never executed.
-        // A length-truncated turn keeps its own handling below.
-        let malformed: Vec<MalformedCall> = if stop_reason_of(&completion) == "length" {
-            Vec::new()
-        } else {
-            for tc in tool_calls.iter_mut() {
-                if let Some(healed) = normalize_tool_call_args(tc) {
-                    *tc = healed;
-                }
+        // 3. So does the one a reply was cut off in, and the model is told that
+        //    it was too long.
+        let cut_off = (stop_reason_of(&completion) == "length")
+            .then(|| neutralize_cut_off_call(&mut tool_calls, turn))
+            .flatten();
+        for tc in tool_calls.iter_mut() {
+            if let Some(healed) = normalize_tool_call_args(tc) {
+                *tc = healed;
             }
-            neutralize_malformed_tool_calls(&mut tool_calls, turn)
-        };
+        }
+        let mut malformed = neutralize_malformed_tool_calls(&mut tool_calls, turn);
+        malformed.extend(cut_off);
 
         for tc in &tool_calls {
             let _ = events.send(StreamEvent::ToolCall {
@@ -5978,42 +6210,6 @@ Address it and continue."
             }));
         }
 
-        // A `length` finish means the model was cut off mid-emission, so the
-        // streamed tool-call arguments may be silently truncated. Executing them
-        // would run with partial/empty args; instead fail every call so the model
-        // sees the error and retries with a shorter response next turn.
-        if stop_reason_of(&completion) == "length" {
-            for tc in &tool_calls {
-                let id = tc
-                    .get("id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let content =
-                    "ERROR: response truncated (finish_reason=length); tool-call arguments are \
-                     incomplete and were not executed. Retry with a shorter response."
-                        .to_string();
-                let _ = events.send(StreamEvent::ToolResult {
-                    id: id.clone(),
-                    content: content.clone(),
-                    is_error: true,
-                    diff: None,
-                });
-                conversation_messages.push(serde_json::json!({
-                    "role": "tool",
-                    "tool_call_id": id,
-                    "content": content
-                }));
-            }
-            // AH-026: published as soon as the step's results are in, like a
-            // completed step below.
-            let _ = events.send(StreamEvent::MessagesUpdated {
-                messages: conversation_messages.clone(),
-            });
-            turn += 1;
-            continue;
-        }
-
         // Invariant: a tool call whose arguments do not decode to a plain
         // JSON object is never executed. A truncated stream or a confused
         // model would otherwise run a tool with invented or empty arguments.
@@ -6034,6 +6230,9 @@ Address it and continue."
         let mut error_outcomes: Vec<ToolOutcome> = malformed
             .iter()
             .map(|m| {
+                if m.cut_off {
+                    return ToolOutcome::refused_cut_off(m.id.clone(), &m.name);
+                }
                 ToolOutcome::refused_invalid_args_because(m.id.clone(), &m.name, &m.raw, &m.reason)
             })
             .collect();
@@ -6058,10 +6257,15 @@ Address it and continue."
             if repeated_broken_turns >= MAX_REPEATED_BROKEN_TOOL_TURNS
                 || consecutive_broken_turns >= MAX_CONSECUTIVE_BROKEN_TOOL_TURNS
             {
+                let why = if malformed.iter().any(|m| m.cut_off) {
+                    ": its replies reach their length limit in the middle of a call"
+                } else {
+                    ""
+                };
                 return Err(HarnessError::new(
                     tauri_plugin_agent_tools::harness_error::ErrorKind::InvalidResponse,
                     format!(
-                        "the model kept emitting tool calls that could not be executed \
+                        "the model kept emitting tool calls that could not be executed{why} \
                          ({consecutive_broken_turns} turns in a row, {repeated_broken_turns} \
                          identical repeats after being told the error); the run was stopped \
                          rather than repeating the same request indefinitely"
@@ -6073,6 +6277,8 @@ Address it and continue."
             repeated_broken_turns = 0;
             consecutive_broken_turns = 0;
             last_broken_signatures = None;
+            // The run has moved on: a long one has more than two of them.
+            empty_retries = 0;
         }
         let tool_names: HashMap<&str, &str> = tool_calls
             .iter()
@@ -6259,7 +6465,7 @@ Address it and continue."
                         "role": "user",
                         "content": format!(
                             "{summary}
-Nobody is available to give guidance, so stop calling                              tools that are being refused or repeating. Reply now in plain text:                              what you finished, what you could not do, and why."
+Nobody is available to give guidance, so stop calling tools that are being refused or repeating. Reply now in plain text: what you finished, what you could not do, and why."
                         ),
                     }));
                 }
@@ -6385,3 +6591,9 @@ mod approval_loop_tests;
 
 #[cfg(test)]
 mod scenario_tests;
+
+#[cfg(test)]
+mod small_window_tests;
+
+#[cfg(test)]
+mod cut_off_tests;

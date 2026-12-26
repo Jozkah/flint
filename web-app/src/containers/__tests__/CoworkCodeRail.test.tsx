@@ -132,6 +132,6 @@ describe('CoworkCodeRail', () => {
     render(<CoworkCodeRail {...props({ sandboxApply: { planFor: vi.fn(), apply } })} />)
     m.panel?.onApplySandboxCopy('a.ts')
     await vi.waitFor(() => expect(m.toast.success).toHaveBeenCalled())
-    expect(apply).toHaveBeenCalledWith('/ws/a.ts', true)
+    expect(apply).toHaveBeenCalledWith('/ws/a.ts', true, expect.anything())
   })
 })

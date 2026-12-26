@@ -173,6 +173,8 @@ fn parse_event(raw: &str) -> Option<SseEvent> {
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+use super::claude_models::{self, Thinking};
+
 /// Chat/completions parameters a converter may have to drop. Each converter
 /// lists the ones it maps; the rest are reported once per request at debug level.
 const CHAT_PARAMS: &[&str] = &[
@@ -584,6 +586,9 @@ impl UpstreamConverter for OpenAIResponsesConverter {
                         "name": func.get("name").cloned().unwrap_or(Value::Null),
                         "description": func.get("description").cloned().unwrap_or(Value::Null),
                         "parameters": func.get("parameters").cloned().unwrap_or(json!({})),
+                        // Left out, it is on here and off in chat/completions,
+                        // and the model fills in every optional argument.
+                        "strict": func.get("strict").and_then(Value::as_bool).unwrap_or(false),
                     }))
                 })
                 .collect();
@@ -1214,7 +1219,9 @@ fn gemini_tools(body: &Value, out: &mut Value) {
                 Some(json!({
                     "name": func.get("name").cloned().unwrap_or(Value::Null),
                     "description": func.get("description").cloned().unwrap_or(Value::Null),
-                    "parameters": func.get("parameters").cloned().unwrap_or(json!({})),
+                    // `parameters` takes only a part of JSON Schema: no
+                    // references, no list of types.
+                    "parametersJsonSchema": func.get("parameters").cloned().unwrap_or(json!({})),
                 }))
             })
             .collect();
@@ -1463,8 +1470,8 @@ impl UpstreamConverter for GoogleGenerateContentConverter {
     }
 }
 
-/// Anthropic requires a `max_tokens`; chat/completions may omit it.
-const ANTHROPIC_DEFAULT_MAX_TOKENS: i64 = 4096;
+/// Room for the answer beside a thinking budget that would leave none.
+const ANTHROPIC_ANSWER_TOKENS: i64 = 4096;
 
 /// Fronts Anthropic's `/v1/messages` API. Auth is `x-api-key` plus a fixed
 /// `anthropic-version` header. The registered provider `base_url` should include
@@ -1603,30 +1610,6 @@ fn push_merged(messages: &mut Vec<Value>, role: &str, blocks: Vec<Value>) {
     messages.push(json!({"role": role, "content": blocks}));
 }
 
-/// Claude models that reject `temperature`/`top_p`/`top_k` with a 400.
-fn anthropic_rejects_sampling(model: &str) -> bool {
-    const PREFIXES: &[&str] = &[
-        "claude-opus-4-7",
-        "claude-opus-4-8",
-        "claude-opus-5",
-        "claude-sonnet-5",
-        "claude-fable-",
-        "claude-mythos-",
-    ];
-    PREFIXES.iter().any(|p| model.starts_with(p))
-}
-
-/// Claude models that reject forced `tool_choice` (`any` / named `tool`).
-fn anthropic_rejects_forced_tool_choice(model: &str) -> bool {
-    const PREFIXES: &[&str] = &[
-        "claude-opus-5-5",
-        "claude-fable-5-1",
-        "claude-fable-5-2",
-        "claude-mythos-5-1",
-    ];
-    PREFIXES.iter().any(|p| model.starts_with(p))
-}
-
 impl UpstreamConverter for AnthropicMessagesConverter {
     fn cache_capability(&self) -> CacheCapability {
         CacheCapability::for_api_type(Some("anthropic"))
@@ -1649,31 +1632,39 @@ impl UpstreamConverter for AnthropicMessagesConverter {
         if let Some(model) = body.get("model") {
             out["model"] = model.clone();
         }
+        let model_id = body.get("model").and_then(|m| m.as_str()).unwrap_or("");
         let mut max_tokens = body
             .get("max_tokens")
             .or_else(|| body.get("max_completion_tokens"))
             .and_then(|v| v.as_i64())
-            .unwrap_or(ANTHROPIC_DEFAULT_MAX_TOKENS);
-        // Extended thinking only on an explicit effort. Anthropic requires
-        // `max_tokens` above the budget and rejects sampling parameters with it.
-        let thinking_budget: Option<i64> =
-            match body.get("reasoning_effort").and_then(|e| e.as_str()) {
-                Some("low") => Some(1024),
-                Some("medium") => Some(4096),
-                Some("high") => Some(8192),
-                _ => None,
-            };
-        if let Some(budget) = thinking_budget {
-            if max_tokens <= budget {
-                max_tokens = budget + ANTHROPIC_DEFAULT_MAX_TOKENS;
+            .unwrap_or_else(|| claude_models::reply_limit(model_id));
+        // Thinking is asked for only on an explicit effort.
+        let effort = body.get("reasoning_effort").and_then(|e| e.as_str()).unwrap_or("");
+        let must_call = body
+            .get("tool_choice")
+            .is_some_and(|choice| choice == "required" || choice.is_object());
+        match claude_models::thinking(model_id, effort) {
+            Some(Thinking::Adaptive { effort, ask_to_show }) => {
+                out["thinking"] = json!({"type": "adaptive"});
+                if ask_to_show {
+                    out["thinking"]["display"] = json!("summarized");
+                }
+                out["output_config"] = json!({"effort": effort});
             }
-            out["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
+            // Refused next to a call the model has to make, which is what the
+            // request is for then.
+            Some(Thinking::Budget(budget)) if !must_call => {
+                // Refused as well unless `max_tokens` is above it.
+                if max_tokens <= budget {
+                    max_tokens = budget + ANTHROPIC_ANSWER_TOKENS;
+                }
+                out["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
+            }
+            _ => {}
         }
         out["max_tokens"] = json!(max_tokens);
-        // Newer Claude models reject sampling parameters with a 400, so they are
-        // forwarded only to models that still accept them.
-        let model_id = body.get("model").and_then(|m| m.as_str()).unwrap_or("");
-        let sampling_ok = !anthropic_rejects_sampling(model_id) && thinking_budget.is_none();
+        // The older models take these only while they do not think.
+        let sampling_ok = claude_models::takes_sampling(model_id) && out.get("thinking").is_none();
         for key in ["temperature", "top_p", "top_k", "stream"] {
             if key != "stream" && !sampling_ok {
                 continue;
@@ -1806,7 +1797,7 @@ impl UpstreamConverter for AnthropicMessagesConverter {
         if let Some(tc) = body.get("tool_choice") {
             // Forced tool use returns a 400 on these models; the prompt already
             // names the tool, so fall back to `auto`.
-            let no_forced = anthropic_rejects_forced_tool_choice(model_id);
+            let no_forced = !claude_models::can_be_made_to_call(model_id);
             out["tool_choice"] = match tc.as_str() {
                 Some("none") => json!({"type": "none"}),
                 Some("auto") => json!({"type": "auto"}),
@@ -2427,7 +2418,7 @@ mod openai_responses_tests {
         let out = conv().convert_request(&body);
         assert_eq!(
             out["tools"],
-            json!([{"type": "function", "name": "getw", "description": "d", "parameters": {"type": "object"}}])
+            json!([{"type": "function", "name": "getw", "description": "d", "parameters": {"type": "object"}, "strict": false}])
         );
         let input = out["input"].as_array().unwrap();
         assert_eq!(input[0], json!({"role": "user", "content": "weather?"}));
@@ -2845,7 +2836,7 @@ mod google_generate_content_tests {
         );
         assert_eq!(
             out["tools"],
-            json!([{"functionDeclarations": [{"name": "getw", "description": "d", "parameters": {"type": "object"}}]}])
+            json!([{"functionDeclarations": [{"name": "getw", "description": "d", "parametersJsonSchema": {"type": "object"}}]}])
         );
         assert_eq!(
             out["toolConfig"],
@@ -3357,7 +3348,7 @@ mod anthropic_messages_tests {
             out["system"],
             json!([{"type": "text", "text": "be brief", "cache_control": {"type": "ephemeral"}}])
         );
-        assert_eq!(out["max_tokens"], json!(ANTHROPIC_DEFAULT_MAX_TOKENS));
+        assert_eq!(out["max_tokens"], json!(32_000));
         assert_eq!(
             out["messages"],
             json!([{"role": "user", "content": [
@@ -3696,16 +3687,48 @@ mod anthropic_messages_tests {
         assert!(out.get("top_p").is_none());
         assert_eq!(out["stream"], json!(true));
 
-        let older = json!({"model": "claude-sonnet-4-6", "messages": [], "temperature": 0.7});
-        assert_eq!(conv().convert_request(&older)["temperature"], json!(0.7));
+        for model in ["claude-haiku-5-5", "claude-sonnet-5-6", "us.anthropic.claude-opus-4-7"] {
+            let newer = json!({"model": model, "messages": [], "temperature": 0.7});
+            assert!(conv().convert_request(&newer).get("temperature").is_none(), "{model}");
+        }
+        for model in ["claude-sonnet-4-6", "MiniMax-M2.7"] {
+            let older = json!({"model": model, "messages": [], "temperature": 0.7});
+            assert_eq!(conv().convert_request(&older)["temperature"], json!(0.7), "{model}");
+        }
     }
 
     #[test]
     fn request_softens_forced_tool_choice_for_models_that_reject_it() {
         for tc in [json!("required"), json!({"type": "function", "function": {"name": "todo"}})] {
-            let body = json!({"model": "claude-opus-5-5", "messages": [], "tool_choice": tc});
-            assert_eq!(conv().convert_request(&body)["tool_choice"], json!({"type": "auto"}));
+            for model in ["claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-mythos-5-2"] {
+                let body = json!({"model": model, "messages": [], "tool_choice": tc});
+                assert_eq!(conv().convert_request(&body)["tool_choice"], json!({"type": "auto"}), "{model}");
+            }
         }
+    }
+
+    /// A budget to think with and a call that has to be made are refused
+    /// together. The call is what the request is for.
+    #[test]
+    fn a_forced_call_goes_without_a_thinking_budget() {
+        let asked = |model: &str, choice: Value| {
+            conv().convert_request(&json!({
+                "model": model,
+                "messages": [],
+                "reasoning_effort": "medium",
+                "tool_choice": choice
+            }))
+        };
+        let todo = json!({"type": "function", "function": {"name": "todo"}});
+        let out = asked("claude-haiku-4-5", todo.clone());
+        assert_eq!(out["tool_choice"], json!({"type": "tool", "name": "todo"}));
+        assert!(out.get("thinking").is_none());
+        assert_eq!(asked("claude-haiku-4-5", json!("auto"))["thinking"]["budget_tokens"], json!(4096));
+
+        // These go together.
+        let out = asked("claude-haiku-5-5", todo);
+        assert_eq!(out["tool_choice"], json!({"type": "tool", "name": "todo"}));
+        assert_eq!(out["thinking"]["type"], json!("adaptive"));
     }
 
     #[test]
@@ -3866,7 +3889,7 @@ mod anthropic_messages_tests {
     #[test]
     fn anthropic_thinking_budget_and_sampling_removed() {
         let body = json!({
-            "model": "claude-sonnet-4-6",
+            "model": "claude-sonnet-4-5",
             "messages": [{"role": "user", "content": "hi"}],
             "max_tokens": 2000,
             "reasoning_effort": "high",
@@ -3892,11 +3915,59 @@ mod anthropic_messages_tests {
             json!({"type": "auto", "disable_parallel_tool_use": true})
         );
 
-        let plain = json!({"model": "claude-sonnet-4-6", "messages": [], "top_k": 40});
+        let plain = json!({"model": "claude-sonnet-4-5", "messages": [], "top_k": 40});
         let out = conv().convert_request(&plain);
         assert!(out.get("thinking").is_none());
         assert_eq!(out["top_k"], json!(40));
-        assert_eq!(out["max_tokens"], json!(ANTHROPIC_DEFAULT_MAX_TOKENS));
+        assert_eq!(out["max_tokens"], json!(64_000));
+    }
+
+    /// Asked with a budget, every model from 4.7 on refuses the request.
+    #[test]
+    fn newer_models_size_their_own_thinking() {
+        let asked = |model: &str, effort: &str| {
+            conv().convert_request(&json!({
+                "model": model,
+                "messages": [{"role": "user", "content": "hi"}],
+                "reasoning_effort": effort,
+                "temperature": 0.5
+            }))
+        };
+        let shown = json!({"type": "adaptive", "display": "summarized"});
+        for (model, effort, thinking, level) in [
+            ("claude-opus-5-6", "medium", shown.clone(), "medium"),
+            ("claude-haiku-5-5", "minimal", shown.clone(), "low"),
+            ("anthropic/claude-opus-4.7", "xhigh", shown.clone(), "xhigh"),
+            ("claude-fable-5-2", "max", shown, "max"),
+            // It shows its thoughts by itself, and knows no `xhigh`.
+            ("claude-sonnet-4-6", "xhigh", json!({"type": "adaptive"}), "high"),
+        ] {
+            let out = asked(model, effort);
+            assert_eq!(out["thinking"], thinking, "{model}");
+            assert_eq!(out["output_config"], json!({"effort": level}), "{model}");
+            assert_eq!(out["max_tokens"], json!(128_000), "{model}");
+            assert!(out.get("temperature").is_none(), "{model}");
+        }
+        // Left to the model where nobody chose.
+        let out = conv().convert_request(&json!({"model": "claude-opus-5-6", "messages": []}));
+        assert!(out.get("thinking").is_none() && out.get("output_config").is_none());
+    }
+
+    #[test]
+    fn older_models_get_a_budget_for_every_effort() {
+        for (effort, budget) in
+            [("minimal", 1024), ("low", 1024), ("medium", 4096), ("high", 8192), ("xhigh", 16_384), ("max", 16_384)]
+        {
+            for model in ["claude-haiku-4-5-20251001", "MiniMax-M2.7"] {
+                let body = json!({"model": model, "messages": [], "reasoning_effort": effort});
+                let out = conv().convert_request(&body);
+                assert_eq!(out["thinking"], json!({"type": "enabled", "budget_tokens": budget}), "{effort}");
+                assert!(out.get("output_config").is_none());
+            }
+        }
+        // Before 3.7 they do not think, whoever asks.
+        let body = json!({"model": "claude-3-5-haiku-20241022", "messages": [], "reasoning_effort": "high"});
+        assert!(conv().convert_request(&body).get("thinking").is_none());
     }
 
     #[test]

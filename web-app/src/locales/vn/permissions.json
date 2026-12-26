@@ -337,10 +337,7 @@
     "discardLabel": "Xóa: {{summary}}"
   },
   "toast": {
-    "trustFailed": "Không thể ghi nhớ máy chủ đó",
-    "cancelledOne": "Phê duyệt cho {{names}} đã bị hủy",
-    "cancelledMany": "{{count}} phê duyệt ({{names}}) đã bị hủy",
-    "cancelledDescription": "Cuộc trò chuyện đã được rời đi trước khi bạn trả lời. Hãy gửi lại yêu cầu để thử lại."
+    "trustFailed": "Không thể ghi nhớ máy chủ đó"
   },
   "desktopOnly": "Chỉ có trong ứng dụng Flint dành cho máy tính.",
   "folderAccess": {

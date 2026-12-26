@@ -90,6 +90,29 @@ describe('CampaignBoard', () => {
     vi.spyOn(useCampaignStore.getState(), 'refresh').mockResolvedValue()
   })
 
+  // It said "Working" and "Starts as soon as there is room", for ever where the
+  // conversation that asked had been interrupted, and nothing about the approval.
+  it('says that a plan waits for the approval, and where that is given', () => {
+    show(campaign([task('a'), task('b', { dependsOn: ['a'] })], { status: 'planned' }))
+    expect(screen.getByTestId('campaign-headline')).toHaveTextContent('Waiting for your approval')
+    expect(screen.getByTestId('campaign-plan-waits')).toHaveTextContent('press “Continue” there')
+    expect(screen.getByTestId('campaign-task-a')).toHaveTextContent('Starts once you have approved the plan.')
+    expect(screen.getByTestId('campaign-task-a')).not.toHaveTextContent('Starts soon')
+    expect(screen.getByTestId('campaign-task-b')).toHaveTextContent('Waiting for Task a')
+    expect(screen.getByTestId('campaign-primary')).toHaveTextContent('Open coordinator')
+  })
+
+  it('says that the changes wait to be applied', () => {
+    show(campaign([task('a', { status: 'merged' })], { status: 'merging', proposalId: 'p1' }))
+    expect(screen.getByTestId('campaign-headline')).toHaveTextContent('Waiting for the changes to be applied')
+  })
+
+  it('shows no word of an approval once the plan runs', () => {
+    show(campaign([task('a')], { status: 'running' }))
+    expect(screen.queryByTestId('campaign-plan-waits')).toBeNull()
+    expect(screen.getByTestId('campaign-task-a')).toHaveTextContent('Starts soon')
+  })
+
   it('leads with a plain sentence, a progress bar and one button', () => {
     show(
       campaign([

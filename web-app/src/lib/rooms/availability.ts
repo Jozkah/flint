@@ -6,6 +6,7 @@ import { rt } from './text'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { isProviderUsable, providerNeedsCredential } from '@/lib/providerReadiness'
 import { knownContextWindow } from '@/lib/knownContextWindow'
+import { toolsRefused } from '@/lib/model/refusedTools'
 import { FALLBACK_CONTEXT_WINDOW } from './context'
 import type {
   Participant,
@@ -69,8 +70,13 @@ export function contextWindowFor(ref: RoomModelRef, lookup: ProviderLookup): num
   return knownWindowFor(ref, lookup) ?? FALLBACK_CONTEXT_WINDOW
 }
 
+/** Whether the next turn on this model may have tools: also not where its server refuses them. */
 export function modelSupportsTools(ref: RoomModelRef, lookup: ProviderLookup): boolean {
-  return resolveModel(ref, lookup).model?.capabilities?.includes('tools') ?? false
+  const { model, provider } = resolveModel(ref, lookup)
+  return (
+    !!model?.capabilities?.includes('tools') &&
+    !toolsRefused({ baseUrl: provider?.base_url, modelId: ref.id })
+  )
 }
 
 /**

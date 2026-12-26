@@ -14,13 +14,24 @@
  * offered, and a tool the user turned off is absent either way. Subagents are
  * not narrowed by this (`coworkChildTools`), so delegation loses nothing.
  *
+ * On a small window the core set is itself too much: with the instructions it
+ * is about 14K tokens, so a model running in 16K was refused a few steps in.
+ * There the groups marked `heldIn` wait behind `enable_tools` too, and so does a
+ * group the request calls for when it has no room (`toolRoom.ts`). A subagent has
+ * no `enable_tools`: on a small window it starts with the core set, what its task
+ * calls for and what the run itself works with.
+ *
  * The advertised set is frozen for a run (a change to the tool JSON discards
  * the prompt prefix on each of its many prefills), so groups are decided once
  * when the run starts. `enable_tools` is the one deliberate exception: it
  * appends a group after the frozen tools, costs one re-prefill, and says so.
  */
 import { jsonSchema, type Tool } from 'ai'
+import { isAppNote } from '@/lib/appNotes'
+import { estimateToolSchemaTokens } from '@/lib/context-manager'
 import { SESSION_MESSAGING_TOOL_NAMES } from '@/lib/sessionMessagingTools'
+import { smallWindowOf, type SmallContextMode, type SmallWindow } from '@/lib/smallContext'
+import { groupsThatFit, roomForTools } from '@/lib/toolRoom'
 
 export type ToolGroupId =
   | 'browser'
@@ -32,6 +43,16 @@ export type ToolGroupId =
   | 'devops'
   | 'repo'
   | 'extras'
+  | 'subagents'
+  | 'sessions'
+  | 'campaign'
+  | 'git'
+  | 'memory'
+  | 'widgets'
+  | 'web'
+  | 'access'
+  | 'todo'
+  | 'skills'
 
 type GroupSpec = {
   /** Exact tool names. */
@@ -42,7 +63,14 @@ type GroupSpec = {
   subject: string
   /** An opening message or earlier user turn that mentions the subject. */
   trigger: RegExp
+  /** Part of the core set: held back only where the model's window is this small. */
+  heldIn?: SmallWindow
 }
+
+const TEAM_TRIGGER =
+  /\b(teams?|agents?|subagents?|swarm|parallel|delegat\w*|crew|fan.?out|reviewers?)\b/i
+const REPO_TRIGGER =
+  /\b(git|github|repos?|repository|branch(es)?|commits?|diff|clone|pull request|prs?|merge|rebase)\b/i
 
 export const TOOL_GROUPS: Readonly<Record<ToolGroupId, GroupSpec>> = {
   browser: {
@@ -75,14 +103,14 @@ export const TOOL_GROUPS: Readonly<Record<ToolGroupId, GroupSpec>> = {
   team: {
     tools: ['team'],
     subject: 'run several subagents as a declared set with dependencies',
-    trigger:
-      /\b(teams?|agents?|subagents?|swarm|parallel|delegat\w*|crew|fan.?out|reviewers?)\b/i,
+    trigger: TEAM_TRIGGER,
   },
   messaging: {
     tools: [...SESSION_MESSAGING_TOOL_NAMES],
     subject: 'message, list, wait on or stop other sessions',
+    // "tell me" is how most requests end, and asks for no other session.
     trigger:
-      /\b(messages?|messaging|sessions?|other (chats?|conversations?)|conversations?|repl(y|ies)|inbox|tell|send)\b/i,
+      /\b(messages?|messaging|sessions?|other (chats?|conversations?)|conversations?|repl(y|ies)|inbox|tell(?!\s+(me|us)\b)|send)\b/i,
   },
   host: {
     tools: [
@@ -105,13 +133,76 @@ export const TOOL_GROUPS: Readonly<Record<ToolGroupId, GroupSpec>> = {
   repo: {
     tools: ['git_inspect', 'git_clone'],
     subject: 'inspect or clone a git repository',
-    trigger:
-      /\b(git|github|repos?|repository|branch(es)?|commits?|diff|clone|pull request|prs?|merge|rebase)\b/i,
+    trigger: REPO_TRIGGER,
   },
   extras: {
     tools: ['screenshot', 'open_in_browser', 'list_plugins', 'memory_propose', 'skill_write'],
     subject: 'render a page, open in browser, list plugins, propose memory, write a skill',
     trigger: /\b(screenshots?|preview|plugins?|propose|skills?|remember|memory)\b/i,
+  },
+  subagents: {
+    tools: ['task', 'await_task', 'task_status', 'cancel_task', 'answer_subagent', 'workflow'],
+    subject: 'give part of the work to subagents, run a saved workflow',
+    trigger: new RegExp(`${TEAM_TRIGGER.source}|\\bworkflows?\\b`, 'i'),
+    heldIn: 'small',
+  },
+  sessions: {
+    tools: ['spawn_session', 'chat_read'],
+    subject: 'start another session, read an earlier chat',
+    trigger: /\b(sessions?|chats?|conversations?)\b/i,
+    heldIn: 'small',
+  },
+  campaign: {
+    tools: [],
+    prefix: 'campaign_',
+    subject: 'split a large job into tasks that run in sessions of their own',
+    trigger: /\bcampaigns?\b|\bcampaign_/i,
+    heldIn: 'small',
+  },
+  git: {
+    tools: ['git', 'enter_worktree', 'exit_worktree'],
+    subject: 'commit, branch, push, open a pull request, work in a worktree',
+    trigger: new RegExp(`${REPO_TRIGGER.source}|\\b(push|worktrees?)\\b`, 'i'),
+    heldIn: 'small',
+  },
+  memory: {
+    tools: ['memory_write', 'memory_list', 'memory_read'],
+    subject: 'remember facts across sessions, read what was remembered',
+    trigger: /\b(remember|forget|memor(y|ies)|notes?)\b/i,
+    heldIn: 'small',
+  },
+  widgets: {
+    tools: ['show_widget', 'visualize_read_me', 'image_search'],
+    subject: 'draw a chart, diagram or small app in the reply; find pictures',
+    trigger:
+      /\b(widgets?|charts?|graphs?|plots?|diagrams?|visuali[sz]\w*|dashboards?|images?|pictures?|photos?)\b/i,
+    heldIn: 'small',
+  },
+  web: {
+    tools: ['web_search', 'web_fetch'],
+    subject: 'search the web, read a page',
+    trigger:
+      /\b(web|internet|online|google|search|look(ing)? up|news|latest|current(ly)?|today|prices?|weather|https?|www|urls?|links?|web ?sites?|articles?|docs|documentation)\b/i,
+    heldIn: 'tiny',
+  },
+  access: {
+    tools: ['request_access'],
+    subject: 'ask the user to open a folder or file outside your workspace',
+    // A path of its own: `C:\work`, `/home/me`, `~/notes`.
+    trigger: /(^|[\s"'`(])([a-z]:[\\/]|~[\\/]|\/(home|users|mnt|opt|etc|var|tmp)\/)/im,
+    heldIn: 'tiny',
+  },
+  todo: {
+    tools: ['todo'],
+    subject: 'keep a list of the steps of long work',
+    trigger: /\b(to-?do list|checklist)\b/i,
+    heldIn: 'tiny',
+  },
+  skills: {
+    tools: ['skill_read', 'skill_list'],
+    subject: 'list the installed skills and read their instructions',
+    trigger: /\bskills?\b/i,
+    heldIn: 'tiny',
   },
 }
 
@@ -134,7 +225,7 @@ export function groupOf(name: string): ToolGroupId | undefined {
 }
 
 type PartLike = { type?: string; text?: string; toolName?: string }
-type MessageLike = { role?: string; parts?: PartLike[] }
+type MessageLike = { role: string; parts?: PartLike[]; metadata?: unknown }
 
 function calledToolNames(m: MessageLike): string[] {
   const out: string[] = []
@@ -178,6 +269,15 @@ function enabledGroups(history: readonly MessageLike[]): Set<ToolGroupId | undef
   return out
 }
 
+/** Groups the session called a tool of, or opened with `enable_tools`. */
+export function groupsInUse(history: readonly MessageLike[]): ToolGroupId[] {
+  const used = new Set([
+    ...history.flatMap(calledToolNames).map((n) => groupOf(n)),
+    ...enabledGroups(history),
+  ])
+  return GROUP_IDS.filter((id) => used.has(id))
+}
+
 /**
  * The groups this run starts with.
  *
@@ -192,14 +292,11 @@ export function groupsToOffer(input: OfferInput): ToolGroupId[] {
   const userText = [
     input.text,
     ...history
-      .filter((m) => m.role === 'user')
+      .filter((m) => m.role === 'user' && !isAppNote(m))
       .flatMap((m) => (m.parts ?? []).map((p) => (p.type === 'text' ? (p.text ?? '') : ''))),
     input.skillText ?? '',
   ].join('\n')
-  const used = new Set([
-    ...history.flatMap(calledToolNames).map((n) => groupOf(n)),
-    ...enabledGroups(history),
-  ])
+  const used = new Set(groupsInUse(history))
   // A request that names a tool outright ("run the tests with host_build")
   // gets its group (RQA-006): `\bbuild\b` does not match inside `host_build`,
   // so the model was told the tool did not exist.
@@ -222,21 +319,63 @@ export type SplitTools<T> = {
   heldGroups: ToolGroupId[]
 }
 
+/** What a small window holds back beyond the specialist groups. */
+export type SmallWindowRules = {
+  level: SmallWindow
+  /** Tokens there are for tools: of the offered groups only those that fit are advertised. */
+  room?: number
+  /** Groups the session works with: the last to wait where there is no room for all. */
+  inUse?: readonly ToolGroupId[]
+}
+
+/** The rules for a window of `window` tokens, `prompt` of them instructions; none where it is not small. */
+export function smallWindowRules(
+  mode: SmallContextMode,
+  window: number | null | undefined,
+  prompt: number,
+  inUse?: readonly ToolGroupId[]
+): SmallWindowRules | undefined {
+  const level = smallWindowOf(mode, window)
+  if (!level) return undefined
+  return { level, inUse, ...(window ? { room: roomForTools(window, prompt) } : {}) }
+}
+
 /**
  * Split a built tool set into what a run advertises and what it holds back.
- * `offer` undefined means lean is off: everything is advertised.
+ * `offer` undefined means lean is off: everything is advertised. On a small
+ * window the groups marked `heldIn` are held back as well.
  */
 export function splitToolGroups<T>(
   tools: Record<string, T>,
-  offer: ReadonlySet<ToolGroupId> | undefined
+  offer: ReadonlySet<ToolGroupId> | undefined,
+  small?: SmallWindowRules
 ): SplitTools<T> {
   if (!offer) return { lean: tools, held: {}, heldGroups: [] }
+  /** The group of a tool that can wait in this window; none for a core tool. */
+  const waiting = (name: string) => {
+    const id = groupOf(name)
+    const from = id && TOOL_GROUPS[id].heldIn
+    return !from || from === small?.level || small?.level === 'tiny' ? id : undefined
+  }
+  let offered = offer
+  if (small?.room !== undefined) {
+    let room = small.room
+    const sizes = new Map<ToolGroupId, number>()
+    for (const [name, tool] of Object.entries(tools)) {
+      const id = waiting(name)
+      const size = estimateToolSchemaTokens({ [name]: tool })
+      if (!id) room -= size
+      else if (offer.has(id)) sizes.set(id, (sizes.get(id) ?? 0) + size)
+    }
+    // What the session works with is the last to wait.
+    offered = groupsThatFit(sizes, room, (id) => Number(!!small.inUse?.includes(id)))
+  }
   const lean: Record<string, T> = {}
   const held: Record<string, T> = {}
   const heldGroups = new Set<ToolGroupId>()
   for (const [name, tool] of Object.entries(tools)) {
-    const group = groupOf(name)
-    if (group && !offer.has(group)) {
+    const group = waiting(name)
+    if (group && !offered.has(group)) {
       held[name] = tool
       heldGroups.add(group)
     } else {

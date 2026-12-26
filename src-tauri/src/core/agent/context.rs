@@ -462,30 +462,32 @@ fn runtime_environment_block(project_root: &Path, scratch: Option<&Path>) -> Str
     let now = Local::now();
     let date = now.format("%Y-%m-%d").to_string();
 
+    // Only a confined run has a scratch (see `run_prompt_blocks`). What its
+    // sandbox can run, where that is not the host's own answer (AppContainer
+    // only; `None` everywhere else).
+    let toolchains =
+        scratch.and_then(|_| tauri_plugin_agent_tools::tools::host_tools::probe_toolchains());
     // The shell the `bash` tool actually runs, not the login shell: on Windows
-    // `COMSPEC` names cmd.exe while the tool runs Git Bash.
+    // `COMSPEC` names cmd.exe while the tool runs Git Bash, or Windows
+    // PowerShell in an AppContainer, whatever the unconfined preference is.
+    let mut shell_notes = String::new();
     let shell = {
         use tauri_plugin_agent_tools::tools::proc::{self, ShellFlavor};
-        let config = proc::shell();
+        let confined = toolchains.as_ref().and_then(|_| proc::appcontainer_shell());
+        let config = confined.unwrap_or_else(|| proc::shell().clone());
         let syntax = match config.flavor {
             ShellFlavor::Posix => "POSIX syntax",
             ShellFlavor::PowerShell => "PowerShell syntax",
             ShellFlavor::Cmd => "cmd.exe syntax",
         };
-        format!("{}` ({syntax})", display_path(&config.program))
+        if config.flavor == ShellFlavor::PowerShell {
+            shell_notes.push('\n');
+            shell_notes.push_str(proc::POWERSHELL_SYNTAX_NOTE);
+        }
+        // Said, because the tools' own descriptions speak of a sandboxed `bash`.
+        let open = if scratch.is_none() { ", no sandbox" } else { "" };
+        format!("{}` ({syntax}{open})", display_path(&config.program))
     };
-    // What the sandbox can run, where that is not the host's own answer
-    // (AppContainer only; `None` everywhere else). An AppContainer shell is
-    // always Windows PowerShell, whatever the unconfined preference is.
-    let toolchains = tauri_plugin_agent_tools::tools::host_tools::probe_toolchains();
-    let powershell = toolchains.is_some()
-        || tauri_plugin_agent_tools::tools::proc::shell().flavor
-            == tauri_plugin_agent_tools::tools::proc::ShellFlavor::PowerShell;
-    let mut shell_notes = String::new();
-    if powershell {
-        shell_notes.push('\n');
-        shell_notes.push_str(tauri_plugin_agent_tools::tools::proc::POWERSHELL_SYNTAX_NOTE);
-    }
     if let Some(report) = &toolchains {
         shell_notes.push('\n');
         shell_notes.push_str(&toolchain_line(&report.runnable, &report.unavailable));
@@ -2019,6 +2021,37 @@ We build with make.")
         // Must reference actual compile-time constants.
         assert!(block.contains(std::env::consts::OS));
         assert!(block.contains(std::env::consts::ARCH));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The terminal agent's commands are not confined unless asked to be. Told
+    /// that Python and Git cannot run in its sandbox, a model took a host tool
+    /// that asks for approval, or gave up.
+    #[test]
+    fn a_run_without_a_sandbox_is_not_told_of_one() {
+        use tauri_plugin_agent_tools::tools::proc;
+        let root = scratch_project("env-unconfined");
+        std::fs::create_dir_all(&root).unwrap();
+        let block = runtime_environment_block(&root, None);
+        assert!(!block.contains("Sandbox programs") && !block.contains("scratch home"), "{block}");
+        assert!(block.contains(" syntax, no sandbox)"), "{block}");
+        let powershell = proc::shell().flavor == proc::ShellFlavor::PowerShell;
+        assert_eq!(block.contains("PowerShell 5.1 syntax"), powershell, "{block}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Git Bash cannot start in an AppContainer, installed or not.
+    #[test]
+    fn a_confined_run_is_told_which_shell_it_gets() {
+        let root = scratch_project("env-confined");
+        std::fs::create_dir_all(&root).unwrap();
+        let block = runtime_environment_block(&root, Some(&root.join("agent-scratch")));
+        if tauri_plugin_agent_tools::tools::host_tools::probe_toolchains().is_some() {
+            assert!(!block.contains("POSIX") && !block.contains("bash.exe"), "{block}");
+            // PowerShell 7 where it is installed.
+            assert!(["powershell.exe", "pwsh.exe"].iter().any(|exe| block.contains(&format!("{exe}` (PowerShell syntax)"))), "{block}");
+            assert!(block.contains("PowerShell 5.1 syntax") && block.contains("Sandbox programs:"), "{block}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

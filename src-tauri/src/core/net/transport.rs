@@ -183,7 +183,10 @@ fn client_for(host: &str, port: u16) -> Result<Client, String> {
 }
 
 /// Longest a remote server may send nothing before the request is abandoned.
-const REMOTE_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+/// Longer than the app's own limit on a silent stream (`STREAM_IDLE_TIMEOUT_MS`
+/// in `web-app/src/lib/streamIdle.ts`), which ends the reply with words the
+/// person can use; here it is only a connection that failed.
+const REMOTE_IDLE_TIMEOUT: Duration = Duration::from_secs(11 * 60);
 
 /// Total time allowed for a non-streaming request to a remote server when the
 /// caller set none.
@@ -537,7 +540,7 @@ fn capture_snapshot_into(req: &ProviderRequest, data_folder: &std::path::Path) -
                 req.url
             ),
             Unattributed::Lost => log::warn!(
-                "prompt snapshot: a dispatch to {} carried part of its identity but no session;                  the x-jan-session header did not survive the fetch chain",
+                "prompt snapshot: a dispatch to {} carried part of its identity but no session; the x-jan-session header did not survive the fetch chain",
                 req.url
             ),
         }
@@ -1057,6 +1060,20 @@ mod tests {
     }
 
     use super::*;
+
+    /// The app ends a silent stream itself, with words the person can use. Were
+    /// this limit the shorter one, a model still thinking would be cut off by it
+    /// first, as a connection that dropped.
+    #[test]
+    fn a_silent_stream_is_the_apps_to_end() {
+        let source = include_str!("../../../../web-app/src/lib/streamIdle.ts");
+        let minutes: u64 = source
+            .split_once("STREAM_IDLE_TIMEOUT_MS = ")
+            .and_then(|(_, rest)| rest.split_once(" * 60_000"))
+            .and_then(|(minutes, _)| minutes.trim().parse().ok())
+            .expect("the app's limit, in minutes");
+        assert!(REMOTE_IDLE_TIMEOUT > Duration::from_secs(minutes * 60), "{minutes} min");
+    }
 
     /// A server whose certificate is not trusted is refused by default and
     /// reachable once the user allows invalid certificates for that endpoint,

@@ -209,6 +209,51 @@ pub fn classify(command: &str, output: &str, flavor: ShellFlavor) -> FailureClas
     FailureClass::Other
 }
 
+/// `out` without `denied`, the system's words for a refusal, where they come from the
+/// start file that npm writes for a program: it sends the output of one `goto` to
+/// NUL, which some machines refuse to the sandbox, and runs the program all the same.
+///
+/// Only as the first word of a script or of `npx`, where neither a command of cmd's
+/// own nor the program can have said it, and not where nothing came after it in a
+/// command that failed: that program was not started.
+pub fn without_start_file_denials(command: &str, out: &str, denied: &str) -> String {
+    let lines: Vec<&str> = out.split('\n').collect();
+    let own_words = |line: &str| {
+        let line = line.trim();
+        !line.is_empty() && line != denied && !NOT_OF_THE_PROGRAM.iter().any(|start| line.starts_with(start))
+    };
+    let failed = !out.trim_end().ends_with("[exit 0]");
+    // Until the first line of its output, a package runner speaks for the program.
+    let mut starts = command.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| PACKAGE_RUNNERS.contains(&word));
+    let mut kept = Vec::with_capacity(lines.len());
+    for (at, line) in lines.iter().enumerate() {
+        let said = line.trim();
+        if said == denied && starts && (!failed || lines[at + 1..].iter().any(|later| own_words(later))) {
+            continue;
+        }
+        if !said.is_empty() {
+            let script = said.strip_prefix("> ").or_else(|| said.strip_prefix("$ "));
+            starts = script.is_some_and(|script| {
+                let first = script.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+                !CMD_COMMANDS.contains(&first.as_str())
+            });
+        }
+        kept.push(*line);
+    }
+    kept.join("\n")
+}
+
+const PACKAGE_RUNNERS: [&str; 5] = ["npm", "npx", "pnpm", "yarn", "bunx"];
+
+/// How the lines start that Flint and the package runners add to a program's output.
+const NOT_OF_THE_PROGRAM: [&str; 6] = ["[exit", "[sandbox", "npm error", "npm ERR!", "error Command", "info Visit"];
+
+/// Commands of cmd itself that can be refused.
+const CMD_COMMANDS: [&str; 18] = [
+    "call", "cd", "chdir", "copy", "del", "echo", "erase", "for", "if", "md", "mkdir", "mklink", "move", "rd", "ren",
+    "rename", "rmdir", "type",
+];
+
 /// A one-line identity for the shell, prefixed to non-POSIX output so the
 /// model writes the next command in the right syntax.
 pub fn shell_banner(flavor: ShellFlavor, description: &str) -> Option<String> {
@@ -291,6 +336,39 @@ mod tests {
             classify("cat /home/me/x", "cat: /home/me/x: Permission denied\n[exit 1]", ShellFlavor::Posix),
             FailureClass::FileAccessDenied
         );
+    }
+
+    /// npm's start file for `vitest` says it on this line and runs the program all
+    /// the same. A plain failing test was put down to the sandbox because of it.
+    #[test]
+    fn what_npms_start_files_say_about_nul_is_left_out() {
+        let clean = |command: &str, out: &str| without_start_file_denials(command, out, "Access is denied.");
+        let test = "\n> shop@1.0.0 test\n> vitest run\n\nAccess is denied.\n\n RUN  v5\n 1 failed\n[exit 1]";
+        assert_eq!(clean("npm test", test), test.replace("Access is denied.\n", ""));
+        assert_eq!(classify("npm test", &clean("npm test", test), ShellFlavor::PowerShell), FailureClass::Other);
+        // Two programs in one script, and one that has nothing to say.
+        let two = "> a@1 build\r\n> tsc -b && vite build\r\n\r\nAccess is denied.\r\nAccess is denied.\r\nbuilt\r\n[exit 0]";
+        assert!(!clean("cd x; npm run build", two).contains("denied"));
+        assert_eq!(clean("npm run check", "> a@1 check\n> tsc\n\nAccess is denied.\n[exit 0]"), "> a@1 check\n> tsc\n\n[exit 0]");
+        assert_eq!(clean("npx vitest run", "Access is denied.\n RUN  v5\n[exit 1]"), " RUN  v5\n[exit 1]");
+        assert_eq!(clean("yarn test", "$ jest\nAccess is denied.\nPASS\n[exit 0]"), "$ jest\nPASS\n[exit 0]");
+    }
+
+    #[test]
+    fn a_denial_that_ended_the_command_is_kept() {
+        for (command, out) in [
+            // What cmd's own commands say, and a program that could not be started.
+            ("npm run build", "> a@1 build\n> mkdir dist && vite build\n\nAccess is denied.\nnpm error code 1\n[exit 1]"),
+            ("npm run build", "> a@1 build\n> DEL old && vite build\n\nAccess is denied.\nbuilt\n[exit 0]"),
+            ("npm start", "> a@1 start\n> node server.js\n\nAccess is denied.\nnpm error code 1\nnpm error path x\n[exit 1]"),
+            ("npm start", "> a@1 start\n> node server.js\n\nAccess is denied.\n[exit 1]"),
+            // Later in the output it is the program's own, and so without npm.
+            ("npm test", "> a@1 test\n> jest\n\ncopying\nAccess is denied.\nPASS\n[exit 1]"),
+            ("npm test", "> a@1 test\n> jest\n\nopen x: Access is denied.\nPASS\n[exit 1]"),
+            ("cmd /c copy a b", "Access is denied.\n        0 file(s) copied.\n[exit 1]"),
+        ] {
+            assert_eq!(without_start_file_denials(command, out, "Access is denied."), out);
+        }
     }
 
     #[test]

@@ -135,6 +135,9 @@ describe('a campaign', () => {
   const c = { id: 'c', title: 'C', status: 'reviewing', gate: { passed: false, skipped: false, command: 'yarn test' }, tasks: [{ id: 't', title: 'T', status: 'merged', dependsOn: [], attempt: 1, sessionId: null, detail: '', verdict: null, files: null }] } as never
   it('says when the final check failed, instead of ready', () => {
     expect(headlineText(headlineOf(modelOf(c)))).toBe('Final checks failed: the work is merged but not verified')
+    const plan = { ...c, status: 'planned' as const }
+    expect(headlineText(headlineOf(modelOf(plan)))).toBe('Waiting for your approval')
+    expect(needsYou(plan)).toBe(true)
     expect(needsYou(c)).toBe(true)
   })
 })

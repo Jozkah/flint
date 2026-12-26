@@ -329,22 +329,24 @@
   },
   "rawToolCallNotice": "Araç çağrısı metin olarak üretildi. Hiçbir araç çalışmadı. Bu modelin araç desteğini kontrol edip tekrar deneyin.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} bu sunucuda aynı anda hem düşünüp hem araç kullanamıyor, bu yüzden araçlar açıkken düşünmeden yanıt veriyor.",
+    "littleCredit": "Bu sağlayıcıda kalan kredi, {{model}} modelinin yaklaşık {{tokens}} tokene kadar olan yanıtlarına yetiyor. Daha uzun yanıtlar yarıda kesilir.",
     "noUserMessage": "Bu sohbette yanıtlanacak bir kullanıcı mesajı yok. Bir mesaj ekleyin veya sorunuzu içeren bir turdan yeniden oluşturun.",
     "promptHooksStopped": "Tur, istem kancaları çalışırken durduruldu; bu yüzden istem gönderilmedi.",
     "reasoningLoop": "Aynı metin tekrarlandığı için akıl yürütme durduruldu. Farklı bir model veya daha düşük bir düşünme bütçesi deneyin.",
+    "replyLoop": "Yanıt, sürekli aynı metni tekrarladığı için durduruldu. Yeniden deneyin veya farklı bir model kullanın.",
     "serviceUnavailable": "Model hizmeti hazır değil veya hiçbir model ya da sağlayıcı seçilmedi.",
     "contextUsed": "({{total}} bağlam jetonunun {{used}} tanesi kullanıldı.)",
-    "imageOmitted": "(görsel atlandı: modelin görme yeteneği yok)"
+    "imageOmitted": "(görsel atlandı: modelin görme yeteneği yok)",
+    "toolLeftOut": "{{model}} bu sunucuda {{tool}} aracını kabul etmediğinden onsuz yanıt veriyor.",
+    "toolsLeftOut": "{{model}} bu sunucuda araç kabul etmediğinden araçsız yanıt veriyor."
   },
   "chainOfThought": {
     "fallbackTool": "tool"
   },
   "turnRecovery": {
     "restarting": "Model motoru durdu. Model yeniden yükleniyor…",
-    "retrying": "Model yeniden yüklendi. Mesajınız yeniden gönderiliyor…",
-    "recovered": "Kurtarıldı: model motoru durmuştu, yeniden başlatıldı ve mesajınız yanıtlandı.",
-    "retryFailed": "Model motoru yine durdu. Flint bir kez yeniden denedi; tekrar denemek için Yeniden oluştur'u kullanın.",
-    "restartFailed": "Model otomatik olarak yeniden yüklenemedi. Yeniden oluştur'u kullanın veya modeli yeniden seçin."
+    "retryFailed": "Model motoru yine durdu. Flint bir kez yeniden denedi; tekrar denemek için Yeniden oluştur'u kullanın."
   },
   "guest": {
     "share": "Misafirle paylaş",

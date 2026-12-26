@@ -2385,7 +2385,12 @@ fn main() {
                 .thread_stack_size(32 * 1024 * 1024)
                 .build()
                 .expect("a tokio runtime")
-                .block_on(run())
+                .block_on(async {
+                    run().await;
+                    // Leaving the chat or a server: no command of the agent
+                    // outlives it, nor what that command started.
+                    tauri_plugin_agent_tools::tools::proc::kill_all();
+                })
         })
         .expect("a thread to run on");
     // A panic inside has already printed; exiting non-zero keeps a caller from

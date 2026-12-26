@@ -428,6 +428,25 @@ describe('deriving a run outcome', () => {
     expect(unrecovered.unresolved).toHaveLength(1)
   })
 
+  it('keeps a file whose edit was refused when only another file was edited', () => {
+    const edit = (path: string | undefined, ok: boolean): CoworkTurn => ({
+      role: 'tool',
+      content: '',
+      name: 'edit',
+      callId: `e-${path}-${ok}`,
+      args: { path },
+      status: 'done',
+      toolState: ok ? 'succeeded' : 'failed',
+      isError: !ok,
+      result: ok ? 'edited' : "ERROR: missing required argument 'edits'",
+    })
+    const open = (...turns: CoworkTurn[]) =>
+      deriveRunOutcome(input({ turns: [user(), ...turns] })).unresolved.map((item) => item.target)
+    expect(open(edit('a.ts', false), edit('b.ts', true))).toEqual(['a.ts'])
+    expect(open(edit('a.ts', false), edit('a.ts', true))).toEqual([])
+    expect(open(edit(undefined, false), edit('b.ts', true))).toEqual([])
+  })
+
   it('has no checks at all when none ran, so the surface can say so', () => {
     const outcome = deriveRunOutcome(
       input({
@@ -861,6 +880,70 @@ describe('a normal finish that left the request undone', () => {
       input({ turns: [user(), assistant('Done.')], openTodos: 0 })
     )
     expect(outcome.status).toBe('completed')
+  })
+})
+
+/** A model gets a call wrong now and then, is told so, and goes on. */
+describe('a step that went wrong and was made good', () => {
+  const call = (name: string, args: Record<string, unknown>, over: Partial<CoworkTurn> = {}): CoworkTurn => ({
+    role: 'tool',
+    content: '',
+    name,
+    callId: `${name}-${JSON.stringify(args)}-${over.result ?? ''}`,
+    args,
+    status: 'done',
+    ...over,
+  })
+  // What the runner answers, and how the session's record marks the call.
+  const unusable = (name: string, why: string, over: Partial<CoworkTurn> = {}) =>
+    call(name, {}, {
+      isError: true,
+      toolState: 'refused',
+      result: `The call to \`${name}\` was not run: ${why} Use one of the tools you were given.`,
+      ...over,
+    })
+  const unknown = (name: string, over: Partial<CoworkTurn> = {}) =>
+    unusable(name, `Model tried to call unavailable tool '${name}'. Available tools: read, ls.`, over)
+  const broken = (name: string, over: Partial<CoworkTurn> = {}) =>
+    unusable(name, `Invalid input for tool ${name}: JSON parsing failed: Text: {"pat. Error message: Unterminated string`, over)
+  const failed = (name: string, args: Record<string, unknown>) =>
+    call(name, args, { isError: true, toolState: 'failed', result: 'Could not find the old text.' })
+  const ran = (...turns: CoworkTurn[]) =>
+    deriveRunOutcome(input({ turns: [user(), ...turns, assistant('Done.')] }))
+
+  it.each<[string, CoworkTurn[]]>([
+    ['an unknown tool, then another way', [unknown('run_command'), call('read', { path: 'a.txt' })]],
+    ['broken arguments, then whole ones', [broken('ls'), call('ls', { path: '.' })]],
+    ['an edit that did not match, then one that did', [failed('edit', { path: 'a.ts' }), call('edit', { path: 'a.ts' })]],
+    ['an edit that did not match, then the file written anew', [failed('edit', { path: 'a.ts' }), call('write', { path: 'a.ts' })]],
+    ['a broken edit, then the file written anew', [broken('edit'), call('write', { path: 'a.ts' })]],
+  ])('%s: the run is completed', (_, turns) => {
+    // An older transcript has no record of how a call ended.
+    for (const seen of [turns, turns.map((turn) => ({ ...turn, toolState: undefined }))]) {
+      const outcome = ran(...seen)
+      expect(outcome.unresolved).toEqual([])
+      expect(outcome.status).toBe('completed')
+    }
+  })
+
+  it.each<[string, CoworkTurn[], string]>([
+    ['an unknown tool and nothing after it', [unknown('run_command')], 'run_command'],
+    ['a broken edit and nothing after it', [call('read', { path: 'a.ts' }), broken('edit')], 'edit'],
+    ['a failed edit, then one of another file', [failed('edit', { path: 'a.ts' }), call('edit', { path: 'b.ts' })], 'edit'],
+    ['a failed edit, then the file only read', [failed('edit', { path: 'a.ts' }), call('read', { path: 'a.ts' })], 'edit'],
+  ])('%s: the run is partly done, and nothing was "not allowed"', (_, turns, tool) => {
+    const outcome = ran(...turns)
+    expect(outcome.unresolved).toEqual([expect.objectContaining({ kind: 'failed', tool })])
+    expect(outcome.status).toBe('partial')
+  })
+
+  it.each<[string, CoworkTurn]>([
+    ['the user', call('edit', { path: 'a.ts' }, { isError: true, toolState: 'refused', permission: 'prompted-denied', result: 'The user did not allow `edit`.' })],
+    ['a setting', call('web_fetch', { url: 'https://a.test' }, { isError: true, toolState: 'refused', result: '`web_fetch` is not available: web access is turned off in Settings.' })],
+  ])('what %s refused stays refused, whatever works after it', (_, refused) => {
+    const outcome = ran(refused, call('read', { path: 'b.ts' }))
+    expect(outcome.unresolved).toEqual([expect.objectContaining({ kind: 'refused', tool: refused.name })])
+    expect(outcome.status).toBe('partial')
   })
 })
 

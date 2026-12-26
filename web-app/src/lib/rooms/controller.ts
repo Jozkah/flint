@@ -32,6 +32,7 @@ import {
   DEFAULT_COMPACTION_POLICY,
   type CompactionPolicy,
 } from '@/lib/compactionPolicy'
+import { runningWindow } from '@/lib/runningWindow'
 import type { StreamReply } from './callError'
 import type { RoomWorkspaceDeps } from './isolation'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
@@ -44,7 +45,7 @@ import {
 import { roomError } from './participants'
 import type { CoworkMode } from '@/lib/coworkMode'
 import {
-  canResumeOnMessage,
+  recordUserMessages,
   editorCommands,
   pickNext,
   roomCommands,
@@ -255,6 +256,7 @@ export function createRoomController(deps: ControllerDeps = {}): RoomControllerA
     newId,
     lookupProvider: lookup,
     contextWindow: deps.contextWindow,
+    runningWindow: (model, signal) => runningWindow(model.provider, model.id, signal),
     compaction:
       deps.compaction ??
       ((model) => roomCompactionSettingsFor(model, lookup, compactionPolicy)),
@@ -327,11 +329,11 @@ export function createRoomController(deps: ControllerDeps = {}): RoomControllerA
           const stopsSeen = run.intent === 'stop' ? -1 : s.stops
           let resume = false
           void enqueue(roomId, async () => {
-            const { room } = await persistence().getRoom(roomId)
-            for (const m of leftovers) {
-              await appendMessage(roomId, userMessage(roomId, room.round, m.text, m.to))
-            }
-            resume = canResumeOnMessage(room, now())
+            resume = await recordUserMessages(
+              { persistence, now, saveRoom, appendMessage, userMessage },
+              roomId,
+              leftovers
+            )
           })
             .then(() => {
               if (resume && s.stops === stopsSeen) {

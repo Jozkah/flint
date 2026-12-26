@@ -39,6 +39,8 @@ export function headlineTextOf(t: Translate, kind: HeadlineKind, params: Headlin
       return wroteText(t, params)
     case 'wroteStopped':
       return `${wroteText(t, params)}. ${stopClause(t, params.failures)}`
+    case 'wroteCheckFailed':
+      return `${wroteText(t, params)}. ${t(`${P}.story.headline.checkFailed`)}`
     case 'stoppedFailing':
       return `${t(`${P}.story.headline.noOutput`)} ${stopClause(t, params.failures)}`
     case 'working':

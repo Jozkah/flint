@@ -4,6 +4,7 @@ import { CoworkProposalReview } from '@/containers/CoworkProposalReview'
 import { campaignApi } from '@/lib/campaignApi'
 import { useCampaignStore } from '@/hooks/useCampaigns'
 import { listProposals, type ProposalRecord } from '@/lib/proposals'
+import { withoutVerbatimPrefix } from '@/lib/errorText'
 import type { Campaign } from '@/lib/campaignModel'
 
 /**
@@ -66,7 +67,8 @@ export function CampaignProposalPanel({ campaign }: { campaign: Campaign }) {
       <CoworkProposalReview
         worktree={{
           path: proposal.scope.worktree,
-          sourceRoot: proposal.scope.project,
+          // The repository's own folder, of which the campaign's can be a part.
+          sourceRoot: withoutVerbatimPrefix(proposal.scope.project),
         }}
         session={campaign.coordinatorSession}
         title={t('settings:campaigns.board.proposal.title')}

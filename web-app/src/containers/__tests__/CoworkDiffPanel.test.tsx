@@ -458,10 +458,10 @@ describe('what the Changes panel claims about each file', () => {
       />
     )
     await user.click(screen.getByRole('button', { name: /common:changes.applyHint/ }))
-    expect(onApplyFile).toHaveBeenLastCalledWith('report.md', false)
+    expect(onApplyFile).toHaveBeenLastCalledWith('report.md', false, expect.anything())
     expect(await screen.findByRole('alert')).toHaveTextContent('common:changes.applyExists')
     await user.click(screen.getByRole('button', { name: 'common:changes.applyReplace' }))
-    expect(onApplyFile).toHaveBeenLastCalledWith('report.md', true)
+    expect(onApplyFile).toHaveBeenLastCalledWith('report.md', true, expect.anything())
     expect(await screen.findByText('common:changes.applyReplaced')).toBeInTheDocument()
   })
 
@@ -526,7 +526,7 @@ describe('what the Changes panel claims about each file', () => {
     expect(onApplyFile).not.toHaveBeenCalled()
     expect(screen.getByRole('alert')).toHaveTextContent('"path":"go.mod"')
     await user.click(screen.getByRole('button', { name: 'common:changes.applyConfirm' }))
-    expect(onApplyFile).toHaveBeenCalledWith('KewScraper/go.mod', false)
+    expect(onApplyFile).toHaveBeenCalledWith('KewScraper/go.mod', false, expect.anything())
   })
 
   it('lists files edited in place apart from sandbox output', () => {

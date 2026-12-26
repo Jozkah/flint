@@ -981,6 +981,7 @@
       },
       "error": "Akce selhala: {{reason}}",
       "headline": {
+        "approval": "Čeká na vaše schválení",
         "planning": "Plánuje se práce",
         "working": "Pracuje se: hotovo {{done}} z {{total}} úkolů",
         "attention_one": "Vyžaduje vaši pozornost: čeká na vás {{count}} úkol",
@@ -988,7 +989,7 @@
         "attention_many": "Vyžaduje vaši pozornost: čeká na vás {{count}} úkolů",
         "attention_other": "Vyžaduje vaši pozornost: čeká na vás {{count}} úkolů",
         "review": "Připraveno ke kontrole",
-        "merging": "Výsledky se spojují",
+        "merging": "Čeká se na použití změn",
         "paused": "Pozastaveno: hotovo {{done}} z {{total}} úkolů",
         "interrupted": "Zastaveno při zavření aplikace: hotovo {{done}} z {{total}} úkolů",
         "done": "Vše hotovo",
@@ -998,6 +999,7 @@
       },
       "progressLabel": "Hotovo {{done}} z {{total}} úkolů",
       "planning": "Plánování… čeká se na plán koordinátora.",
+      "planWaits": "Koordinátor žádá o vaše schválení ve své konverzaci. Pokud byla přerušena, stiskněte tam „{{action}}“ a zeptá se znovu.",
       "group": {
         "needsYou": "Potřebují vás",
         "working": "Pracuje se",
@@ -1019,7 +1021,8 @@
         "skipped": "Přeskočeno",
         "resolving": "Řeší se kolize",
         "verifyBlocked": "Dokončeno, ale kontrola nedokázala rozhodnout",
-        "waitingSkipped": "Čeká na {{tasks}}, což bylo přeskočeno"
+        "waitingSkipped": "Čeká na {{tasks}}, což bylo přeskočeno",
+        "notStarted": "Nepodařilo se spustit"
       },
       "row": {
         "open": "Otevřít",
@@ -1033,12 +1036,12 @@
       "detailBranch": "Výsledky se sbírají ve větvi {{branch}}",
       "statusWord": {
         "draft": "Začíná",
-        "planned": "Začíná",
+        "planned": "Čeká na vaše schválení",
         "approved": "Začíná",
         "running": "Pracuje se",
         "paused": "Pozastaveno",
         "reviewing": "Připraveno ke kontrole",
-        "merging": "Slučuje se",
+        "merging": "Připraveno ke kontrole",
         "done": "Hotovo",
         "failed": "Selhalo",
         "cancelled": "Zrušeno",
@@ -1065,6 +1068,7 @@
           "noOutput": "Nic nebylo zapsáno.",
           "stoppedPlain": "Zastaveno bez dokončení.",
           "finishedNoFiles": "Dokončeno bez změny jakéhokoli souboru.",
+          "checkFailed": "Kontrolou neprošlo.",
           "working_one": "Pracuje se na tom: zatím {{count}} krok.",
           "working_few": "Pracuje se na tom: zatím {{count}} kroky.",
           "working_many": "Pracuje se na tom: zatím kroků: {{count}}.",
@@ -1072,7 +1076,9 @@
           "starting": "Teprve začíná.",
           "conflict": "Dokončeno, ale změny kolidují s tím, co napsaly jiné úkoly.",
           "waiting": "Nejdřív se čeká na dokončení: {{tasks}}.",
+          "notStarted": "Nepodařilo se to spustit.",
           "queued": "Začne, jakmile bude místo.",
+          "planned": "Začne, jakmile schválíte plán.",
           "needsInput": "Pozastaveno: položil vám otázku.",
           "needsApproval": "Pozastaveno: potřebuje vaše schválení, aby mohl pokračovat.",
           "skipped": "Přeskočeno.",
@@ -1109,6 +1115,7 @@
         },
         "next": {
           "retry": "Zkuste to znovu a řekněte, co má udělat jinak.",
+          "start": "Zkuste to znovu. Pokud se to opět nepodaří, důvod výše říká, co tomu brání.",
           "conflict": "Otevřete konverzaci a požádejte ho, aby práci postavil znovu na nejnovějších výsledcích, nebo ho přeskočte.",
           "open": "Vyčerpal všechny pokusy. Otevřete konverzaci a podívejte se, kde se zasekl, nebo ho přeskočte.",
           "answer": "Otevřete konverzaci a odpovězte na jeho otázku.",
@@ -1219,6 +1226,7 @@
         "fix": "Opravit automaticky",
         "retry": "Spustit kontroly znovu",
         "reviewAnyway": "Přesto zkontrolovat",
+        "proposeAnyway": "Přesto vytvořit návrh",
         "reviewWarning": "Závěrečné kontroly selhaly. Změny kontrolujte s ohledem na to."
       },
       "recheck": {

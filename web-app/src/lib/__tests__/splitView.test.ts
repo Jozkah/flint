@@ -4,9 +4,18 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
-vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+vi.mock('sonner', () => ({
+  toast: { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
+}))
 
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from '@tanstack/react-router'
 import { toast } from 'sonner'
+import { openWaitingApproval } from '@/hooks/useApprovalWaitNotifier'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import {
   PRIMARY_PANE,
@@ -15,6 +24,7 @@ import {
 import {
   currentPrimary,
   focusPane,
+  followOpenedConversations,
   openInSplit,
   registerSplitNavigator,
   reportSplitResult,
@@ -146,5 +156,87 @@ describe('split view entry points', () => {
     at('/threads/thread-a')
     expect(splitCurrent()).toBe('added')
     expect(split().panes).toHaveLength(1)
+  })
+})
+
+/**
+ * In a narrow window the panes take turns, so the main pane's conversation can
+ * stand behind another one. Asking for it changes neither the selection nor
+ * the address: nothing happened, and an approval it waited for stayed hidden.
+ */
+describe('opening the conversation the main pane already has', () => {
+  const inFront = 'pane-2'
+
+  /** The app's router, as far as these tests go, standing at `path`. */
+  const routerAt = async (path: string) => {
+    const root = createRootRoute()
+    const page = (to: string) =>
+      createRoute({ getParentRoute: () => root, path: to })
+    const router = createRouter({
+      routeTree: root.addChildren(
+        ['/cowork', '/threads/$threadId', '/rooms/$roomId', '/overview'].map(
+          page
+        )
+      ),
+      history: createMemoryHistory({ initialEntries: [path] }),
+    })
+    await router.load()
+    return router
+  }
+
+  beforeEach(() => {
+    useSplitConversation.setState({
+      panes: [{ id: inFront, kind: 'cowork', refId: 'session-2' }],
+      sizes: [0.5, 0.5],
+      activePane: inFront,
+      maxPanes: 4,
+    })
+    useCoworkSessions.setState({
+      currentId: 'session-main',
+      sessions: [
+        { id: 'session-main', title: 'Main', turns: [], messages: [{}] },
+      ] as never,
+    })
+  })
+
+  it('brings a Cowork session to the front', () => {
+    useCoworkSessions.getState().selectSession('session-main')
+    expect(split().activePane).toBe(PRIMARY_PANE)
+  })
+
+  it('brings the session to the front whose approval was pressed', () => {
+    openWaitingApproval(
+      { requestId: 'r1', threadId: 'session-main' },
+      vi.fn()
+    )
+    expect(split().activePane).toBe(PRIMARY_PANE)
+  })
+
+  it.each([
+    ['a chat', '/threads/thread-a'],
+    ['a room', '/rooms/room-1'],
+  ])('brings %s to the front', async (_what, address) => {
+    const router = await routerAt(address)
+    const stop = followOpenedConversations(router)
+    await router.navigate({ to: address })
+    stop()
+    expect(split().activePane).toBe(PRIMARY_PANE)
+  })
+
+  it('also from a page that shows no conversation', async () => {
+    const router = await routerAt('/overview')
+    const stop = followOpenedConversations(router)
+    await router.navigate({ to: '/threads/thread-a' })
+    stop()
+    expect(split().activePane).toBe(PRIMARY_PANE)
+  })
+
+  it('leaves the pane in front when only the page is asked for', async () => {
+    const router = await routerAt('/overview')
+    const stop = followOpenedConversations(router)
+    await router.navigate({ to: '/cowork' })
+    await router.navigate({ to: '/overview' })
+    stop()
+    expect(split().activePane).toBe(inFront)
   })
 })

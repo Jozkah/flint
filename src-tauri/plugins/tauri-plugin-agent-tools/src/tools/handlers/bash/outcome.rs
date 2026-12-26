@@ -42,7 +42,12 @@ impl OutputNotes {
         // Classified first: a denial the shell caused (PowerShell given cmd's
         // `2>nul`) must not be reported as the sandbox's doing.
         if shell_flavor == proc::ShellFlavor::PowerShell {
-            out = proc::strip_prologue(&out);
+            out = proc::strip_prologue(&out, cwd_display);
+        }
+        if sandboxed && jail::null_device_refuses_sandbox() {
+            let denied = std::io::Error::from_raw_os_error(5).to_string();
+            let denied = denied.trim_end_matches(" (os error 5)");
+            out = crate::tools::shell_diag::without_start_file_denials(command_text, &out, denied);
         }
         // Before the failure notes, and whatever the exit code: a command that
         // ends in a successful statement still hit the wall.
@@ -68,6 +73,14 @@ impl OutputNotes {
                     if !sandboxed =>
                 {
                     None
+                }
+                crate::tools::shell_diag::FailureClass::FileAccessDenied => {
+                    let opened = jail::reopen_named(policy, Path::new(cwd_display), &out);
+                    if opened.is_empty() {
+                        jail::failure_hint(policy, &class, &out)
+                    } else {
+                        Some(opened_note(&opened))
+                    }
                 }
                 ref c => jail::failure_hint(policy, c, &out),
             };
@@ -253,16 +266,26 @@ pub(crate) fn background_job_started_text(job_id: &str, timeout_secs: u64) -> St
     )
 }
 
+/// What to do after a file of the project was refused that keeps the permissions of
+/// another folder, once it is open.
+fn opened_note(opened: &[String]) -> String {
+    let more = match opened.len() {
+        1 => String::new(),
+        n => format!(" and {} more", n - 1),
+    };
+    format!(
+        "\n[sandbox: {}{more} is open now. It had kept the permissions of the folder it was moved from, or of the \
+         package store it is linked from, so this command was refused. Run it again.]",
+        opened[0]
+    )
+}
+
 /// AH-020: a foreground command past its deadline is terminated, with
 /// whatever it printed before.
 pub(super) async fn terminate_on_timeout(
-    command: &str,
     pid: Option<u32>,
     rx: &mut oneshot::Receiver<String>,
     timeout_secs: u64,
-    sandboxed: bool,
-    shell_flavor: proc::ShellFlavor,
-    shell_description: &'static str,
 ) -> String {
     let killed = match pid {
         Some(pid) => proc::kill_tree(pid),
@@ -277,22 +300,12 @@ pub(super) async fn terminate_on_timeout(
         .ok()
         .and_then(|r| r.ok())
         .unwrap_or_default();
-    timeout_text(
-        timeout_secs,
-        killed.stopped(),
-        crate::tools::node_runner::timeout_note(command, sandboxed, shell_flavor, shell_description),
-        &partial,
-    )
+    timeout_text(timeout_secs, killed.stopped(), &partial)
 }
 
 /// The timeout result: what happened, a warning when the stop was not clean,
-/// the runner note, and the output before the deadline.
-pub(crate) fn timeout_text(
-    timeout_secs: u64,
-    stopped: bool,
-    runner_note: Option<String>,
-    partial: &str,
-) -> String {
+/// and the output before the deadline.
+pub(crate) fn timeout_text(timeout_secs: u64, stopped: bool, partial: &str) -> String {
     let mut out = format!(
         "ERROR: command timed out after {timeout_secs}s and was terminated. \
          This is a timeout, not a cancellation: the command was still running \
@@ -303,9 +316,6 @@ pub(crate) fn timeout_text(
     if !stopped {
         // Fail loudly rather than claim a clean stop we did not achieve.
         out.push_str("\n[warning: the process tree may not have terminated cleanly]");
-    }
-    if let Some(note) = runner_note {
-        out.push_str(&note);
     }
     if !partial.trim().is_empty() {
         out.push_str("\n--- output before the timeout ---\n");

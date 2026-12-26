@@ -20,7 +20,7 @@ use tauri_plugin_agent_tools::tools::appcontainer;
 /// The confined-spawn helper cargo built for this test run.
 const HELPER: &str = env!("CARGO_BIN_EXE_jan-sandbox-helper");
 
-/// A workspace and scratch for one scenario, under the system temp directory.
+/// A workspace and scratch for one scenario.
 struct Sandbox {
     root: PathBuf,
     workspace: PathBuf,
@@ -38,7 +38,11 @@ fn long_lower(path: &Path) -> String {
 
 impl Sandbox {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
+        Self::under(&std::env::temp_dir(), name)
+    }
+
+    fn under(folder: &Path, name: &str) -> Self {
+        let root = folder.join(format!(
             "jan-sandbox-test-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -662,4 +666,194 @@ fn go_sees_a_writable_build_cache() {
         cache.to_string_lossy().to_lowercase().starts_with(&home),
         "GOCACHE still points at the host profile: {seen}"
     );
+}
+
+/// Every way Node has to start a program and read what it says, and the other two
+/// things a test runner needs: ignored output and the real path of its folders.
+const NODE_CHILDREN: &str = r#"
+const fs = require('fs'), os = require('os'), cp = require('child_process'), net = require('net')
+const node = process.execPath, out = {}, here = process.cwd()
+out.sync = cp.spawnSync(node, ['-e', 'console.log(1 + 1); console.error("e")'], { encoding: 'utf8' }).stdout.trim()
+out.shell = cp.execSync('echo hi', { encoding: 'utf8' }).trim()
+out.input = String(cp.execFileSync(node, ['-e', 'process.stdin.pipe(process.stdout)'], { input: 'abc' }))
+out.ignored = cp.spawnSync(node, ['-p', '3'], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }).stdout.trim()
+out.real = fs.realpathSync(here) === here && fs.realpathSync.native(here) === here && !!fs.realpathSync(os.tmpdir())
+try { fs.realpathSync('missing') } catch (e) { out.missing = e.code }
+out.left = fs.readdirSync(os.tmpdir()).filter((f) => /^nul/i.test(f)).length
+if (process.send) process.on('message', (n) => { process.send(n * 2); process.disconnect() })
+else cp.fork(__filename).on('message', (n) => {
+  out.fork = n
+  const own = net.createServer((c) => c.end('own')).listen('\\\\.\\pipe\\flint-test', () => net.connect('\\\\.\\pipe\\flint-test').on('data', (d) => {
+    out.pipe = String(d); own.close()
+    fs.realpath(here, (e, real) => { out.later = !e && real === here; console.log(JSON.stringify(out)) })
+  }))
+}).send(21)
+"#;
+
+/// libuv asks for a pipe name the container refuses, takes that for a name in use
+/// and tries the next one for ever: Vitest, Jest and every test of a command line
+/// program sat there until the deadline.
+#[test]
+fn node_starts_programs_and_finds_real_paths_in_the_sandbox() {
+    let sandbox = Sandbox::new("node");
+    if !sandbox.cmd("node --version").status.success() {
+        eprintln!("skipped: no Node that the sandbox can start");
+        return;
+    }
+    std::fs::write(sandbox.workspace.join("children.js"), NODE_CHILDREN).unwrap();
+    // A package linked as pnpm does it: what it needs lies beside its own folder.
+    let store = sandbox.workspace.join(r"node_modules\.pnpm\a@1\node_modules");
+    for (package, code) in [("a", "module.exports = 'a+' + require('b')"), ("b", "module.exports = 'b'")] {
+        std::fs::create_dir_all(store.join(package)).unwrap();
+        std::fs::write(store.join(package).join("index.js"), code).unwrap();
+    }
+    let linked = sandbox.cmd(r"mklink /J node_modules\a node_modules\.pnpm\a@1\node_modules\a");
+    assert!(linked.status.success(), "{}", text(&linked));
+    let says = "console.log('cjs ' + require('a'), require('module').registerHooks ? 'hooks' : '')";
+    std::fs::write(sandbox.workspace.join("linked.js"), says).unwrap();
+    std::fs::write(sandbox.workspace.join("linked.mjs"), "import a from 'a'; console.log('esm ' + a)").unwrap();
+    let found = text(&sandbox.cmd("node linked.js & node linked.mjs"));
+    assert!(found.contains("cjs a+b"), "{found}");
+    // Node 22.15 is the first that lets the search of `import` be put right.
+    assert!(!found.contains("hooks") || found.contains("esm a+b"), "{found}");
+    // Its test runner looks for a file from the drive on when it is named in full.
+    let test = sandbox.workspace.join("a.test.js");
+    std::fs::write(&test, "require('node:test')('found', () => {})").unwrap();
+    let ran = text(&sandbox.cmd(&format!("node --test {}", test.display())));
+    assert!(ran.contains("found") && !ran.contains("EPERM"), "{ran}");
+    let argv = appcontainer::helper_args(
+        &sandbox.workspace,
+        Some(&sandbox.scratch),
+        &[],
+        false,
+        &cmd_exe(),
+        &["/C".to_string(), "node children.js".to_string()],
+    );
+    let mut child = Command::new(HELPER)
+        .args(&argv)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("Node hangs in the sandbox: {}", text(&child.wait_with_output().unwrap()));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let said = text(&child.wait_with_output().unwrap());
+    for part in [
+        r#""sync":"2""#,
+        r#""shell":"hi""#,
+        r#""input":"abc""#,
+        r#""ignored":"3""#,
+        r#""real":true"#,
+        r#""missing":"ENOENT""#,
+        r#""left":0"#,
+        r#""fork":42"#,
+        r#""pipe":"own""#,
+        r#""later":true"#,
+    ] {
+        assert!(said.contains(part), "{part} is missing in {said}");
+    }
+}
+
+/// The program itself is a linked one here, and the project is on another drive than
+/// the temp folder where the machine has two: no file of it is opened by a path
+/// without a link, by which the letter of the drive was learned. No package that a
+/// linked one needs was found then, and `vitest` of a pnpm project did not start.
+#[test]
+fn a_program_that_pnpm_linked_finds_its_packages_on_any_drive() {
+    let sandbox = Sandbox::under(Path::new(env!("CARGO_TARGET_TMPDIR")), "drive");
+    if !sandbox.cmd("node --version").status.success() {
+        eprintln!("skipped: no Node that the sandbox can start");
+        return;
+    }
+    let store = sandbox.workspace.join(r"node_modules\.pnpm\a@1\node_modules");
+    for (file, code) in [
+        ("a/main.js", "console.log('cjs a+' + require('b'), require('module').registerHooks ? 'hooks' : '')"),
+        ("a/main.mjs", "import './part.mjs'"),
+        ("a/part.mjs", "import b from 'b'; console.log('esm a+' + b)"),
+        ("b/index.js", "module.exports = 'b'"),
+    ] {
+        let file = store.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, code).unwrap();
+    }
+    let linked = sandbox.cmd(r"mklink /J node_modules\a node_modules\.pnpm\a@1\node_modules\a");
+    assert!(linked.status.success(), "{}", text(&linked));
+    let found = text(&sandbox.cmd(r"node node_modules\a\main.js & node node_modules\a\main.mjs"));
+    assert!(found.contains("cjs a+b"), "{found}");
+    assert!(!found.contains("hooks") || found.contains("esm a+b"), "{found}");
+    let real = text(&sandbox.cmd("node -p require('fs').realpathSync.native('node_modules/a')"));
+    assert!(real.trim().to_lowercase().ends_with(r"\.pnpm\a@1\node_modules\a"), "{real}");
+}
+
+/// Fix the permissions `path` has now on it, as Windows does with a file that is
+/// moved to a folder with others, and pnpm's store with its files.
+fn fix_permissions(path: &Path) {
+    let done = Command::new("icacls").arg(path).arg("/inheritance:d").output().unwrap();
+    assert!(done.status.success(), "{}", text(&done));
+}
+
+/// A file moved into the project from the same drive keeps the permissions of
+/// where it came from: the shell was told "Access is denied" for the user's own file.
+#[test]
+fn a_file_moved_into_the_workspace_can_be_opened_to_the_sandbox() {
+    let sandbox = Sandbox::new("moved");
+    let ws = &sandbox.workspace;
+    assert!(sandbox.cmd("ver").status.success());
+    let outside = sandbox.root.join("downloads");
+    std::fs::create_dir_all(outside.join("folder")).unwrap();
+    std::fs::write(outside.join("moved.txt"), "moved here").unwrap();
+    std::fs::write(outside.join("folder").join("inner.txt"), "came along").unwrap();
+    for name in ["moved.txt", "folder"] {
+        fix_permissions(&outside.join(name));
+        std::fs::rename(outside.join(name), ws.join(name)).unwrap();
+    }
+    assert!(!text(&sandbox.cmd("type moved.txt")).contains("moved here"), "nothing to open again on this system");
+    assert!(appcontainer::reopen(ws, ws, &ws.join("moved.txt")).unwrap());
+    // A folder on the way may be open already, or be opened with its file.
+    appcontainer::reopen(ws, ws, &ws.join("folder").join("inner.txt")).unwrap();
+    let read = text(&sandbox.cmd(r"type moved.txt & type folder\inner.txt & echo more>> moved.txt"));
+    assert!(read.contains("moved here") && read.contains("came along"), "{read}");
+    assert!(std::fs::read_to_string(ws.join("moved.txt")).unwrap().contains("more"));
+    assert!(!appcontainer::reopen(ws, ws, &ws.join("moved.txt")).unwrap(), "it is open already");
+
+    // What the sandbox is kept out of on purpose stays closed, and so does all outside.
+    std::fs::create_dir_all(ws.join(".jan")).unwrap();
+    std::fs::write(ws.join(".jan").join("agent.toml"), "x").unwrap();
+    std::fs::write(outside.join("other.txt"), "x").unwrap();
+    for closed in [ws.join(".jan").join("agent.toml"), outside.join("other.txt"), ws.join("missing.txt")] {
+        assert!(!appcontainer::reopen(ws, ws, &closed).unwrap(), "{}", closed.display());
+    }
+}
+
+/// pnpm links every package file from its store, permissions included: no package
+/// of such a project could be read. The store is other projects' as well, so the
+/// sandbox gets to read them and not to change them.
+#[test]
+fn packages_that_pnpm_linked_can_be_read_and_not_changed() {
+    let sandbox = Sandbox::new("linked");
+    let ws = &sandbox.workspace;
+    assert!(sandbox.cmd("ver").status.success());
+    let store = sandbox.root.join("store");
+    let package = ws.join(r"node_modules\.pnpm\p@1\node_modules\p");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::create_dir_all(&package).unwrap();
+    for name in ["index.js", "other.js"] {
+        std::fs::write(store.join(name), format!("content of {name}")).unwrap();
+        fix_permissions(&store.join(name));
+        std::fs::hard_link(store.join(name), package.join(name)).unwrap();
+    }
+    let read = || text(&sandbox.cmd(r"type node_modules\.pnpm\p@1\node_modules\p\*.js"));
+    assert!(!read().contains("content of"), "{}", read());
+    // One that a command tripped over opens them all.
+    assert!(appcontainer::reopen(ws, ws, &package.join("index.js")).unwrap());
+    assert!(read().contains("content of index.js") && read().contains("content of other.js"), "{}", read());
+    let wrote = sandbox.cmd(r"echo changed> node_modules\.pnpm\p@1\node_modules\p\index.js");
+    assert!(!wrote.status.success(), "{}", text(&wrote));
+    assert_eq!(std::fs::read_to_string(store.join("index.js")).unwrap(), "content of index.js");
 }

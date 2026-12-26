@@ -127,4 +127,33 @@ fn main() {
     {
         println!("cargo:rustc-link-arg-bin=jan-sandbox-helper=/DEPENDENTLOADFLAG:0x800");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        build_node_addon();
+    }
+}
+
+/// Compile the add-on that Node loads in the sandbox (`tools/node_sandbox.rs`):
+/// a DLL of one file without dependencies, so the compiler is asked directly.
+/// A build must not fail over it. It is left empty then, and a test says so.
+fn build_node_addon() {
+    let source = "src/tools/node_sandbox/addon.rs";
+    println!("cargo:rerun-if-changed={source}");
+    println!("cargo:rerun-if-changed=build.rs");
+    let var = |name: &str| std::env::var(name).unwrap_or_default();
+    let addon = std::path::Path::new(&var("OUT_DIR")).join("node-sandbox.node");
+    let mut rustc = std::process::Command::new(var("RUSTC"));
+    rustc.args(["--edition=2021", "--crate-name=node_sandbox", "--crate-type=cdylib", "--target", &var("TARGET")]);
+    rustc.args(["-Copt-level=z", "-Clto=fat", "-Ccodegen-units=1", "-Cpanic=abort", "-Cstrip=symbols"]);
+    // It must not need a runtime that the user may not have installed.
+    rustc.arg("-Ctarget-feature=+crt-static");
+    if let Ok(linker) = std::env::var("RUSTC_LINKER") {
+        rustc.arg(format!("-Clinker={linker}"));
+    }
+    let built = rustc.arg("-o").arg(&addon).arg(source).status().is_ok_and(|s| s.success());
+    if !built {
+        println!("cargo:warning=the Node add-on of the sandbox could not be compiled; Node will hang there on child processes");
+        if let Err(e) = std::fs::write(&addon, b"") {
+            println!("cargo:warning=nor could an empty one be written: {e}");
+        }
+    }
 }

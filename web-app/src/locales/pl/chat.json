@@ -359,22 +359,24 @@
   },
   "rawToolCallNotice": "Wywołanie narzędzia zostało wypisane jako tekst. Żadne narzędzie nie zostało uruchomione. Sprawdź obsługę narzędzi w tym modelu i spróbuj ponownie.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} nie może na tym serwerze jednocześnie rozumować i używać narzędzi, więc przy włączonych narzędziach odpowiada bez rozumowania.",
+    "littleCredit": "Pozostałe środki u tego dostawcy wystarczą na odpowiedzi modelu {{model}} do około {{tokens}} tokenów. Dłuższe zostaną urwane.",
     "noUserMessage": "Ta rozmowa nie zawiera wiadomości użytkownika, na którą można odpowiedzieć. Dodaj wiadomość lub wygeneruj ponownie od tury zawierającej Twoje pytanie.",
     "promptHooksStopped": "Tura została zatrzymana w trakcie działania jej hooków promptu, więc prompt nie został wysłany.",
     "reasoningLoop": "Rozumowanie zatrzymało się po powtórzeniu tego samego tekstu. Spróbuj innego modelu lub niższego budżetu rozumowania.",
+    "replyLoop": "Odpowiedź została zatrzymana, bo wciąż powtarzała ten sam tekst. Spróbuj ponownie albo użyj innego modelu.",
     "serviceUnavailable": "Usługa modeli nie jest gotowa albo nie wybrano modelu ani dostawcy.",
     "contextUsed": "(Użyto {{used}} z {{total}} tokenów kontekstu.)",
-    "imageOmitted": "(obraz pominięty: model nie obsługuje obrazów)"
+    "imageOmitted": "(obraz pominięty: model nie obsługuje obrazów)",
+    "toolLeftOut": "{{model}} nie przyjmuje narzędzia {{tool}} na tym serwerze, więc odpowiada bez niego.",
+    "toolsLeftOut": "{{model}} nie przyjmuje narzędzi na tym serwerze, więc odpowiada bez nich."
   },
   "chainOfThought": {
     "fallbackTool": "tool"
   },
   "turnRecovery": {
     "restarting": "Silnik modelu się zatrzymał. Ponowne wczytywanie modelu…",
-    "retrying": "Model wczytany ponownie. Ponowne wysyłanie wiadomości…",
-    "recovered": "Przywrócono: silnik modelu się zatrzymał, został uruchomiony ponownie, a wiadomość otrzymała odpowiedź.",
-    "retryFailed": "Silnik modelu znowu się zatrzymał. Flint ponowił próbę raz; użyj opcji Wygeneruj ponownie, aby spróbować jeszcze raz.",
-    "restartFailed": "Nie udało się automatycznie wczytać modelu ponownie. Użyj opcji Wygeneruj ponownie lub wybierz model jeszcze raz."
+    "retryFailed": "Silnik modelu znowu się zatrzymał. Flint ponowił próbę raz; użyj opcji Wygeneruj ponownie, aby spróbować jeszcze raz."
   },
   "guest": {
     "share": "Udostępnij gościowi",

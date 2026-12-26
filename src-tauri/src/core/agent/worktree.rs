@@ -27,7 +27,6 @@
 //! work someone left in it disappears.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Run a `git` scoped to `repo`, with a fixed identity.
 ///
@@ -1447,16 +1446,40 @@ pub fn discard(record: &WorktreeRecord, force: bool) -> Result<(), String> {
         ));
     }
     let source = PathBuf::from(&record.source_root);
-    // `--force` covers a dirty worktree, which is the normal state of one that
-    // is being discarded on purpose.
-    let _ = run(&source, &["worktree", "remove", "--force", &record.path]);
-    // Prune first: the branch cannot be deleted while a worktree claims it.
-    let _ = run(&source, &["worktree", "prune"]);
+    remove_checkout(&source, Path::new(&record.path))?;
     let _ = run(&source, &["branch", "-D", &record.branch]);
-    if PathBuf::from(&record.path).exists() {
-        return Err(format!("{} could not be removed", record.path));
-    }
     Ok(())
+}
+
+/// Remove the folder of a linked worktree of `repo`, and Git's note of it.
+///
+/// Not with `git worktree remove`: on Windows that goes through a junction and
+/// deletes what is inside the folder it points to. An agent whose checkout
+/// lacks the installed packages makes one to those of the user. Here a link
+/// goes and what it points to stays.
+pub(crate) fn remove_checkout(repo: &Path, path: &Path) -> Result<(), String> {
+    if path.join(".git").is_dir() {
+        return Err(format!("{} is a repository of its own, so it is not removed", path.display()));
+    }
+    if path.exists() && !is_worktree_of(path, repo) {
+        return Err(format!(
+            "Git cannot read {} as a worktree of {}, so nobody can say what work it holds and it is not removed. \
+             `git worktree repair`, run in the project, may mend it",
+            path.display(),
+            repo.display()
+        ));
+    }
+    if run(path, &["rev-parse", "--absolute-git-dir"]).is_ok_and(|dir| Path::new(&dir).join("locked").exists()) {
+        return Err(format!("{} is locked (`git worktree lock`), so it is not removed", path.display()));
+    }
+    let removed = std::fs::remove_dir_all(path);
+    // Git drops the note of a worktree whose folder is gone, and only then
+    // lets its branch be deleted.
+    let _ = run(repo, &["worktree", "prune"]);
+    match removed {
+        Err(e) if path.exists() => Err(format!("{} could not be removed: {e}", path.display())),
+        _ => Ok(()),
+    }
 }
 
 /// [`discard`], but only for a worktree that `record.source_root`'s own Git
@@ -1554,13 +1577,23 @@ pub fn ensure_owned(record: &WorktreeRecord, worktrees_root: &Path) -> Result<()
     let known = list(Path::new(&record.source_root), worktrees_root)
         .into_iter()
         .any(|w| w.branch == record.branch && normal(&w.path) == wanted);
-    if !known {
-        return Err(format!(
-            "{} is not a worktree Flint manages on branch {} of {}, so Flint will not remove it",
-            record.path, record.branch, record.source_root
-        ));
+    if known {
+        return Ok(());
     }
-    Ok(())
+    let (path, branch) = (normal(&record.path), &record.branch);
+    // A task that changes branches in its own folder leaves it like this.
+    let on = Path::new(&record.path)
+        .join(".git")
+        .is_file()
+        .then(|| run(Path::new(&record.path), &["branch", "--show-current"]).ok())
+        .flatten();
+    Err(match on {
+        Some(on) if on.trim() != branch => {
+            let on = if on.trim().is_empty() { "a commit of no branch".to_string() } else { format!("{:?}", on.trim()) };
+            format!("the folder {path} is on {on} and not on its branch {branch}. `git switch {branch}` there puts that right")
+        }
+        _ => format!("{path} is not a worktree Flint manages on branch {branch} of {}", normal(&record.source_root)),
+    })
 }
 
 /// Every Flint-owned worktree of this repository that is actually on disk.
@@ -1631,8 +1664,21 @@ pub fn list(repo: &Path, worktrees_root: &Path) -> Vec<WorktreeRecord> {
         }
     }
     flush(&mut path, &mut head, &mut branch, &mut found);
+    // Git knows where they are, but not they where it is.
+    if found.iter().any(|record| is_cut_off(Path::new(&record.path))) {
+        let _ = run(repo, &["worktree", "repair"]);
+    }
     found.sort_by(|a, b| a.path.cmp(&b.path));
     found
+}
+
+/// Whether the worktree at `path` points to a repository that is not there: the
+/// project was moved or renamed since. Git can say nothing of what it holds then.
+fn is_cut_off(path: &Path) -> bool {
+    let Ok(link) = std::fs::read_to_string(path.join(".git")) else {
+        return false;
+    };
+    link.trim().strip_prefix("gitdir:").is_some_and(|dir| !path.join(dir.trim()).exists())
 }
 
 /// The namespace every branch Flint creates lives under.
@@ -1709,7 +1755,7 @@ pub fn validate_repo_rel(p: &str) -> Result<(), String> {
 /// A link rather than a copy so a heavy directory — `node_modules`, a build
 /// cache — is shared with the source rather than duplicated for every worktree.
 #[cfg(unix)]
-fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
+pub(crate) fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
     std::os::unix::fs::symlink(target, link).map_err(|e| {
         format!(
             "could not link {} -> {}: {e}",
@@ -1726,30 +1772,70 @@ fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
 /// falls back to a junction, which needs no privilege and shares the directory
 /// just as well.
 #[cfg(windows)]
-fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
+pub(crate) fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
     if std::os::windows::fs::symlink_dir(target, link).is_ok() {
         return Ok(());
     }
-    // `mklink /J <link> <target>` is a `cmd` builtin, so it runs through `cmd`.
-    let mut cmd = Command::new("cmd");
-    cmd.args(["/C", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
-        .env("GIT_TERMINAL_PROMPT", "0");
-    jan_utils::system::hide_console_window(&mut cmd);
-    let out = cmd
-        .output()
-        .map_err(|e| format!("could not create a junction at {}: {e}", link.display()))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "could not link {} -> {}: {}",
+    junction(target, link).map_err(|e| {
+        format!(
+            "could not link {} -> {}: {e}",
             link.display(),
-            target.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
+            target.display()
+        )
+    })
+}
+
+/// Make the folder `link` a junction to `target`, as `mklink /J` does. Asked of
+/// Windows itself: a project can have a thousand packages to link, and `cmd`
+/// takes no path longer than 260 characters.
+#[cfg(windows)]
+fn junction(target: &Path, link: &Path) -> std::io::Result<()> {
+    use std::os::windows::{ffi::OsStrExt as _, fs::OpenOptionsExt as _, io::AsRawHandle as _};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT};
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+
+    let target = crate::core::app::commands::strip_verbatim_prefix(std::path::absolute(target)?);
+    let shown: Vec<u16> = target.as_os_str().encode_wide().collect();
+    let real: Vec<u16> = r"\??\".encode_utf16().chain(shown.iter().copied()).collect();
+    // The two names, each with a zero after it, behind where they start and how
+    // long they are, in bytes.
+    let (real_len, shown_len) = (real.len() * 2, shown.len() * 2);
+    let mut names: Vec<u16> = vec![0, real_len as u16, (real_len + 2) as u16, shown_len as u16];
+    names.extend(real.iter().chain(&[0]).chain(&shown).chain(&[0]));
+    let mut data: Vec<u8> = IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes().to_vec();
+    data.extend(((names.len() * 2) as u16).to_le_bytes());
+    data.extend([0, 0]);
+    data.extend(names.iter().flat_map(|unit| unit.to_le_bytes()));
+
+    std::fs::create_dir(link)?;
+    let made = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(link)
+        .and_then(|folder| {
+            let mut returned = 0;
+            // SAFETY: the handle is open for the whole call, `data` is a complete
+            // REPARSE_DATA_BUFFER of the length given, and nothing is written back.
+            let ok = unsafe {
+                DeviceIoControl(
+                    folder.as_raw_handle(),
+                    FSCTL_SET_REPARSE_POINT,
+                    data.as_ptr().cast(),
+                    data.len() as u32,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut returned,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+        });
+    if made.is_err() {
+        let _ = std::fs::remove_dir(link);
     }
+    made
 }
 
 /// Apply opt-in optimizations to an already-created worktree.
@@ -1829,9 +1915,40 @@ pub fn apply_optimizations(
     Ok(())
 }
 
+/// A link to a folder elsewhere, as a user without the right to make symlinks
+/// gets one: a junction on Windows.
+#[cfg(test)]
+pub(crate) fn link_folder(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    link_dir(target, link).unwrap();
+    #[cfg(windows)]
+    junction(target, link).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn a_folder_link_works_deep_down_and_with_any_name() {
+        let base = tempfile::tempdir().unwrap();
+        let target = base.path().join("Größe & 100% (x)");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("a.txt"), "x").unwrap();
+        // Past the 260 characters that programs on Windows once stopped at.
+        let deep = base.path().join("d".repeat(120)).join("e".repeat(120));
+        std::fs::create_dir_all(&deep).unwrap();
+        link_folder(&target, &deep.join("link"));
+        // The way Windows spells a path it was asked to resolve.
+        link_folder(&target.canonicalize().unwrap(), &deep.join("resolved"));
+        for link in ["link", "resolved"] {
+            assert_eq!(std::fs::read_to_string(deep.join(link).join("a.txt")).unwrap(), "x", "{link}");
+        }
+        assert!(std::fs::symlink_metadata(deep.join("link")).unwrap().file_type().is_symlink());
+        std::fs::remove_dir_all(base.path().join("d".repeat(120))).unwrap();
+        assert!(target.join("a.txt").exists());
+    }
 
     /// R20: creating an isolated checkout runs no hook the repository holds.
     #[test]
@@ -2934,6 +3051,79 @@ a.txt
         )
         .is_err());
         // And the repository it came from is still intact.
+        assert!(f.repo.join("a.txt").exists());
+    }
+
+    /// An agent whose checkout lacks the installed packages links the ones of
+    /// the user. Git goes through a junction and empties the folder behind it.
+    #[test]
+    fn discarding_takes_a_link_away_and_not_what_it_points_to() {
+        let f = fixture();
+        let packages = f.repo.join("node_modules");
+        std::fs::create_dir_all(packages.join("left-pad")).unwrap();
+        std::fs::write(packages.join("left-pad").join("index.js"), "x").unwrap();
+        let record = ensure(&f.repo, &f.worktrees, "session-1").expect("create");
+        let worktree = PathBuf::from(&record.path);
+        std::fs::create_dir_all(worktree.join("web")).unwrap();
+        link_folder(&packages, &worktree.join("node_modules"));
+        link_folder(&packages, &worktree.join("web").join("node_modules"));
+
+        discard(&record, true).expect("discard");
+
+        assert!(!worktree.exists());
+        assert!(packages.join("left-pad").join("index.js").exists(), "the user's own packages are gone");
+        assert!(run(&f.repo, &["rev-parse", "--verify", &format!("refs/heads/{}", record.branch)]).is_err());
+    }
+
+    /// The project folder was renamed: its worktrees still point to where it was,
+    /// and Git could not say what is in them.
+    #[test]
+    fn a_worktree_of_a_project_that_was_moved_keeps_its_work() {
+        let f = fixture();
+        let made = ensure(&f.repo, &f.worktrees, "session-1").expect("create");
+        std::fs::write(Path::new(&made.path).join("a.txt"), "not committed").unwrap();
+        let moved = f._dir.path().join("renamed");
+        std::fs::rename(&f.repo, &moved).unwrap();
+
+        let found = list(&moved, &f.worktrees);
+        let [record] = &found[..] else { panic!("{found:?}") };
+        ensure_owned(record, &f.worktrees).expect("listed");
+        assert_eq!(pending(record), ["a.txt"]);
+        let error = discard(record, false).expect_err("it holds work");
+        assert!(error.contains("a.txt"), "{error}");
+        assert!(Path::new(&record.path).join("a.txt").exists());
+
+        discard(record, true).expect("said so");
+        assert!(!Path::new(&record.path).exists());
+        assert!(moved.join("a.txt").exists());
+    }
+
+    #[test]
+    fn a_folder_that_is_no_worktree_of_the_project_is_not_removed() {
+        let f = fixture();
+        let record = ensure(&f.repo, &f.worktrees, "session-1").expect("create");
+        let path = Path::new(&record.path);
+        std::fs::write(path.join("a.txt"), "not committed").unwrap();
+        std::fs::write(path.join(".git"), "gitdir: /nowhere/.git/worktrees/x").unwrap();
+        let error = discard(&record, true).expect_err("Git cannot read it");
+        assert!(error.contains("git worktree repair"), "{error}");
+        assert!(path.join("a.txt").exists());
+
+        std::fs::remove_file(path.join(".git")).unwrap();
+        assert!(discard(&record, true).is_err());
+        assert!(path.join("a.txt").exists());
+    }
+
+    #[test]
+    fn a_locked_worktree_and_the_checkout_itself_are_never_removed() {
+        let f = fixture();
+        let record = ensure(&f.repo, &f.worktrees, "session-1").expect("create");
+        git_in(&f.repo, &["worktree", "lock", &record.path]);
+        assert!(discard(&record, true).is_err());
+        assert!(Path::new(&record.path).join("a.txt").exists());
+
+        let checkout = WorktreeRecord { path: f.repo.to_string_lossy().into_owned(), ..record };
+        assert!(discard(&checkout, true).is_err());
         assert!(f.repo.join("a.txt").exists());
     }
 

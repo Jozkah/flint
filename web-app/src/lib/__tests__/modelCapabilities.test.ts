@@ -57,6 +57,17 @@ describe('discovery order', () => {
   const providerMetadata = { context_length: 32768 }
   const localRuntime = { n_ctx: 8192, n_ctx_train: 32768 }
 
+  it('takes the word of a server that has less than the user has set', () => {
+    const set = (contextWindow: number, n_ctx: number) =>
+      resolveModelCapabilities({
+        modelId: 'house-model',
+        override: { contextWindow },
+        serverReported: { n_ctx },
+      })
+    expect(set(32_000, 8_192)).toMatchObject({ contextTokens: 8_192, source: 'server-response' })
+    expect(set(6_000, 8_192)).toMatchObject({ contextTokens: 6_000, source: 'user-override' })
+  })
+
   it("puts the user's decision above anything discovered", () => {
     const caps = resolveModelCapabilities({
       override: { ctx_len: 4096 },
@@ -93,6 +104,13 @@ describe('discovery order', () => {
         providerMetadata: { context_length: 4096 },
       }).source
     ).toBe('provider-metadata')
+  })
+
+  // 8,192 is Gemma 2's window. A Gemma 3 of any size takes 32K and more, and
+  // was compacted before nearly every step.
+  it('does not take a Gemma 3 for a Gemma 2', () => {
+    expect(bundledContextFor('gemma2:9b')).toBe(8192)
+    expect(bundledContextFor('gemma3:12b')).toBe(32768)
   })
 
   it('leaves an unknown window unknown rather than guessing', () => {

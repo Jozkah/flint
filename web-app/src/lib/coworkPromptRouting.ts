@@ -1,5 +1,6 @@
 import type { UIMessage } from 'ai'
 import { useAssistant } from '@/hooks/useAssistant'
+import { userRequests } from '@/lib/appNotes'
 import { routeModelForTurn, type ModelSelection } from '@/lib/jevModelTurn'
 import { chooseJevPromptRoute, type JevSuggestedMode } from '@/lib/jevRouting'
 import { latestUserMessage } from '@/lib/coworkTransportMessages'
@@ -44,7 +45,7 @@ export class CoworkPromptRouter {
     if (!latest || latest.id === this.lastModelRoutedFor) return null
     this.lastModelRoutedFor = latest.id
     const current = begin()
-    const lastUser = [...messages].reverse().find((m) => m.role === 'user')
+    const lastUser = userRequests(messages).at(-1)
     const routed = await routeModelForTurn({
       message: latest.text,
       parts: lastUser?.parts ?? [],

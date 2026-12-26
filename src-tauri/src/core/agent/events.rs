@@ -251,12 +251,14 @@ pub enum StreamEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         messages: Option<usize>,
     },
-    /// The upstream request failed before anything streamed and is about to be
-    /// sent again after `delay_ms`. `attempt` is the 1-based attempt that
-    /// follows the wait, out of `max_attempts`; `reason` is the failure that
-    /// prompted it. Sent once per retry so a consumer can say "retrying" rather
-    /// than show a spinner that looks like a slow model. Display-only and never
-    /// journaled; the turn continues with the next event or ends in `Error`.
+    /// The upstream request failed and is about to be sent again after
+    /// `delay_ms`. `attempt` is the 1-based attempt that follows the wait, out
+    /// of `max_attempts`; `reason` is the failure that prompted it. When part of
+    /// the reply had already streamed, what follows goes on from its text rather
+    /// than repeating it, and a tool call that was only started is void. Sent
+    /// once per retry so a consumer can say "retrying" rather than show a spinner
+    /// that looks like a slow model. Display-only and never journaled; the turn
+    /// continues with the next event or ends in `Error`.
     Retry {
         attempt: u32,
         max_attempts: u32,
@@ -511,6 +513,10 @@ pub struct Usage {
     /// total, never added to it again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_write_tokens: Option<u64>,
+    /// Prompt tokens of the requests that asked for the rest of this reply:
+    /// billed like the prompt, and no part of it. For the run's own accounts.
+    #[serde(skip)]
+    pub reread_tokens: Option<u64>,
 }
 
 impl Usage {
@@ -561,6 +567,7 @@ impl Usage {
             total_tokens: total,
             cached_prompt_tokens: cached,
             cache_write_tokens: cache_write,
+            reread_tokens: num(usage.get("reread_tokens")),
         })
     }
 }
@@ -768,6 +775,7 @@ pub(crate) mod tests {
                         total_tokens: Some(128),
                         cached_prompt_tokens: Some(64),
                         cache_write_tokens: None,
+                        reread_tokens: None,
                     },
                     execution_id: Some("exec-1".into()),
                 },

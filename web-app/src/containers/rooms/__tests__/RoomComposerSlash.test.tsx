@@ -5,6 +5,8 @@ import '@testing-library/jest-dom'
 import { createFakeApi, makeRoom, renderWithApi } from './roomsTestUtils'
 import { RoomComposer } from '../RoomComposer'
 
+// The fixture's models exist nowhere: what a missing one asks has its own tests.
+vi.mock('@/lib/rooms/settleBeforeStart', () => ({ settleBeforeStart: async () => true }))
 vi.mock('@/i18n/react-i18next-compat', async () => {
   const u = await import('./roomsT')
   return { useTranslation: () => ({ t: u.t }), i18n: { t: u.t } }

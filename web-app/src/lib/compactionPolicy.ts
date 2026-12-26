@@ -1,4 +1,5 @@
 import { invokeCommand as invoke } from '@/lib/backend'
+import { MIN_REPLY_RESERVE } from '@/lib/coworkBudget'
 
 /**
  * The one compaction policy (AH-076), as the backend resolves it: defaults,
@@ -94,6 +95,14 @@ export async function setCompactionPolicy(layer: CompactionLayer): Promise<Compa
   return invoke<CompactionPolicy>('set_compaction_policy', { layer })
 }
 
+type ReservePolicy = Pick<CompactionPolicy, 'reserveTokens'> & {
+  origins?: Pick<CompactionPolicy['origins'], 'reserveTokens'>
+}
+
+/** Whether the reserve is one the user or the project set. */
+const isReserveSet = ({ origins }: ReservePolicy): boolean =>
+  origins?.reserveTokens === 'user' || origins?.reserveTokens === 'project'
+
 /** Smallest autocompact buffer: a short reply and one more turn. */
 export const MIN_RESERVE_TOKENS = 2048
 
@@ -104,16 +113,10 @@ export const MIN_RESERVE_TOKENS = 2048
  * (`scaled_reserve` in compaction_policy.rs), so a 50K local model keeps 5K
  * for the buffer instead of 12.5K and every surface agrees on the number.
  */
-export function effectiveReserve(
-  maxContextTokens: number,
-  policy: Pick<CompactionPolicy, 'reserveTokens'> & {
-    origins?: Pick<CompactionPolicy['origins'], 'reserveTokens'>
-  }
-): number {
+export function effectiveReserve(maxContextTokens: number, policy: ReservePolicy): number {
   // A reserve the user or the project set is theirs: only the built-in
   // default is scaled down for a small window (`reserve_buffer` in Rust).
-  const origin = policy.origins?.reserveTokens
-  if (origin === 'user' || origin === 'project') {
+  if (isReserveSet(policy)) {
     return Math.min(policy.reserveTokens, Math.floor(maxContextTokens / 4))
   }
   const scaled = Math.max(MIN_RESERVE_TOKENS, Math.floor(maxContextTokens / 10))
@@ -132,25 +135,69 @@ export function outputHeadroom(
   return Math.max(maxOutputTokens, hostedReserve)
 }
 
+/** Room for a hosted model's reply when nobody capped it. */
+const HOSTED_REPLY_RESERVE = 2048
 /** Above this, a local model's reply is given its own cap, not more. */
 const LOCAL_REPLY_RESERVE = 2048
 const LOCAL_REPLY_FRACTION = 0.1
 
 /**
+ * A reply cap as far as the window leaves it a meaning.
+ *
+ * Many models are listed with a reply as long as their whole window (Kimi K3,
+ * Grok 4.7, gpt-oss on most hosts), and a server can run one in a smaller
+ * window than its cap. Room kept free for all of it left none for the message
+ * being answered, and a server that counts the cap with the message refuses
+ * both. One that the window reaches first caps nothing, and no reply is given
+ * more than half of the window.
+ */
+export function replyCapWithin(
+  window: number,
+  cap: number | undefined
+): number | undefined {
+  if (!cap || cap <= 0 || !(window > 0)) return cap
+  return cap < window ? Math.min(cap, Math.floor(window / 2)) : undefined
+}
+
+/**
  * Room kept free for the reply. A local or self-hosted model (llama.cpp, a
  * server on this machine) keeps only what the user capped its reply at, or
  * min(2048, 10% of the window): an 8K reserve on a 32K model threw away a
- * quarter of the window. Hosted models keep `outputHeadroom` as before.
+ * quarter of the window. A larger reserve the user or the project set is kept
+ * all the same. Hosted models keep `outputHeadroom` as before, which is never
+ * more than a quarter of the window that nobody asked for.
+ *
+ * `left` is what the window has left beside what every request carries (the
+ * system prompt and the tools). Where that is most of it, a long reply gives way:
+ * with no room for the conversation there is nothing to reply to.
  */
 export function replyReserve(
   maxContextTokens: number,
   maxOutputTokens: number | undefined,
-  policy: Pick<CompactionPolicy, 'reserveTokens'>,
+  policy: ReservePolicy,
+  local: boolean,
+  left: number = maxContextTokens
+): number {
+  const wanted = wantedReserve(maxContextTokens, maxOutputTokens, policy, local)
+  if (!(maxContextTokens > 0)) return wanted
+  return Math.min(wanted, Math.max(MIN_REPLY_RESERVE, Math.floor(left / 2)))
+}
+
+function wantedReserve(
+  maxContextTokens: number,
+  maxOutputTokens: number | undefined,
+  policy: ReservePolicy,
   local: boolean
 ): number {
-  const userCap = maxOutputTokens && maxOutputTokens > 0 ? maxOutputTokens : undefined
+  const userCap = replyCapWithin(maxContextTokens, maxOutputTokens) || undefined
   if (local) {
-    return userCap ?? Math.min(LOCAL_REPLY_RESERVE, Math.floor(maxContextTokens * LOCAL_REPLY_FRACTION))
+    const reply =
+      userCap ?? Math.min(LOCAL_REPLY_RESERVE, Math.floor(maxContextTokens * LOCAL_REPLY_FRACTION))
+    return isReserveSet(policy) ? Math.max(reply, effectiveReserve(maxContextTokens, policy)) : reply
   }
-  return outputHeadroom(maxContextTokens, userCap ?? 2048, policy)
+  return outputHeadroom(
+    maxContextTokens,
+    userCap ?? Math.min(HOSTED_REPLY_RESERVE, Math.floor(maxContextTokens / 4)),
+    policy
+  )
 }

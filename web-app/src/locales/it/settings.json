@@ -979,13 +979,14 @@
       },
       "error": "Azione non riuscita: {{reason}}",
       "headline": {
+        "approval": "In attesa della tua approvazione",
         "planning": "Pianificazione del lavoro",
         "working": "In corso: {{done}} di {{total}} attività completate",
         "attention_one": "Serve la tua attenzione: {{count}} attività è in attesa di te",
         "attention_other": "Serve la tua attenzione: {{count}} attività sono in attesa di te",
         "attention_many": "Serve la tua attenzione: {{count}} attività sono in attesa di te",
         "review": "Pronta per la tua revisione",
-        "merging": "Messa insieme dei risultati",
+        "merging": "In attesa che le modifiche vengano applicate",
         "paused": "In pausa: {{done}} di {{total}} attività completate",
         "interrupted": "Interrotta alla chiusura dell'app: {{done}} di {{total}} attività completate",
         "done": "Tutto fatto",
@@ -995,6 +996,7 @@
       },
       "progressLabel": "{{done}} di {{total}} attività completate",
       "planning": "Pianificazione… in attesa del piano del coordinatore.",
+      "planWaits": "Il coordinatore chiede la tua approvazione nella sua conversazione. Se è stata interrotta, premi «{{action}}» lì e la chiederà di nuovo.",
       "group": {
         "needsYou": "Serve te",
         "working": "In corso",
@@ -1016,7 +1018,8 @@
         "skipped": "Saltata",
         "resolving": "Risoluzione di un conflitto",
         "verifyBlocked": "Terminata, ma il controllo non ha potuto decidere",
-        "waitingSkipped": "In attesa di {{tasks}}, che è stata saltata"
+        "waitingSkipped": "In attesa di {{tasks}}, che è stata saltata",
+        "notStarted": "Non è stato possibile avviarla"
       },
       "row": {
         "open": "Apri",
@@ -1030,12 +1033,12 @@
       "detailBranch": "I risultati sono raccolti su {{branch}}",
       "statusWord": {
         "draft": "In avvio",
-        "planned": "In avvio",
+        "planned": "In attesa della tua approvazione",
         "approved": "In avvio",
         "running": "In corso",
         "paused": "In pausa",
         "reviewing": "Pronta per la revisione",
-        "merging": "In unione",
+        "merging": "Pronta per la revisione",
         "done": "Completata",
         "failed": "Non riuscita",
         "cancelled": "Annullata",
@@ -1060,13 +1063,16 @@
           "noOutput": "Non è stato scritto nulla.",
           "stoppedPlain": "Interrotta senza finire.",
           "finishedNoFiles": "Terminata senza modificare alcun file.",
+          "checkFailed": "Non ha superato il controllo.",
           "working_one": "In corso: {{count}} passaggio finora.",
           "working_other": "In corso: {{count}} passaggi finora.",
           "working_many": "In corso: {{count}} passaggi finora.",
           "starting": "Appena iniziata.",
           "conflict": "Terminata, ma le sue modifiche sono in conflitto con quelle scritte da altre attività.",
           "waiting": "In attesa che {{tasks}} finisca prima.",
+          "notStarted": "Non è stato possibile avviarla.",
           "queued": "Parte appena c'è posto.",
+          "planned": "Parte quando avrai approvato il piano.",
           "needsInput": "In pausa: ti ha fatto una domanda.",
           "needsApproval": "In pausa: ha bisogno della tua approvazione per proseguire.",
           "skipped": "Saltata.",
@@ -1099,6 +1105,7 @@
         },
         "next": {
           "retry": "Riprova e di' cosa dovrebbe fare in modo diverso.",
+          "start": "Riprova. Se non riesce di nuovo, il motivo qui sopra dice che cosa lo impedisce.",
           "conflict": "Apri la conversazione e chiedile di ripartire dai risultati più recenti, oppure saltala.",
           "open": "Ha esaurito i tentativi. Apri la conversazione per vedere dove si è bloccata, oppure saltala.",
           "answer": "Apri la conversazione e rispondi alla sua domanda.",
@@ -1206,6 +1213,7 @@
         "fix": "Correggi automaticamente",
         "retry": "Riesegui i controlli",
         "reviewAnyway": "Rivedi comunque",
+        "proposeAnyway": "Crea comunque la proposta",
         "reviewWarning": "I controlli finali non sono riusciti. Rivedi le modifiche tenendone conto."
       },
       "recheck": {

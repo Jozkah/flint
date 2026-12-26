@@ -442,6 +442,28 @@ const REFS: Record<string, GitSubHandler> = {
   },
 }
 
+/** The settings of a repository the git tool may change (`SETTABLE_CONFIG` in git_tool.rs). */
+const SETTABLE_CONFIG = [
+  'user.name',
+  'user.email',
+  'core.autocrlf',
+  'core.eol',
+  'core.longpaths',
+  'pull.rebase',
+  'pull.ff',
+  'push.default',
+  'push.autosetupremote',
+]
+
+/** Whether this sets or removes one of them and nothing else. */
+function setsHarmlessConfig(rest: string[]): boolean {
+  const words = rest.filter((w) => w !== '--local')
+  const settable = (key: string) => SETTABLE_CONFIG.includes(key.toLowerCase())
+  if (words.length === 2 && /^(--)?unset$/.test(words[0])) return settable(words[1])
+  if (words.length === 3 && words[0] === 'set') words.shift()
+  return words.length === 2 && settable(words[0]) && !words[1].startsWith('-')
+}
+
 /** Repository setup: config and worktrees. */
 const SETUP: Record<string, GitSubHandler> = {
   config: ({ rest, first, plan }) => {
@@ -472,9 +494,9 @@ const SETUP: Record<string, GitSubHandler> = {
       first === 'get' ||
       first === 'list' ||
       (rest.length === 1 && !rest[0].startsWith('-'))
-    if (!reading)
-      return 'changing Git configuration is not allowed through this tool'
-    plan.class = 'read'
+    if (reading) plan.class = 'read'
+    else if (!setsHarmlessConfig(rest))
+      return `this tool changes no Git setting but these: ${SETTABLE_CONFIG.join(', ')}`
     return undefined
   },
   worktree: ({ rest, first, plan }) => {

@@ -15,7 +15,7 @@ import {
   type ActivityLabel,
 } from '@/lib/agentActivity'
 import type { SubagentRun } from '@/types/coworkSession'
-import { Loader, RefreshCw, TriangleAlert } from 'lucide-react'
+import { Loader, Play, RefreshCw, TriangleAlert } from 'lucide-react'
 
 import { ChainOfThoughtGroup } from './message/ChainOfThoughtGroup'
 import { WorkingIndicator } from './message/WorkingIndicator'
@@ -100,6 +100,11 @@ export type MessageItemView = {
    */
   midReply?: boolean
   /**
+   * The run went on below this row (it compacted its history, or the user
+   * steered it), so a row without a reply is not a run without one.
+   */
+  runGoesOn?: boolean
+  /**
    * Cowork only: every part of the whole reply when this row is one round of
    * it, so the no-reply fallback judges the run and not the round.
    */
@@ -166,6 +171,7 @@ export const MessageItem = memo(
       switchedFrom,
       runParts,
       midReply,
+      runGoesOn,
       keepToolActivity,
     } = view
     const {
@@ -337,6 +343,7 @@ export const MessageItem = memo(
       (message.role === 'assistant' &&
         !isStreaming &&
         !midReply &&
+        !runGoesOn &&
         emptyRunFallback((runParts ?? message.parts) as MessagePartLike[]) !==
           null)
 
@@ -461,7 +468,8 @@ export const MessageItem = memo(
         !isStreaming &&
         !isStopped &&
         !awaitingApproval &&
-        !midReply
+        !midReply &&
+        !runGoesOn
       ) {
         const fallback = emptyRunFallback(
           (runParts ?? parts) as MessagePartLike[],
@@ -523,6 +531,7 @@ export const MessageItem = memo(
       awaitingApproval,
       citationOffsets,
       midReply,
+      runGoesOn,
       runParts,
       isStopped,
       persistedThoughtSeconds,
@@ -647,6 +656,21 @@ export const MessageItem = memo(
               </div>
               <div className="text-fg-2 break-words">{messageError}</div>
             </div>
+            {selectedModel &&
+              onContinue &&
+              !isStreaming &&
+              isLastMessage &&
+              isStopped && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleContinue}
+                  className="shrink-0 pointer-coarse:h-11"
+                >
+                  <Play className="size-3.5" />
+                  <span>{t('common:continue')}</span>
+                </Button>
+              )}
             {selectedModel &&
               onRegenerate &&
               status !== CHAT_STATUS.STREAMING &&
@@ -812,6 +836,7 @@ export const MessageItem = memo(
       prevView.continuation === nextView.continuation &&
       prevView.switchedFrom === nextView.switchedFrom &&
       prevView.midReply === nextView.midReply &&
+      prevView.runGoesOn === nextView.runGoesOn &&
       prevView.runParts === nextView.runParts &&
       prevView.keepToolActivity === nextView.keepToolActivity &&
       prevProps.versionInfo?.index === nextProps.versionInfo?.index &&

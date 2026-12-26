@@ -170,6 +170,7 @@ export function useCoworkSessionContext({
     manifest: compat,
     mcpProbes,
     rescan: rescanCompat,
+    awaitsScan,
   } = useCompatManifest({
     binding: { sessionId: session?.id ?? null, folder },
     enabledSkills: new Set(
@@ -370,6 +371,7 @@ export function useCoworkSessionContext({
     skillRoots,
     janDataFolder,
     rescanCompat,
+    awaitsScan,
     sessionDetailsSummary,
     browserReports,
     referenceSources,

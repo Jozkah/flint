@@ -7,8 +7,8 @@
  *
  * - is it on? (`resolveAutoCompact`: the model's Auto Compact parameter, when
  *   the user set it, wins over the shared policy file)
- * - is it time? (`shouldCompact`: the next request would cross a fixed share of
- *   the effective window, which is the user's Max Context Tokens when set)
+ * - is it time? (`compactionTriggerTokens`: the next request would cross a fixed
+ *   share of the effective window, which is the user's Max Context Tokens when set)
  * - what goes? (`planCompaction`: the system prompt, the most recent turns and
  *   every unresolved tool call stay; a tool call is never parted from its
  *   result)
@@ -19,20 +19,16 @@
  * in, so every surface uses its own model call and the tests use none.
  */
 import type { UIMessage } from 'ai'
+import { userRequests } from '@/lib/appNotes'
+import { DEFAULT_COMPACTION_POLICY } from '@/lib/compactionPolicy'
 import {
   estimateMessageTokens,
   extractSummary,
   SUMMARY_FORMAT_INSTRUCTION,
 } from '@/lib/context-manager'
-import { outputTextWithoutImages } from '@/lib/toolOutputImages'
+import { outputEstimateChars, outputTextWithoutImages } from '@/lib/toolOutputImages'
 import { parseServerContextLimit } from '@/lib/contextLimitRecovery'
-import { isContextOverflow, replyReserveFor } from '@/lib/coworkBudget'
-import {
-  DEFAULT_COMPACTION_POLICY,
-  compactThresholdFor,
-  effectiveReserve,
-  type CompactionPolicy,
-} from '@/lib/compactionPolicy'
+import { isContextOverflow } from '@/lib/coworkBudget'
 
 /** Share of the effective window at which a request is compacted first. */
 export const DEFAULT_COMPACT_THRESHOLD = 0.8
@@ -129,34 +125,6 @@ export function compactionTriggerTokens(
 }
 
 /**
- * Whether a request of `projected` tokens should be compacted first.
- *
- * `headroom` is how much the next step is expected to add (a large tool
- * result, a long completion): the request is compacted when it would cross the
- * trigger *after* that growth, not only when it is already past it. The trigger
- * is the fixed share of the window, capped at the window minus the reply
- * reserve so a request never starts with no room to answer.
- */
-export function shouldCompact(
-  projected: number,
-  window: number | null | undefined,
-  /** Omitted: the policy's chosen percentage, else the built-in share. */
-  threshold: number | undefined = undefined,
-  headroom = 0,
-  /** The user's policy: the trigger keeps the reserve they set, not the default. */
-  policy: Pick<CompactionPolicy, 'reserveTokens' | 'origins'> &
-    Partial<Pick<CompactionPolicy, 'compactAtPercent'>> = DEFAULT_COMPACTION_POLICY
-): boolean {
-  if (window == null || !(window > 0)) return false
-  const share = threshold ?? compactThresholdFor(policy, DEFAULT_COMPACT_THRESHOLD)
-  const trigger = Math.min(
-    thresholdTokens(window, share),
-    window - Math.max(replyReserveFor(window), effectiveReserve(window, policy))
-  )
-  return projected + Math.max(0, headroom || 0) >= trigger
-}
-
-/**
  * Expected growth of the next request, from recent per-step growth: a margin
  * over the largest recent step, capped at a quarter of the window so one
  * outlier cannot make every step compact.
@@ -170,9 +138,33 @@ export function compactionHeadroom(
   return Math.min(Math.floor(peak * 1.25), Math.floor(window * 0.25))
 }
 
-/** Whether a failure is the provider refusing a request for its length. */
-const LENGTH_TEXT =
-  /(context (length|window)|maximum context|prompt is too long|exceeds? the (model'?s )?(context|maximum)|context_length_exceeded)/i
+/**
+ * How services say that a request is too long, one alternative per wording.
+ *
+ * "Request too large for" is Groq's and OpenAI's word for a request that is
+ * larger than the plan takes in a whole minute: waiting never helps, less text does.
+ */
+const LENGTH_TEXT = new RegExp(
+  [
+    'context (length|window|limit)',
+    'context_length_exceeded',
+    'max(imum)? context',
+    "exceeds? the (model'?s |available )?(context|maximum)",
+    '(prompt|input) (is )?too long',
+    'prompt exceeds max length',
+    'maximum prompt length',
+    'range of input length',
+    'configured context size',
+    'input tokens exceed',
+    'token count of \\d+ exceeds',
+    'exceeded model token limit',
+    'reduce the length of the messages',
+    'max_new_tokens\\W{0,2} must be',
+    'n_keep\\b.{0,24}n_ctx',
+    'request too large for',
+  ].join('|'),
+  'i'
+)
 
 /**
  * "Too many tokens" alone is also how providers word throttling ("too many
@@ -188,6 +180,7 @@ function isTooManyTokensLength(message: string): boolean {
   return TOO_MANY_TOKENS_LENGTH.test(message) && !THROTTLING.test(message)
 }
 
+/** Whether a failure is the provider refusing a request for its length. */
 export function isContextLengthError(error: unknown): boolean {
   if (!error) return false
   if (isContextOverflow(error)) return true
@@ -198,19 +191,22 @@ export function isContextLengthError(error: unknown): boolean {
         ? error
         : String((error as { message?: unknown })?.message ?? '')
   if (LENGTH_TEXT.test(message) || isTooManyTokensLength(message)) return true
+  const { data, statusCode } = error as { data?: unknown; statusCode?: unknown }
+  const body = data as { code?: unknown; error?: { code?: unknown } | null } | null | undefined
+  const code = body?.error?.code ?? body?.code
+  // Some say it in the code alone, and 413 is "too large" whatever the text.
+  if (statusCode === 413 || LENGTH_TEXT.test(String(code))) return true
   try {
-    return (
-      parseServerContextLimit(
-        (error as { data?: unknown } | null)?.data ?? null,
-        message
-      ) != null
-    )
+    return parseServerContextLimit(data ?? null, message) != null
   } catch {
     return false
   }
 }
 
 export function isSummaryMessage(message: UIMessage): boolean {
+  // A chat's reply carries the compaction made for it too, for the divider in
+  // front of it. It is still what the model said and did.
+  if (message.role === 'assistant') return false
   return (
     message.id.startsWith(SUMMARY_ID_PREFIX) ||
     !!(message.metadata as { compaction?: unknown } | undefined)?.compaction
@@ -219,6 +215,7 @@ export function isSummaryMessage(message: UIMessage): boolean {
 
 /** The compaction a summary message carries, if it is one. */
 export function compactionOf(message: UIMessage): CompactionRecord | null {
+  if (!isSummaryMessage(message)) return null
   const record = (message.metadata as { compaction?: CompactionRecord } | undefined)
     ?.compaction
   return record ?? null
@@ -302,29 +299,34 @@ export function planCompaction(
   return { pinned, summarize, keep: rest.slice(cut) }
 }
 
+const PER_MESSAGE_CHARS = 4000
+
 /**
- * Whether a threshold compaction must cut inside the current user turn.
- *
- * Backing up to the start of the turn keeps the whole turn verbatim. In an
- * agent run the turn is the tool loop itself, so after a follow-up message the
- * loop that fills the window sits entirely in the kept part: the fold frees
- * almost nothing, the next one has nothing left to fold, and the run goes on to
- * 100%. When what the turn-preserving plan would keep already crosses the
- * trigger, cut inside the turn instead (the request travels with the summary).
+ * The first `head` and the last of `chars` characters of a longer text, which
+ * itself is whole: a summary that takes it for a text that breaks off has the
+ * model look for what is missing.
  */
-export function compactionNeedsTurnSplit(
-  messages: UIMessage[],
-  keepRecent: number | undefined,
-  window: number | null | undefined,
-  policy?: Pick<CompactionPolicy, 'reserveTokens' | 'origins'> &
-    Partial<Pick<CompactionPolicy, 'compactAtPercent'>>
-): boolean {
-  const plan = planCompaction(messages, { keepRecent })
-  if (!plan) return false
-  return shouldCompact(estimateHistoryTokens(plan.keep), window, undefined, 0, policy)
+export function withoutMiddle(
+  body: string,
+  chars: number,
+  head = Math.floor(chars / 2),
+  where = 'of this transcript, not of the message'
+): string {
+  if (body.length <= chars) return body
+  const left = (body.length - chars).toLocaleString('en-US')
+  return (
+    `${body.slice(0, head)}\n` +
+    `[... ${left} characters left out ${where} ...]\n` +
+    body.slice(head - chars)
+  )
 }
 
-const PER_MESSAGE_CHARS = 4000
+/** A tool call in one line: its name and what it was called with. */
+function callLine(part: Record<string, unknown>): string {
+  const type = String(part.type)
+  const name = type === 'dynamic-tool' ? String(part.toolName ?? 'tool') : type.slice(5)
+  return `[tool ${name}] ${JSON.stringify(part.input ?? {})}`
+}
 
 /** A readable transcript of the messages being folded, for the summarizer. */
 export function transcriptForSummary(messages: UIMessage[]): string {
@@ -335,10 +337,7 @@ export function transcriptForSummary(messages: UIMessage[]): string {
       const type = String(part.type)
       if (type === 'text' && typeof part.text === 'string') {
         lines.push(part.text)
-      } else if (type === 'dynamic-tool' || type.startsWith('tool-')) {
-        const name =
-          type === 'dynamic-tool' ? String(part.toolName ?? 'tool') : type.slice(5)
-        const input = JSON.stringify(part.input ?? {})
+      } else if (isToolPart({ type })) {
         const output =
           part.errorText != null
             ? `error: ${String(part.errorText)}`
@@ -346,36 +345,56 @@ export function transcriptForSummary(messages: UIMessage[]): string {
               ? part.output
               : // An image in a result is a marker here, never its base64.
                 outputTextWithoutImages(part.output)
-        lines.push(`[tool ${name}] ${input}\n-> ${output}`)
+        lines.push(`${callLine(part)}\n-> ${output}`)
       }
     }
     const body = lines.join('\n').trim()
     if (!body) continue
-    const clipped =
-      body.length > PER_MESSAGE_CHARS
-        ? `${body.slice(0, PER_MESSAGE_CHARS / 2)}\n…\n${body.slice(-PER_MESSAGE_CHARS / 2)}`
-        : body
     const who = isSummaryMessage(message) ? 'earlier summary' : message.role
-    blocks.push(`${who}: ${clipped}`)
+    blocks.push(`${who}: ${withoutMiddle(body, PER_MESSAGE_CHARS)}`)
   }
   return blocks.join('\n\n')
 }
 
+const DIGEST_NOTE =
+  '(No summary could be written of the rest. These are its first lines, without what the tools brought back: check again rather than assume.)'
+
 /**
- * A summary written without a model: the first line of each folded message.
- * Used when the model call fails, so compaction still frees the window rather
- * than leaving the run stopped.
+ * What stands in for a summary no model could write: what an `earlier` one
+ * says, since nothing else holds it, and the `lines` there is room for.
+ */
+export function digest(earlier: string, lines: string[], maxChars: number): string {
+  const kept = earlier.replaceAll(`${DIGEST_NOTE}\n`, '').slice(0, (maxChars * 3) / 4)
+  const rest = [...lines]
+  // Where it began and what came last matter most.
+  let size = rest.reduce((sum, line) => sum + line.length + 1, kept.length + DIGEST_NOTE.length + 3)
+  while (size > maxChars && rest.length > 0) {
+    size -= rest.splice(Math.floor(rest.length / 2), 1)[0].length + 1
+  }
+  if (rest.length === 0) return kept
+  return [...(kept ? [kept, ''] : []), DIGEST_NOTE, ...rest].join('\n')
+}
+
+/**
+ * A summary written without a model: the first line of each folded paragraph
+ * and every tool call. Used when the model call fails, so compaction still
+ * frees the window rather than leaving the run stopped.
  */
 export function fallbackSummary(messages: UIMessage[], maxChars = 4000): string {
-  const lines = transcriptForSummary(messages)
-    .split('\n\n')
-    .map((block) => block.split('\n')[0].slice(0, 200))
-  let out = ''
-  for (const line of lines) {
-    if (out.length + line.length + 3 > maxChars) break
-    out += `- ${line}\n`
-  }
-  return out.trim()
+  const earlier = messages.flatMap((message) => compactionOf(message)?.summary ?? [])
+  const lines = messages
+    .filter((message) => !isSummaryMessage(message))
+    .flatMap((message) =>
+      (message.parts as Array<Record<string, unknown>>)
+        .flatMap((part) => {
+          if (typeof part.text === 'string' && part.type === 'text') return part.text.split('\n\n')
+          return isToolPart({ type: String(part.type) }) ? [callLine(part)] : []
+        })
+        .map((block) => block.trim().split('\n')[0].slice(0, 200))
+        .filter(Boolean)
+        .map((line, at) => (at === 0 ? `- ${message.role}: ${line}` : `- ${line}`))
+    )
+  return digest(earlier.join('\n\n'), lines, maxChars)
 }
 
 export const SUMMARY_SYSTEM_PROMPT =
@@ -391,7 +410,9 @@ export const SUMMARY_SYSTEM_PROMPT =
 export function summaryMessage(
   record: CompactionRecord,
   /** The user's latest request, when it was folded: kept word for word. */
-  latestRequest?: string | null
+  latestRequest?: string | null,
+  /** The message it was made in: it is that request still (`userRequests`). */
+  requestId?: string
 ): UIMessage {
   const request = latestRequest?.trim()
     ? `\n\nThe user's latest request, verbatim:\n${latestRequest.trim()}`
@@ -405,7 +426,9 @@ export function summaryMessage(
     metadata: {
       compaction: record,
       hidden: true,
-      ...(latestRequest?.trim() ? { latestRequest: latestRequest.trim() } : {}),
+      ...(latestRequest?.trim()
+        ? { latestRequest: latestRequest.trim(), ...(requestId ? { requestId } : {}) }
+        : {}),
     },
   } as UIMessage
 }
@@ -515,29 +538,72 @@ export async function compactHistory(
       .filter((p) => p.type === 'text')
       .map((p) => p.text ?? '')
       .join('\n')
-  const keptUser = plan.keep.some((m) => m.role === 'user' && !isSummaryMessage(m))
-  const folded = [...plan.summarize]
-    .reverse()
-    .find((m) => m.role === 'user' && !isSummaryMessage(m))
   // Folding an earlier summary that carried the request carries it on.
-  const carried = [...plan.summarize]
-    .reverse()
-    .map(
-      (m) =>
-        (m.metadata as { latestRequest?: string } | undefined)?.latestRequest ??
-        null
-    )
-    .find((r) => r != null)
-  const latestRequest = keptUser
-    ? null
-    : folded
-      ? userText(folded)
-      : (carried ?? null)
+  const request = userRequests(plan.keep).length ? null : userRequests(plan.summarize).at(-1)
+  const latestRequest = request ? userText(request) : null
   return {
-    messages: [...plan.pinned, summaryMessage(record, latestRequest), ...plan.keep],
+    messages: [
+      ...plan.pinned,
+      summaryMessage(record, latestRequest, request?.id),
+      ...plan.keep,
+    ],
     record,
     latestRequest,
   }
+}
+
+/**
+ * What this much conversation is not worth: a summary takes about as much, and
+ * costs a request each time. However long the user lets one run to, it seldom
+ * takes more than usual.
+ */
+export const leastToSumUp = (summaryMaxTokens: number): number =>
+  Math.min(summaryMaxTokens, DEFAULT_COMPACTION_POLICY.summaryMaxTokens)
+
+/** How much of the recent conversation a compaction leaves as it is. */
+export type CompactionCut = { keepRecent: number; splitTurn: boolean }
+
+/**
+ * Compact until the request is under `trigger`, cutting harder each time it is
+ * not. A cut whose kept part alone is over is skipped without a model call,
+ * except the hardest: what that one keeps is for the caller to shorten. Null
+ * when nothing could be folded.
+ */
+export async function compactToFit(
+  history: UIMessage[],
+  opts: {
+    /** From the lightest to the hardest. */
+    cuts: CompactionCut[]
+    trigger: number
+    /** What every request carries beside the conversation. */
+    fixedTokens: number
+    summaryMaxTokens: number
+    /** No more than this is not summed up. */
+    least?: number
+    compact: (history: UIMessage[], cut: CompactionCut) => Promise<CompactResult | null>
+  }
+): Promise<CompactResult | null> {
+  const sizeOf = (messages: UIMessage[]) =>
+    opts.fixedTokens + estimateHistoryTokens(messages)
+  // What the summary itself will add to the request.
+  const summaryAllowance = opts.summaryMaxTokens + 200
+  let current = history
+  let last: CompactResult | null = null
+  for (const [at, cut] of opts.cuts.entries()) {
+    const plan = planCompaction(current, cut)
+    if (!plan || estimateHistoryTokens(plan.summarize) <= (opts.least ?? 0)) continue
+    // Summarizing everything older cannot make this cut fit when what it
+    // keeps is already over: cut deeper instead of paying for a summary that
+    // would not help.
+    const kept = sizeOf([...plan.pinned, ...plan.keep]) + summaryAllowance
+    if (kept >= opts.trigger && at < opts.cuts.length - 1) continue
+    const result = await opts.compact(current, cut)
+    if (!result) continue
+    last = result
+    current = result.messages
+    if (sizeOf(current) < opts.trigger) break
+  }
+  return last
 }
 
 /** Estimated tokens of a history, with the same heuristic every surface uses. */
@@ -549,81 +615,77 @@ type ClippablePart = {
   type: string
   state?: string
   output?: unknown
+  errorText?: string
 }
 
-function toolOutputText(output: unknown): string {
-  return typeof output === 'string' ? output : JSON.stringify(output ?? '')
+/** What a call came back with, whether it worked or not; undefined for one that has not. */
+const resultOf = (part: ClippablePart): unknown => {
+  if (!isToolPart(part)) return undefined
+  return part.state === 'output-error' ? part.errorText : part.output
 }
 
-/** Head and tail of a text, with a note saying how much was left out. */
-function clipMiddle(text: string, keepChars: number): string {
-  if (text.length <= keepChars) return text
-  const head = Math.ceil(keepChars * 0.6)
-  const tail = Math.max(0, keepChars - head)
-  const omitted = text.length - head - tail
+/** What the note in a shortened result comes to, at the most. */
+const CLIP_NOTE_CHARS = 90
+
+/** Head and tail of a text in `chars` characters, with a note saying how much was left out. */
+function clipMiddle(text: string, chars: number): string {
+  if (text.length <= chars) return text
+  const keep = chars - CLIP_NOTE_CHARS
+  const head = Math.ceil(keep * 0.6)
+  const omitted = text.length - keep
   return (
     `${text.slice(0, head)}
 [... ${omitted.toLocaleString()} chars of this tool result ` +
     `left out to fit the context window ...]
-${tail > 0 ? text.slice(-tail) : ''}`
+${text.slice(head - keep)}`
   )
 }
 
-/** The room a clipped result keeps at least, so it still says something. */
-const MIN_CLIPPED_CHARS = 2000
+/** What a shortened result keeps at least, so it still says something. */
+const MIN_CLIPPED_CHARS = 200
 
 /**
- * Shrink the largest tool results of `messages` until they estimate at no more
- * than `maxTokens`. For the one case summarizing cannot help: a single tool
- * result so large that it alone fills the window, which no compaction can fold
- * because it is the newest thing in the conversation. Its head and tail stay.
+ * Shorten the tool results of `messages` until they estimate at no more than
+ * `maxTokens`. For the one case summarizing cannot help: the results of a
+ * single step that fill the window by themselves, which no compaction can fold
+ * because they are the newest thing in the conversation. They share the room:
+ * one shorter than its share stays whole, the others keep their head and tail.
+ * A picture there is no room for is named instead.
  * Pure; unchanged messages are returned as the same objects.
  */
 export function clipToolResultsToFit(
   messages: UIMessage[],
   maxTokens: number
 ): { messages: UIMessage[]; clippedCount: number } {
-  let out = messages
-  let clipped = 0
-  for (let guard = 0; guard < 64; guard++) {
-    if (estimateHistoryTokens(out) <= maxTokens) break
-    let best: { mi: number; pi: number; chars: number } | null = null
-    out.forEach((message, mi) => {
-      message.parts.forEach((part, pi) => {
-        const p = part as ClippablePart
-        if (!isToolPart(p) || p.state !== 'output-available') return
-        const chars = toolOutputText(p.output).length
-        if (chars > MIN_CLIPPED_CHARS && (!best || chars > best.chars)) {
-          best = { mi, pi, chars }
-        }
-      })
-    })
-    if (!best) break
-    const target = best as { mi: number; pi: number; chars: number }
-    // Over by this many tokens: give back at least that, and at least half of
-    // the result, so the loop ends in a handful of passes.
-    const overChars = Math.ceil((estimateHistoryTokens(out) - maxTokens) * 3.5)
-    const keep = Math.max(
-      MIN_CLIPPED_CHARS,
-      Math.min(Math.floor(target.chars / 2), target.chars - overChars)
-    )
-    const next = out.map((message, mi) => {
-      if (mi !== target.mi) return message
-      const parts = message.parts.map((part, pi) =>
-        pi === target.pi
-          ? ({
-              ...part,
-              output: clipMiddle(
-                toolOutputText((part as ClippablePart).output),
-                keep
-              ),
-            } as typeof part)
-          : part
-      )
-      return { ...message, parts }
-    })
-    out = next
-    clipped++
+  const whole = { messages, clippedCount: 0 }
+  if (estimateHistoryTokens(messages) <= maxTokens) return whole
+
+  const sizeOf = (part: ClippablePart) => {
+    const result = resultOf(part)
+    return result === undefined ? 0 : outputEstimateChars(result)
   }
-  return { messages: out, clippedCount: clipped }
+  /** Every result longer than `chars` cut down to that. */
+  const clipTo = (chars: number) => {
+    let clippedCount = 0
+    const out = messages.map((message) => {
+      const parts = message.parts.map((part) => {
+        if (sizeOf(part) <= chars) return part
+        clippedCount++
+        const text = clipMiddle(outputTextWithoutImages(resultOf(part)), chars)
+        const failed = (part as ClippablePart).state === 'output-error'
+        return { ...part, [failed ? 'errorText' : 'output']: text } as typeof part
+      })
+      return parts.some((part, at) => part !== message.parts[at]) ? { ...message, parts } : message
+    })
+    return clippedCount > 0 ? { messages: out, clippedCount } : whole
+  }
+
+  let least = MIN_CLIPPED_CHARS
+  let most = Math.max(...messages.flatMap((message) => message.parts.map(sizeOf)), least)
+  while (most - least > 10) {
+    const middle = Math.floor((least + most) / 2)
+    if (estimateHistoryTokens(clipTo(middle).messages) <= maxTokens) least = middle
+    else most = middle
+  }
+  return clipTo(least)
 }

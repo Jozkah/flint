@@ -30,6 +30,7 @@ import {
   type CostEstimate,
   type PlanTask,
 } from '@/lib/campaignModel'
+import { couldNotStart } from '@/lib/campaignView'
 import { defang } from '@/lib/campaignSeed'
 import { campaignToolSchemas } from '@/lib/campaignToolSchemas'
 import {
@@ -44,6 +45,7 @@ import {
   CAMPAIGN_TOOLS,
   CAMPAIGN_VERIFY_TOOL_NAME,
 } from '@/lib/campaignToolNames'
+import { withoutMiddle } from '@/lib/compaction'
 import { errorText } from '@/lib/errorText'
 import type { CampaignLink } from '@/types/coworkSession'
 
@@ -285,10 +287,18 @@ async function campaignFor(
     : { ok: false, error: 'this session has no campaign' }
 }
 
+/** The plans whose approval is being asked for right now. */
+const beingAsked = new Set<string>()
+
 const digest = (c: Campaign) => ({
   campaign_id: c.id,
   title: c.title,
   status: c.status,
+  // The question for the approval ends with the run that asked it.
+  needs_decision:
+    c.status === 'planned' && !beingAsked.has(c.id)
+      ? 'the user has not approved this plan and is not being asked: call campaign_plan again with this campaign_id and the tasks, which asks'
+      : null,
   max_parallel: c.limits.maxParallel,
   integration_branch: c.integrationBranch || null,
   tasks: c.tasks.map((t) => ({
@@ -306,7 +316,8 @@ const digest = (c: Campaign) => ({
     check: t.evidence?.check
       ? {
           command: t.evidence.check.command,
-          passed: t.evidence.check.passed,
+          passed: t.evidence.check.undecided || t.evidence.check.asBefore ? null : t.evidence.check.passed,
+          ...(t.evidence.check.asBefore ? { failed_before_this_task: true } : {}),
           exit_code: t.evidence.check.exitCode ?? null,
         }
       : null,
@@ -314,14 +325,16 @@ const digest = (c: Campaign) => ({
       ? { attempts: t.resolver.attempts, files: t.resolver.files }
       : null,
     merged_sha: t.mergedSha ?? null,
-    detail: t.detail || null,
+    detail: withoutMiddle(t.detail, 1_500, 500, 'here') || null,
     // A finished task whose check could not decide waits for a person: the
     // coordinator may ask for the check again (campaign_verify); accepting
     // it anyway is the user's call, from the board.
     needs_decision:
       t.status === 'completed' && t.verdict === 'BLOCKED'
         ? 'verification blocked: run campaign_verify again, or tell the user; only the user can accept it anyway or skip it'
-        : null,
+        : couldNotStart(t, c.tasks)
+          ? 'could not be started (detail says why): tell the user, who can try again on the campaign page, or skip it'
+          : null,
     accepted_by: t.manualOverride?.by ?? null,
   })),
   task_access: c.limits.taskAccess ?? null,
@@ -499,6 +512,19 @@ async function mergeTool(
   })
 }
 
+/**
+ * Close the plans that the coordinator of `made` recorded before it and that
+ * nobody can approve any more: its run ended while the question stood open.
+ */
+async function closeOlderPlans(deps: CampaignToolDeps, made: Campaign): Promise<void> {
+  const all = await deps.api.list().catch(() => [])
+  for (const c of all) {
+    if (c.id === made.id || c.status !== 'planned' || beingAsked.has(c.id)) continue
+    if (c.coordinatorSession !== made.coordinatorSession) continue
+    await deps.api.cancel(c.id, 'replaced by a newer plan').catch(() => undefined)
+  }
+}
+
 async function plan(
   input: Record<string, unknown>,
   call: PendingToolCall,
@@ -567,6 +593,7 @@ async function plan(
         },
         tasks: parsed.tasks,
       })
+      await closeOlderPlans(deps, campaign)
     } catch (e) {
       return fail(`the plan was refused: ${errorText(e)}`)
     }
@@ -581,6 +608,7 @@ async function plan(
   let allowed = false
   // The recommended way until the person picks the other one on the card.
   let access = DEFAULT_TASK_ACCESS
+  beingAsked.add(campaign.id)
   try {
     allowed = await ctx.onApprove(
       call.toolCallId,
@@ -617,6 +645,8 @@ async function plan(
     )
   } catch {
     allowed = false
+  } finally {
+    beingAsked.delete(campaign.id)
   }
   if (ctx.signal?.aborted) {
     return fail(

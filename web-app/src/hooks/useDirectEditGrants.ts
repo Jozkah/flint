@@ -85,6 +85,57 @@ type DirectEditGrantsState = {
 /** Shared so a rejected Tauri command never renders as `[object Object]`. */
 const messageOf = errorText
 
+/** What each grant was asked for: the folders, and whether the first is writable. */
+const askedFor = new WeakMap<LiveGrant, string>()
+/** The questions that are on their way, by session. */
+const asking = new Map<string, { question: string; answer: Promise<AuthorizeOutcome> }>()
+
+/** Ask the backend. The last question asked for a session is the one that counts. */
+async function ask(
+  sessionId: string,
+  folder: string,
+  dataFolder: string,
+  extraFolders?: readonly string[],
+  mainWritable?: boolean
+): Promise<AuthorizeOutcome> {
+  const { getState: get, setState: set } = useDirectEditGrants
+  const generation = (get().generation[sessionId] ?? 0) + 1
+  set((s) => ({ generation: { ...s.generation, [sessionId]: generation } }))
+  let grantId: string
+  try {
+    grantId =
+      mainWritable === false
+        ? await directEditAuthorize(
+            dataFolder,
+            sessionId,
+            folder,
+            [...(extraFolders ?? [])],
+            false
+          )
+        : extraFolders && extraFolders.length > 0
+        ? await directEditAuthorize(dataFolder, sessionId, folder, [
+            ...extraFolders,
+          ])
+        : await directEditAuthorize(dataFolder, sessionId, folder)
+  } catch (e) {
+    return { ok: false, reason: messageOf(e) }
+  }
+
+  // The reply outlived the question. Something else has been asked since —
+  // a different folder, a different session, or a cancellation — so this
+  // grant is authority nobody asked for. Hand it back rather than holding
+  // it: a grant the UI has forgotten is exactly the hidden authority this
+  // store exists to prevent.
+  if (get().generation[sessionId] !== generation) {
+    void directEditRevoke(grantId).catch(() => {})
+    return { ok: false, reason: 'superseded' }
+  }
+
+  const grant: LiveGrant = { sessionId, folder, grantId }
+  set((s) => ({ bySession: { ...s.bySession, [sessionId]: grant } }))
+  return { ok: true, grant }
+}
+
 export const useDirectEditGrants = create<DirectEditGrantsState>()(
   (set, get) => ({
     capability: { known: false, reason: 'loading' },
@@ -107,45 +158,34 @@ export const useDirectEditGrants = create<DirectEditGrantsState>()(
       }
     },
 
-    authorize: async (sessionId, folder, dataFolder, extraFolders, mainWritable) => {
-      const generation = (get().generation[sessionId] ?? 0) + 1
-      set((s) => ({ generation: { ...s.generation, [sessionId]: generation } }))
-      let grantId: string
-      try {
-        grantId =
-          mainWritable === false
-            ? await directEditAuthorize(
-                dataFolder,
-                sessionId,
-                folder,
-                [...(extraFolders ?? [])],
-                false
-              )
-            : extraFolders && extraFolders.length > 0
-            ? await directEditAuthorize(dataFolder, sessionId, folder, [
-                ...extraFolders,
-              ])
-            : await directEditAuthorize(dataFolder, sessionId, folder)
-      } catch (e) {
-        return { ok: false, reason: messageOf(e) }
+    // The same right twice is one grant: the backend holds one for a session, and a
+    // second would end the one that a run may have begun with.
+    authorize: (sessionId, folder, dataFolder, extraFolders, mainWritable) => {
+      const question = JSON.stringify([
+        folder,
+        dataFolder,
+        extraFolders ?? [],
+        mainWritable !== false,
+      ])
+      const underway = asking.get(sessionId)
+      if (underway?.question === question) return underway.answer
+      const held = get().bySession[sessionId]
+      if (!underway && held && askedFor.get(held) === question) {
+        return Promise.resolve({ ok: true, grant: held })
       }
-
-      // The reply outlived the question. Something else has been asked since —
-      // a different folder, a different session, or a cancellation — so this
-      // grant is authority nobody asked for. Hand it back rather than holding
-      // it: a grant the UI has forgotten is exactly the hidden authority this
-      // store exists to prevent.
-      if (get().generation[sessionId] !== generation) {
-        void directEditRevoke(grantId).catch(() => {})
-        return { ok: false, reason: 'superseded' }
-      }
-
-      const grant: LiveGrant = { sessionId, folder, grantId }
-      set((s) => ({ bySession: { ...s.bySession, [sessionId]: grant } }))
-      return { ok: true, grant }
+      const answer = ask(sessionId, folder, dataFolder, extraFolders, mainWritable).then(
+        (outcome) => {
+          if (outcome.ok) askedFor.set(outcome.grant, question)
+          if (asking.get(sessionId)?.answer === answer) asking.delete(sessionId)
+          return outcome
+        }
+      )
+      asking.set(sessionId, { question, answer })
+      return answer
     },
 
     revokeSession: async (sessionId) => {
+      asking.delete(sessionId)
       const grant = get().bySession[sessionId]
       // Superseding first: a reply still in flight must not install itself
       // after this.
@@ -188,7 +228,8 @@ export const useDirectEditGrants = create<DirectEditGrantsState>()(
     grantFor: (sessionId) =>
       sessionId ? get().bySession[sessionId] : undefined,
 
-    forget: (sessionId) =>
+    forget: (sessionId) => {
+      asking.delete(sessionId)
       set((s) => {
         if (!(sessionId in s.bySession)) return s
         const next = { ...s.bySession }
@@ -200,7 +241,8 @@ export const useDirectEditGrants = create<DirectEditGrantsState>()(
             [sessionId]: (s.generation[sessionId] ?? 0) + 1,
           },
         }
-      }),
+      })
+    },
   })
 )
 

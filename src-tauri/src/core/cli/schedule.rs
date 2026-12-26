@@ -394,9 +394,13 @@ async fn execute(
             observer.observe(&ev);
             match &ev {
                 StreamEvent::MessagesUpdated { messages } => conversation = Some(messages.clone()),
-                // The spend pause asks whether to go on; nobody attached means
-                // the run goes on exactly as it would with no pause set.
-                StreamEvent::PermissionRequest { request_id, tool_name, .. } if tool_name == "spend_pause" => {
+                // The spend pause and the check-in after many unasked calls ask
+                // whether to go on; nobody attached means the run goes on
+                // exactly as it would with no pause set.
+                StreamEvent::PermissionRequest { request_id, tool_name, reason, .. }
+                    if tool_name == "spend_pause"
+                        || crate::core::agent::r#loop::is_check_in(reason.as_deref()) =>
+                {
                     if let Some(sender) = registry.lock().await.remove(request_id) {
                         let _ = sender.send(PermissionDecision::AllowOnce);
                     }
@@ -417,8 +421,8 @@ async fn execute(
                         stop_for_drain.notify_one();
                         held.extend(sender);
                     } else if let Some(sender) = sender {
-                        crate::core::agent::r#loop::mark_unattended_denial(request_id);
-                        let _ = sender.send(PermissionDecision::Deny);
+                        let decision = crate::core::agent::r#loop::answer_unattended(request_id, None);
+                        let _ = sender.send(decision);
                     }
                     if let Some(n) = notify_cfg.as_ref() {
                         let note = Notification::new(

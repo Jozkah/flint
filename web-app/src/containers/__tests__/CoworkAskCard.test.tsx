@@ -47,6 +47,24 @@ beforeEach(() => {
 const submitButton = () => screen.getByLabelText('common:submit')
 
 describe('CoworkAskCard', () => {
+  it('takes a pasted picture, but not the one drawn of pasted cells', async () => {
+    render(<CoworkAskCard requestId="ask-1" request={single} onRespond={onRespond} />)
+    fireEvent.click(screen.getByText('common:askSomethingElse'))
+    const picture = new File(['x'], 'image.png', { type: 'image/png' })
+    const paste = (text: string) =>
+      fireEvent.paste(screen.getByTestId('ask-custom-input'), {
+        clipboardData: {
+          types: ['text/plain', 'Files'],
+          getData: (type: string) => (type === 'text/plain' ? text : ''),
+          items: [{ kind: 'file', type: 'image/png', getAsFile: () => picture }],
+        },
+      })
+    expect(paste('Oslo\t12')).toBe(true)
+    expect(screen.queryByTestId('ask-pasted-images')).toBeNull()
+    expect(paste('')).toBe(false)
+    expect(await screen.findByTestId('ask-pasted-images')).toBeInTheDocument()
+  })
+
   it('renders nothing when there is no pending request', () => {
     const { container } = render(
       <CoworkAskCard requestId={null} request={null} onRespond={onRespond} />

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { LanguageModelV3 } from '@ai-sdk/provider'
-import { ModelFactory, isAzureV1Endpoint } from '../model-factory'
+import { ModelFactory } from '../model-factory'
+import { isAzureV1Endpoint } from '../apiFormat'
 
 // Azure reasoning deployments reject function tools on /chat/completions, so
 // the v1 endpoint must use the Responses API. These tests drive the real AI SDK

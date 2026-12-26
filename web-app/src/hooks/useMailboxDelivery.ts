@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useServiceHub } from '@/hooks/useServiceHub'
+import { isMainWindow } from '@/lib/mainWindow'
 import { isPlatformTauri } from '@/lib/platform/utils'
 import { getMailboxDelivery } from '@/lib/mailboxDelivery'
 import { startCampaignRunner } from '@/lib/campaignHost'
@@ -18,7 +19,7 @@ export function useMailboxDelivery() {
   const serviceHub = useServiceHub()
 
   useEffect(() => {
-    if (!isPlatformTauri()) return
+    if (!isPlatformTauri() || !isMainWindow()) return
 
     const delivery = getMailboxDelivery()
     const stop = delivery.start()

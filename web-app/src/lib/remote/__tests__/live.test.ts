@@ -38,6 +38,24 @@ describe('chatLiveReply', () => {
     expect(r.tools).toEqual([expect.objectContaining({ id: 't1', name: 'read', status: 'running', arg: 'a.go' })])
   })
 
+  it('starts a paragraph for what was written after a tool ran', () => {
+    const written = (text: string) => {
+      const parts = [
+        { type: 'text', text: 'Let me look.' },
+        { type: 'tool-read', toolCallId: 't1', state: 'output-available', input: {}, output: 'x' },
+        { type: 'step-start' },
+        { type: 'text', text },
+      ]
+      const reply = { id: 'a1', role: 'assistant', parts } as unknown as UIMessage
+      return chatLiveReply([reply], 'streaming')!.text
+    }
+    expect(['', 'It is', 'It is blue.'].map(written)).toEqual([
+      'Let me look.',
+      'Let me look.\n\nIt is',
+      'Let me look.\n\nIt is blue.',
+    ])
+  })
+
   it('is nothing once ready', () => {
     expect(chatLiveReply(msgs, 'ready')).toBeNull()
     expect(chatLiveReply(msgs.slice(0, 1), 'submitted')).toBeNull()

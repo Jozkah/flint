@@ -50,6 +50,7 @@ import { STOPPED_TOOL_ERROR } from '@/lib/stopped-tool-calls'
 type InitCallbacks = {
   onFinish?: (event: Record<string, unknown>) => unknown
   onToolCall?: (event: Record<string, unknown>) => unknown
+  sendAutomaticallyWhen?: (state: { messages: unknown[] }) => unknown
 }
 const chatInit = (id: string) =>
   (useChatSessions.getState().sessions[id]?.chat as unknown as {
@@ -99,6 +100,22 @@ describe('useChat callbacks', () => {
 
     chatInit('t1').onToolCall!({ toolCall: { toolCallId: 'c1' } })
 
+    expect(second).toHaveBeenCalledTimes(1)
+    expect(first).not.toHaveBeenCalled()
+  })
+
+  // Asked after every reply and tool result. The first view knows nothing of a
+  // Stop pressed in the view that came after it.
+  it('asks the latest view whether to send again after the view remounts', () => {
+    const first = vi.fn(() => true)
+    const second = vi.fn(() => false)
+    const a = renderHook(() =>
+      useChat({ sessionId: 't1', sendAutomaticallyWhen: first })
+    )
+    a.unmount()
+    renderHook(() => useChat({ sessionId: 't1', sendAutomaticallyWhen: second }))
+
+    expect(chatInit('t1').sendAutomaticallyWhen!({ messages: [] })).toBe(false)
     expect(second).toHaveBeenCalledTimes(1)
     expect(first).not.toHaveBeenCalled()
   })

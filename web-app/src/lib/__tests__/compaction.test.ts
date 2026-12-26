@@ -1,9 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { UIMessage } from 'ai'
+import { APP_NOTE } from '../appNotes'
 import {
   clipToolResultsToFit,
   compactHistory,
-  compactionNeedsTurnSplit,
   compactionOf,
   compactionTriggerTokens,
   DEFAULT_COMPACT_THRESHOLD,
@@ -14,7 +14,6 @@ import {
   planCompaction,
   resolveAutoCompact,
   compactionHeadroom,
-  shouldCompact,
   summaryMessage,
   thresholdTokens,
   transcriptForSummary,
@@ -65,8 +64,6 @@ describe('threshold math', () => {
   it('compacts at the default share of the window', () => {
     expect(DEFAULT_COMPACT_THRESHOLD).toBe(0.8)
     expect(thresholdTokens(100_000)).toBe(80_000)
-    expect(shouldCompact(79_999, 100_000)).toBe(false)
-    expect(shouldCompact(80_000, 100_000)).toBe(true)
   })
 
   it('honours a custom threshold, clamped to a sane range', () => {
@@ -75,18 +72,10 @@ describe('threshold math', () => {
     expect(thresholdTokens(10_000, 0)).toBe(1_000)
   })
 
-  it('compacts early when the next step is expected to cross the trigger', () => {
-    expect(shouldCompact(70_000, 100_000, undefined, 5_000)).toBe(false)
-    expect(shouldCompact(70_000, 100_000, undefined, 10_000)).toBe(true)
-    // No headroom by default, so the plain behaviour is unchanged.
-    expect(shouldCompact(79_999, 100_000)).toBe(false)
-  })
-
   it('never lets the trigger sit inside the reply reserve', () => {
-    // A 95% share of a 100,000 window is 95,000, but the autocompact buffer
-    // (a tenth of the window) is kept free, so the trigger is 90,000.
-    expect(shouldCompact(89_999, 100_000, 0.95)).toBe(false)
-    expect(shouldCompact(90_000, 100_000, 0.95)).toBe(true)
+    // A 95% share of a 100,000 window is 95,000, but the reply's 10,000 are
+    // kept free.
+    expect(compactionTriggerTokens(100_000, 10_000, 0.95)).toBeLessThan(90_000)
   })
 
   it('derives headroom from recent growth, capped at a quarter of the window', () => {
@@ -97,9 +86,8 @@ describe('threshold math', () => {
   })
 
   it('never compacts against an unknown window', () => {
-    expect(shouldCompact(1e9, null)).toBe(false)
-    expect(shouldCompact(1e9, 0)).toBe(false)
     expect(thresholdTokens(0)).toBe(Number.POSITIVE_INFINITY)
+    expect(compactionTriggerTokens(0, 1_000)).toBe(Number.POSITIVE_INFINITY)
   })
 })
 
@@ -240,6 +228,89 @@ describe('compactHistory', () => {
     expect(out.record.summary).toContain('question 0')
   })
 
+  describe('without a summary from the model', () => {
+    const digest = async (messages: UIMessage[], keepRecent = 1) =>
+      (await compactHistory(messages, {
+        summarize: async () => '',
+        keepRecent,
+        reason: 'threshold',
+      }))!
+    /** A page that was read, of forty paragraphs. */
+    const page = (n: number) => {
+      const read = toolCall(`p${n}`, `page-${n}`, true)
+      const output = Array.from({ length: 40 }, (_, i) => `paragraph ${i} of ${n} ${'z'.repeat(90)}`)
+      Object.assign(read.parts[0], { output: output.join('\n\n') })
+      return read
+    }
+
+    // It kept the first line of each paragraph, of an earlier summary too: two
+    // failures in a row, and nothing the conversation had established was left.
+    it('keeps an earlier one whole, however often that happens', async () => {
+      const earlier = [
+        '**Key facts:**',
+        '',
+        '- The code word is "amber heron".',
+        '- The keeper is Tobias Wendt.',
+        '',
+        '**Work still to do:**',
+        '',
+        '- Name the bird that flies the farthest.',
+      ].join('\n')
+      let messages = [
+        summaryMessage(
+          { summarizedCount: 7, summary: earlier, at: 1, reason: 'threshold' },
+          'Which of them flies the farthest?'
+        ),
+      ]
+      for (let n = 0; n < 5; n++) {
+        const out = await digest([...messages, page(2 * n), page(2 * n + 1)])
+        expect(out.record.summary).toContain(earlier)
+        expect(out.record.summary).toContain(`page-${2 * n}`)
+        expect(out.record.summary.match(/No summary could be written/g)).toHaveLength(1)
+        expect(out.record.summary.length).toBeLessThanOrEqual(4000)
+        expect(out.latestRequest).toBe('Which of them flies the farthest?')
+        messages = out.messages.slice(0, 1)
+      }
+    })
+
+    it('leaves room beside a long one for what came since', async () => {
+      const long = { summarizedCount: 7, summary: 'known '.repeat(2000), at: 1, reason: 'manual' } as const
+      const { summary } = (await digest([summaryMessage(long), page(1), page(2)])).record
+      expect(summary).toContain('known known')
+      expect(summary).toContain('page-1')
+      expect(summary.length).toBeLessThanOrEqual(4000)
+    })
+
+    it('names every call, and leaves out what it brought back', async () => {
+      const { parts } = page(1)
+      const run = {
+        ...text('a0', 'assistant', 'I read the pages.\nOne by one.\n\nThen I write.'),
+        parts: [
+          { type: 'text', text: 'I read the pages.\nOne by one.\n\nThen I write.' },
+          ...parts,
+          ...page(2).parts,
+        ],
+      } as UIMessage
+      const out = await digest([text('u0', 'user', 'sum them up'), run, text('a1', 'assistant', 'ok')])
+      expect(out.record.summary.split('\n').slice(-5)).toEqual([
+        '- user: sum them up',
+        '- assistant: I read the pages.',
+        '- Then I write.',
+        '- [tool read] {"path":"page-1.txt"}',
+        '- [tool read] {"path":"page-2.txt"}',
+      ])
+    })
+
+    it('loses its middle where there is too much, not what came last', async () => {
+      const long = Array.from({ length: 60 }, (_, i) => text(`u${i}`, 'user', `ask ${i} ${'q'.repeat(150)}`))
+      const { summary } = (await digest([...long, text('u', 'user', 'bye')])).record
+      expect(summary).toContain('ask 0 ')
+      expect(summary).toContain('ask 59 ')
+      expect(summary).not.toContain('ask 30 ')
+      expect(summary.length).toBeLessThanOrEqual(4000)
+    })
+  })
+
   it('carries a folded request verbatim when no user turn is kept', async () => {
     const run = [
       text('u0', 'user', 'refactor the parser, keep the API'),
@@ -253,6 +324,34 @@ describe('compactHistory', () => {
     expect(out.latestRequest).toBe('refactor the parser, keep the API')
     const body = (out.messages[0].parts[0] as { text: string }).text
     expect(body).toContain('refactor the parser, keep the API')
+  })
+
+  // The app asks a run to go on in the user's place. That is not what the user
+  // asked for, and the task must not be lost to it.
+  it('carries the request on where only a note of the app is kept', async () => {
+    const run = [
+      text('u0', 'user', 'an essay on lighthouses, six headings'),
+      text('a0', 'assistant', 'half of it'),
+      { ...text('n0', 'user', 'Your previous reply was cut off.'), metadata: APP_NOTE },
+    ]
+    const opts = { summarize: async () => 'wrote half', keepRecent: 1, reason: 'threshold' as const }
+    const once = (await compactHistory(run, opts))!
+    expect(once.latestRequest).toBe('an essay on lighthouses, six headings')
+    // And once more, when the note itself is folded.
+    const twice = (await compactHistory(
+      [
+        ...once.messages,
+        text('a1', 'assistant', 'more'),
+        { ...text('n1', 'user', 'It was cut off again.'), metadata: APP_NOTE },
+      ],
+      opts
+    ))!
+    expect(twice.latestRequest).toBe('an essay on lighthouses, six headings')
+  })
+
+  it('says how much of a long message it left out', () => {
+    const t = transcriptForSummary([text('a0', 'assistant', `begin ${'x'.repeat(9000)} end`)])
+    expect(t).toMatch(/begin x+\n\[\.\.\. 5,0\d\d characters left out of this transcript, not of the message \.\.\.\]\nx+ end/)
   })
 
   it('describes tool calls and results for the summarizer', () => {
@@ -271,11 +370,88 @@ describe('isContextLengthError', () => {
     ).toBe(true)
     expect(isContextLengthError(new Error('prompt is too long: 210000 tokens'))).toBe(true)
     expect(isContextLengthError({ message: 'context_length_exceeded' })).toBe(true)
+    // llama-server's wording, with and without the two counts.
+    expect(isContextLengthError('the request exceeds the available context size')).toBe(true)
+    expect(isContextLengthError('input is larger than the max context size')).toBe(true)
     expect(
       isContextLengthError(
         new ContextOverflowError({ status: 'over', window: 10, projected: 20, reserve: 1, overBy: 11 })
       )
     ).toBe(true)
+  })
+
+  // The wording each service uses. One that is not recognised ends the chat or
+  // the run, where compacting would have carried it on.
+  it.each([
+    ['Anthropic', 'prompt is too long: 213462 tokens > 200000 maximum'],
+    [
+      'Anthropic, with the reply',
+      'input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000, decrease input length or `max_tokens` and try again',
+    ],
+    ['OpenAI', 'Your input exceeds the context window of this model. Please adjust your input and try again.'],
+    [
+      'OpenAI, newer models',
+      'Input tokens exceed the configured limit of 272000 tokens. Your messages resulted in 281273 tokens. Please reduce the length of the messages.',
+    ],
+    ['LiteLLM', "Requested token count exceeds the model's maximum context length of 131072 tokens"],
+    ['LiteLLM, before the call', 'litellm.ContextWindowExceededError: Context Window exceeded for given call.'],
+    ['a compatible server', "Input length (265330) exceeds model's maximum context length (262144)."],
+    ['Gemini', 'The input token count (1196265) exceeds the maximum number of tokens allowed (1048575).'],
+    ['xAI', "This model's maximum prompt length is 131072 but the request contains 537812 tokens."],
+    ['Groq', 'Please reduce the length of the messages or completion.'],
+    ['Cerebras', 'Please reduce the length of the messages or completion. Current length is 10889 while limit is 8192'],
+    [
+      'OpenRouter',
+      "This endpoint's maximum context length is 32768 tokens. However, you requested about 40000 tokens (36000 of text input, 4000 in the output).",
+    ],
+    ['Poolside', 'Input length 300000 exceeds the maximum allowed input length of 262144 tokens.'],
+    ['Together', "The input (300000 tokens) is longer than the model's context length (131072 tokens)."],
+    [
+      'LM Studio',
+      'Trying to keep the first 5291 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens, which is not enough.',
+    ],
+    ['LM Studio, newer', 'The number of tokens to keep from the initial prompt is greater than the context length.'],
+    ['LM Studio, on MLX', 'Cannot truncate prompt with n_keep (5291) >= n_ctx (4096)'],
+    ['Copilot', 'prompt token count of 140000 exceeds the limit of 128000'],
+    ['MiniMax', 'invalid params, context window exceeds limit'],
+    ['Kimi', 'Your request exceeded model token limit: 262144 (requested: 300000)'],
+    ['DS4', 'Prompt has 140,000 tokens, but the configured context size is 131,072 tokens'],
+    ['Mistral', 'Prompt contains 40000 tokens and 0 draft tokens, too large for model with 32768 maximum context length'],
+    ['z.ai', 'Prompt too long'],
+    ['z.ai, in China', 'Prompt exceeds max length'],
+    ['Qwen', 'Range of input length should be [1, 129024]'],
+    ['Ollama', 'prompt too long; exceeded max context length by 120 tokens'],
+    ['Bedrock', 'Input is too long for requested model.'],
+    ['TGI', '`inputs` tokens + `max_new_tokens` must be <= 4096. Given: 5000 `inputs` tokens and 512 `max_new_tokens`'],
+    // Larger than the account may send in a whole minute: waiting never helps.
+    [
+      'Groq, on a small plan',
+      'Request too large for model `llama-3.1-8b-instant` in organization `org_x` service tier `on_demand` on tokens per minute (TPM): Limit 6000, Requested 6294, please reduce your message size and try again.',
+    ],
+    [
+      'OpenAI, on a small plan',
+      'Request too large for gpt-4o in organization org-x on tokens per min (TPM): Limit 30000, Requested 41234. The input or output tokens must be reduced in order to run successfully.',
+    ],
+  ])('recognises what %s says', (_who, message) => {
+    expect(isContextLengthError(new Error(message))).toBe(true)
+  })
+
+  it('goes by the code or the status when the message does not say it', () => {
+    const data = { error: { message: 'Bad request', code: 'context_length_exceeded' } }
+    expect(isContextLengthError(Object.assign(new Error('Bad request'), { data }))).toBe(true)
+    expect(
+      isContextLengthError(Object.assign(new Error('Request Entity Too Large'), { statusCode: 413 }))
+    ).toBe(true)
+    expect(isContextLengthError(Object.assign(new Error('Bad request'), { statusCode: 400 }))).toBe(false)
+  })
+
+  it.each([
+    'Too many tokens, please wait before trying again.',
+    'Rate limit reached for model `llama-3.1-8b-instant` in organization `org_x` on tokens per minute (TPM): Limit 6000, Used 5900, Requested 1200. Please try again in 11s.',
+    'You exceeded your current quota, please check your plan and billing details.',
+    'max_tokens is too large: 200000. This model supports at most 16384 completion tokens.',
+  ])('does not take it for one: %s', (message) => {
+    expect(isContextLengthError(new Error(message))).toBe(false)
   })
 
   it('does not mistake other failures for it', () => {
@@ -410,52 +586,67 @@ describe('clipToolResultsToFit', () => {
     expect(out.clippedCount).toBeGreaterThan(0)
   })
 
+  const output = (message: UIMessage) => (message.parts[0] as { output: unknown }).output
+
+  it('shares a little room between results that came back together', () => {
+    const messages = Array.from({ length: 6 }, (_, n) => bigResult(`r${n}`, 9_000))
+    const out = clipToolResultsToFit(messages, 1_200)
+    expect(estimateHistoryTokens(out.messages)).toBeLessThanOrEqual(1_200)
+    const kept = out.messages.map((message) => (output(message) as string).length)
+    expect(Math.min(...kept)).toBeGreaterThan(400)
+    expect(Math.max(...kept)).toBe(Math.min(...kept))
+  })
+
+  it('takes no more from a result than it has to, and says how much', () => {
+    const [short, long] = [bigResult('short', 1_500), bigResult('long', 12_000)]
+    const out = clipToolResultsToFit([short, long], 2_000)
+    expect(out.messages[0]).toBe(short)
+    expect(estimateHistoryTokens(out.messages)).toBeGreaterThan(1_900)
+    const [head, , tail] = (output(out.messages[1]) as string).split('\n')
+    const left = 12_000 - head.length - tail.length
+    expect(output(out.messages[1])).toContain(`[... ${left.toLocaleString()} chars`)
+  })
+
+  // A build or a test run that fails has the most to say.
+  it('shortens what a failed call came back with, too', () => {
+    const failed = bigResult('log', 0)
+    Object.assign(failed.parts[0], { state: 'output-error', output: undefined, errorText: 'e'.repeat(60_000) })
+    const out = clipToolResultsToFit([bigResult('small', 1_000), failed], 3_000)
+    expect(out.clippedCount).toBe(1)
+    expect(estimateHistoryTokens(out.messages)).toBeLessThanOrEqual(3_000)
+    const { errorText, state } = out.messages[1].parts[0] as { errorText: string; state: string }
+    expect(state).toBe('output-error')
+    expect(errorText).toMatch(/^e+\n\[\.\.\. .+ chars of this tool result left out .+\]\ne+$/)
+  })
+
+  describe('with a picture', () => {
+    const picture = { type: 'image', data: `data:image/png;base64,${'A'.repeat(400_000)}`, name: 'chart.png' }
+    const seen = (chars: number) => {
+      const message = bigResult('seen', 0)
+      ;(message.parts[0] as { output: unknown }).output = [
+        { type: 'text', text: 'z'.repeat(chars) },
+        picture,
+      ]
+      return message
+    }
+
+    it('shortens the text beside it', () => {
+      const messages = [seen(10), bigResult('page', 60_000)]
+      const out = clipToolResultsToFit(messages, 4_000)
+      expect(out.messages[0]).toBe(messages[0])
+      expect(estimateHistoryTokens(out.messages)).toBeLessThanOrEqual(4_000)
+    })
+
+    it('names it where there is no room for it', () => {
+      const out = clipToolResultsToFit([seen(10)], 600)
+      expect(output(out.messages[0])).toBe('zzzzzzzzzz\n[image chart.png]')
+    })
+  })
+
   it('gives up cleanly when nothing is left to clip', () => {
     const messages = [text('u', 'user', 'y'.repeat(50_000))]
     const out = clipToolResultsToFit(messages, 100)
     expect(out.clippedCount).toBe(0)
     expect(out.messages).toBe(messages)
-  })
-})
-
-describe('compactionNeedsTurnSplit', () => {
-  const bulky = (id: string): UIMessage =>
-    ({
-      id,
-      role: 'assistant',
-      parts: [
-        {
-          type: 'tool-read',
-          toolCallId: id,
-          input: { path: `${id}.txt` },
-          state: 'output-available',
-          output: 'x'.repeat(2_000),
-        },
-      ],
-    }) as unknown as UIMessage
-
-  // A follow-up message whose own tool loop is what fills the window.
-  const followUpLoop = () => [
-    ...chat(1),
-    text('u1', 'user', 'now read every file'),
-    ...Array.from({ length: 30 }, (_, i) => bulky(`t${i}`)),
-  ]
-
-  it('cuts inside the turn when the loop of the current turn fills the window', () => {
-    const messages = followUpLoop()
-    expect(compactionNeedsTurnSplit(messages, 8, 10_000)).toBe(true)
-    // The turn-preserving cut folds only the first exchange; this one folds the loop.
-    const kept = planCompaction(messages, { keepRecent: 8 })!.keep
-    expect(kept.length).toBeGreaterThan(30)
-    const split = planCompaction(messages, { keepRecent: 8, splitTurn: true })!
-    expect(split.keep).toHaveLength(8)
-  })
-
-  it('keeps the turn boundary when what it would keep already fits', () => {
-    expect(compactionNeedsTurnSplit(chat(12), 8, 128_000)).toBe(false)
-  })
-
-  it('has no opinion without anything to fold', () => {
-    expect(compactionNeedsTurnSplit(chat(2), 8, 100)).toBe(false)
   })
 })

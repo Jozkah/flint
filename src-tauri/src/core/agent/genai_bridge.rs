@@ -16,7 +16,9 @@
 //! forwards upstream bytes verbatim to external SDK clients, and re-serializing
 //! through typed structs would corrupt that passthrough.
 
-use std::time::Duration;
+use std::borrow::Cow;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use genai::adapter::AdapterKind;
 use genai::chat::{
@@ -25,10 +27,18 @@ use genai::chat::{
 };
 use genai::resolver::{AuthData, Endpoint, ServiceTargetResolver};
 use genai::{Client, ClientBuilder, ModelIden, ServiceTarget};
+use regex::Regex;
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 
 use crate::core::agent::events::StreamEvent;
+use crate::core::agent::patience::{see_through, MAX_DROPS};
+use crate::core::agent::refusals::{self, Refused};
+use crate::core::agent::{missing_model, unreadable};
+use crate::core::agent::upstream::{
+    converter_http_client, log_safe_upstream_url, plan_native, NativeCall,
+};
+use crate::core::server::converters::OpenAIResponsesConverter;
 
 /// How long a pooled connection may sit idle. Deliberately shorter than any
 /// plausible upstream idle timeout: a turn spends minutes running tools with no
@@ -231,6 +241,7 @@ const EXTRA_BODY_KEYS: &[&str] = &[
     "repeat_penalty",
     "parallel_tool_calls",
     "response_format",
+    "max_completion_tokens",
 ];
 
 /// The OpenAI `tool_choice` as genai's typed choice: `"auto"`, `"none"`,
@@ -249,6 +260,12 @@ fn tool_choice_from_body(body: &serde_json::Value) -> Option<ToolChoice> {
             .and_then(|n| n.as_str())
             .map(ToolChoice::tool),
     }
+}
+
+/// Whether the server is known to take no `stream_options`, which is how the
+/// usage is asked for.
+fn refuses_stream_options(body: &serde_json::Value) -> bool {
+    body.get("stream_options").is_some_and(serde_json::Value::is_null)
 }
 
 /// Split an OpenAI request body into the pieces `genai` takes. Unknown keys are
@@ -283,20 +300,13 @@ fn options_from_body(body: &serde_json::Value) -> ChatOptions {
         reasoning_effort: body
             .get("reasoning_effort")
             .and_then(|v| v.as_str())
-            .and_then(|s| match s.to_ascii_lowercase().as_str() {
-                "none" | "zero" => Some(ReasoningEffort::Zero),
-                "low" => Some(ReasoningEffort::Low),
-                "medium" => Some(ReasoningEffort::Medium),
-                "high" => Some(ReasoningEffort::High),
-                "xhigh" => Some(ReasoningEffort::XHigh),
-                _ => None,
-            }),
+            .and_then(|s| ReasoningEffort::from_keyword(&s.to_ascii_lowercase())),
         extra_body: (!extra.is_empty()).then(|| serde_json::Value::Object(extra)),
         tool_choice: tool_choice_from_body(body),
         // The reconstructed completion needs usage, the final content, and the
         // merged tool calls; reasoning is carried back on the assistant message
         // so a follow-up turn can resend it.
-        capture_usage: Some(true),
+        capture_usage: Some(!refuses_stream_options(body)),
         capture_content: Some(true),
         capture_tool_calls: Some(true),
         capture_reasoning_content: Some(true),
@@ -388,10 +398,10 @@ fn messages_from_body(
                     .map(|a| a.as_slice())
                     .unwrap_or_default()
                 {
-                    // Gemini 3 needs the signature back ahead of the call it
-                    // belongs to; the Gemini adapter attaches it to that call.
-                    for sig in thought_signatures_from_json(tc) {
-                        parts.push(ContentPart::ThoughtSignature(sig));
+                    // Gemini 3 needs the signature back; ahead of its call, the
+                    // adapter attaches it to that call.
+                    if let Some(signature) = refusals::signature_of(tc) {
+                        parts.push(ContentPart::ThoughtSignature(signature.to_string()));
                     }
                     parts.push(ContentPart::ToolCall(tool_call_from_json(tc)));
                 }
@@ -513,31 +523,16 @@ fn content_text(content: Option<&serde_json::Value>) -> String {
     }
 }
 
-/// Gemini thought signatures persisted next to a tool call as a
-/// non-standard `thought_signatures` string array (see `tool_call_to_json`).
-fn thought_signatures_from_json(tc: &serde_json::Value) -> Vec<String> {
-    tc.get("thought_signatures")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|s| s.as_str())
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The OpenAI JSON shape the agent persists for a `genai` tool call. Gemini
-/// thought signatures ride along so the next request can replay them.
+/// The OpenAI JSON shape the agent persists for a `genai` tool call. The
+/// signature Gemini put on it rides along so the next request can replay it.
 fn tool_call_to_json(tc: &ToolCall, args: String) -> serde_json::Value {
     let mut out = serde_json::json!({
         "id": tc.call_id,
         "type": "function",
         "function": { "name": tc.fn_name, "arguments": args }
     });
-    if let Some(sigs) = tc.thought_signatures.as_ref().filter(|s| !s.is_empty()) {
-        out["thought_signatures"] = serde_json::json!(sigs);
+    if let Some(signature) = tc.thought_signatures.iter().flatten().next() {
+        refusals::sign(&mut out, signature);
     }
     out
 }
@@ -576,7 +571,8 @@ fn tool_call_from_json(tc: &serde_json::Value) -> ToolCall {
     }
 }
 
-/// Convert the agent's OpenAI `tools` array into `genai` tools.
+/// Convert the agent's OpenAI `tools` array into `genai` tools. What not every
+/// service takes of them is gone by then (`refusals::fit`).
 fn tools_from_body(body: &serde_json::Value) -> Option<Vec<Tool>> {
     let raw = body.get("tools").and_then(|v| v.as_array())?;
     let tools: Vec<Tool> = raw
@@ -614,6 +610,11 @@ fn chat_request_from_body(body: &serde_json::Value) -> Result<(String, ChatReque
 
 /// Attempts per API key, per the "10 retries with increasing backoff" policy.
 const MAX_ATTEMPTS: u32 = 10;
+/// Attempts, in all, at a provider that is busy or away rather than failing at
+/// the request. Backed off to [`MAX_RETRY_DELAY`] that is about
+/// [`RETRY_BUDGET`]: long enough for a local engine to load its model again or
+/// a rate limit to pass, and as long as the app waits before it ends a run.
+const OUTAGE_ATTEMPTS: u32 = 40;
 /// First backoff; doubles per attempt up to [`MAX_RETRY_DELAY`].
 const BASE_RETRY_DELAY: Duration = Duration::from_millis(250);
 /// Backoff ceiling. Unbounded doubling over 10 attempts would idle for ~4
@@ -621,19 +622,41 @@ const BASE_RETRY_DELAY: Duration = Duration::from_millis(250);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(8);
 /// Total time that may be spent *waiting* between attempts. Bounds the worst
 /// case regardless of attempt count or a hostile `Retry-After`.
-const RETRY_BUDGET: Duration = Duration::from_secs(45);
-/// Wall-clock time after which a failing request is not tried again, however
-/// many attempts remain. [`RETRY_BUDGET`] counts only the waits: an attempt
-/// that hangs until the upstream gives up (a 300 s stream timeout) cost its
-/// whole length each time, so ten of them stalled a run for most of an hour.
-const RETRY_WALL_BUDGET: Duration = Duration::from_secs(180);
+const RETRY_BUDGET: Duration = Duration::from_secs(5 * 60);
+/// The same when another provider is configured to answer instead: enough for
+/// [`MAX_ATTEMPTS`], and short enough that a rate limit is not sat out.
+const REPLACEABLE_BUDGET: Duration = Duration::from_secs(45);
+/// Wall-clock time after its first failure when a request is not tried again,
+/// however many attempts remain. [`RETRY_BUDGET`] counts only the waits: an
+/// attempt that hangs until the upstream gives up (a 300 s stream timeout) cost
+/// its whole length each time, so ten of them stalled a run for most of an hour.
+const RETRY_WALL_BUDGET: Duration = Duration::from_secs(5 * 60);
 /// A request that timed out is tried this many times in all. A timeout is
 /// seldom transient the way a dropped connection is, and each one is long.
 const MAX_TIMEOUT_ATTEMPTS: u32 = 2;
 /// Attempts at a host that refuses connections or does not resolve: the first
 /// plus one quick retry. Nothing is listening; ten backed-off attempts only
-/// make the user wait a minute for the same answer.
+/// make the user wait a minute for the same answer. Not for a server that has
+/// answered before (see [`ANSWERED`]).
 const MAX_UNREACHABLE_ATTEMPTS: u32 = 2;
+
+/// The endpoints that have answered since this process started. One of them
+/// that refuses connections is restarting -- a local engine reloading after a
+/// crash, a gateway being updated -- or the network is briefly gone. One that
+/// never answered is more likely misspelt, or was never started.
+static ANSWERED: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn note_answer(url: &str) {
+    let mut answered = ANSWERED.lock().unwrap_or_else(|p| p.into_inner());
+    if !answered.contains(url) {
+        answered.insert(url.to_string());
+    }
+}
+
+fn has_answered(url: &str) -> bool {
+    ANSWERED.lock().unwrap_or_else(|p| p.into_inner()).contains(url)
+}
 
 /// Operator override for [`MAX_RETRY_DELAY`], in milliseconds.
 const RETRY_MAX_DELAY_ENV: &str = "FLINT_RETRY_MAX_DELAY_MS";
@@ -691,6 +714,7 @@ async fn diagnose_certificate(http: &reqwest13::Client, url: &str) -> Option<Str
 }
 
 /// What to do about a failed attempt.
+#[derive(Clone, Copy)]
 enum Disposition {
     /// Retry the same key after a backoff.
     Retry,
@@ -712,6 +736,8 @@ fn disposition_for_status(status: u16) -> Disposition {
         // (see the caller) and this is the fallback when the chain is exhausted.
         429 => Disposition::Retry,
         408 | 409 | 425 => Disposition::Retry,
+        // The server cannot do this at all.
+        501 | 505 => Disposition::Fatal,
         s if (500..600).contains(&s) => Disposition::Retry,
         _ => Disposition::Fatal,
     }
@@ -720,7 +746,7 @@ fn disposition_for_status(status: u16) -> Disposition {
 /// A provider-requested delay, honored when it is present and sane.
 /// `retry-after-ms` wins over `retry-after` (it is more precise); a date-form
 /// `Retry-After` is ignored rather than parsed.
-fn provider_retry_after(headers: &reqwest13::header::HeaderMap) -> Option<Duration> {
+pub(super) fn provider_retry_after(headers: &reqwest13::header::HeaderMap) -> Option<Duration> {
     let ms = headers
         .get("retry-after-ms")
         .and_then(|v| v.to_str().ok())
@@ -742,7 +768,7 @@ fn http_parts(
     err: &genai::Error,
 ) -> (
     Option<u16>,
-    Option<&str>,
+    Option<Cow<'_, str>>,
     Option<&reqwest13::header::HeaderMap>,
 ) {
     use genai::webc::Error as WebcError;
@@ -752,7 +778,17 @@ fn http_parts(
             body,
             headers,
             ..
-        } => (Some(status.as_u16()), Some(body.as_str()), Some(headers)),
+        } => (Some(status.as_u16()), Some(body.as_str().into()), Some(headers)),
+        // An error sent inside the stream, after a 200. Some gateways put the
+        // status it would have been in `code`.
+        genai::Error::ChatResponse { body, .. } => (
+            body.get("code")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|code| u16::try_from(code).ok())
+                .filter(|code| (400..600).contains(code)),
+            Some(super::upstream::error_words(body).into()),
+            None,
+        ),
         // The streaming path never returns `HttpError` directly: a non-2xx is
         // boxed inside `WebStream`, so without this unwrap every status looks
         // like a transport failure and a plain 400 would be retried to death.
@@ -766,7 +802,7 @@ fn http_parts(
                 status,
                 body,
                 headers,
-            } => (Some(status.as_u16()), Some(body.as_str()), Some(headers)),
+            } => (Some(status.as_u16()), Some(body.as_str().into()), Some(headers)),
             other => (other.status().map(|s| s.as_u16()), None, None),
         },
         _ => (err.status().map(|s| s.as_u16()), None, None),
@@ -893,38 +929,263 @@ fn finish_reason_str(reason: Option<&genai::chat::StopReason>) -> Option<&'stati
     })
 }
 
-/// Why one attempt did not produce a completion.
-enum AttemptError {
-    /// `genai` reported the failure.
-    Upstream(genai::Error),
-    /// The connection closed before the provider signalled the end of its
-    /// response. `partial` is whether any answer had arrived by then.
-    Truncated { partial: bool },
+/// Why one attempt brought no completion, in the terms a retry is decided on,
+/// whichever client made the request.
+pub(super) struct Failure {
+    pub(super) cause: Cause,
+    /// The provider's own words, when it had any.
+    pub(super) said: String,
+    /// How long it asked to be left alone.
+    pub(super) retry_after: Option<Duration>,
+    /// The failure and what caused it, for the error that is reported.
+    pub(super) described: String,
+    /// Why the server's certificate was turned down, when that is the reason.
+    pub(super) certificate: Option<String>,
 }
 
-impl From<genai::Error> for AttemptError {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Cause {
+    /// An HTTP status other than success.
+    Status(u16),
+    /// An error the provider sent inside the stream, after a 200.
+    Reported,
+    /// Nobody there: the connection was refused, or the name does not resolve.
+    Unreachable,
+    /// Nothing arrived in time.
+    Silence,
+    /// The answer ended before the provider said it was done, or cannot be read.
+    CutShort,
+    /// Any other break in the connection.
+    Connection,
+}
+
+impl From<genai::Error> for Failure {
     fn from(err: genai::Error) -> Self {
-        Self::Upstream(err)
+        let (status, said, headers) = http_parts(&err);
+        let described = describe_error(&err);
+        let cause = match status {
+            Some(status) => Cause::Status(status),
+            None if is_timeout_text(&described) => Cause::Silence,
+            None if said.is_some() => Cause::Reported,
+            None if is_unreachable_text(&described) => Cause::Unreachable,
+            None => Cause::Connection,
+        };
+        Self {
+            cause,
+            said: said.map(Cow::into_owned).unwrap_or_default(),
+            retry_after: headers.and_then(provider_retry_after),
+            described,
+            certificate: None,
+        }
     }
 }
 
-/// The failure for a stream that closed early. A stream that had already
-/// delivered part of its answer is not retried: another attempt would replay
-/// output the consumer has already seen. One that closed before any byte is
-/// retried like a dropped connection, and ends here only once the attempts or
-/// the retry budget run out.
-fn truncated_stream_message(partial: bool) -> String {
+impl Failure {
+    /// The connection closed before the provider signalled the end of its
+    /// response. `partial` is whether any of it had arrived by then.
+    pub(super) fn cut_short(partial: bool) -> Self {
+        Self {
+            cause: Cause::CutShort,
+            said: String::new(),
+            retry_after: None,
+            described: truncated_stream_message(partial).to_string(),
+            certificate: None,
+        }
+    }
+
+    pub(super) fn silent(limit: Duration) -> Self {
+        stream_stalled(limit).into()
+    }
+
+    /// Whether it came from the provider, as opposed to never having reached it.
+    fn is_an_answer(&self) -> bool {
+        matches!(self.cause, Cause::Status(_) | Cause::Reported | Cause::CutShort)
+    }
+
+    fn status(&self) -> Option<u16> {
+        match self.cause {
+            Cause::Status(status) => Some(status),
+            _ => None,
+        }
+    }
+
+    /// What the provider says against the request itself, as opposed to the key,
+    /// the account, or the load it is under.
+    fn objection(&self) -> Option<&str> {
+        match self.cause {
+            Cause::Status(
+                401 | 402 | 403 | 407 | 408 | 409 | 425 | 429 | 503 | 504 | 529,
+            ) => None,
+            Cause::Status(_) | Cause::Reported => Some(self.words()),
+            _ => None,
+        }
+    }
+
+    fn words(&self) -> &str {
+        if self.said.is_empty() { &self.described } else { &self.said }
+    }
+
+    /// How long a reply the account can pay for, where that is what a request
+    /// was turned down for. OpenRouter sets aside what a reply could cost at
+    /// most, and refuses one that would have cost a hundredth of what is left.
+    /// `limit` is what the request said itself, if it did.
+    fn affordable(&self, limit: Option<u64>) -> Option<u64> {
+        /// Below this a reply is no reply.
+        const LEAST: u64 = 512;
+        /// Tried first where no figure is named.
+        const GUESS: u64 = 8_192;
+        if self.cause != Cause::Status(402) || self.wait().is_some() {
+            return None;
+        }
+        let limit = limit.unwrap_or(u64::MAX);
+        let named = self.said.split_once("can only afford ").map(|(_, figure)| {
+            let figure = figure.chars().take_while(|c| c.is_ascii_digit() || *c == ',');
+            figure.filter(char::is_ascii_digit).collect::<String>().parse::<u64>().unwrap_or(0)
+        });
+        let most = match named {
+            // With something to spare: other requests are paid from the same credit.
+            Some(named) => named.saturating_mul(95) / 100,
+            None if self.said.contains("weight_exceeds_budget") => GUESS.min(limit / 2),
+            None => return None,
+        };
+        (most >= LEAST && most < limit).then_some(most)
+    }
+
+    /// How long the provider asks to wait, in a header or in its words.
+    fn wait(&self) -> Option<Duration> {
+        self.retry_after.or_else(|| wait_in_words(&self.said))
+    }
+
+    fn disposition(&self) -> Disposition {
+        match self.cause {
+            // Held for requests that are still running.
+            Cause::Status(402) if self.wait().is_some() => Disposition::Retry,
+            Cause::Status(401..=403) => Disposition::NextKey,
+            Cause::Status(_) | Cause::Reported if missing_model::is_one(self.words()) => {
+                Disposition::Fatal
+            }
+            // A quota that is used up reads as a rate limit, but no wait
+            // refills it: like a 402, another key may still have some.
+            Cause::Status(429) if self.wait().is_none() && is_out_of_credit(&self.said) => {
+                Disposition::NextKey
+            }
+            Cause::Status(status) => disposition_for_status(status),
+            Cause::Reported if turns_down(&self.said) => Disposition::Fatal,
+            _ => Disposition::Retry,
+        }
+    }
+
+    /// Whether the provider is busy or away, which is worth waiting for, where
+    /// a plain 500 or a request it does not finish is settled by a few tries.
+    /// `known` is whether it has answered before. The app draws the same line
+    /// (`isOutage` in `web-app/src/lib/runRetry.ts`).
+    fn is_outage(&self, known: bool) -> bool {
+        match self.cause {
+            Cause::Status(status) => status != 500,
+            Cause::Reported => true,
+            Cause::Unreachable | Cause::Connection => known,
+            Cause::Silence | Cause::CutShort => false,
+        }
+    }
+}
+
+/// "try again in 1m2.5s" and `"retryDelay": "43s"`, as `waitInText` in
+/// `web-app/src/lib/runRetry.ts`.
+fn wait_in_words(said: &str) -> Option<Duration> {
+    static ASKED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        let amounts = r"(?:\d+(?:\.\d+)?\s*[a-z]+\s*)+";
+        Regex::new(&format!(
+            r#"(?i)(?:(?:try again|retry|wait)(?:ing)? (?:in|after|for) (?:about )?|retry_?delay"?\s*[:=]\s*"?)({amounts})"#
+        ))
+        .ok()
+    });
+    static AMOUNT: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"(?i)(\d+(?:\.\d+)?)\s*([a-z]+)").ok());
+    /// Google names a wait for a day's quota as well, which only tomorrow refills.
+    static SPENT_FOR_TODAY: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r#""quotaId"\s*:\s*"[^"]*PerDay"#).ok());
+    if SPENT_FOR_TODAY.as_ref()?.is_match(said) {
+        return None;
+    }
+    let mut seconds = 0.0;
+    for amount in AMOUNT.as_ref()?.captures_iter(&ASKED.as_ref()?.captures(said)?[1]) {
+        let unit = match amount[2].to_ascii_lowercase().as_str() {
+            "ms" | "millisecond" | "milliseconds" => 0.001,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1.0,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60.0,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600.0,
+            _ => continue,
+        };
+        seconds += amount[1].parse::<f64>().ok()? * unit;
+    }
+    Duration::try_from_secs_f64(seconds).ok().filter(|wait| !wait.is_zero())
+}
+
+/// Words for an account with nothing left to spend, as `OUT_OF_CREDIT` in
+/// `web-app/src/lib/runRetry.ts`.
+fn is_out_of_credit(said: &str) -> bool {
+    let said = said.to_ascii_lowercase().replace('_', " ");
+    [
+        "insufficient quota",
+        "insufficient credit",
+        "insufficient balance",
+        "insufficient funds",
+        "exceeded your current quota",
+        "out of credit",
+        "credit balance",
+        "payment required",
+        "per day",
+        "per-day",
+        "daily limit",
+        "daily quota",
+    ]
+    .iter()
+    .any(|words| said.contains(words))
+}
+
+/// Whether an error sent inside a stream turns the request itself down, so
+/// asking again would bring the same answer. Whatever else a provider reports
+/// part-way -- it is overloaded, a worker died -- is about the moment.
+fn turns_down(said: &str) -> bool {
+    use tauri_plugin_agent_tools::harness_error::{classify_upstream, ErrorKind};
+    let lower = said.to_ascii_lowercase();
+    is_out_of_credit(said)
+        || matches!(
+            classify_upstream(said).kind(),
+            ErrorKind::Authentication
+                | ErrorKind::PermissionDenied
+                | ErrorKind::ContextOverflow
+                | ErrorKind::Unsupported
+                | ErrorKind::InvalidInput
+        )
+        || [
+            "invalid_",
+            "invalid prompt",
+            "not_found",
+            "not found",
+            "does not exist",
+            "blocked",
+            "flagged",
+            "policy",
+            "policies",
+            "safety",
+        ]
+        .iter()
+        .any(|words| lower.contains(words))
+}
+
+/// The failure for a stream that closed early.
+fn truncated_stream_message(partial: bool) -> &'static str {
     if partial {
-        "Upstream request failed: the provider closed the stream before it finished its answer, so the response is incomplete".to_string()
+        "the provider closed the stream before it finished its answer, so the response is incomplete"
     } else {
-        "Upstream request failed: the provider closed the stream without sending an answer"
-            .to_string()
+        "the provider closed the stream without sending an answer"
     }
 }
 
 /// Whether the endpoint is on this machine. Some local servers close the
 /// connection without `[DONE]`, so a bare EOF after plain text is accepted there.
-fn is_local_endpoint(url: &str) -> bool {
+pub(super) fn is_local_endpoint(url: &str) -> bool {
     let Some(host) = reqwest13::Url::parse(url)
         .ok()
         .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
@@ -945,13 +1206,24 @@ struct ToolCallProgress {
     forwarded: usize,
 }
 
+/// What a caller says about a request besides its contents.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Sending<'a> {
+    /// Sent as `X-Client-Request-Id`; `None` sends nothing.
+    pub(crate) client_request_id: Option<&'a str>,
+    /// Another provider is configured and answers when this one does not, so
+    /// this one is not waited for.
+    pub(crate) replaceable: bool,
+}
+
 /// Stream one chat completion, emitting [`StreamEvent`]s as tokens arrive and
 /// returning the reconstructed completion JSON.
 ///
 /// Retries live here rather than at the HTTP layer: only at this level are both
 /// the provider's status/`Retry-After` and "has anything been streamed yet"
-/// visible. A retry is attempted **only before the first event reaches the
-/// consumer** -- afterwards a second attempt would duplicate visible output.
+/// visible. A request is sent again **only before the first event reaches the
+/// consumer** -- afterwards a second attempt would duplicate visible output, so
+/// [`see_through`] goes on from where the reply broke off instead.
 pub(crate) async fn stream_chat_completions(
     http: &reqwest13::Client,
     upstream_url: &str,
@@ -959,79 +1231,186 @@ pub(crate) async fn stream_chat_completions(
     api_type: Option<&str>,
     body: &serde_json::Value,
     events: &mpsc::UnboundedSender<StreamEvent>,
-    client_request_id: Option<&str>,
+    sending: Sending<'_>,
 ) -> Result<serde_json::Value, String> {
-    let plan = plan_chat(http, upstream_url, api_keys, api_type, body)?;
+    let responses = OpenAIResponsesConverter::new();
+    see_through(upstream_url, body, events, |body| {
+        if refusals::goes_over_responses(body) {
+            let client = converter_http_client();
+            return Ok(plan_native(&client, upstream_url, api_keys, &responses, body, sending));
+        }
+        plan_chat(http, upstream_url, api_keys, api_type, body, sending)
+    })
+    .await
+}
+
+/// One request, planned from `sent`: every key in turn, each for as long as it
+/// is worth it.
+pub(super) async fn request(
+    plan: &ChatPlan<'_>,
+    sent: &serde_json::Value,
+    events: &mpsc::UnboundedSender<StreamEvent>,
+) -> Result<serde_json::Value, Ended> {
     let mut state = RetryState {
         spent: Duration::ZERO,
         last_err: String::from("Upstream request failed"),
         // R13: diagnosed once per call, the first time a failure has no response.
         diagnosed: false,
-        started: std::time::Instant::now(),
+        // With another provider to ask, one that takes minutes to fail has had
+        // its turn: the whole call counts, not only what follows the failure.
+        failing_since: plan.replaceable.then(Instant::now),
     };
     for (key_index, key) in plan.keys.iter().enumerate() {
-        match attempt_with_key(
-            &plan,
-            upstream_url,
-            client_request_id,
-            events,
-            key_index,
-            *key,
-            &mut state,
-        )
-        .await
-        {
+        match attempt_with_key(plan, sent, events, key_index, *key, &mut state).await {
             KeyOutcome::Done(result) => return result,
             KeyOutcome::NextKey => {}
         }
     }
 
-    Err(state.last_err)
+    Err(Ended::for_good(state.last_err))
 }
 
-/// Everything one call to [`stream_chat_completions`] derives from its inputs
-/// before the first attempt.
-struct ChatPlan<'a> {
+/// How a request that brought no completion ended.
+pub(super) struct Ended {
+    pub(super) error: String,
+    /// How many times a reply that broke off like this is worth picking up
+    /// again. None when asking again would change nothing.
+    pub(super) pick_ups: u32,
+    /// Refused in words that say what to change: asked again, it goes out
+    /// differently.
+    pub(super) learned: bool,
+    /// What the server says of a reply that it could not read itself.
+    pub(super) unreadable: Option<String>,
+    /// The longest reply the credit that is left pays for.
+    pub(super) affordable: Option<u64>,
+    /// Turned down as a request: too long for the window, or not in order.
+    pub(super) refused: bool,
+}
+
+impl Ended {
+    pub(super) fn for_good(error: String) -> Self {
+        Self { error, pick_ups: 0, learned: false, unreadable: None, affordable: None, refused: false }
+    }
+}
+
+/// Everything one request derives from its inputs before the first attempt.
+pub(super) struct ChatPlan<'a> {
+    pub(super) upstream_url: &'a str,
+    /// The keys to try in order; `[None]` when the endpoint takes none.
+    pub(super) keys: Vec<Option<&'a str>>,
+    /// See [`Sending::replaceable`].
+    pub(super) replaceable: bool,
+    pub(super) wire: Wire<'a>,
+}
+
+/// The format a request goes out in: chat/completions, or the provider's own.
+pub(super) enum Wire<'a> {
+    Chat(Box<ChatCall<'a>>),
+    Native(NativeCall<'a>),
+}
+
+impl Wire<'_> {
+    /// One attempt. Sets `progressed` as soon as anything has been handed to
+    /// the consumer, which makes the request unsafe to send again.
+    async fn attempt(
+        &self,
+        upstream_url: &str,
+        key: Option<&str>,
+        events: &mpsc::UnboundedSender<StreamEvent>,
+        progressed: &mut bool,
+    ) -> Result<serde_json::Value, Failure> {
+        match self {
+            Wire::Chat(call) => {
+                let client = client_for(
+                    &call.http,
+                    &call.endpoint_base,
+                    upstream_url,
+                    key,
+                    call.adapter,
+                    call.client_request_id,
+                );
+                run_once(
+                    &client,
+                    &call.model,
+                    call.chat_req.clone(),
+                    &call.options,
+                    events,
+                    progressed,
+                    call.local,
+                )
+                .await
+            }
+            Wire::Native(call) => call.attempt(key, events, progressed).await,
+        }
+    }
+
+    /// The most the reply may run to, if the request says.
+    pub(super) fn reply_limit(&self) -> Option<u64> {
+        match self {
+            Wire::Chat(call) => call.reply_limit,
+            Wire::Native(call) => call.reply_limit,
+        }
+    }
+}
+
+pub(super) struct ChatCall<'a> {
     model: String,
     chat_req: ChatRequest,
     options: ChatOptions,
     endpoint_base: String,
     adapter: AdapterKind,
     http: reqwest13::Client,
-    /// The keys to try in order; `[None]` when the endpoint takes none.
-    keys: Vec<Option<&'a str>>,
     local: bool,
+    client_request_id: Option<&'a str>,
+    reply_limit: Option<u64>,
+}
+
+/// The keys to try, in order; one attempt without any when there are none.
+pub(super) fn keys_to_try(api_keys: &[String]) -> Vec<Option<&str>> {
+    if api_keys.is_empty() {
+        vec![None]
+    } else {
+        api_keys.iter().map(|k| Some(k.as_str())).collect()
+    }
 }
 
 fn plan_chat<'a>(
     http: &reqwest13::Client,
-    upstream_url: &str,
+    upstream_url: &'a str,
     api_keys: &'a [String],
     api_type: Option<&str>,
     body: &serde_json::Value,
+    sending: Sending<'a>,
 ) -> Result<ChatPlan<'a>, String> {
     let (model, chat_req) = chat_request_from_body(body)?;
-    let options = options_from_body(body);
-    let endpoint_base = endpoint_base_from_chat_url(upstream_url);
-    let adapter = adapter_kind_for(api_type);
-    let http = http_client_for_url(http, upstream_url);
-
-    let keys: Vec<Option<&str>> = if api_keys.is_empty() {
-        vec![None]
-    } else {
-        api_keys.iter().map(|k| Some(k.as_str())).collect()
-    };
-
     Ok(ChatPlan {
-        model,
-        chat_req,
-        options,
-        endpoint_base,
-        adapter,
-        http,
-        keys,
-        local: is_local_endpoint(upstream_url),
+        upstream_url,
+        keys: keys_to_try(api_keys),
+        replaceable: sending.replaceable,
+        wire: Wire::Chat(Box::new(ChatCall {
+            model,
+            chat_req,
+            options: options_from_body(body),
+            endpoint_base: endpoint_base_from_chat_url(upstream_url),
+            adapter: adapter_kind_for(api_type),
+            http: http_client_for_url(http, upstream_url),
+            local: is_local_endpoint(upstream_url),
+            client_request_id: sending.client_request_id,
+            reply_limit: reply_limit_in(body),
+        })),
     })
+}
+
+/// The most a reply may run to, under each name a format has for it.
+pub(super) fn reply_limit_in(body: &serde_json::Value) -> Option<u64> {
+    [
+        "/max_tokens",
+        "/max_completion_tokens",
+        "/max_output_tokens",
+        "/generationConfig/maxOutputTokens",
+    ]
+    .iter()
+    .find_map(|at| body.pointer(at)?.as_u64())
 }
 
 /// What changes across the attempts of one call.
@@ -1039,15 +1418,33 @@ struct RetryState {
     spent: Duration,
     last_err: String,
     diagnosed: bool,
-    started: std::time::Instant,
+    failing_since: Option<Instant>,
+}
+
+/// What one key has been tried for. The kinds of failure are counted apart:
+/// each has its own limit.
+#[derive(Default)]
+struct Tried {
+    attempts: u32,
+    /// Those that failed at the request, not because the provider was away.
+    failures: u32,
+    timeouts: u32,
+    unreachable: u32,
+    send_errors: u32,
 }
 
 /// How a key's attempts ended.
 enum KeyOutcome {
     /// The call is over: a completion, or the error to report.
-    Done(Result<serde_json::Value, String>),
+    Done(Result<serde_json::Value, Ended>),
     /// This key is spent; try the next one.
     NextKey,
+}
+
+impl KeyOutcome {
+    fn gave_up(error: String) -> Self {
+        Self::Done(Err(Ended::for_good(error)))
+    }
 }
 
 /// Whether a retryable failure should move on to the next key instead of
@@ -1060,232 +1457,260 @@ fn should_try_next(status: Option<u16>, key_index: usize, key_count: usize) -> b
 /// The attempts (with backoff) for one key.
 async fn attempt_with_key(
     plan: &ChatPlan<'_>,
-    upstream_url: &str,
-    client_request_id: Option<&str>,
+    sent: &serde_json::Value,
     events: &mpsc::UnboundedSender<StreamEvent>,
     key_index: usize,
     key: Option<&str>,
     state: &mut RetryState,
 ) -> KeyOutcome {
-    let http = &plan.http;
-    let client = client_for(
-        http,
-        &plan.endpoint_base,
-        upstream_url,
-        key,
-        plan.adapter,
-        client_request_id,
-    );
-
-    // Timeouts on this key, counted apart from other failures: `attempt`
-    // also counts 5xx and connect errors, which are not timeouts.
-    let mut timeouts: u32 = 0;
-    let mut unreachable: u32 = 0;
-    let mut send_errors: u32 = 0;
-    for attempt in 0..MAX_ATTEMPTS {
+    let url = plan.upstream_url;
+    let mut tried = Tried::default();
+    loop {
+        tried.attempts += 1;
         let mut progressed = false;
-        match run_once(
-            &client,
-            &plan.model,
-            plan.chat_req.clone(),
-            &plan.options,
-            events,
-            &mut progressed,
-            plan.local,
-        )
-        .await
-        {
-            Ok(completion) => return KeyOutcome::Done(Ok(completion)),
-            // Nothing reached the consumer, so another attempt is exactly as
-            // safe as after a dropped connection.
-            Err(AttemptError::Truncated { partial: false }) => {
-                state.last_err = truncated_stream_message(false);
-                if let Some(outcome) =
-                    back_off(plan, events, state, attempt, key_index, None, None).await
-                {
-                    return outcome;
-                }
+        let failure = match plan.wire.attempt(url, key, events, &mut progressed).await {
+            Ok(completion) => {
+                note_answer(url);
+                return KeyOutcome::Done(Ok(completion));
             }
-            Err(AttemptError::Truncated { partial: true }) => {
-                return KeyOutcome::Done(Err(truncated_stream_message(true)));
-            }
-            Err(AttemptError::Upstream(err)) => {
-                let (status, err_body, headers) = http_parts(&err);
-                let described = describe_error(&err);
-                state.last_err = upstream_failure_message(status, &described);
-                // A context overflow is not a transport problem: the caller
-                // compacts and retries the turn itself, so mark it and stop.
-                let overflow_text = err_body.unwrap_or(described.as_str());
-                if super::upstream::is_context_overflow_body(overflow_text) {
-                    return KeyOutcome::Done(Err(format!(
-                        "[{}] {}",
-                        super::upstream::CONTEXT_OVERFLOW_MARKER,
-                        state.last_err
-                    )));
-                }
-
-                // Anything already streamed to the consumer makes a retry
-                // unsafe -- it would replay tokens the user has seen.
-                if progressed {
-                    return KeyOutcome::Done(Err(state.last_err.clone()));
-                }
-
-                let disposition = match status {
-                    Some(s) => disposition_for_status(s),
-                    // No HTTP response at all: connect failure, timeout, or a
-                    // stream that died before its first event. Nothing was
-                    // received, so another attempt is safe -- unless the
-                    // reason is the server's certificate, which no attempt
-                    // changes (R13). genai keeps only the text of the
-                    // transport error, so the cause is asked of the endpoint
-                    // itself, once, through the same client.
-                    None => {
-                        if !state.diagnosed && could_be_a_certificate_failure(upstream_url) {
-                            state.diagnosed = true;
-                            if let Some(reason) = diagnose_certificate(http, upstream_url).await {
-                                return KeyOutcome::Done(Err(format!(
-                                    "{} -- {reason}; not retried, because a certificate failure does not change on another attempt",
-                                    state.last_err
-                                )));
-                            }
-                        }
-                        let timed_out = is_timeout_text(&described);
-                        if timed_out {
-                            timeouts += 1;
-                        }
-                        if timed_out && timeouts >= MAX_TIMEOUT_ATTEMPTS {
-                            // Another key may reach a healthy route; only
-                            // give up when this was the last one.
-                            if key_index + 1 < plan.keys.len() {
-                                log::warn!(
-                                    "genai: {timeouts} timeouts with API key index {key_index}, trying next key"
-                                );
-                                return KeyOutcome::NextKey;
-                            }
-                            return KeyOutcome::Done(Err(format!(
-                                "{} (timed out {timeouts} times; not retried again)",
-                                state.last_err
-                            )));
-                        }
-                        // genai keeps only "error sending request for url (..)"
-                        // for a refused connection, so the text alone cannot
-                        // say so. A send failure that repeats is asked of the
-                        // endpoint with one quick TCP connect. The first one is
-                        // not probed: a single dropped connection is the case
-                        // a retry exists for, and the probe is a connection too.
-                        let mut refused = is_unreachable_text(&described);
-                        if !refused && !timed_out && is_send_error_text(&described) {
-                            send_errors += 1;
-                            if send_errors >= MAX_UNREACHABLE_ATTEMPTS
-                                && endpoint_refuses_connections(upstream_url).await
-                            {
-                                refused = true;
-                                // Two failed sends plus a refused connect is
-                                // the answer; no third attempt to confirm it.
-                                unreachable = MAX_UNREACHABLE_ATTEMPTS - 1;
-                            }
-                        }
-                        if refused {
-                            unreachable += 1;
-                            if unreachable >= MAX_UNREACHABLE_ATTEMPTS {
-                                return KeyOutcome::Done(Err(format!(
-                                    "{} (provider unreachable after {unreachable} attempts; not retried again)",
-                                    state.last_err
-                                )));
-                            }
-                        }
-                        Disposition::Retry
-                    }
-                };
-
-                match disposition {
-                    Disposition::Fatal => return KeyOutcome::Done(Err(state.last_err.clone())),
-                    Disposition::NextKey => {
-                        if key_index + 1 < plan.keys.len() {
-                            log::warn!(
-                                "genai: HTTP {} with API key index {key_index}, trying next key",
-                                status.unwrap_or(0)
-                            );
-                        }
-                        return KeyOutcome::NextKey;
-                    }
-                    Disposition::Retry => {
-                        if let Some(outcome) =
-                            back_off(plan, events, state, attempt, key_index, status, headers).await
-                        {
-                            return outcome;
-                        }
-                    }
-                }
+            Err(failure) => failure,
+        };
+        if progressed || failure.is_an_answer() {
+            note_answer(url);
+        }
+        state.last_err = upstream_failure_message(failure.status(), &failure.described);
+        let status = failure.status();
+        let words = failure.words();
+        if missing_model::is_one(words) {
+            state.last_err = missing_model::explained(&state.last_err, refusals::model_of(sent));
+        }
+        let refused = Refused { url, sent, status, reply_limit: plan.wire.reply_limit() };
+        // A context overflow is not a transport problem: the caller
+        // compacts and retries the turn itself, so mark it and stop.
+        let overflow = status == Some(413) || super::upstream::is_context_overflow_body(words);
+        if overflow && (progressed || !refusals::make_room(&refused, words)) {
+            let error = format!("[{}] {}", super::upstream::CONTEXT_OVERFLOW_MARKER, state.last_err);
+            return KeyOutcome::Done(Err(Ended { refused: !progressed, ..Ended::for_good(error) }));
+        }
+        let learned = overflow
+            || (!progressed && failure.objection().is_some_and(|said| refusals::learn(&refused, said)));
+        if learned {
+            let error = state.last_err.clone();
+            return KeyOutcome::Done(Err(Ended { learned: true, ..Ended::for_good(error) }));
+        }
+        if failure.is_an_answer() && unreadable::is_one(words, status) {
+            let fault = Some(unreadable::in_short(words));
+            let error = state.last_err.clone();
+            return KeyOutcome::Done(Err(Ended { unreadable: fault, ..Ended::for_good(error) }));
+        }
+        // Another key may have more to spend, and then the reply need not be short.
+        if !progressed && key_index + 1 == plan.keys.len() {
+            if let Some(most) = failure.affordable(plan.wire.reply_limit()) {
+                log::warn!("agent: {} has credit for a reply of {most} tokens", log_safe_upstream_url(url));
+                let error = state.last_err.clone();
+                return KeyOutcome::Done(Err(Ended { affordable: Some(most), ..Ended::for_good(error) }));
             }
         }
+
+        let disposition = failure.disposition();
+        // Anything already streamed to the consumer makes a retry unsafe -- it
+        // would replay tokens the user has seen. What may still help is going
+        // on with the reply, unless the provider turned it down.
+        if progressed {
+            let pick_ups = match (disposition, failure.cause) {
+                (Disposition::Retry, Cause::Silence) => MAX_TIMEOUT_ATTEMPTS - 1,
+                (Disposition::Retry, _) => MAX_DROPS,
+                _ => 0,
+            };
+            let error = state.last_err.clone();
+            return KeyOutcome::Done(Err(Ended { pick_ups, ..Ended::for_good(error) }));
+        }
+
+        match disposition {
+            Disposition::Fatal => {
+                let error = state.last_err.clone();
+                return KeyOutcome::Done(Err(Ended { refused: true, ..Ended::for_good(error) }));
+            }
+            Disposition::NextKey => {
+                if key_index + 1 < plan.keys.len() {
+                    log::warn!(
+                        "genai: HTTP {} with API key index {key_index}, trying next key",
+                        failure.status().unwrap_or(0)
+                    );
+                }
+                return KeyOutcome::NextKey;
+            }
+            Disposition::Retry => {}
+        }
+        if let Some(outcome) = settled(plan, &failure, state, &mut tried, key_index).await {
+            return outcome;
+        }
+        if let Some(outcome) = back_off(plan, events, &failure, state, &mut tried, key_index).await {
+            return outcome;
+        }
     }
-    KeyOutcome::NextKey
+}
+
+/// The failures another attempt does not change: a certificate that is not
+/// trusted, a server that takes too long each time, a host with nobody there.
+async fn settled(
+    plan: &ChatPlan<'_>,
+    failure: &Failure,
+    state: &mut RetryState,
+    tried: &mut Tried,
+    key_index: usize,
+) -> Option<KeyOutcome> {
+    let url = plan.upstream_url;
+    // R13. genai keeps only the text of the transport error, so there the
+    // cause is asked of the endpoint itself, once, through the same client.
+    let certificate = match &plan.wire {
+        Wire::Chat(call)
+            if !failure.is_an_answer()
+                && !state.diagnosed
+                && could_be_a_certificate_failure(url) =>
+        {
+            state.diagnosed = true;
+            diagnose_certificate(&call.http, url).await
+        }
+        _ => failure.certificate.clone(),
+    };
+    if let Some(reason) = certificate {
+        let reason = if state.last_err.contains(&reason) {
+            String::new()
+        } else {
+            format!("{reason}; ")
+        };
+        return Some(KeyOutcome::gave_up(format!(
+            "{} -- {reason}not retried, because a certificate failure does not change on another attempt",
+            state.last_err
+        )));
+    }
+
+    if failure.cause == Cause::Silence {
+        tried.timeouts += 1;
+        let timeouts = tried.timeouts;
+        if timeouts >= MAX_TIMEOUT_ATTEMPTS {
+            // Another key may reach a healthy route; only
+            // give up when this was the last one.
+            if key_index + 1 < plan.keys.len() {
+                log::warn!(
+                    "genai: {timeouts} timeouts with API key index {key_index}, trying next key"
+                );
+                return Some(KeyOutcome::NextKey);
+            }
+            return Some(KeyOutcome::gave_up(format!(
+                "{} (timed out {timeouts} times; not retried again)",
+                state.last_err
+            )));
+        }
+    }
+
+    if has_answered(url) && !plan.replaceable {
+        return None;
+    }
+    let mut refused = failure.cause == Cause::Unreachable;
+    // genai keeps only "error sending request for url (..)" for a refused
+    // connection, so the text alone cannot say so. A send failure that repeats
+    // is asked of the endpoint with one quick TCP connect. The first one is not
+    // probed: a single dropped connection is the case a retry exists for, and
+    // the probe is a connection too.
+    if failure.cause == Cause::Connection
+        && matches!(plan.wire, Wire::Chat(_))
+        && is_send_error_text(&failure.described)
+    {
+        tried.send_errors += 1;
+        if tried.send_errors >= MAX_UNREACHABLE_ATTEMPTS && endpoint_refuses_connections(url).await {
+            refused = true;
+            // Two failed sends plus a refused connect is the answer; no third
+            // attempt to confirm it.
+            tried.unreachable = MAX_UNREACHABLE_ATTEMPTS - 1;
+        }
+    }
+    if refused {
+        tried.unreachable += 1;
+        if tried.unreachable >= MAX_UNREACHABLE_ATTEMPTS {
+            return Some(KeyOutcome::gave_up(format!(
+                "{} (provider unreachable after {} attempts; not retried again)",
+                state.last_err, tried.unreachable
+            )));
+        }
+    }
+    None
 }
 
 /// Wait out the backoff after a failure that is safe to retry, or give up.
 ///
 /// `None` means the wait is over and the caller should try again; `Some` is the
 /// outcome that ends this key (out of attempts, out of budget, a cancelled run,
-/// or a key to rotate to). `status` and `headers` are the HTTP response, when
-/// there was one.
+/// or a key to rotate to).
 async fn back_off(
     plan: &ChatPlan<'_>,
     events: &mpsc::UnboundedSender<StreamEvent>,
+    failure: &Failure,
     state: &mut RetryState,
-    attempt: u32,
+    tried: &mut Tried,
     key_index: usize,
-    status: Option<u16>,
-    headers: Option<&reqwest13::header::HeaderMap>,
 ) -> Option<KeyOutcome> {
-    if attempt + 1 == MAX_ATTEMPTS {
-        return Some(KeyOutcome::Done(Err(format!(
-            "{} (after {MAX_ATTEMPTS} attempts)",
-            state.last_err
-        ))));
+    let (budget, outage) = if plan.replaceable {
+        (retry_budget().min(REPLACEABLE_BUDGET), false)
+    } else {
+        (retry_budget(), failure.is_outage(has_answered(plan.upstream_url)))
+    };
+    let (count, limit) = if outage {
+        (tried.attempts, OUTAGE_ATTEMPTS)
+    } else {
+        tried.failures += 1;
+        (tried.failures, MAX_ATTEMPTS)
+    };
+    if count >= limit {
+        return Some(KeyOutcome::gave_up(format!(
+            "{} (after {} attempts)",
+            state.last_err, tried.attempts
+        )));
     }
-    if state.started.elapsed() >= RETRY_WALL_BUDGET {
-        return Some(KeyOutcome::Done(Err(format!(
+    let failing_for = state.failing_since.get_or_insert_with(Instant::now).elapsed();
+    if failing_for >= RETRY_WALL_BUDGET {
+        return Some(KeyOutcome::gave_up(format!(
             "{} (gave up after {}s of retries)",
             state.last_err,
-            state.started.elapsed().as_secs()
-        ))));
+            failing_for.as_secs()
+        )));
     }
-    if should_try_next(status, key_index, plan.keys.len()) {
+    if should_try_next(failure.status(), key_index, plan.keys.len()) {
         return Some(KeyOutcome::NextKey);
     }
     // Independent clients failing against the same
     // provider at the same moment would otherwise
     // wake together and retry in lockstep.
-    let provider = headers.and_then(provider_retry_after);
-    let delay = next_delay(attempt, provider, rand::random::<f64>());
+    let provider = failure.wait();
+    let delay = next_delay(tried.attempts - 1, provider, rand::random::<f64>());
     // A wait the provider asked for is not cut down to fit:
     // retrying early only earns another 429.
-    if provider.is_some_and(|p| p == delay) && exceeds_budget(delay, state.spent) {
-        return Some(KeyOutcome::Done(Err(format!(
+    if provider.is_some_and(|p| p == delay) && exceeds_budget(delay, state.spent, budget) {
+        return Some(KeyOutcome::gave_up(format!(
             "{} (the provider asked for a {}s wait, longer than the retry budget)",
             state.last_err,
             delay.as_secs()
-        ))));
+        )));
     }
-    let Some(delay) = budgeted(delay, state.spent) else {
-        return Some(KeyOutcome::Done(Err(format!(
+    let Some(delay) = budgeted(delay, state.spent, budget) else {
+        return Some(KeyOutcome::gave_up(format!(
             "{} (retry budget exhausted)",
             state.last_err
-        ))));
+        )));
     };
     state.spent += delay;
+    let (attempt, max_attempts) = (tried.attempts + 1, tried.attempts + (limit - count));
     log::warn!(
-        "genai: {} -- retrying in {}ms (attempt {}/{MAX_ATTEMPTS})",
-        state.last_err,
-        delay.as_millis(),
-        attempt + 2
+        "genai: {} -- retrying in {}ms (attempt {attempt}/{max_attempts})",
+        unreadable::for_the_log(&state.last_err),
+        delay.as_millis()
     );
     // The TUI mutes the log, so the warning above never
     // reaches the user; the event is what they see.
     let _ = events.send(StreamEvent::Retry {
-        attempt: attempt + 2,
-        max_attempts: MAX_ATTEMPTS,
+        attempt,
+        max_attempts,
         delay_ms: delay.as_millis() as u64,
         // genai's errors span lines (Cause/Status/Body);
         // a status row has one.
@@ -1296,11 +1721,11 @@ async fn back_off(
     if let Some(reason) =
         tauri_plugin_agent_tools::lifecycle::sleep_unless_stopped(delay).await
     {
-        return Some(KeyOutcome::Done(Err(format!(
+        return Some(KeyOutcome::gave_up(format!(
             "{} (retry {} while waiting to retry)",
             state.last_err,
             reason.as_str()
-        ))));
+        )));
     }
     None
 }
@@ -1374,7 +1799,7 @@ async fn endpoint_refuses_connections(url: &str) -> bool {
 /// provider's `Retry-After` is never shortened: a server that asked for a
 /// specific wait is not something to second-guess by hammering it early. So the
 /// jitter is taken first and the provider's value still wins if it is longer.
-fn next_delay(attempt: u32, provider: Option<Duration>, jitter: f64) -> Duration {
+pub(super) fn next_delay(attempt: u32, provider: Option<Duration>, jitter: f64) -> Duration {
     let backoff = BASE_RETRY_DELAY
         .saturating_mul(1u32 << attempt.min(15))
         .min(max_retry_delay());
@@ -1385,14 +1810,14 @@ fn next_delay(attempt: u32, provider: Option<Duration>, jitter: f64) -> Duration
     }
 }
 
-/// Whether `delay` is longer than what remains of [`RETRY_BUDGET`].
-fn exceeds_budget(delay: Duration, spent: Duration) -> bool {
-    retry_budget().checked_sub(spent).is_none_or(|remaining| delay > remaining)
+/// Whether `delay` is longer than what remains of `budget`.
+fn exceeds_budget(delay: Duration, spent: Duration, budget: Duration) -> bool {
+    budget.checked_sub(spent).is_none_or(|remaining| delay > remaining)
 }
 
-/// Clamp a delay to what remains of [`RETRY_BUDGET`]; `None` when nothing does.
-fn budgeted(delay: Duration, spent: Duration) -> Option<Duration> {
-    let remaining = retry_budget().checked_sub(spent)?;
+/// Clamp a delay to what remains of `budget`; `None` when nothing does.
+fn budgeted(delay: Duration, spent: Duration, budget: Duration) -> Option<Duration> {
+    let remaining = budget.checked_sub(spent)?;
     if remaining.is_zero() {
         return None;
     }
@@ -1404,7 +1829,7 @@ fn budgeted(delay: Duration, spent: Duration) -> Option<Duration> {
 /// `FLINT_OPERATION_TIMEOUT_MS` variable overrides it and `0` turns it off.
 const DEFAULT_STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-fn stream_idle_timeout() -> Option<Duration> {
+pub(super) fn stream_idle_timeout() -> Option<Duration> {
     idle_timeout_from(
         crate::core::compat_env::var("OPERATION_TIMEOUT_MS")
             .ok()
@@ -1445,7 +1870,7 @@ async fn run_once(
     events: &mpsc::UnboundedSender<StreamEvent>,
     progressed: &mut bool,
     local: bool,
-) -> Result<serde_json::Value, AttemptError> {
+) -> Result<serde_json::Value, Failure> {
     let response = client
         .exec_chat_stream(model, chat_req, Some(options))
         .await?;
@@ -1571,7 +1996,7 @@ async fn run_once(
         // provider. Tool calls only come out of the End event, so those still fail.
         let local_text_only = local && calls.is_empty() && !content.is_empty();
         if !local_text_only {
-            return Err(AttemptError::Truncated { partial });
+            return Err(Failure::cut_short(partial));
         }
         log::warn!("genai: local stream closed without a completion signal; keeping its text");
     }
@@ -1584,6 +2009,10 @@ async fn run_once(
         usage.as_ref(),
     ))
 }
+
+#[cfg(test)]
+#[path = "faltering_server_tests.rs"]
+mod faltering_server_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1615,15 +2044,18 @@ mod tests {
         let http = reqwest13::Client::new();
         let body = serde_json::json!({ "model": "m", "messages": [{ "role": "user", "content": "hi" }] });
         let none: [String; 0] = [];
-        let plan = plan_chat(&http, "http://127.0.0.1:1/v1/chat/completions", &none, None, &body).unwrap();
+        let sending = Sending::default();
+        let plan = plan_chat(&http, "http://127.0.0.1:1/v1/chat/completions", &none, None, &body, sending).unwrap();
         assert_eq!(plan.keys, vec![None]);
-        assert!(plan.local);
-        assert_eq!(plan.model, "m");
+        let Wire::Chat(call) = &plan.wire else { panic!("chat/completions") };
+        assert!(call.local);
+        assert_eq!(call.model, "m");
         let keys = ["a".to_string(), "b".to_string()];
-        let plan = plan_chat(&http, "https://api.example.com/v1/chat/completions", &keys, None, &body).unwrap();
+        let plan = plan_chat(&http, "https://api.example.com/v1/chat/completions", &keys, None, &body, sending).unwrap();
         assert_eq!(plan.keys, vec![Some("a"), Some("b")]);
-        assert!(!plan.local);
-        assert!(plan_chat(&http, "https://x/v1/chat/completions", &keys, None, &serde_json::json!({})).is_err());
+        let Wire::Chat(call) = &plan.wire else { panic!("chat/completions") };
+        assert!(!call.local);
+        assert!(plan_chat(&http, "https://x/v1/chat/completions", &keys, None, &serde_json::json!({}), sending).is_err());
     }
 
     #[test]
@@ -1678,7 +2110,8 @@ mod tests {
             .local_addr()
             .unwrap()
             .port();
-        let url = format!("http://127.0.0.1:{port}/v1/chat/completions");
+        // Its own path: a test's server that had this port before has answered.
+        let url = format!("http://127.0.0.1:{port}/dead/v1/chat/completions");
         let (tx, _rx) = sink();
         let started = std::time::Instant::now();
         let err = run(&url, &[], &tx).await.expect_err("nothing is listening");
@@ -1818,14 +2251,14 @@ mod tests {
             thought_signatures: Some(vec!["sigA".into()]),
         };
         let wire = tool_call_to_json(&call, "{}".into());
-        assert_eq!(thought_signatures_from_json(&wire), vec!["sigA".to_string()]);
+        assert_eq!(refusals::signature_of(&wire), Some("sigA"));
         let history = json!([{ "role": "assistant", "content": null, "tool_calls": [wire] }]);
         let (_, msgs) = messages_from_body(&json!({ "messages": history })).unwrap();
         let parts = msgs[0].content.parts();
         assert!(matches!(parts[0], ContentPart::ThoughtSignature(_)));
         assert!(matches!(parts[1], ContentPart::ToolCall(_)));
         call.thought_signatures = None;
-        assert!(tool_call_to_json(&call, "{}".into()).get("thought_signatures").is_none());
+        assert_eq!(refusals::signature_of(&tool_call_to_json(&call, "{}".into())), None);
     }
 
     #[test]
@@ -2104,6 +2537,25 @@ mod tests {
         );
     }
 
+    /// llama.cpp turns the schemas into a grammar and refuses the whole request
+    /// over one long limit ("number of repetitions exceeds sane defaults"), so
+    /// no run got as far as its first reply on such a server.
+    #[test]
+    fn no_tool_is_sent_with_a_limit_llama_cpp_refuses() {
+        let tools = tauri_plugin_agent_tools::tools::schema::builtin_tool_schemas();
+        assert!(json!(tools).to_string().contains("\"maxLength\":"), "a tool with such a limit");
+        let body = json!({ "model": "m", "messages": [], "tools": tools });
+        let (_, req) = chat_request_from_body(&refusals::fit("http://127.0.0.1", body)).unwrap();
+        let sent = req.tools.expect("tools converted");
+        assert_eq!(sent.len(), tools.len());
+        for tool in sent {
+            let schema = tool.schema.unwrap_or_default().to_string();
+            for limit in ["maxLength", "minLength", "maxItems", "minItems"] {
+                assert!(!schema.contains(&format!("\"{limit}\":")), "{}: {limit}", tool.name.as_str());
+            }
+        }
+    }
+
     #[test]
     fn a_body_without_a_model_or_messages_is_rejected() {
         assert!(chat_request_from_body(&json!({ "messages": [] })).is_err());
@@ -2178,7 +2630,7 @@ mod tests {
         keys: &[String],
         events: &mpsc::UnboundedSender<StreamEvent>,
     ) -> Result<serde_json::Value, String> {
-        stream_chat_completions(&build_http_client(), url, keys, None, &body(), events, None).await
+        stream_chat_completions(&build_http_client(), url, keys, None, &body(), events, Sending::default()).await
     }
 
     /// An SSE reply with no `[DONE]`: the connection just closes.
@@ -2217,10 +2669,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_cut_off_tool_call_fails_even_on_a_local_server() {
-        let (url, server) = serve(vec![Some(cut_off_response(&[
+        let half = cut_off_response(&[
             r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"f","arguments":"{\"a\""}}]}}]}"#,
-        ]))])
-        .await;
+        ]);
+        let (url, server) = serve(vec![Some(half); 1 + MAX_DROPS as usize]).await;
         let (tx, _rx) = sink();
         let err = run(&url, &[], &tx)
             .await
@@ -2272,6 +2724,7 @@ mod tests {
         let (url, server) = serve(vec![Some(sse_response(&[
             r#"{"choices":[{"delta":{"content":"He"}}]}"#,
             r#"{"choices":[{"delta":{"content":"llo"}}]}"#,
+            r#"{"choices":[{"delta":{"content":" there"}}]}"#,
             r#"{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}"#,
         ]))])
         .await;
@@ -2279,7 +2732,7 @@ mod tests {
         let (tx, mut rx) = sink();
         let completion = run(&url, &[], &tx).await.expect("stream succeeds");
 
-        assert_eq!(completion["choices"][0]["message"]["content"], "Hello");
+        assert_eq!(completion["choices"][0]["message"]["content"], "Hello there");
         assert_eq!(completion["choices"][0]["finish_reason"], "stop");
         assert_eq!(completion["usage"]["prompt_tokens"], 3);
         assert_eq!(completion["usage"]["completion_tokens"], 2);
@@ -2292,7 +2745,8 @@ mod tests {
                 tokens.push(text);
             }
         }
-        assert_eq!(tokens, vec!["He", "llo"]);
+        // A word is passed on once it is whole.
+        assert_eq!(tokens, vec!["Hello ", "there"]);
         server.await.expect("server");
     }
 
@@ -2325,8 +2779,8 @@ mod tests {
             })
             .collect();
         assert_eq!(retries.len(), 2, "one event per retry: {events:?}");
-        assert_eq!((retries[0].0, retries[0].1), (2, MAX_ATTEMPTS));
-        assert_eq!((retries[1].0, retries[1].1), (3, MAX_ATTEMPTS));
+        assert_eq!((retries[0].0, retries[0].1), (2, OUTAGE_ATTEMPTS));
+        assert_eq!((retries[1].0, retries[1].1), (3, OUTAGE_ATTEMPTS));
         assert!(retries[0].2.contains("503"), "{}", retries[0].2);
         assert!(!retries[0].2.contains('\n'), "a one-line reason: {}", retries[0].2);
         let first_token = events.iter().position(|e| matches!(e, StreamEvent::Token { .. }));
@@ -2609,7 +3063,7 @@ mod tests {
         );
         assert!(diagnose_certificate(&client, &url).await.is_some(), "diagnose_certificate found nothing for {url}");
         let started = std::time::Instant::now();
-        let err = stream_chat_completions(&client, &url, &[], None, &body(), &tx, None).await.unwrap_err();
+        let err = stream_chat_completions(&client, &url, &[], None, &body(), &tx, Sending::default()).await.unwrap_err();
         assert!(err.contains("not trusted"), "{err}");
         assert!(err.contains("not retried"), "{err}");
         assert!(!err.contains("attempts"), "{err}");
@@ -2689,17 +3143,18 @@ mod tests {
 
     #[test]
     fn the_retry_budget_clamps_and_then_gives_up() {
+        let budget = retry_budget();
+        let nearly_all = budget - Duration::from_secs(2);
         assert_eq!(
-            budgeted(
-                Duration::from_secs(10),
-                retry_budget() - Duration::from_secs(2)
-            ),
+            budgeted(Duration::from_secs(10), nearly_all, budget),
             Some(Duration::from_secs(2)),
             "clamped to what is left"
         );
-        assert_eq!(budgeted(Duration::from_secs(1), retry_budget()), None);
-        assert!(exceeds_budget(Duration::from_secs(10), retry_budget() - Duration::from_secs(2)));
-        assert!(!exceeds_budget(Duration::from_secs(1), Duration::ZERO));
+        assert_eq!(budgeted(Duration::from_secs(1), budget, budget), None);
+        assert!(exceeds_budget(Duration::from_secs(10), nearly_all, budget));
+        assert!(!exceeds_budget(Duration::from_secs(1), Duration::ZERO, budget));
+        // Most limits are per minute, and the provider asks for all of it.
+        assert!(!exceeds_budget(Duration::from_secs(60), Duration::ZERO, budget));
     }
 
     #[test]
@@ -2723,5 +3178,109 @@ mod tests {
         assert!(matches!(disposition_for_status(400), Disposition::Fatal));
         assert!(matches!(disposition_for_status(404), Disposition::Fatal));
         assert!(matches!(disposition_for_status(422), Disposition::Fatal));
+        // The server cannot do this at all, however often it is asked.
+        assert!(matches!(disposition_for_status(501), Disposition::Fatal));
+        assert!(matches!(disposition_for_status(505), Disposition::Fatal));
+    }
+
+    fn failure(cause: Cause, said: &str) -> Failure {
+        Failure { cause, said: said.into(), ..Failure::cut_short(false) }
+    }
+
+    /// An error sent inside a stream has no status to go by, only its words.
+    #[test]
+    fn an_error_inside_a_stream_is_read_for_whether_asking_again_can_help() {
+        for said in [
+            "overloaded_error: Overloaded",
+            "api_error: Internal server error",
+            "server_error: The server had an error processing your request. Sorry about that!",
+            "Provider returned error",
+            "rate_limit_exceeded: Rate limit reached, please try again in 400ms",
+        ] {
+            let failure = failure(Cause::Reported, said);
+            assert!(matches!(failure.disposition(), Disposition::Retry), "{said}");
+            assert!(failure.is_outage(true), "{said}");
+        }
+        for said in [
+            "invalid_request_error: messages: text content blocks must be non-empty",
+            "authentication_error: invalid x-api-key",
+            "not_found_error: model: nope",
+            "the prompt was blocked: SAFETY",
+            "Your request was flagged by our usage policy",
+            "insufficient_quota: You exceeded your current quota",
+        ] {
+            assert!(matches!(failure(Cause::Reported, said).disposition(), Disposition::Fatal), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_quota_that_is_used_up_is_not_a_rate_limit() {
+        let spent = failure(Cause::Status(429), r#"{"error":{"code":"insufficient_quota"}}"#);
+        assert!(matches!(spent.disposition(), Disposition::NextKey));
+        // A provider that names a wait means it.
+        let timed = Failure { retry_after: Some(Duration::from_secs(30)), ..spent };
+        assert!(matches!(timed.disposition(), Disposition::Retry));
+        let busy = failure(Cause::Status(429), "Rate limit reached for requests per minute");
+        assert!(matches!(busy.disposition(), Disposition::Retry));
+    }
+
+    /// Google says the same of a minute's requests and of a day's, and names a
+    /// wait for both, in the body alone. After a day's no wait helps.
+    fn googles(quota: &str, wait: &str) -> String {
+        json!({ "error": {
+            "code": 429,
+            "message": format!("You exceeded your current quota, please check your plan and billing details. Please retry in {wait}."),
+            "status": "RESOURCE_EXHAUSTED",
+            "details": [
+                { "@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{
+                    "quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests",
+                    "quotaId": format!("GenerateRequestsPer{quota}PerProjectPerModel-FreeTier"),
+                }] },
+                { "@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "17s" },
+            ],
+        } })
+        .to_string()
+    }
+
+    #[test]
+    fn a_wait_is_read_from_the_words_of_a_refusal() {
+        for (said, wait) in [
+            (googles("Minute", "17.5963543s"), Some(17_596)),
+            (googles("Day", "1s"), None),
+            (r#"{"error":{"message":"Resource exhausted","details":[{"retryDelay": "43s"}]}}"#.into(), Some(43_000)),
+            ("Rate limit reached. Please try again in 1m2.5s.".into(), Some(62_500)),
+            ("Rate limit reached for tokens per day (TPD). Please try again in 820ms.".into(), Some(820)),
+            ("retry after 20 seconds, then go on".into(), Some(20_000)),
+            ("You can retry in 5 different ways".into(), None),
+            ("Please try again later.".into(), None),
+        ] {
+            let failure = failure(Cause::Status(429), &said);
+            assert_eq!(failure.wait().map(|wait| wait.as_millis() as u64), wait, "{said}");
+            let spent = matches!(failure.disposition(), Disposition::NextKey);
+            assert_eq!(spent, said.contains("PerDay"), "{said}");
+        }
+        // A header is more precise.
+        let both = Failure { retry_after: Some(Duration::from_secs(3)), ..failure(Cause::Status(429), "try again in 9s") };
+        assert_eq!(both.wait(), Some(Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn only_a_server_that_is_away_or_busy_is_waited_for() {
+        for (cause, known, want) in [
+            (Cause::Status(503), false, true),
+            (Cause::Status(429), false, true),
+            (Cause::Status(500), true, false),
+            (Cause::Unreachable, true, true),
+            (Cause::Unreachable, false, false),
+            (Cause::Connection, true, true),
+            (Cause::Connection, false, false),
+            (Cause::Silence, true, false),
+            (Cause::CutShort, true, false),
+        ] {
+            assert_eq!(failure(cause, "").is_outage(known), want, "{cause:?} {known}");
+        }
+        // Backed off to its ceiling, that is most of the budget and no more.
+        let waits: Duration = (0..OUTAGE_ATTEMPTS - 1).map(|n| next_delay(n, None, 0.0)).sum();
+        assert!(waits <= RETRY_BUDGET && waits * 10 >= RETRY_BUDGET * 9, "{waits:?}");
     }
 }

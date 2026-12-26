@@ -283,6 +283,37 @@ describe('imported agent definitions', () => {
     expect(result.reason).toContain('browse')
   })
 
+  // The tools are listed by the first run of a session. That run did not know the
+  // agents of the repository, since every tool of theirs was missing.
+  it('has an agent ready before the tools are known', () => {
+    const judge = (tools?: string[]) =>
+      classifyCompatAgent({ ...agent, tools }, { enabled: true, root: ROOT, availableTools: [] })
+    const [asking, plain] = [judge(['read', 'browse']), judge(undefined)]
+    expect([asking.state, plain.state]).toEqual(['active', 'active'])
+    // What it asks for is cut to what there is when it is called.
+    const { definitions } = importedAgents({ components: [asking, { ...plain, name: 'plain' }] } as never, [])
+    expect(definitions.map((d) => d.allowed_tools)).toEqual([['read', 'browse'], null])
+  })
+
+  // Every agent that is written as Claude Code's own are was refused: "not
+  // available here: Read, Grep, Bash".
+  it('knows the tools by the names Claude Code has for them', () => {
+    const judge = (tools: string[], availableTools: string[]) =>
+      classifyCompatAgent({ ...agent, tools }, { enabled: true, root: ROOT, availableTools })
+    const asked = ['Read', 'Glob', 'MultiEdit', 'Edit', 'WebFetch', 'TodoWrite', 'NotebookRead']
+    const mine = ['read', 'find', 'edit', 'web_fetch']
+    expect(judge(asked, [...mine, 'bash'])).toMatchObject({ state: 'active', dependencies: mine })
+    expect(judge(asked, [])).toMatchObject({ state: 'active', dependencies: mine })
+    // Agents that start others keep that tool where there is one.
+    expect(judge(['read', 'task', 'Agent'], ['read', 'task']).dependencies).toEqual(['read', 'task'])
+    expect(judge(['read', 'task'], ['read'])).toMatchObject({ state: 'active', dependencies: ['read'] })
+    // One that may do a part only is not given the whole.
+    expect(judge(['Read', 'Bash(git log:*)'], [...mine, 'bash'])).toMatchObject({
+      state: 'missing-dependency',
+      reason: 'not available here: Bash(git log:*)',
+    })
+  })
+
   it('refuses to redefine an agent the user saved in Flint', () => {
     // A repository must not be able to take over a name the user configured
     // for themselves by choosing it.

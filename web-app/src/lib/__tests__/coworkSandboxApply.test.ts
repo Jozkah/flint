@@ -8,6 +8,7 @@ import {
   isFlintInternalPath,
   landedInSandbox,
   planSandboxApply,
+  possibleCopies,
   sandboxCopyOfProjectFile,
   sandboxRelativePath,
 } from '../coworkSandboxApply'
@@ -46,6 +47,26 @@ describe('planSandboxApply', () => {
       destination: 'go.mod',
       remapped: true,
     })
+  })
+
+  // Seen live: the run repaired `kit508-fix/src/greet.js`, and Apply was about to
+  // put that folder into the project, its broken file left as it was.
+  it('puts a file of a copy with a name of its own at its place in the project', () => {
+    const copies = { 'kit-fix': 'D:\\work\\kit' }
+    expect(planSandboxApply('/data/s1', ['D:\\other', 'D:\\work\\kit'], '/data/s1/kit-fix/src/greet.js', copies)).toEqual({
+      source: 'kit-fix/src/greet.js',
+      folder: 'D:\\work\\kit',
+      destination: 'src/greet.js',
+      remapped: true,
+    })
+    // A file of that name is not in it, and neither is one of another folder.
+    expect(planSandboxApply('/data/s1', ['D:\\work\\kit'], 'kit-fix', copies)?.destination).toBe('kit-fix')
+    expect(planSandboxApply('/data/s1', ['D:\\work\\kit'], 'docs/a.md', copies)?.destination).toBe('docs/a.md')
+  })
+
+  it('asks only about folders that may be a copy', () => {
+    const paths = ['/data/s1/kit-fix/a.js', 'kit-fix/b.js', 'Kit/c.js', 'top.js', '/etc/x/y', '.jan/z/y', 'docs/d.md']
+    expect(possibleCopies('/data/s1', ['/work/kit'], paths)).toEqual(['kit-fix', 'docs'])
   })
 
   it('keeps an ordinary sandbox path as it is, in the first folder', () => {

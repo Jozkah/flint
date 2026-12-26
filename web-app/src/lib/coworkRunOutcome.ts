@@ -438,8 +438,16 @@ function commandOf(turn: CoworkTurn): string | null {
   return null
 }
 
+/**
+ * A call the runner could make nothing of: no such tool, or arguments that do
+ * not fit it. Nobody refused anything, so there is nothing to allow.
+ */
+const UNUSABLE_CALL = /^(?:The call to `[^`]*` was not run|not a valid call): /
+const UNKNOWN_TOOL = new RegExp(`${UNUSABLE_CALL.source}.*unavailable tool`)
 /** A tool refusing its arguments, as the agent-tools call_shape repair words it. */
-const ARGUMENT_REFUSAL = /Expected call shape:|missing required argument/
+const ARGUMENT_REFUSAL = new RegExp(
+  `Expected call shape:|missing required argument|${UNUSABLE_CALL.source}`
+)
 /** The start of what `deniedByUser` (cowork/approvalGate) tells the model. */
 const USER_DENIED = /^The user did not allow `/
 
@@ -588,6 +596,23 @@ const treeKindOf = (destination: ChangeDestination | null): TreeKind => {
   }
 }
 
+/**
+ * Whether a call that worked makes up for an earlier one that did not: the run
+ * recovered, so that one is not a loose end.
+ */
+function makesUpFor(item: UnresolvedItem, tool: string, target: string): boolean {
+  if (item.kind === 'stop' || item.kind === 'check-failed') return false
+  const failure = item.kind === 'failed' ? (item.detail ?? '') : ''
+  // There is no such tool to succeed later on: the model went another way.
+  if (UNKNOWN_TOOL.test(failure)) return true
+  if (item.tool !== tool && !(WRITE_TOOLS.has(item.tool) && WRITE_TOOLS.has(tool))) return false
+  if (target !== '' && item.target === target) return true
+  // A call refused for its arguments is answered by any later success of the
+  // same tool (RQA-003): the retry fixes the arguments, so its target differs.
+  // A file that was named is still to be written, though.
+  return ARGUMENT_REFUSAL.test(failure) && !(WRITE_TOOLS.has(tool) && item.target)
+}
+
 export function deriveRunOutcome(input: RunOutcomeInput): RunOutcome {
   const runTurns = lastRunTurns(input.turns)
   const toolTurns = runTurns.filter((turn) => turn.role === 'tool')
@@ -634,21 +659,12 @@ export function deriveRunOutcome(input: RunOutcomeInput): RunOutcome {
     })
   }
   for (const turn of toolTurns) {
-    const phase = phaseOf(turn)
     const tool = turn.name ?? ''
     const target = targetOf(turn)
-    // A later success on the same tool and target answers an earlier refusal,
-    // failure or cancellation: the run recovered, so it is not a loose end.
-    // A call refused for its arguments is answered by any later success of the
-    // same tool (RQA-003): the retry fixes the arguments, so its target differs.
+    const phase = UNUSABLE_CALL.test(turn.result ?? '') ? 'failed' : phaseOf(turn)
     if (phase === 'succeeded' || phase === 'done-ok') {
       for (let i = unresolved.length - 1; i >= 0; i -= 1) {
-        const item = unresolved[i]
-        if (item.kind === 'stop' || item.kind === 'check-failed' || item.tool !== tool)
-          continue
-        const argumentRefusal =
-          item.kind === 'failed' && ARGUMENT_REFUSAL.test(item.detail ?? '')
-        if ((target && item.target === target) || argumentRefusal) unresolved.splice(i, 1)
+        if (makesUpFor(unresolved[i], tool, target)) unresolved.splice(i, 1)
       }
       continue
     }
@@ -718,12 +734,12 @@ export function deriveRunOutcome(input: RunOutcomeInput): RunOutcome {
   const incomplete =
     failedChecks ||
     checks.some((check) => check.outcome === 'not-run') ||
-    unresolved.some((item) => item.kind === 'refused') ||
-    toolTurns.some((turn) => {
-      if (!WRITE_TOOLS.has(turn.name ?? '')) return false
-      const phase = phaseOf(turn)
-      return phase === 'failed' || phase === 'done-error'
-    }) ||
+    unresolved.some(
+      (item) =>
+        item.kind === 'refused' ||
+        (item.kind === 'failed' &&
+          (WRITE_TOOLS.has(item.tool) || UNKNOWN_TOOL.test(item.detail ?? '')))
+    ) ||
     toolTurns.some(
       (turn) =>
         turn.name === 'bash' &&

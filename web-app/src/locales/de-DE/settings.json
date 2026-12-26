@@ -977,12 +977,13 @@
       },
       "error": "Aktion fehlgeschlagen: {{reason}}",
       "headline": {
+        "approval": "Wartet auf deine Genehmigung",
         "planning": "Die Arbeit wird geplant",
         "working": "In Arbeit: {{done}} von {{total}} Aufgaben erledigt",
         "attention_one": "Braucht deine Aufmerksamkeit: {{count}} Aufgabe wartet auf dich",
         "attention_other": "Braucht deine Aufmerksamkeit: {{count}} Aufgaben warten auf dich",
         "review": "Bereit für deine Prüfung",
-        "merging": "Die Ergebnisse werden zusammengeführt",
+        "merging": "Wartet darauf, dass die Änderungen angewendet werden",
         "paused": "Pausiert: {{done}} von {{total}} Aufgaben erledigt",
         "interrupted": "Beim Schließen der App angehalten: {{done}} von {{total}} Aufgaben erledigt",
         "done": "Alles erledigt",
@@ -992,6 +993,7 @@
       },
       "progressLabel": "{{done}} von {{total}} Aufgaben erledigt",
       "planning": "Planung… Warten auf den Plan des Koordinators.",
+      "planWaits": "Der Koordinator fragt in seiner Unterhaltung nach deiner Genehmigung. Wurde sie unterbrochen, drücke dort „{{action}}“, dann fragt er erneut.",
       "group": {
         "needsYou": "Du bist gefragt",
         "working": "In Arbeit",
@@ -1013,7 +1015,8 @@
         "skipped": "Übersprungen",
         "resolving": "Löst einen Konflikt",
         "verifyBlocked": "Fertig, aber die Prüfung konnte keine Entscheidung treffen",
-        "waitingSkipped": "Wartet auf {{tasks}}, was übersprungen wurde"
+        "waitingSkipped": "Wartet auf {{tasks}}, was übersprungen wurde",
+        "notStarted": "Konnte nicht starten"
       },
       "row": {
         "open": "Öffnen",
@@ -1027,12 +1030,12 @@
       "detailBranch": "Die Ergebnisse werden auf {{branch}} gesammelt",
       "statusWord": {
         "draft": "Startet",
-        "planned": "Startet",
+        "planned": "Wartet auf deine Genehmigung",
         "approved": "Startet",
         "running": "In Arbeit",
         "paused": "Pausiert",
         "reviewing": "Bereit zur Prüfung",
-        "merging": "Wird zusammengeführt",
+        "merging": "Bereit zur Prüfung",
         "done": "Erledigt",
         "failed": "Fehlgeschlagen",
         "cancelled": "Abgebrochen",
@@ -1055,12 +1058,15 @@
           "noOutput": "Es wurde nichts geschrieben.",
           "stoppedPlain": "Angehalten, ohne fertig zu werden.",
           "finishedNoFiles": "Fertig, ohne Dateien zu ändern.",
+          "checkFailed": "Hat die Prüfung nicht bestanden.",
           "working_one": "In Arbeit: bisher {{count}} Schritt.",
           "working_other": "In Arbeit: bisher {{count}} Schritte.",
           "starting": "Fängt gerade erst an.",
           "conflict": "Fertig, aber ihre Änderungen kollidieren mit dem, was andere Aufgaben geschrieben haben.",
           "waiting": "Wartet zuerst auf das Ende von {{tasks}}.",
+          "notStarted": "Konnte nicht gestartet werden.",
           "queued": "Startet, sobald Platz frei ist.",
+          "planned": "Startet, sobald du den Plan genehmigt hast.",
           "needsInput": "Pausiert: Sie hat dir eine Frage gestellt.",
           "needsApproval": "Pausiert: Sie braucht deine Genehmigung, um fortzufahren.",
           "skipped": "Übersprungen.",
@@ -1089,6 +1095,7 @@
         },
         "next": {
           "retry": "Versuche es erneut und sag, was sie anders machen soll.",
+          "start": "Versuche es erneut. Wenn es wieder nicht klappt, sagt der Grund oben, was im Weg steht.",
           "conflict": "Öffne die Unterhaltung und bitte sie, auf den neuesten Ergebnissen neu aufzubauen, oder überspringe sie.",
           "open": "Sie hat ihre Wiederholungen aufgebraucht. Öffne die Unterhaltung, um zu sehen, wo sie hängen geblieben ist, oder überspringe sie.",
           "answer": "Öffne die Unterhaltung und beantworte ihre Frage.",
@@ -1193,6 +1200,7 @@
         "fix": "Automatisch beheben",
         "retry": "Prüfungen erneut ausführen",
         "reviewAnyway": "Trotzdem prüfen",
+        "proposeAnyway": "Vorschlag trotzdem erstellen",
         "reviewWarning": "Die abschließenden Prüfungen sind fehlgeschlagen. Prüfe die Änderungen mit diesem Wissen."
       },
       "recheck": {

@@ -33,6 +33,7 @@ import { BACKGROUND_TASK_TOOLS } from '@/lib/coworkBackgroundTasks'
 import { SESSION_MESSAGING_TOOL_NAMES } from '@/lib/sessionMessagingTools'
 import { createUsageCollector } from '@/lib/tokenUsage'
 import {
+  NOT_WHOLE,
   runTurn,
   type PendingToolCall,
   type StreamSink,
@@ -45,6 +46,12 @@ import {
   type PromptFolderAccess,
 } from '@/lib/coworkPrompt'
 import { streamCutOff } from '@/lib/streamFinish'
+import { ABANDONED_CALL, attend } from '@/lib/model/attendModel'
+import type { Waiting } from '@/lib/model/patientModel'
+import { explainMissingModel } from '@/lib/model/missingModel'
+import { explainRefusedTools } from '@/lib/model/refusedTools'
+import { droppedCall } from '@/lib/cowork/run/runStepStream'
+import type { ChildCompaction } from '@/lib/cowork/run/childCompaction'
 import { prepareToolResultImagesForModel } from '@/lib/toolResultImages'
 import type { StreamEvent } from '@/hooks/useCoworkRun'
 
@@ -342,6 +349,14 @@ export function resolveSubagent(
     parentTools
   )
   if ('error' in narrowed) return narrowed
+  const named = saved?.allowed_tools?.filter((t) => !SUBAGENT_SKILL_TOOLS.includes(t)) ?? []
+  if (named.length > 0 && !named.some((t) => parentTools.includes(t))) {
+    return {
+      error:
+        `subagent '${req.subagent_name}' has no tools left: this run has none of ` +
+        `those that its definition names (${named.join(', ')}).`,
+    }
+  }
   if (saved) {
     let allowedTools = narrowed.tools
     if (denied.length > 0) {
@@ -545,6 +560,8 @@ export type SubagentEvents = {
   onStart: () => void
   /** One event in the child's own transcript lane. */
   onInner: (event: StreamEvent) => void
+  /** The model's server is being waited for, or, with null, no longer. */
+  onWait?: (wait: Waiting | null) => void
   onEnd: (usage: Usage | null) => void
 }
 
@@ -631,6 +648,8 @@ export type RunSubagentOptions = {
    * own (a Room). Absent is the run's own allowance, which is none.
    */
   tokenLimit?: number
+  /** Shortens the child's conversation when it outgrows the window. Absent, it ends there. */
+  compact?: ChildCompaction
 }
 
 export type SubagentResult = {
@@ -638,7 +657,7 @@ export type SubagentResult = {
   output: string
   usage: Usage | null
   isError?: boolean
-  /** The child's whole conversation, for a later follow-up. Absent on a failure. */
+  /** The child's whole conversation, for a later follow-up. Absent when it was stopped. */
   messages?: UIMessage[]
   /** The answer was shortened by `capSubagentOutput`. */
   capped?: boolean
@@ -660,6 +679,9 @@ function childStep(opts: {
   signal: AbortSignal
   /** The closing turn after the loop guard stopped the run: no tool calls. */
   textOnly?: boolean
+  /** Told what the request failed with; the stream carries only its words. */
+  onFailure: (failure: unknown) => void
+  onWait?: SubagentEvents['onWait']
 }): Promise<ReadableStream<UIMessageChunk>> {
   return (async () => {
     // An image in a tool result goes to a model that can see as an image part
@@ -671,11 +693,17 @@ function childStep(opts: {
     const modelMessages = await convertToModelMessages(prepared, {
       ignoreIncompleteToolCalls: true,
     })
+    const attended = attend(opts.model, {
+      onWait: opts.onWait,
+      abandoned: (id) => [droppedCall(id)],
+    })
     const result = streamText({
-      model: opts.model,
+      model: attended.model,
       system: opts.system,
       messages: modelMessages,
       abortSignal: opts.signal,
+      // The model waits for its server itself (`withPatience`).
+      maxRetries: 0,
       ...(opts.providerOptions ? { providerOptions: opts.providerOptions } : {}),
       tools: Object.keys(opts.tools).length > 0 ? opts.tools : undefined,
       toolChoice:
@@ -686,20 +714,26 @@ function childStep(opts: {
           : undefined,
     })
     const usage = createUsageCollector()
-    return result.toUIMessageStream({
-      messageMetadata: ({ part }) => {
-        usage.observe(part)
-        if (part.type !== 'finish') return undefined
-        return {
-          // `length` is how the runner knows the output limit ended the reply.
-          finishReason: part.finishReason,
-          usage: usage.total((part as any).totalUsage),
-          streamCutOff: streamCutOff(part),
-        }
-      },
-      onError: (error) =>
-        error instanceof Error ? error.message : String(error),
-    })
+    return attended.through(
+      result.toUIMessageStream({
+        messageMetadata: ({ part }) => {
+          usage.observe(part)
+          if (part.type !== 'finish') return undefined
+          return {
+            usage: usage.total((part as any).totalUsage),
+            // `length` is how the runner knows the output limit ended the reply.
+            finishReason: part.finishReason,
+            streamCutOff: streamCutOff(part),
+          }
+        },
+        onError: (error) => {
+          opts.onFailure(error)
+          const said = error instanceof Error ? error.message : String(error)
+          const model = typeof opts.model === 'string' ? opts.model : opts.model.modelId
+          return explainRefusedTools(explainMissingModel(said, model), model)
+        },
+      })
+    )
   })()
 }
 
@@ -768,15 +802,14 @@ export async function runSubagent(
       } as UIMessage,
     ]
 
-    let finalText = ''
-    // The last reply stopped mid-answer, so the next one carries on from it.
-    let cutOff = false
     // Why the last reply held neither an answer nor a tool call, if it did not.
     let silent: 'limit' | 'empty' | null = null
     const sink: StreamSink = {
       onText: (delta) => events.onInner({ type: 'token', text: delta }),
       onToolStart: (id, name) =>
         events.onInner({ type: 'tool_call_started', id, name }),
+      onToolDropped: (id) =>
+        events.onInner({ type: 'tool_result', id, content: ABANDONED_CALL, is_error: true }),
       onToolArgsDelta: (id, delta) =>
         events.onInner({ type: 'tool_call_args_delta', id, delta }),
       onToolCall: (call) =>
@@ -795,6 +828,7 @@ export async function runSubagent(
       opts.maxSteps ?? MAX_SUBAGENT_STEPS,
       resolved.maxTurns ?? MAX_SUBAGENT_STEPS
     )
+    let failure: unknown
     const outcome = await runTurn({
       messages,
       signal: opts.signal,
@@ -802,8 +836,9 @@ export async function runSubagent(
       sessionTokens,
       ...(opts.tokenLimit !== undefined ? { sessionTokenLimit: opts.tokenLimit } : {}),
       deps: {
-        sendStep: (msgs, signal, stepOpts) =>
-          childStep({
+        sendStep: (msgs, signal, stepOpts) => {
+          failure = undefined
+          return childStep({
             model: opts.model,
             providerOptions: opts.providerOptions,
             system,
@@ -812,7 +847,14 @@ export async function runSubagent(
             supportsVision: opts.supportsVision,
             signal,
             textOnly: stepOpts?.textOnly,
-          }),
+            onFailure: (error) => {
+              failure = error
+            },
+            onWait: events.onWait,
+          })
+        },
+        stepFailure: () => failure,
+        ...(opts.compact ? { compact: opts.compact({ system, tools }) } : {}),
         dispatch: opts.dispatch,
         activity: opts.activity,
         onBatchFinished: opts.onBatchFinished,
@@ -824,12 +866,6 @@ export async function runSubagent(
               : result.finishReason === 'length'
                 ? 'limit'
                 : 'empty'
-          if (result.text.trim()) {
-            finalText = cutOff ? finalText + result.text : result.text
-            cutOff =
-              result.toolCalls.length === 0 &&
-              (result.finishReason === 'length' || result.errorText !== undefined)
-          }
           for (const [id, o] of outcomes) {
             events.onInner({
               type: 'tool_result',
@@ -845,14 +881,24 @@ export async function runSubagent(
     })
     sessionTokens = outcome.sessionTokens
     events.onEnd(outcome.usage)
+    const finalText = outcome.answer ?? ''
 
+    // What it had got to goes back with whatever ended it: the parent can
+    // usually finish the errand from there, or send the child on.
+    const unfinished = (why: string) => ({
+      output:
+        why +
+        (finalText ? `\n\nIts last output was:\n${capSubagentOutput(finalText)}` : ''),
+      usage: outcome.usage,
+      isError: true,
+      sessionTokens,
+      messages: outcome.messages,
+      ...(finalText && capSubagentOutput(finalText) !== finalText
+        ? { capped: true, full: finalText }
+        : {}),
+    })
     if (outcome.stoppedBy === 'error') {
-      return {
-        output: outcome.errorText ?? 'the subagent failed',
-        usage: outcome.usage,
-        isError: true,
-        sessionTokens,
-      }
+      return unfinished(outcome.errorText ?? 'the subagent failed')
     }
     if (outcome.stoppedBy === 'aborted') {
       return {
@@ -887,40 +933,27 @@ export async function runSubagent(
                 ? 'a model stream that stopped responding'
                 : 'a repeating loop it could not get out of'
       return {
-        output:
-          `The subagent '${resolved.name}' stopped at ${cap} without finishing.` +
-          (finalText
-            ? `\n\nIts last output was:\n${capSubagentOutput(finalText)}`
-            : ''),
-        usage: outcome.usage,
-        isError: true,
-        sessionTokens,
-        messages: outcome.messages,
+        ...unfinished(
+          `The subagent '${resolved.name}' stopped at ${cap} without finishing.`
+        ),
         // The step budget gets its own label in the Tasks panel; the other
         // limits are the run's, not the child's.
         ...(outcome.stoppedBy === 'steps' ? { stoppedAtLimit: true } : {}),
-        ...(finalText && capSubagentOutput(finalText) !== finalText
-          ? { capped: true, full: finalText }
-          : {}),
       }
     }
     if (silent) {
       // `finalText` is then a line it wrote on the way ("one last check, then
       // the review"). Handed over as the report, it read as a finished task
       // and the parent started the same task again.
-      return {
-        output:
-          `The subagent '${resolved.name}' gave no answer: ` +
+      return unfinished(
+        `The subagent '${resolved.name}' gave no answer: ` +
           (silent === 'limit'
             ? 'its last reply reached the output limit while it was still thinking. The same task may well end the same way: give it a smaller one, or tell the user that a higher Max Output Tokens may help.'
-            : 'its last replies were empty.') +
-          (finalText ? `\n\nThe last thing it wrote was:\n${capSubagentOutput(finalText)}` : ''),
-        usage: outcome.usage,
-        isError: true,
-        sessionTokens,
-        messages: outcome.messages,
-      }
+            : 'its last replies were empty.')
+      )
     }
+    // Over, but not with an answer the parent could take for one.
+    if (outcome.unfinished && finalText) return unfinished(NOT_WHOLE[outcome.unfinished])
     const capped = finalText ? capSubagentOutput(finalText) : ''
     return {
       output: finalText ? capped : '(the subagent returned no answer)',

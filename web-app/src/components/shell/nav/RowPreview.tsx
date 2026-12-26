@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { usePreviewSummary } from '@/hooks/usePreviewSummary'
 import { useSessionPrList } from '@/hooks/useSessionPrList'
 import { useModelProvider } from '@/hooks/useModelProvider'
+import { userRequests } from '@/lib/appNotes'
 import {
   HoverCard,
   HoverCardContent,
@@ -318,17 +319,13 @@ function SessionPullRequests({
 /** The text of the last thing the user asked, from AI SDK UI messages. */
 export function lastUserText(
   messages:
-    | { role: string; parts?: { type: string; text?: string }[] }[]
+    | { role: string; parts?: { type: string; text?: string }[]; metadata?: unknown }[]
     | undefined
 ): string | undefined {
-  if (!messages) return undefined
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]
-    if (m.role !== 'user') continue
-    const text = m.parts?.find((p) => p.type === 'text')?.text
-    if (text) return text
-  }
-  return undefined
+  return userRequests(messages ?? [])
+    .map((m) => m.parts?.find((p) => p.type === 'text')?.text)
+    .filter(Boolean)
+    .at(-1)
 }
 
 /**

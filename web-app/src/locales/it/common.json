@@ -1267,7 +1267,7 @@
     "stoppedSteps": "Fermato a {{max}} passaggi. L'agente non ha finito.",
     "keepGoing": "Continua",
     "stoppedTokens": "Interrotto — questa richiesta ha esaurito la sua quota di {{max}} token. Continua avvia una nuova quota.",
-    "stoppedWindow": "Interrotto prima dell'invio: la conversazione non entra più nella finestra di contesto del modello ({{detail}}). Se il modello accetta di più, aumenta Max Context Tokens nelle impostazioni del modello dell'assistente; altrimenti avvia una nuova sessione.",
+    "stoppedWindow": "Interrotto prima dell'invio: la conversazione non entra più nella finestra di contesto del modello ({{detail}}).",
     "compact": "Compatta",
     "compacting": "Compattazione…",
     "compactFailed": "Ancora niente da compattare.",

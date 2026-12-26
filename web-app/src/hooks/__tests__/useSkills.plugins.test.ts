@@ -96,6 +96,23 @@ describe('useSkills after a plugin change', () => {
     expect(listSkills).toHaveBeenCalledTimes(3)
   })
 
+  it('says until when a folder is without its list, once for each', async () => {
+    listSkills.mockResolvedValueOnce([deploy])
+    const { result, rerender } = renderHook(({ folder }) => useSkills(folder), {
+      initialProps: { folder: '/project' as string | null },
+    })
+    expect(result.current.awaitsList).toBe(true)
+    await waitFor(() => expect(result.current.awaitsList).toBe(false))
+    expect(result.current.skills).toEqual([deploy])
+    // One that cannot be listed is not waited for either.
+    listSkills.mockRejectedValueOnce(new Error('gone'))
+    rerender({ folder: '/other' })
+    expect(result.current.awaitsList).toBe(true)
+    await waitFor(() => expect(result.current.awaitsList).toBe(false))
+    rerender({ folder: null })
+    expect(result.current.awaitsList).toBe(false)
+  })
+
   it('refreshes every mounted instance, not just one', async () => {
     listSkills.mockResolvedValue([deploy])
     const a = renderHook(() => useSkills('/project'))

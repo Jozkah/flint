@@ -1,11 +1,23 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { waitForEngineReady } from '../engineReadiness'
 
 const provider = { provider: 'llamacpp', models: [] } as unknown as ProviderObject
 const hub = (reloadModel: (...args: unknown[]) => Promise<unknown>) =>
   ({ models: () => ({ reloadModel }) }) as never
 
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 describe('waitForEngineReady', () => {
+  it('waits as long as a large model takes to load', async () => {
+    vi.useFakeTimers()
+    const loaded = () => new Promise((done) => setTimeout(done, 12 * 60_000))
+    const waiting = waitForEngineReady({ provider, modelId: 'm', serviceHub: hub(loaded) })
+    await vi.advanceTimersByTimeAsync(12 * 60_000)
+    await expect(waiting).resolves.toEqual({ ok: true })
+  })
+
   it('is ready once the model is loaded again', async () => {
     const reloadModel = vi.fn().mockResolvedValue(undefined)
     await expect(

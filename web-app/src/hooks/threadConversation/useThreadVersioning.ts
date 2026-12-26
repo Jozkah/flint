@@ -1,9 +1,10 @@
 import { useRemoteChatActions } from '@/lib/remote/composer'
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useRef } from 'react'
 import { useThreads } from '@/hooks/useThreads'
 import { forkThread } from '@/lib/forkThread'
 import { useMessages } from '@/hooks/useMessages'
-import { hasPartial, partialOf } from '@/lib/chat/chatFinishHandler'
+import { partialOf } from '@/lib/chat/chatFinishHandler'
+import { planReplyResume } from '@/lib/chat/turnRecovery'
 import {
   repairActiveRoot,
   setActiveBranch as setActiveBranchFor,
@@ -14,8 +15,7 @@ import { useLatestCallback } from '@/hooks/useLatestCallback'
 import type { useChat } from '@/hooks/use-chat'
 import { generateId } from 'ai'
 import { convertThreadMessagesToUIMessages } from '@/lib/messages'
-import { linkIn, resolveAssistantParentIn } from '@/lib/assistantReply'
-import { registerReplyContext } from '@/lib/persistInterruptedReplies'
+import { resolveAssistantParentIn } from '@/lib/assistantReply'
 import {
   computeActivePath,
   backfillParentIds,
@@ -52,8 +52,11 @@ export function useThreadVersioning({
   setContextLimitError,
   pendingAssistantParentId,
   continueReplaceIdRef,
+  toolCallAbortController,
   regenerate,
+  sendMessage,
   setContinueFromContent,
+  setPendingContinueMessage,
   navigate,
   t,
 }: {
@@ -72,8 +75,11 @@ export function useThreadVersioning({
   setContextLimitError: Dispatch<SetStateAction<Error | null>>
   pendingAssistantParentId: MutableRefObject<string | null>
   continueReplaceIdRef: MutableRefObject<string | null>
+  toolCallAbortController: MutableRefObject<AbortController | null>
   regenerate: ReturnType<typeof useChat>['regenerate']
+  sendMessage: ReturnType<typeof useChat>['sendMessage']
   setContinueFromContent: ReturnType<typeof useChat>['setContinueFromContent']
+  setPendingContinueMessage: (message: UIMessage | null) => void
   navigate: ReturnType<typeof useNavigate>
   t: ReturnType<typeof useTranslation>['t']
 }) {
@@ -144,22 +150,6 @@ export function useThreadVersioning({
     [threadId]
   )
 
-  // What the quit path needs to save a reply that is still streaming the way
-  // onFinish would: the stopped turn it continues and the turn it answers.
-  useEffect(() => {
-    if (!threadId) return
-    return registerReplyContext(threadId, () => ({
-      continueReplaceId: continueReplaceIdRef.current,
-      parentId:
-        linkIn(
-          useMessages.getState().getMessages(threadId),
-          pendingAssistantParentId.current
-        ) ?? resolveAssistantParent(undefined),
-    }))
-  // Same dependencies as in ThreadConversation: the refs and setters it hands in are stable.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threadId, resolveAssistantParent])
-
   // Regenerate keeps the previous reply as a prior version (no deletion); the
   // new reply arrives in onFinish as a sibling and becomes the active branch.
   // Fork this chat from a message into a new chat, and open it.
@@ -179,29 +169,33 @@ export function useThreadVersioning({
     [threadId, navigate, t]
   )
 
+  // A turn is about to be answered again: its errors go, its links are set.
+  const beginAnswer = (messageId?: string) => {
+    const hadBannerError =
+      useAppState.getState().oomError != null ||
+      useAppState.getState().backendError != null ||
+      contextLimitError != null
+    if (useAppState.getState().oomError) {
+      useAppState.getState().setOomError(undefined)
+    }
+    if (useAppState.getState().backendError) {
+      useAppState.getState().setBackendError(undefined)
+    }
+    if (contextLimitError) setContextLimitError(null)
+    if (hadBannerError) stripBannerMetadata()
+    titleAbortRef.current?.abort()
+    titleAbortRef.current = null
+
+    ensureBranched()
+    pendingAssistantParentId.current = resolveAssistantParent(messageId)
+  }
+
   // Stable identity, latest closure: MessageItem's memo ignores callback
   // props, so a row that skipped a render must still see the current
   // `contextLimitError` when its Regenerate is clicked.
   const handleRegenerate = useLatestCallback(
     (messageId?: string) => {
-      const hadBannerError =
-        useAppState.getState().oomError != null ||
-        useAppState.getState().backendError != null ||
-        contextLimitError != null
-      if (useAppState.getState().oomError) {
-        useAppState.getState().setOomError(undefined)
-      }
-      if (useAppState.getState().backendError) {
-        useAppState.getState().setBackendError(undefined)
-      }
-      if (contextLimitError) setContextLimitError(null)
-      if (hadBannerError) stripBannerMetadata()
-      titleAbortRef.current?.abort()
-      titleAbortRef.current = null
-
-      ensureBranched()
-      pendingAssistantParentId.current = resolveAssistantParent(messageId)
-
+      beginAnswer(messageId)
       regenerate(messageId ? { messageId } : undefined)
     }
   )
@@ -213,24 +207,45 @@ export function useThreadVersioning({
   const chatMessagesRef = useRef(chatMessages)
   chatMessagesRef.current = chatMessages
 
-  // Resume a turn that was stopped before it finished: replay the partial text
-  // as an assistant prefill so the model continues from where it left off. The
-  // transport re-emits the partial as the first delta, so the regenerated
-  // message reconstitutes partial + new content and the KV cache is reused.
-  const handleContinue = useCallback(
-    (messageId: string) => {
-      const msg = chatMessagesRef.current.find((m) => m.id === messageId)
-      if (!msg) return
-      const content = partialOf(msg)
-      if (!hasPartial(content)) return
-      setContinueFromContent(content)
-      continueReplaceIdRef.current = messageId
+  // Go on with a reply that ended before it was done: stopped, cut off, failed,
+  // or without a word after its tools. What it wrote since its last tool is
+  // replayed as an assistant prefill, so the model continues from where it left
+  // off; the transport puts it back in front of what the model adds, and the KV
+  // cache is reused. False when there is nothing to go on with.
+  const handleContinue = useLatestCallback((messageId: string): boolean => {
+    const plan = planReplyResume(chatMessagesRef.current, messageId)
+    if (!plan) return false
+    setContinueFromContent(partialOf(plan.rest))
+    setPendingContinueMessage(
+      chatMessagesRef.current.find((m) => m.id === messageId) ?? null
+    )
+    continueReplaceIdRef.current = messageId
+    if (!plan.messages) {
+      // It ran no tool: the same question again.
       handleRegenerate(messageId)
-    },
-    // Same dependencies as in ThreadConversation: the refs and setters it hands in are stable.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [setContinueFromContent, handleRegenerate]
-  )
+      return true
+    }
+    beginAnswer(messageId)
+    useMessageErrors.getState().clearError(messageId)
+    // The Stop is taken back with the click.
+    toolCallAbortController.current = null
+    chatMessagesRef.current = plan.messages
+    setChatMessages(plan.messages)
+    // No message: the chat goes on with its last one.
+    void sendMessage()
+    return true
+  })
+
+  // Answer the turn the chat ends with: go on with the reply it has begun, or
+  // ask for one.
+  const handleGoOn = useLatestCallback(() => {
+    const last = chatMessagesRef.current.at(-1)
+    const begun =
+      last?.role === 'assistant' &&
+      (last.metadata as { stopped?: boolean } | undefined)?.stopped
+    if (begun) handleContinue(last.id)
+    else handleRegenerate()
+  })
 
   // Editing forks a new sibling version (the original + its subtree are kept).
   // User edits regenerate a reply for the new branch; assistant edits don't.
@@ -314,6 +329,7 @@ export function useThreadVersioning({
     handleRegenerate,
     chatMessagesRef,
     handleContinue,
+    handleGoOn,
     handleEditMessage,
     handleDeleteMessage,
   }

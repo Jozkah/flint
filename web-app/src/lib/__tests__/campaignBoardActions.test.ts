@@ -57,6 +57,7 @@ function setup(
   }
   const runner = {
     kick: vi.fn(async () => ({})),
+    resume: vi.fn(async () => ({})),
     cancel: vi.fn(async () => c),
     integrate: vi.fn(async () => ({ campaign: c })),
     verifyTask: vi.fn(async () => ({ next: 'verified', verdict: 'PASS' })),
@@ -115,6 +116,21 @@ describe('board actions', () => {
     expect(runner.kick).toHaveBeenCalledWith('c1')
   })
 
+  it('tries to start a task again that could not be started', async () => {
+    const { actions, api, runner } = setup([
+      task('a', 'blocked', { detail: 'worktree: disk full' }),
+      task('b', 'blocked', { dependsOn: ['a'] }),
+    ])
+    expect((await actions.retryTask('c1', 'a')).ok).toBe(true)
+    expect(api.transition).toHaveBeenCalledWith('c1', {
+      task: { id: 'a', to: 'queued' },
+    })
+    expect(runner.kick).toHaveBeenCalledWith('c1')
+    // This one waits for the first.
+    expect((await actions.retryTask('c1', 'b')).ok).toBe(false)
+    expect(api.transition).toHaveBeenCalledTimes(1)
+  })
+
   it('sends a retry hint with the retry, trimmed and capped', async () => {
     const { actions, api } = setup([task('a', 'failed')])
     await actions.retryTask('c1', 'a', '  use the sync fs api  ')
@@ -150,7 +166,12 @@ describe('board actions', () => {
     expect(api.transition).toHaveBeenLastCalledWith('c1', {
       campaign: 'running',
     })
-    expect(runner.kick).toHaveBeenCalled()
+    // Not only what never began: a task that was cut off while the campaign
+    // stood still goes on as well.
+    expect(runner.resume).toHaveBeenCalledWith('c1')
+    expect(runner.resume.mock.invocationCallOrder[0]).toBeGreaterThan(
+      api.transition.mock.invocationCallOrder[1]
+    )
     await actions.cancel('c1')
     expect(runner.cancel).toHaveBeenCalledWith('c1')
   })
@@ -220,6 +241,18 @@ describe('board actions', () => {
     expect((await running.actions.finalize('c1')).ok).toBe(false)
     expect(running.api.finalize).not.toHaveBeenCalled()
   })
+})
+
+it('takes the work although the final check failed', async () => {
+  const { actions, api, deps } = setup([task('a', 'merged')], { status: 'reviewing' })
+  const proposeUnchecked = vi.fn(async () => ({
+    gate: { passed: false, skipped: false },
+    proposalId: 'p1',
+  }))
+  Object.assign(deps.api, { proposeUnchecked })
+  expect(await actions.proposeAnyway('c1')).toEqual({ ok: true })
+  expect(proposeUnchecked).toHaveBeenCalledWith('c1')
+  expect(api.finalize).not.toHaveBeenCalled()
 })
 
 describe('board actions on a campaign the server drives', () => {

@@ -337,10 +337,7 @@
     "discardLabel": "Elimina: {{summary}}"
   },
   "toast": {
-    "trustFailed": "No s'ha pogut recordar aquest servidor",
-    "cancelledOne": "S'ha cancel·lat l'aprovació de {{names}}",
-    "cancelledMany": "S'han cancel·lat {{count}} aprovacions ({{names}})",
-    "cancelledDescription": "Has sortit del xat abans de respondre. Torna a enviar la sol·licitud per tornar-ho a provar."
+    "trustFailed": "No s'ha pogut recordar aquest servidor"
   },
   "desktopOnly": "Només disponible a l'aplicació d'escriptori de Flint.",
   "folderAccess": {

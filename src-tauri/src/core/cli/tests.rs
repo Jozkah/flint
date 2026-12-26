@@ -347,11 +347,11 @@ async fn a_subagent_permission_prompt_is_denied_when_nobody_can_answer() {
     if std::io::stdin().is_terminal() {
         return;
     }
-    let prompt = || StreamEvent::Subagent {
+    let prompt = |reason: Option<&str>| StreamEvent::Subagent {
         run_id: "sub-explore-1".into(),
         name: "explore".into(),
         event: Box::new(StreamEvent::PermissionRequest {
-            request_id: "perm-1".into(),
+            request_id: "perm-of-a-subagent".into(),
             tool_name: "write".into(),
             capability: "write".into(),
             path: Some("child.txt".into()),
@@ -360,22 +360,28 @@ async fn a_subagent_permission_prompt_is_denied_when_nobody_can_answer() {
             patch: None,
             prompt_kind: "write".into(),
             offers_always: true,
-            reason: None,
+            reason: reason.map(String::from),
             args_digest: None,
             call_id: None,
         }),
     };
     let registry: PermissionRegistry = Arc::new(Mutex::new(HashMap::new()));
     let (answer_tx, answer) = tokio::sync::oneshot::channel();
-    registry.lock().await.insert("perm-1".to_string(), answer_tx);
+    registry.lock().await.insert("perm-of-a-subagent".to_string(), answer_tx);
 
     // A client on stdin owns the decision: nothing is answered here.
-    assert!(resolve_permission_silently(prompt(), &registry, true).await.is_none());
-    assert!(registry.lock().await.contains_key("perm-1"));
+    assert!(resolve_permission_silently(prompt(None), &registry, true).await.is_none());
+    assert!(registry.lock().await.contains_key("perm-of-a-subagent"));
 
-    let decided = resolve_permission_silently(prompt(), &registry, false).await;
-    assert_eq!(decided, Some(("perm-1".to_string(), PermissionDecision::Deny)));
+    let decided = resolve_permission_silently(prompt(None), &registry, false).await;
+    assert_eq!(decided, Some(("perm-of-a-subagent".to_string(), PermissionDecision::Deny)));
     assert_eq!(answer.await.expect("the child's wait is answered"), PermissionDecision::Deny);
+
+    // The check-in after many unasked calls only asks whether to go on. Denied,
+    // it cost every long run its 51st call.
+    let pause = "Auto-approval paused: 50 tool calls ran without asking. Allow this one to continue.";
+    let decided = resolve_permission_silently(prompt(Some(pause)), &registry, false).await;
+    assert_eq!(decided, Some(("perm-of-a-subagent".to_string(), PermissionDecision::AllowOnce)));
 }
 
 /// A decision is single-use. The second reply has no sender left to take,

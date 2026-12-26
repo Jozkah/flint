@@ -344,22 +344,24 @@
   },
   "rawToolCallNotice": "A chamada de ferramenta foi emitida como texto. Nenhuma ferramenta foi executada. Verifique o suporte a ferramentas deste modelo e tente novamente.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} não consegue raciocinar e usar ferramentas ao mesmo tempo neste servidor, por isso responde sem raciocinar enquanto as ferramentas estão ativadas.",
+    "littleCredit": "O crédito restante neste provedor cobre respostas de {{model}} de até cerca de {{tokens}} tokens. As mais longas serão interrompidas.",
     "noUserMessage": "Esta conversa não tem nenhuma mensagem do usuário para responder. Adicione uma mensagem ou regenere a partir de um turno que inclua sua pergunta.",
     "promptHooksStopped": "O turno foi interrompido enquanto seus hooks de prompt rodavam, então o prompt não foi enviado.",
     "reasoningLoop": "O raciocínio parou após repetir o mesmo texto. Tente outro modelo ou um orçamento de raciocínio menor.",
+    "replyLoop": "A resposta foi interrompida porque não parava de repetir o mesmo texto. Tente de novo ou use outro modelo.",
     "serviceUnavailable": "O serviço de modelos não está pronto, ou nenhum modelo ou provedor está selecionado.",
     "contextUsed": "({{used}} de {{total}} tokens de contexto usados.)",
-    "imageOmitted": "(imagem omitida: o modelo não tem visão)"
+    "imageOmitted": "(imagem omitida: o modelo não tem visão)",
+    "toolLeftOut": "{{model}} não aceita a ferramenta {{tool}} neste servidor, então responde sem ela.",
+    "toolsLeftOut": "{{model}} não aceita ferramentas neste servidor, então responde sem elas."
   },
   "chainOfThought": {
     "fallbackTool": "tool"
   },
   "turnRecovery": {
     "restarting": "O motor do modelo parou. Carregando o modelo novamente…",
-    "retrying": "Modelo carregado novamente. Reenviando sua mensagem…",
-    "recovered": "Recuperado: o motor do modelo parou, foi reiniciado e sua mensagem foi respondida.",
-    "retryFailed": "O motor do modelo parou de novo. O Flint tentou novamente uma vez; use Gerar novamente para tentar outra vez.",
-    "restartFailed": "Não foi possível carregar o modelo novamente de forma automática. Use Gerar novamente ou escolha o modelo de novo."
+    "retryFailed": "O motor do modelo parou de novo. O Flint tentou novamente uma vez; use Gerar novamente para tentar outra vez."
   },
   "guest": {
     "share": "Compartilhar com convidado",

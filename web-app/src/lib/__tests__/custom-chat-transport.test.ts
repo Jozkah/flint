@@ -361,51 +361,28 @@ describe('normalizeToolInputSchema', () => {
   })
 
   it('normalizes combinator members recursively', () => {
+    const of = (v: unknown) => ({ type: 'object', properties: { v } })
     expect(
-      normalizeToolInputSchema({
+      normalizeToolInputSchema(
+        of({
+          anyOf: [{ type: 'object' }, { description: 'fallback string' }],
+          oneOf: [{ type: 'object' }],
+          allOf: [{ description: 'one leaf' }, { description: 'another leaf' }],
+        })
+      )
+    ).toEqual(
+      of({
         anyOf: [
-          {
-            type: 'object',
-          },
-          {
-            description: 'fallback string',
-          },
+          { type: 'object', properties: {} },
+          { description: 'fallback string', type: 'string' },
         ],
-        oneOf: [
-          {
-            type: 'object',
-          },
-        ],
+        oneOf: [{ type: 'object', properties: {} }],
         allOf: [
-          {
-            description: 'merged leaf',
-          },
+          { description: 'one leaf', type: 'string' },
+          { description: 'another leaf', type: 'string' },
         ],
       })
-    ).toEqual({
-      anyOf: [
-        {
-          type: 'object',
-          properties: {},
-        },
-        {
-          description: 'fallback string',
-          type: 'string',
-        },
-      ],
-      oneOf: [
-        {
-          type: 'object',
-          properties: {},
-        },
-      ],
-      allOf: [
-        {
-          description: 'merged leaf',
-          type: 'string',
-        },
-      ],
-    })
+    )
   })
 })
 
@@ -519,6 +496,24 @@ describe('coalesceMessagesForAlternation', () => {
     const text = out[0].parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
     expect(text).toContain('quartz')
     expect(text).toContain('what was the codeword?')
+  })
+
+  it('keeps that summary too when the first question was never answered', () => {
+    const seed = {
+      ...userMsg('seed', 'Summary: codeword quartz'),
+      metadata: { continuedFrom: { threadId: 't0', title: 'Old' } },
+    } as UIMessage
+    const out = coalesceMessagesForAlternation([
+      seed,
+      userMsg('u1', 'failed question'),
+      userMsg('u2', 'what was the codeword?'),
+    ])
+    expect(out.map((m) => m.parts)).toEqual([
+      [
+        { type: 'text', text: 'Summary: codeword quartz' },
+        { type: 'text', text: 'what was the codeword?' },
+      ],
+    ])
   })
 
   it('drops a failed turn instead of resending it inside the next question', () => {

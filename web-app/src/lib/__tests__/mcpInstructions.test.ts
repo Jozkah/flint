@@ -25,20 +25,47 @@ describe('formatMcpInstructions', () => {
   })
 })
 
+describe('formatMcpInstructions with little room', () => {
+  const said = (text: string, name: string) =>
+    text.match(new RegExp(`server="${name}">\\n([\\s\\S]*?)\\n</mcp`))?.[1]
+
+  it('cuts the long ones and leaves the short ones whole', () => {
+    const text = formatMcpInstructions(
+      [server('short', 's'.repeat(300)), server('long', 'l'.repeat(4_000)), server('longer', 'r'.repeat(5_000))],
+      2_000
+    )!
+    expect(said(text, 'short')).toBe('s'.repeat(300))
+    expect(said(text, 'long')).toBe(`${'l'.repeat(850)}\n[truncated 3150 chars]`)
+    expect(said(text, 'longer')).toBe(`${'r'.repeat(850)}\n[truncated 4150 chars]`)
+  })
+
+  it('leaves out those of which only a few words would be left', () => {
+    const many = Array.from({ length: 12 }, (_, n) => server(`s${n}`, 'x'.repeat(4_000)))
+    expect(formatMcpInstructions(many, 1_200)).toBeNull()
+    const text = formatMcpInstructions([server('brief', 'be brief'), ...many], 1_200)!
+    expect(said(text, 'brief')).toBe('be brief')
+    expect(text.match(/<mcp_server/g)).toHaveLength(1)
+  })
+
+  it('does not cut a character in two', () => {
+    const text = formatMcpInstructions([server('a', `x${'\u{1F680}'.repeat(900)}`)], 500)!
+    expect(JSON.stringify(text)).not.toMatch(/\\ud83d(?!\\ude80)/i)
+    expect(text).toContain('truncated')
+  })
+})
+
 describe('mcpInstructionsFor', () => {
   it('only includes servers whose tools are offered', async () => {
     const mcp = { getServerSummaries: async () => [server('on', 'yes'), server('withheld', 'no')] }
-    const text = await mcpInstructionsFor(mcp, ['on', 'on'])
-    expect(text).toContain('server="on"')
-    expect(text).not.toContain('withheld')
+    expect(await mcpInstructionsFor(mcp, ['on', 'on'])).toEqual([server('on', 'yes')])
   })
 
   it('asks nothing when no MCP tool is offered, and survives a failure', async () => {
     const getServerSummaries = vi.fn().mockRejectedValue(new Error('gone'))
-    expect(await mcpInstructionsFor({ getServerSummaries }, [])).toBeNull()
+    expect(await mcpInstructionsFor({ getServerSummaries }, [])).toEqual([])
     expect(getServerSummaries).not.toHaveBeenCalled()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(await mcpInstructionsFor({ getServerSummaries }, ['on'])).toBeNull()
+    expect(await mcpInstructionsFor({ getServerSummaries }, ['on'])).toEqual([])
     warn.mockRestore()
   })
 })

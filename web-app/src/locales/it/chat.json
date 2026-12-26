@@ -344,22 +344,24 @@
   },
   "rawToolCallNotice": "La chiamata allo strumento è stata emessa come testo. Nessuno strumento è stato eseguito. Controlla il supporto strumenti di questo modello e riprova.",
   "transport": {
+    "toolsWithoutThinking": "{{model}} non può ragionare e usare strumenti insieme su questo server, quindi risponde senza ragionare finché gli strumenti sono attivi.",
+    "littleCredit": "Il credito rimasto presso questo provider copre risposte di {{model}} fino a circa {{tokens}} token. Quelle più lunghe verranno interrotte.",
     "noUserMessage": "Questa conversazione non ha alcun messaggio utente a cui rispondere. Aggiungi un messaggio o rigenera da un turno che includa la tua domanda.",
     "promptHooksStopped": "Il turno è stato interrotto mentre giravano i suoi hook del prompt, quindi il prompt non è stato inviato.",
     "reasoningLoop": "Il ragionamento si è fermato dopo aver ripetuto lo stesso testo. Prova un altro modello o un budget di ragionamento più basso.",
+    "replyLoop": "La risposta è stata interrotta perché continuava a ripetere lo stesso testo. Riprova o usa un altro modello.",
     "serviceUnavailable": "Il servizio dei modelli non è pronto, oppure non è selezionato alcun modello o provider.",
     "contextUsed": "({{used}} di {{total}} token di contesto usati.)",
-    "imageOmitted": "(immagine omessa: il modello non ha la visione)"
+    "imageOmitted": "(immagine omessa: il modello non ha la visione)",
+    "toolLeftOut": "{{model}} non accetta lo strumento {{tool}} su questo server, quindi risponde senza.",
+    "toolsLeftOut": "{{model}} non accetta strumenti su questo server, quindi risponde senza."
   },
   "chainOfThought": {
     "fallbackTool": "tool"
   },
   "turnRecovery": {
     "restarting": "Il motore del modello si è fermato. Ricaricamento del modello…",
-    "retrying": "Modello ricaricato. Nuovo invio del messaggio…",
-    "recovered": "Ripristinato: il motore del modello si era fermato, è stato riavviato e il messaggio ha ricevuto risposta.",
-    "retryFailed": "Il motore del modello si è fermato di nuovo. Flint ha riprovato una volta; usa Rigenera per riprovare.",
-    "restartFailed": "Impossibile ricaricare automaticamente il modello. Usa Rigenera o seleziona di nuovo il modello."
+    "retryFailed": "Il motore del modello si è fermato di nuovo. Flint ha riprovato una volta; usa Rigenera per riprovare."
   },
   "guest": {
     "share": "Condividi con un ospite",

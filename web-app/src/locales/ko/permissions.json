@@ -335,10 +335,7 @@
     "discardLabel": "삭제: {{summary}}"
   },
   "toast": {
-    "trustFailed": "해당 서버를 기억할 수 없습니다",
-    "cancelledOne": "{{names}}에 대한 승인이 취소되었습니다",
-    "cancelledMany": "승인 {{count}}개({{names}})가 취소되었습니다",
-    "cancelledDescription": "답변하기 전에 채팅을 떠났습니다. 다시 시도하려면 요청을 다시 보내세요."
+    "trustFailed": "해당 서버를 기억할 수 없습니다"
   },
   "desktopOnly": "Flint 데스크톱 앱에서만 사용할 수 있습니다.",
   "folderAccess": {

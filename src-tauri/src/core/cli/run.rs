@@ -582,8 +582,18 @@ async fn finish_run(
     // The stream belongs to this run (AH-183); a later command in the same
     // process is not it.
     tauri_plugin_agent_tools::event_log::unwatch();
-    // The one-shot CLI runs exactly one turn, so its session ends here: wipe
-    // the persistent bash `/tmp` scratch this run used.
+    // The one-shot CLI runs exactly one turn, so its session ends here: stop
+    // the commands it left in the background, with what they started, and wipe
+    // the persistent bash `/tmp` scratch this run used. The answer may call
+    // such a command running, so its end is told.
+    if !format.is_machine() {
+        for job in tauri_plugin_agent_tools::tools::handlers::list_bash_jobs(None) {
+            if !job.finished {
+                eprintln!("{}", color::paint("2", format_args!("[stopped with this run: {}]", super::display_safe::display_safe(&job.command))));
+            }
+        }
+    }
+    tauri_plugin_agent_tools::tools::proc::kill_all();
     if let Some(session) = scratch_session {
         let _ = workspace::remove_scratch_dir(session).await;
     }
@@ -1168,13 +1178,17 @@ pub async fn run_durable_subagent(
             if let StreamEvent::PermissionRequest {
                 request_id,
                 tool_name,
+                reason,
                 ..
             } = ev
             {
-                eprintln!("(durable subagent: {tool_name} needs approval and nobody is attached to give it; denied)");
                 if let Some(sender) = registry.lock().await.remove(&request_id) {
-                    crate::core::agent::r#loop::mark_unattended_denial(&request_id);
-                    let _ = sender.send(PermissionDecision::Deny);
+                    let decision =
+                        crate::core::agent::r#loop::answer_unattended(&request_id, reason.as_deref());
+                    if decision == PermissionDecision::Deny {
+                        eprintln!("(durable subagent: {tool_name} needs approval and nobody is attached to give it; denied)");
+                    }
+                    let _ = sender.send(decision);
                 }
             }
         }

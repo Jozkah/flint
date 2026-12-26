@@ -456,11 +456,11 @@ pub fn render(review: &Review) -> String {
 // a separate, ordinary agent run whose edits go through the usual approvals.
 // ---------------------------------------------------------------------------
 
+use crate::core::agent::compaction::ask_within;
 use crate::core::agent::r#loop::ModelInvoker;
 use crate::core::agent::verification::strip_reasoning;
 use serde_json::{json, Value};
-use tauri_plugin_agent_tools::harness_error::HarnessError;
-use tokio::sync::mpsc;
+use tauri_plugin_agent_tools::harness_error::{ErrorKind, HarnessError};
 
 /// Most characters of diff sent to the reviewer; the rest is cut with a note.
 pub const MAX_DIFF_CHARS: usize = 120_000;
@@ -520,7 +520,8 @@ pub struct Finding {
 pub struct DiffInput {
     pub diff: String,
     pub files: Vec<String>,
-    /// The diff was cut at [`MAX_DIFF_CHARS`].
+    /// Not all of the change is in `diff`: it was cut at [`MAX_DIFF_CHARS`], or
+    /// a new file is larger than [`MAX_UNTRACKED_BYTES`].
     pub truncated: bool,
     /// `REVIEW.md` from the repository root, when present.
     pub rules: Option<String>,
@@ -560,16 +561,23 @@ fn cut_chars(text: &str, max: usize) -> (String, bool) {
     (text.chars().take(max).collect(), true)
 }
 
-/// A new file as the diff a reviewer would otherwise never see.
-fn untracked_as_diff(repo: &Path, rel: &str) -> Option<String> {
+/// A new file as the diff a reviewer would otherwise never see. `Err` with its
+/// size when it is too long to show; `None` when there is nothing to review (a
+/// picture, a link).
+fn untracked_as_diff(repo: &Path, rel: &str) -> Option<Result<String, u64>> {
+    use std::io::Read;
     let path = confined(repo, rel)?;
     let meta = std::fs::symlink_metadata(&path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_UNTRACKED_BYTES {
+    if !meta.is_file() {
         return None;
     }
-    let bytes = std::fs::read(&path).ok()?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path).ok()?.take(MAX_UNTRACKED_BYTES + 1).read_to_end(&mut bytes).ok()?;
     if bytes.contains(&0) {
         return None;
+    }
+    if bytes.len() as u64 > MAX_UNTRACKED_BYTES {
+        return Some(Err(meta.len()));
     }
     let text = String::from_utf8(bytes).ok()?;
     let mut out = format!("diff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n");
@@ -578,7 +586,7 @@ fn untracked_as_diff(repo: &Path, rel: &str) -> Option<String> {
         out.push_str(line);
         out.push('\n');
     }
-    Some(out)
+    Some(Ok(out))
 }
 
 /// The changes to review: tracked changes (staged and unstaged) against `base`
@@ -602,18 +610,26 @@ pub fn collect_diff(repo: &Path, base: Option<&str>) -> Result<DiffInput, String
     let names = run(repo, &["diff", "--name-only", base, "--"]).unwrap_or_default();
     let mut files: Vec<String> = names.lines().map(str::to_string).filter(|l| !l.is_empty()).collect();
     let mut diff = tracked;
+    let mut left_out = false;
     let untracked = run(repo, &["ls-files", "-z", "--others", "--exclude-standard"]).unwrap_or_default();
     for rel in untracked.split('\0').filter(|r| !r.is_empty()) {
         // Files that exist to hold secrets are never read, let alone sent.
         if crate::core::agent::semantic::holds_secrets(rel) {
             continue;
         }
-        if let Some(added) = untracked_as_diff(repo, rel) {
-            if !diff.is_empty() {
-                diff.push('\n');
+        let Some(added) = untracked_as_diff(repo, rel) else { continue };
+        if !diff.is_empty() {
+            diff.push('\n');
+        }
+        match added {
+            Ok(added) => {
+                diff.push_str(&added);
+                files.push(rel.to_string());
             }
-            diff.push_str(&added);
-            files.push(rel.to_string());
+            Err(bytes) => {
+                diff.push_str(&format!("[the new file {rel} is not shown: {bytes} bytes are too many]\n"));
+                left_out = true;
+            }
         }
     }
     if diff.trim().is_empty() {
@@ -621,7 +637,8 @@ pub fn collect_diff(repo: &Path, base: Option<&str>) -> Result<DiffInput, String
     }
     // Redact before cutting, so a cut cannot leave half a key block behind.
     let (diff, redactions) = redact_diff(&diff);
-    let (diff, truncated) = cut_chars(&diff, MAX_DIFF_CHARS);
+    let (diff, cut) = cut_chars(&diff, MAX_DIFF_CHARS);
+    let truncated = cut || left_out;
     Ok(DiffInput { diff, files, truncated, rules: read_review_rules(repo), base: base.to_string(), redactions })
 }
 
@@ -693,7 +710,7 @@ pub fn build_review_request(model_id: &str, input: &DiffInput, security: bool) -
     let (begin, end) = fence("UNTRUSTED DATA");
     let mut body = format!("{begin}\n[DIFF against {}]\n{}\n", neutralize(&input.base), neutralize(&input.diff));
     if input.truncated {
-        body.push_str("[the diff was cut here; the rest was not shown]\n");
+        body.push_str("[not all of the change is shown]\n");
     }
     if input.redactions > 0 {
         body.push_str(&format!("[{} secret value(s) in the diff were redacted]\n", input.redactions));
@@ -733,24 +750,21 @@ fn text_of(completion: &Value) -> String {
 
 /// The findings in a reviewer reply: the first JSON array in it, tolerant of
 /// reasoning blocks and code fences. Entries without a file or a problem are
-/// dropped; a reply with no array is no findings.
-pub fn parse_findings(reply: &str) -> Vec<Finding> {
-    parse_findings_checked(reply).unwrap_or_default()
-}
-
-/// [`parse_findings`], but `None` when the reply holds no readable JSON array,
-/// so "nothing found" is not confused with "could not read the answer". The
-/// first `[` that starts a valid array wins, so prose such as `[high] ...`
-/// before the array does not hide it.
-pub fn parse_findings_checked(reply: &str) -> Option<Vec<Finding>> {
+/// dropped. The first `[` that starts a valid array wins, so prose such as
+/// `[high] ...` before the array does not hide it. A reply without one is an
+/// error: "nothing found" is not to be confused with "could not read the answer".
+pub fn read_findings(reply: &str) -> Result<Vec<Finding>, String> {
     let text = strip_reasoning(reply);
     let items = text.match_indices('[').find_map(|(start, _)| {
         match serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>().next() {
             Some(Ok(Value::Array(items))) => Some(items),
             _ => None,
         }
-    })?;
-    Some(findings_from(&items))
+    });
+    items.map(|items| findings_from(&items)).ok_or_else(|| {
+        let excerpt: String = reply.trim().chars().take(200).collect();
+        format!("the reviewer's answer could not be read as a list of findings: {excerpt}")
+    })
 }
 
 fn findings_from(items: &[Value]) -> Vec<Finding> {
@@ -826,11 +840,11 @@ pub fn rank(findings: &mut [Finding]) {
     });
 }
 
+/// The answer, and whether the model was shown all of `request`.
 #[cfg_attr(not(feature = "cli"), allow(dead_code))]
-async fn ask(model: &dyn ModelInvoker, request: &Value) -> Result<String, HarnessError> {
-    // The call's own tokens are not a user-facing stream.
-    let (sink, _rx) = mpsc::unbounded_channel();
-    Ok(text_of(&model.invoke(request, &sink).await?))
+async fn ask(model: &dyn ModelInvoker, request: &Value) -> Result<(String, bool), HarnessError> {
+    let (completion, shortened) = ask_within(model, request).await?;
+    Ok((text_of(&completion), !shortened))
 }
 
 /// Run the reviewer pass, then try to refute each finding, and rank what
@@ -843,21 +857,14 @@ pub(crate) async fn review_diff(
     security: bool,
     model: &dyn ModelInvoker,
 ) -> Result<DiffReview, HarnessError> {
-    let reply = ask(model, &build_review_request(model_id, input, security)).await?;
-    let Some(mut candidates) = parse_findings_checked(&reply) else {
-        use tauri_plugin_agent_tools::harness_error::ErrorKind;
-        let excerpt: String = reply.trim().chars().take(200).collect();
-        return Err(HarnessError::new(
-            ErrorKind::Upstream,
-            format!("the reviewer's answer could not be read as a list of findings: {excerpt}"),
-        ));
-    };
+    let (reply, whole) = ask(model, &build_review_request(model_id, input, security)).await?;
+    let mut candidates = read_findings(&reply).map_err(|why| HarnessError::new(ErrorKind::Upstream, why))?;
     let mut kept = Vec::new();
     let mut refuted = 0usize;
     for (i, mut finding) in candidates.drain(..).enumerate() {
         let verdict = if i < MAX_VERIFIED {
             match ask(model, &build_verify_request(model_id, input, &finding)).await {
-                Ok(text) => parse_verdict(&text),
+                Ok((text, _)) => parse_verdict(&text),
                 Err(_) => None,
             }
         } else {
@@ -876,7 +883,7 @@ pub(crate) async fn review_diff(
         }
     }
     rank(&mut kept);
-    Ok(DiffReview { findings: kept, refuted, truncated: input.truncated, files: input.files.len() })
+    Ok(DiffReview { findings: kept, refuted, truncated: input.truncated || !whole, files: input.files.len() })
 }
 
 /// The ranked list for a terminal.
@@ -1141,6 +1148,7 @@ mod diff_review_tests {
     use crate::core::agent::events::StreamEvent;
     use async_trait::async_trait;
     use std::sync::Mutex;
+    use tokio::sync::mpsc;
 
     struct Scripted(Mutex<Vec<String>>);
 
@@ -1169,20 +1177,18 @@ mod diff_review_tests {
     fn findings_parse_through_fences_and_reasoning_and_drop_empty_entries() {
         let reply = "<think>hm</think>\n```json\n[{\"severity\":\"High\",\"file\":\"a.rs\",\"line\":\"7\",\"problem\":\"p\",\"fix\":\"f\"},\
             {\"severity\":\"low\",\"file\":\"\",\"problem\":\"no file\"},{\"file\":\"b.rs\",\"problem\":\"q\"}]\n```";
-        let f = parse_findings(reply);
+        let f = read_findings(reply).unwrap();
         assert_eq!(f.len(), 2);
         assert_eq!((f[0].severity, f[0].line), (Severity::High, Some(7)));
         assert_eq!(f[1].severity, Severity::Low);
-        assert!(parse_findings("nothing wrong").is_empty());
-        assert!(parse_findings("[]").is_empty());
     }
 
     #[test]
     fn prose_before_the_array_and_unreadable_replies_are_told_apart() {
         let reply = r#"[high] first thing. [{"file":"a.rs","problem":"p"}] done"#;
-        assert_eq!(parse_findings_checked(reply).map(|f| f.len()), Some(1));
-        assert!(parse_findings_checked("no findings here").is_none());
-        assert_eq!(parse_findings_checked("[]").map(|f| f.len()), Some(0));
+        assert_eq!(read_findings(reply).map(|f| f.len()), Ok(1));
+        assert!(read_findings("no findings here").is_err());
+        assert_eq!(read_findings("[]").map(|f| f.len()), Ok(0));
     }
 
     #[test]
@@ -1299,6 +1305,27 @@ mod diff_review_tests {
         git_in(dir.path(), &["commit", "-q", "-m", "first"]);
         std::fs::write(dir.path().join("a.txt"), "two\n").unwrap();
         dir
+    }
+
+    /// A long new file was left out without a word, and the result read as if
+    /// it had been reviewed.
+    #[test]
+    fn a_new_file_too_large_to_show_is_said_to_be_left_out() {
+        let dir = repo_with_commit();
+        std::fs::write(dir.path().join("table.js"), "row\n".repeat(20_000)).unwrap();
+        std::fs::write(dir.path().join("ok.txt"), "fine\n").unwrap();
+        let input = collect_diff(dir.path(), None).unwrap();
+        assert!(input.truncated);
+        assert!(!input.files.contains(&"table.js".to_string()));
+        assert!(!input.diff.contains("+row") && input.diff.contains("+fine"));
+        assert!(input.diff.contains("table.js"), "the reviewer knows of it: {}", input.diff);
+
+        // A picture has nothing to review, and a file of secrets is nobody's business.
+        std::fs::remove_file(dir.path().join("table.js")).unwrap();
+        std::fs::write(dir.path().join("shot.png"), vec![0u8; 100_000]).unwrap();
+        std::fs::write(dir.path().join(".env"), "TOKEN=hunter2hunter2\n".repeat(5_000)).unwrap();
+        let input = collect_diff(dir.path(), None).unwrap();
+        assert!(!input.truncated && !input.diff.contains(".env"));
     }
 
     #[test]

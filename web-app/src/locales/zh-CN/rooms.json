@@ -618,6 +618,7 @@
     "modelUnavailable": "模型“{{model}}”在“{{provider}}”中不可用。",
     "contextTooSmall": "模型的上下文窗口({{window}} 个 token)不足以容纳房间提示和回复({{minimum}} 个 token)。",
     "noTools": "{{name}} 的模型不支持工具,因此 {{name}} 将在无工具的情况下运行。",
+    "noToolRoom": "{{name}} 的模型上下文窗口太小，放不下工具，因此 {{name}} 将在无工具的情况下运行。",
     "breachCeiling": "房间已达到单次运行的模型调用硬性上限。",
     "breachTurns": "房间已达到发言轮次上限。",
     "breachRounds": "房间已达到回合数上限。",

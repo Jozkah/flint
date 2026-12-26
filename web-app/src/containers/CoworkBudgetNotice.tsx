@@ -19,6 +19,8 @@ type Props =
       onCompact?: () => void
       /** A compaction is under way: the button waits. */
       compacting?: boolean
+      /** Gives the model a larger context and continues. Absent: no button. */
+      onGrowContext?: () => void
       onNewSession: () => void
     }
 
@@ -71,6 +73,17 @@ export function CoworkBudgetNotice(props: Props) {
               {props.compacting
                 ? t('common:budget.compacting')
                 : t('common:budget.compact')}
+            </Button>
+          ) : null}
+          {props.onGrowContext ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7"
+              onClick={props.onGrowContext}
+              disabled={props.compacting}
+            >
+              {t('common:outOfContextError.increaseContextSize')}
             </Button>
           ) : null}
           <Button

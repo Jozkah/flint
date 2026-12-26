@@ -8,6 +8,8 @@ import { RoomUsageBar } from '../RoomUsageBar'
 import { emptyUsage } from '@/lib/rooms/limits'
 import { ROOM_LIMIT_CEILINGS } from '@/lib/rooms/types'
 
+// The fixture's models exist nowhere: what a missing one asks has its own tests.
+vi.mock('@/lib/rooms/settleBeforeStart', () => ({ settleBeforeStart: async () => true }))
 vi.mock('@/i18n/react-i18next-compat', async () => {
   const u = await import('./roomsT')
   return { useTranslation: () => ({ t: u.t, i18n: { language: 'en' } }), i18n: { language: 'en', t: u.t } }

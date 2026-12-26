@@ -16,6 +16,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use regex::Regex;
+use serde_json::Value;
+
+use super::compaction_policy::{estimate_message_tokens, estimate_tokens_str};
 
 /// Smallest window worth learning. Below this the number is something else.
 const MIN_WINDOW: u64 = 1_024;
@@ -30,16 +33,32 @@ pub(crate) fn parse_context_limit(message: &str) -> Option<u64> {
     static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
     let patterns = PATTERNS.get_or_init(|| {
         [
-            // OpenAI, vLLM, Azure: "maximum context length is 8192 tokens".
-            r"(?i)maximum context length (?:is|of) (\d[\d,_]*)",
-            // llama-server: "...n_ctx=4096", "n_ctx = 4096".
-            r"(?i)\bn_ctx\s*[=:]\s*(\d[\d,_]*)",
-            // Anthropic: "prompt is too long: 210000 tokens > 200000 maximum".
+            // llama-server: "n_ctx = 4096", or in the body, "n_ctx":4096; LM
+            // Studio: "n_keep (5291) >= n_ctx (4096)".
+            r"(?i)\bn_ctx\W{1,4}(\d[\d,_]*)",
+            // OpenAI, vLLM, Azure: "maximum context length is 8192 tokens"; LM
+            // Studio: "context length of only 4096"; "context size is 32768".
+            r"(?i)context (?:window|size|length) (?:is|of)(?: only)? (\d[\d,_]*)",
+            // llama-server: "exceeds the available context size (16384 tokens)".
+            r"(?i)context (?:window|size|length) \((\d[\d,_]*)",
+            // Anthropic: "prompt is too long: 210000 tokens > 200000 maximum", and
+            // with the reply counted in: "context limit: 188240 + 21333 > 200000".
             r"(?i)prompt is too long: *\d[\d,_]* tokens? *> *(\d[\d,_]*)",
+            r"(?i)context limit: *\d[\d,_]* *\+ *\d[\d,_]* *> *(\d[\d,_]*)",
             // Gemini: "exceeds the maximum number of tokens allowed (1048576)".
             r"(?i)maximum number of tokens allowed *\((\d[\d,_]*)\)",
-            // "context window of 32768 tokens", "context size is 32768".
-            r"(?i)context (?:window|size|length) (?:is|of) (\d[\d,_]*)",
+            // OpenAI's newer models: "exceed the configured limit of 272000
+            // tokens"; Copilot: "exceeds the limit of 128000".
+            r"(?i)exceeds? the (?:configured )?limit of (\d[\d,_]*)",
+            // xAI, Cerebras, Kimi, Mistral, Qwen.
+            r"(?i)maximum prompt length is (\d[\d,_]*)",
+            r"(?i)while limit is (\d[\d,_]*)",
+            r"(?i)model token limit: *(\d[\d,_]*)",
+            r"(?i)too large for model with (\d[\d,_]*)",
+            r"(?i)range of input length should be \[\d+, *(\d[\d,_]*)\]",
+            // Groq and OpenAI, on a plan that takes less in a minute than this
+            // one request: "Request too large for … (TPM): Limit 6000".
+            r"(?i)request too large for\b.{0,200}?limit (\d[\d,_]*)",
         ]
         .iter()
         .filter_map(|p| Regex::new(p).ok())
@@ -56,6 +75,18 @@ pub(crate) fn parse_context_limit(message: &str) -> Option<u64> {
         let n: u64 = digits.parse().ok()?;
         (MIN_WINDOW..=MAX_WINDOW).contains(&n).then_some(n)
     })
+}
+
+/// Whether `refusal` names a window that the request `sent` is too long for,
+/// however short its reply. An eighth is left for what the estimate gets wrong.
+pub(crate) fn is_outgrown_by(sent: &Value, refusal: &str) -> bool {
+    let Some(window) = parse_context_limit(refusal) else {
+        return false;
+    };
+    let list = |key: &str| sent.get(key).and_then(Value::as_array).into_iter().flatten();
+    let messages: u64 = list("messages").map(estimate_message_tokens).sum();
+    let tools: u64 = list("tools").map(|tool| estimate_tokens_str(&tool.to_string())).sum();
+    messages + tools > window + window / 8
 }
 
 /// Remember `tokens` as the window of `model`. A smaller number replaces a
@@ -79,6 +110,7 @@ pub(crate) fn lookup(model: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn reads_the_limit_from_each_provider_wording() {
@@ -97,6 +129,24 @@ mod tests {
                 "input token count (1200000) exceeds the maximum number of tokens allowed (1048576)",
                 1_048_576,
             ),
+            (
+                "request (17284 tokens) exceeds the available context size (16384 tokens), try increasing it",
+                16_384,
+            ),
+            (r#"{"error":{"type":"exceed_context_size_error","n_prompt_tokens":4267,"n_ctx":4096}}"#, 4_096),
+            ("input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000", 200_000),
+            ("Input tokens exceed the configured limit of 272000 tokens. Your messages resulted in 281273 tokens.", 272_000),
+            ("This model's maximum prompt length is 131072 but the request contains 537812 tokens.", 131_072),
+            ("Current length is 10889 while limit is 8192", 8_192),
+            ("prompt token count of 140000 exceeds the limit of 128000", 128_000),
+            ("Input length (265330) exceeds model's maximum context length (262144).", 262_144),
+            ("However, the model is loaded with context length of only 4096 tokens", 4_096),
+            ("n_keep (5291) >= n_ctx (4096)", 4_096),
+            ("Your request exceeded model token limit: 262144 (requested: 300000)", 262_144),
+            ("Prompt contains 40000 tokens and 0 draft tokens, too large for model with 32768 maximum context length", 32_768),
+            ("Prompt has 140,000 tokens, but the configured context size is 131,072 tokens", 131_072),
+            ("Range of input length should be [1, 129024]", 129_024),
+            ("Request too large for model `llama-3.3-70b` on tokens per minute (TPM): Limit 6000, Requested 6294", 6_000),
         ];
         for (message, expected) in cases {
             assert_eq!(parse_context_limit(message), Some(expected), "{message}");
@@ -109,6 +159,22 @@ mod tests {
         assert_eq!(parse_context_limit("context length exceeded"), None);
         assert_eq!(parse_context_limit("maximum context length is 12 tokens"), None);
         assert_eq!(parse_context_limit("maximum context length is 99999999999 tokens"), None);
+    }
+
+    #[test]
+    fn a_request_is_too_long_itself_only_where_it_is_clearly_so() {
+        let refusal = "maximum context length is 8000 tokens";
+        let asking = |said: usize, tools: usize| {
+            json!({
+                "messages": [{ "role": "user", "content": "word".repeat(said) }],
+                "tools": [{ "function": { "name": "look", "description": "word".repeat(tools) } }],
+            })
+        };
+        assert!(is_outgrown_by(&asking(9_200, 0), refusal));
+        assert!(is_outgrown_by(&asking(4_000, 5_200), refusal), "tools count as well");
+        assert!(!is_outgrown_by(&asking(8_500, 0), refusal), "the estimate may be off");
+        assert!(!is_outgrown_by(&asking(9_200, 0), "context length exceeded"));
+        assert!(!is_outgrown_by(&json!({ "model": "m" }), refusal));
     }
 
     #[test]

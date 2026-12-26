@@ -174,7 +174,8 @@ export const BUNDLED_CONTEXT: readonly { match: RegExp; tokens: number }[] = [
   { match: /llama ?3\.[123]|llama-3\.[123]/i, tokens: 131072 },
   { match: /llama ?3\b|llama-3\b/i, tokens: 8192 },
   { match: /mistral|mixtral/i, tokens: 32768 },
-  { match: /gemma ?[23]/i, tokens: 8192 },
+  { match: /gemma ?2/i, tokens: 8192 },
+  { match: /gemma ?3/i, tokens: 32768 },
   { match: /phi-?[34]/i, tokens: 16384 },
   { match: /deepseek/i, tokens: 65536 },
 ]
@@ -235,6 +236,13 @@ export function resolveModelCapabilities(
       source = name
       break
     }
+  }
+
+  // A setting can ask for less than a server has, never for more.
+  const said = readCapabilityField(inputs.serverReported, CONTEXT_FIELDS)
+  if (source === 'user-override' && said != null && said < (contextTokens ?? 0)) {
+    contextTokens = said
+    source = 'server-response'
   }
 
   if (contextTokens == null) {

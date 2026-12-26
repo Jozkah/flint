@@ -654,6 +654,7 @@
     "modelUnavailable": "Model „{{model}}” jest niedostępny u dostawcy „{{provider}}”.",
     "contextTooSmall": "Okno kontekstu modelu ({{window}} tokenów) jest za małe na prompt pokoju i odpowiedź ({{minimum}} tokenów).",
     "noTools": "Model uczestnika {{name}} nie obsługuje narzędzi, więc {{name}} działa bez narzędzi.",
+    "noToolRoom": "Okno kontekstu modelu uczestnika {{name}} jest za małe na narzędzia, więc {{name}} działa bez narzędzi.",
     "breachCeiling": "Pokój osiągnął twardy limit wywołań modelu na jedno uruchomienie.",
     "breachTurns": "Pokój osiągnął limit tur.",
     "breachRounds": "Pokój osiągnął limit rund.",

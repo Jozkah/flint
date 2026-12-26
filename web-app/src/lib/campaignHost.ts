@@ -8,6 +8,7 @@
 import { invokeCommand as invoke } from '@/lib/backend'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
+import { omitKey } from '@/hooks/coworkRun/turns'
 import {
   useCoworkWorktrees,
   type WorktreeRecord,
@@ -18,8 +19,9 @@ import { useCampaignSettings } from '@/hooks/useCampaignSettings'
 import { useMessageQueue } from '@/stores/message-queue-store'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { useModelProvider } from '@/hooks/useModelProvider'
-import { ModelFactory } from '@/lib/model-factory'
-import { runUtilityAgent } from '@/lib/utilityAgents'
+import { createPatientModel } from '@/lib/model/patientFor'
+import { statedContextWindow } from '@/lib/knownContextWindow'
+import { runUtilityAgentWithin } from '@/lib/utilityWindow'
 import { getServiceHub } from '@/hooks/useServiceHub'
 import { sessionMailbox } from '@/lib/sessionMailbox'
 import { pushNotice } from '@/lib/coworkRunNotices'
@@ -30,6 +32,7 @@ import { allowNotifications, notifyInBackground } from '@/lib/notify'
 import { accountPanes } from '@/lib/campaignPanes'
 import { useCampaignResumed } from '@/hooks/useCampaignResumed'
 import { useCampaignNotes } from '@/lib/campaignNotes'
+import { isSessionInView } from '@/lib/mailboxDelivery'
 import {
   createCampaignRunner,
   parseModel,
@@ -46,6 +49,12 @@ const dataFolder = async (): Promise<string> =>
 /** When this process opened each task's pane: a start in flight is not idle. */
 const openedAt = new Map<string, number>()
 const PANE_START_GRACE_MS = 30_000
+
+/**
+ * Nobody can stop the check on a finished task, so it ends by itself: after
+ * longer than a slow machine needs to read the change and answer.
+ */
+const CHECK_LIMIT_MS = 60 * 60_000
 
 function paneAccounting(busy?: ReadonlySet<string>) {
   const { panes, maxPanes } = useSplitConversation.getState()
@@ -109,13 +118,16 @@ export function createRunnerHost(): RunnerHost {
     openPane: (sid) => {
       const split = useSplitConversation.getState()
       const target = { kind: 'cowork' as const, refId: sid }
-      let result = split.addPane(target)
+      const behind = { behind: true }
+      let result = split.addPane(target, behind)
       if (result === 'full') {
-        // Recycle a pane that only shows a finished campaign task, then retry.
-        const victim = paneAccounting().recyclable[0]
+        // Recycle a pane that only shows a finished campaign task, then retry. The
+        // one that the person is in comes last.
+        const { recyclable } = paneAccounting()
+        const victim = recyclable.find((id) => id !== split.activePane) ?? recyclable[0]
         if (victim) {
           useSplitConversation.getState().closePane(victim)
-          result = useSplitConversation.getState().addPane(target)
+          result = useSplitConversation.getState().addPane(target, behind)
         }
       }
       if (result !== 'full') openedAt.set(sid, Date.now())
@@ -123,6 +135,8 @@ export function createRunnerHost(): RunnerHost {
     },
     ensureWorktree: (sid, project, folder, options) =>
       useCoworkWorktrees.getState().ensure(sid, project, folder, options),
+    dropWorktree: (sid, folder) =>
+      useCoworkWorktrees.getState().discard(sid, folder, false),
     attachWorktree: async (sid, path, folder) => {
       const granted = await useDirectEditGrants
         .getState()
@@ -138,12 +152,13 @@ export function createRunnerHost(): RunnerHost {
         folder,
       })
     },
-    enqueueSeed: (sid, text) =>
-      useMessageQueue.getState().enqueue(sid, {
-        id: `campaign-seed-${sid}`,
-        text,
-        createdAt: Date.now(),
-      }),
+    enqueueSeed: (sid, text) => {
+      const queue = useMessageQueue.getState()
+      const id = `campaign-seed-${sid}`
+      // One is still there when the last start found no room.
+      queue.removeMessage(sid, id)
+      queue.enqueue(sid, { id, text, createdAt: Date.now() })
+    },
     worktreeRecordFor: (sid) => useCoworkWorktrees.getState().bySession[sid],
     commitPending: (record, folder, message, declaredPaths) =>
       invoke<boolean>('agent_worktree_commit_pending', {
@@ -167,6 +182,7 @@ export function createRunnerHost(): RunnerHost {
       return {
         stoppedBy: ending?.stoppedBy ?? 'done',
         errorText: ending?.errorText,
+        unfinished: ending?.unfinished,
         lastReply: reply,
         tokens: session?.lastUsage?.total_tokens ?? 0,
       }
@@ -210,11 +226,14 @@ export function createRunnerHost(): RunnerHost {
       if (!provider || !modelId) {
         throw new Error('no model is selected to verify with')
       }
-      const model = await ModelFactory.createModel(modelId, provider, {})
-      const text = await runUtilityAgent({
+      const window = statedContextWindow(
+        provider.models?.find((m) => m.id === modelId),
+        provider
+      )
+      const { text, shortened } = await runUtilityAgentWithin(window, {
         kind: 'classify',
         session: campaign.coordinatorSession,
-        model,
+        model: await createPatientModel(modelId, provider),
         modelId,
         system: system?.content,
         messages: rest.map((m) => ({
@@ -222,8 +241,9 @@ export function createRunnerHost(): RunnerHost {
           content: m.content,
         })),
         maxOutputTokens: 3000,
-        abortSignal: AbortSignal.timeout(180_000),
-        maxRetries: 1,
+        abortSignal: AbortSignal.timeout(CHECK_LIMIT_MS),
+        // The patient model is the one that tries again.
+        maxRetries: 0,
       })
       // The utility call returns text only (its exact counts go to the audit
       // log), so the cost recorded on the task is an estimate from sizes, at
@@ -231,7 +251,11 @@ export function createRunnerHost(): RunnerHost {
       const sent =
         (system?.content.length ?? 0) +
         rest.reduce((n, m) => n + m.content.length, 0)
-      return { text, tokens: Math.ceil((sent + text.length) / 4) }
+      return {
+        text,
+        tokens: Math.ceil((sent + text.length) / 4),
+        inPart: shortened,
+      }
     },
     runInfo: (sid) => {
       const state = useCoworkRun.getState()
@@ -258,12 +282,17 @@ export function createRunnerHost(): RunnerHost {
         ? 'input'
         : null
     },
-    isShown: (sid) =>
-      useCoworkSessions.getState().currentId === sid ||
-      useSplitConversation
-        .getState()
-        .panes.some((p) => p.kind === 'cowork' && p.refId === sid),
+    isShown: isSessionInView,
     hasEnded: (sid) => !!useCoworkRun.getState().outcomes[sid],
+    // Mail is not meant: that may wait for the person.
+    goesOn: (sid) =>
+      useCoworkRun.getState().outcomes[sid]?.stoppedBy === 'done' &&
+      useMessageQueue
+        .getState()
+        .getQueue(sid)
+        .some((m) => !m.held && !m.from),
+    forgetEnding: (sid) =>
+      useCoworkRun.setState((s) => ({ outcomes: omitKey(s.outcomes, sid) })),
     desktopNotify: (title, body) => notifyInBackground(title, body),
   }
 }
@@ -357,6 +386,19 @@ const sweepAll = () => {
 
 const SWEEP_EVERY_MS = 10_000
 
+let told: Promise<void> | undefined
+
+/**
+ * The runs of the page before this one ended with it, while the app, and with
+ * it their record as running, went on: a task that was waiting for an answer
+ * or was being checked would stand still for good. Said once by each page: the
+ * runs of a host that is only mounted again are still there.
+ */
+const tellPageIsNew = () =>
+  (told ??= campaignApi
+    .windowLoaded()
+    .catch((e) => console.warn('[campaign] page not told:', errorText(e))))
+
 /**
  * Start the loop: settle tasks whose runs end, re-kick when a pane frees or
  * the setting changes, and on startup resume what a restart interrupted and
@@ -385,6 +427,7 @@ export function startCampaignRunner(): () => void {
   const timer = setInterval(sweepAll, SWEEP_EVERY_MS)
   void (async () => {
     try {
+      await tellPageIsNew()
       for (const c of await campaignApi.list()) {
         if (
           c.status === 'done' ||

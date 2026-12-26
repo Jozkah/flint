@@ -233,6 +233,9 @@ fn read_line(reader: &mut impl BufRead) -> std::io::Result<Option<(Vec<u8>, bool
 }
 
 pub(super) fn input_lines() -> mpsc::Receiver<(Vec<u8>, bool)> {
+    // Asked before the reader has the handle: a turn that asks later, for its
+    // first question to the client, would wait for the client's next line.
+    crate::core::agent::r#loop::warm_stdin_is_terminal();
     let (tx, rx) = mpsc::channel(INPUT_CAPACITY);
     std::thread::spawn(move || {
         let mut stdin = std::io::stdin().lock();

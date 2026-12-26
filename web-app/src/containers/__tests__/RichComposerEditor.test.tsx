@@ -1,6 +1,7 @@
 import { createRef } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import type { Editor } from '@tiptap/core'
 import { RichComposerEditor, type RichComposerHandle } from '../RichComposerEditor'
 
 describe('RichComposerEditor', () => {
@@ -40,10 +41,10 @@ describe('RichComposerEditor', () => {
     act(() => ref.current?.insertText('one\n\n\n\ntwo'))
     fireEvent.keyDown(input, { key: 'Enter' })
     const sent = onSend.mock.calls[0][0] as string
-    // Three empty lines make five paragraphs, each two line breaks after the last.
+    // Three empty lines make five paragraphs, and are sent as they were typed.
     const lines = input.querySelectorAll('p').length
     expect(lines).toBe(5)
-    expect(sent).toBe(`one${'\n\n'.repeat(lines - 1)}two`)
+    expect(sent).toBe('one\n\n\n\ntwo')
     // Kept when the draft comes back into the box.
     rerender(box(''))
     rerender(box(sent))
@@ -68,7 +69,7 @@ describe('RichComposerEditor', () => {
     const onSend = vi.fn()
     render(
       <RichComposerEditor
-        value={' > quote\n\n```js\nconst x = 1\n```'}
+        value={'> quote\n\n```js\nconst x = 1\n```'}
         onChange={vi.fn()}
         onSend={onSend}
         onPaste={vi.fn()}
@@ -78,8 +79,10 @@ describe('RichComposerEditor', () => {
     const input = await screen.findByRole('textbox', { name: 'common:composer.messageLabel' })
     expect(input.querySelector('blockquote')?.textContent).toContain('quote')
     expect(input.querySelector('pre code')?.textContent).toContain('const x = 1')
-    const code = input.querySelector('pre code')!
-    fireEvent.click(code)
+    const { editor } = input as unknown as { editor: Editor }
+    let code = 0
+    editor.state.doc.descendants((node, at) => void (node.type.name === 'codeBlock' && (code = at)))
+    act(() => void editor.commands.setTextSelection(code + 3))
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(onSend).not.toHaveBeenCalled()
   })

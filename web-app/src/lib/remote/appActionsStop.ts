@@ -41,7 +41,7 @@ export function stopActions(ctx: AppActionContext): Pick<
         if (!entry?.stop) {
           throw new RemoteRpcError('unavailable', 'Could not reach the chat to stop it')
         }
-        entry.stop()
+        holdQueueThenStop([id], entry.stop)
         return true
       }
       const run = useCoworkRun.getState().runs[id]
@@ -63,7 +63,7 @@ export function stopActions(ctx: AppActionContext): Pick<
       }
       if (kind === 'chat') {
         const composer = await ensureChatComposer(id)
-        composer?.stop?.()
+        holdQueueThenStop([id], () => composer?.stop?.())
       } else if (useCoworkRun.getState().runs[id]) {
         holdQueueThenStop([id], () => abortRun(id))
       }

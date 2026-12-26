@@ -1,4 +1,5 @@
 import { PromptProgress } from '@/components/PromptProgress'
+import { ReplyCutOff } from '@/components/ReplyCutOff'
 import { TurnUsageDetails } from '@/components/TurnUsageDetails'
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation'
 import { Button } from '@/components/ui/button'
@@ -35,20 +36,24 @@ import { useRestoredMadePictures } from '@/lib/restoreMadePictures'
 import { askedFromParts } from '@/lib/askedSessions'
 import { switchedFromOf } from '@/lib/assistantSwitch'
 import { type VerifyReport } from '@/lib/browserVerify'
+import { continuePrompt, wholeWords } from '@/lib/chat/transport/continuation'
 import { type CodeOpenOptions, type CodePathCheck } from '@/lib/codeOpen'
-import { type CompactionRecord } from '@/lib/compaction'
+import { isContextLengthError, type CompactionRecord } from '@/lib/compaction'
 import { type ActivityTask, workflowAnchoredAt } from '@/lib/coworkActivity'
 import { artifactsFromParts } from '@/lib/coworkArtifacts'
 import { type CoworkAttachmentInput, type SubmittedFile } from '@/lib/coworkAttachments'
 import { MAX_AGENT_STEPS } from '@/lib/coworkBudget'
 import { continueRequest, shouldShowRunOutcome } from '@/lib/coworkRunOutcome'
 import { segmentAssistantMessage, workflowSegmentIndex } from '@/lib/coworkTurns'
+import { finalAnswerText } from '@/lib/mailAutoReply'
 import { samePlan } from '@/lib/todoLabels'
 import { fromCoworkUsage } from '@/lib/tokenUsage'
 import { stopToolCall } from '@/lib/toolCallStop'
+import { isMarkerRow, runGoesOnBelow } from '@/lib/transcriptRows'
 import { transcriptWindowStart } from '@/lib/transcriptWindow'
 import { type WidgetHost, WidgetHostContext } from '@/lib/visualize/hostContext'
-import { type QueuedMessageSender } from '@/stores/message-queue-store'
+import { useMessageQueue, type QueuedMessageSender } from '@/stores/message-queue-store'
+import { isInterrupted } from '@/lib/coworkInflight'
 import { type AskAnswer, type AskRecord, type CoworkTurn, type SessionStopNotice as SessionStopNoticeData, type TurnMemory, type Usage } from '@/types/coworkSession'
 import { type UIMessage } from 'ai'
 import { Fragment } from 'react'
@@ -125,6 +130,8 @@ type CoworkTranscriptProps = {
   runRequestRef: RefObject<(text: string | null, from?: QueuedMessageSender, hidden?: boolean, attachmentInput?: CoworkAttachmentInput, onRefused?: () => void) => Promise<void>>
   runError: string | undefined
   compactNow: (opts?: { thenContinue?: boolean; }) => Promise<void>
+  /** Absent where the model's server owns its window. */
+  growContextNow: (() => Promise<void>) | undefined
   compacting: boolean
   sidePaneIdRef: RefObject<string | undefined>
   paneSessionIdRef: RefObject<string | undefined>
@@ -189,6 +196,7 @@ export function CoworkTranscript({
   runRequestRef,
   runError,
   compactNow,
+  growContextNow,
   compacting,
   sidePaneIdRef,
   paneSessionIdRef,
@@ -198,12 +206,18 @@ export function CoworkTranscript({
   const handset = usePhoneLayout() && !coworkPane
   // A reopened session keeps no pixels; the made pictures come back from the gallery.
   const uiMessages = useRestoredMadePictures(savedMessages, session?.id)
+  const lastRow = (role: CoworkTurn['role']) => displayedTurns.map((turn) => turn.role).lastIndexOf(role)
+  // A session whose first run the app was closed under has no turns of its own
+  // yet. What waits for the user there must not look like nothing happened.
+  const heldBack = useMessageQueue((s) => !!session && s.getQueue(session.id).some((m) => m.held))
+  const nothingYet =
+    displayedTurns.length === 0 && !heldBack && !isInterrupted(session?.inFlight, undefined)
   return (
     <div
         ref={transcriptRef}
         className="relative flex-1 [mask-image:linear-gradient(to_bottom,transparent,#000_14px)]"
       >
-        {displayedTurns.length === 0 ? (
+        {nothingYet ? (
           <CoworkEmptyState
             folder={folder}
             access={effective.access}
@@ -260,8 +274,10 @@ export function CoworkTranscript({
                         workflow.tasks.map((task) => task.callId)
                       )
                     : -1
+                  const runGoesOn = runGoesOnBelow(uiMessages, i, running)
                   return segments.map((message, k) => (
                   <Fragment key={message.id}>
+                    {isMarkerRow(message) ? null : (
                     <MessageItem
                       message={message}
                       isFirstMessage={i === 0 && k === 0}
@@ -276,6 +292,7 @@ export function CoworkTranscript({
                         hideActions: k < segments.length - 1 || undefined,
                         continuation: k > 0 || undefined,
                         midReply: k < segments.length - 1 || undefined,
+                        runGoesOn,
                         runParts:
                           segments.length > 1 ? whole.parts : undefined,
                         // The tool calls are the work here, not scaffolding
@@ -291,6 +308,7 @@ export function CoworkTranscript({
                       }}
                       actions={{ onRegenerate: handleRegenerate }}
                     />
+                    )}
                     {/* The plan as this run left it, after its prompt. */}
                     {k === segments.length - 1 &&
                     snapshotByAnchor.has(whole.id) &&
@@ -560,6 +578,11 @@ export function CoworkTranscript({
                   kind="error"
                   message={runError}
                   onRetry={() => void runRequest(null)}
+                  onGrowContext={
+                    growContextNow && isContextLengthError(new Error(runError))
+                      ? () => void growContextNow()
+                      : undefined
+                  }
                 />
               )}
               {(stoppedBy === 'deadline' ||
@@ -576,6 +599,22 @@ export function CoworkTranscript({
                   }
                 />
               )}
+              {!running && runEnding?.unfinished === 'cut' && (
+                <ReplyCutOff
+                  className="mt-2"
+                  onContinue={() =>
+                    void runRequest(
+                      continuePrompt(wholeWords(finalAnswerText(savedMessages))),
+                      undefined,
+                      true
+                    )
+                  }
+                />
+              )}
+              {/* A run that used tools has a message, and that says it itself. */}
+              {!running && runEnding?.unfinished === 'silent' && lastRow('tool') < lastRow('user') && (
+                <CoworkRunNotice kind="silent" onRetry={() => void runRequest(null)} />
+              )}
               {stoppedBy === 'tokens' && (
                 <CoworkBudgetNotice
                   kind="tokens"
@@ -589,6 +628,11 @@ export function CoworkTranscript({
                     void compactNow({ thenContinue: true })
                   }
                   compacting={compacting}
+                  onGrowContext={
+                    growContextNow && runError
+                      ? () => void growContextNow()
+                      : undefined
+                  }
                   onNewSession={() => {
                     // Same rule as the sidebar's entry point: one press,
                     // at most one session. An unsent draft is parked on

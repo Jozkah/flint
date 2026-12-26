@@ -1,6 +1,7 @@
 import { campaignApi } from '@/lib/campaignApi'
 import { createLiveBoardActions } from '@/lib/campaignHost'
 import type { Campaign } from '@/lib/campaignModel'
+import { withoutMiddle } from '@/lib/compaction'
 import { settleProposals, useCampaignStore } from '@/hooks/useCampaigns'
 import {
   applyProposal,
@@ -32,7 +33,7 @@ function wire(c: Campaign, files: Record<string, CampaignTaskWire['files']> = {}
       dependsOn: t.dependsOn,
       attempt: t.attempt,
       sessionId: t.sessionId ?? null,
-      detail: t.detail.slice(0, 600),
+      detail: withoutMiddle(t.detail, 600, 200, 'here'),
       verdict: t.verdict ?? null,
       files: files[t.id] ?? null,
     })),

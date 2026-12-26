@@ -72,6 +72,16 @@ export function createDecodeClock() {
   }
 }
 
+/**
+ * The output tokens the time was spent on. A provider counts thinking it keeps
+ * to itself as well, but that took place before the first piece: over the time
+ * of the answer alone it reads as thousands per second. Text has hardly ever
+ * more tokens than characters, so a count that does not fit into what arrived
+ * gives way to an estimate.
+ */
+export const arrivedTokens = (counted: number, chars: number): number =>
+  chars > 0 && counted > chars ? Math.round(chars / 4) : counted
+
 export type GenerationSpeed = {
   tokenSpeed: number
   tokenCount: number
@@ -86,6 +96,7 @@ export type GenerationSpeed = {
  * 2. The provider's output tokens over the decode time. The first piece of
  *    each step arrives with its tokens already generated, so it is not counted
  *    against a span that starts when it lands: tokens minus one per step.
+ *    Thinking that was counted but never sent is left out (`arrivedTokens`).
  * 3. With no count from the provider, characters / 4 over the same time,
  *    marked as an estimate.
  * Null when there is nothing to divide by.
@@ -110,12 +121,16 @@ export function generationSpeed(input: {
     }
   }
   const steps = Math.max(1, input.steps ?? 1)
-  if (input.decodeMs <= 0 || tokens <= steps) return null
+  const arrived = arrivedTokens(tokens, input.chars ?? 0)
+  if (input.decodeMs <= 0 || arrived <= steps) return null
+  const tokenSpeed = (arrived - steps) / (input.decodeMs / 1000)
   return {
-    tokenSpeed: (tokens - steps) / (input.decodeMs / 1000),
+    tokenSpeed,
     tokenCount: tokens,
-    durationMs: Math.round(input.decodeMs),
-    source: reported ? 'measured' : 'estimated',
+    durationMs: Math.round(
+      arrived === tokens ? input.decodeMs : (tokens / tokenSpeed) * 1000
+    ),
+    source: reported && arrived === tokens ? 'measured' : 'estimated',
   }
 }
 

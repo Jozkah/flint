@@ -122,11 +122,6 @@ pub(super) async fn wire_for(
     }
 }
 
-pub(super) fn converter_http_client() -> reqwest::Client {
-    static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
-    CLIENT.clone()
-}
-
 /// The identity a provenance record is reported under (upstream #9056).
 #[derive(Debug, Default, Clone)]
 pub(super) struct ProvenanceIdentity {
@@ -281,9 +276,12 @@ impl ModelInvoker for HttpModelInvoker {
 
         let mut out = self
             .dispatch_to(
-                &self.upstream_url,
-                &self.api_keys,
-                self.converter.as_deref(),
+                Destination {
+                    upstream_url: &self.upstream_url,
+                    api_keys: &self.api_keys,
+                    converter: self.converter.as_deref(),
+                    replaceable: !self.fallbacks.is_empty(),
+                },
                 &normalized,
                 events,
                 &invocation,
@@ -304,7 +302,7 @@ impl ModelInvoker for HttpModelInvoker {
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default()
             .to_string();
-        for lane in &self.fallbacks {
+        for (at, lane) in self.fallbacks.iter().enumerate() {
             let Err(reason) = &out else { break };
             if !is_failover_worthy(reason) {
                 break;
@@ -336,9 +334,12 @@ impl ModelInvoker for HttpModelInvoker {
             let lane_converter = converter_for(lane.api_type.as_deref());
             out = self
                 .dispatch_to(
-                    &lane.upstream_url,
-                    &lane.api_keys,
-                    lane_converter.as_deref(),
+                    Destination {
+                        upstream_url: &lane.upstream_url,
+                        api_keys: &lane.api_keys,
+                        converter: lane_converter.as_deref(),
+                        replaceable: at + 1 < self.fallbacks.len(),
+                    },
                     &next,
                     events,
                     &invocation,
@@ -480,6 +481,16 @@ pub(super) fn bound_detail(text: &str) -> String {
     text.chars().take(400).collect()
 }
 
+/// Where one request goes: the run's own provider, or a fallback.
+#[derive(Clone, Copy)]
+pub(super) struct Destination<'a> {
+    pub(super) upstream_url: &'a str,
+    pub(super) api_keys: &'a [String],
+    pub(super) converter: Option<&'a dyn UpstreamConverter>,
+    /// Another provider follows in the chain, so this one is not waited for.
+    pub(super) replaceable: bool,
+}
+
 impl HttpModelInvoker {
     /// Send one request to one provider. Split out so the primary and every
     /// fallback go the same way, including the native-wire converter.
@@ -488,9 +499,7 @@ impl HttpModelInvoker {
     /// at the one boundary where prose enters the loop (AH-009).
     pub(super) async fn dispatch_to(
         &self,
-        upstream_url: &str,
-        api_keys: &[String],
-        converter: Option<&dyn UpstreamConverter>,
+        to: Destination<'_>,
         body: &serde_json::Value,
         events: &mpsc::UnboundedSender<StreamEvent>,
         invocation: &str,
@@ -499,9 +508,7 @@ impl HttpModelInvoker {
         // order, before the reply that closes it.
         let (tee, watching) =
             tee_stream(self.invocations.clone(), invocation.to_string(), events.clone());
-        let out = self
-            .send_to(upstream_url, api_keys, converter, body, &tee)
-            .await;
+        let out = self.send_to(to, body, &tee).await;
         // The watcher ends when the last event is in, which is what puts the
         // stream's events in the log before the completion's.
         drop(tee);
@@ -512,23 +519,25 @@ impl HttpModelInvoker {
     /// One request on the wire, with no recording of its own.
     pub(super) async fn send_to(
         &self,
-        upstream_url: &str,
-        api_keys: &[String],
-        converter: Option<&dyn UpstreamConverter>,
+        to: Destination<'_>,
         body: &serde_json::Value,
         events: &mpsc::UnboundedSender<StreamEvent>,
     ) -> Result<serde_json::Value, HarnessError> {
-        if let Some(converter) = converter {
+        let sending = crate::core::agent::genai_bridge::Sending {
+            client_request_id: self.client_request_id.as_deref(),
+            replaceable: to.replaceable,
+        };
+        if let Some(converter) = to.converter {
             // The streaming layer speaks prose; it is classified once, here,
             // and every decision after this reads the kind (AH-009).
             crate::core::agent::upstream::stream_converted_chat_completions(
                 &self.converter_client,
-                upstream_url,
-                api_keys,
+                to.upstream_url,
+                to.api_keys,
                 converter,
                 body,
                 events,
-                self.client_request_id.as_deref(),
+                sending,
             )
             .await
             .map_err(|e| {
@@ -537,13 +546,13 @@ impl HttpModelInvoker {
         } else {
             stream_openai_chat_completions(
                 &self.client,
-                upstream_url,
-                api_keys,
+                to.upstream_url,
+                to.api_keys,
                 // The agent speaks OpenAI chat/completions to default providers.
                 None,
                 body,
                 events,
-                self.client_request_id.as_deref(),
+                sending,
             )
             .await
             .map_err(|e| {
@@ -578,24 +587,11 @@ impl HttpModelInvoker {
 
     pub(super) fn record_completion(&self, invocation: &str, completion: &serde_json::Value) {
         if let Some(usage) = Usage::from_completion(completion) {
-            let mut payload = serde_json::json!({
-                "inputTokens": usage.prompt_tokens,
-                "outputTokens": usage.completion_tokens,
-                "totalTokens": usage.total_tokens,
-                "requests": 1,
-            });
-            // Cache shares of the prompt, only when the provider said.
-            if let Some(v) = usage.cached_prompt_tokens {
-                payload["cachedInputTokens"] = v.into();
-            }
-            if let Some(v) = usage.cache_write_tokens {
-                payload["cacheWriteTokens"] = v.into();
-            }
             self.invocations.record(
                 "usage.reported",
                 &format!("usage:{invocation}"),
                 invocation,
-                payload,
+                usage_reported(&usage),
             );
         }
         let message = extract_choice_message(completion);
@@ -630,3 +626,22 @@ impl HttpModelInvoker {
     }
 }
 
+/// What the ledger is told of a request: what was paid for, so the prompt once
+/// more for every further piece of a reply.
+pub(super) fn usage_reported(usage: &Usage) -> serde_json::Value {
+    let paid = |tokens: Option<u64>| tokens.map(|n| n + usage.reread_tokens.unwrap_or(0));
+    let mut payload = serde_json::json!({
+        "inputTokens": paid(usage.prompt_tokens),
+        "outputTokens": usage.completion_tokens,
+        "totalTokens": paid(usage.total_tokens),
+        "requests": 1,
+    });
+    // Cache shares of the prompt, only when the provider said.
+    if let Some(v) = usage.cached_prompt_tokens {
+        payload["cachedInputTokens"] = v.into();
+    }
+    if let Some(v) = usage.cache_write_tokens {
+        payload["cacheWriteTokens"] = v.into();
+    }
+    payload
+}

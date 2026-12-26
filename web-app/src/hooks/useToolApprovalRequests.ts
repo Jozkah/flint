@@ -274,10 +274,7 @@ type ToolApprovalRequestsState = {
   takeEditedInput: (toolCallId: string) => { command: string } | undefined
   /** Select an option of the request's `choice`. A no-op for a stale request. */
   chooseOption: (toolCallId: string, requestId: string, optionId: string) => void
-  clearPendingForThread: (
-    threadId: string,
-    options?: { notify?: boolean }
-  ) => void
+  clearPendingForThread: (threadId: string) => void
   withdrawApproval: (requestId: string) => void
   /** Keep a prompt whose run was paused on screen, held under `label`. */
   holdApproval: (requestId: string, label: string) => void
@@ -944,7 +941,7 @@ export const useToolApprovalRequests = create<ToolApprovalRequestsState>()(
       entry.resolve(decision !== 'deny')
     },
 
-    clearPendingForThread: (threadId, options) => {
+    clearPendingForThread: (threadId) => {
       const { pending, queued } = get()
       const stranded = [
         ...Object.values(pending),
@@ -980,18 +977,6 @@ export const useToolApprovalRequests = create<ToolApprovalRequestsState>()(
         }
       })
       for (const entry of stranded) entry.resolve(false)
-      if (options?.notify) {
-        const names = [...new Set(stranded.map((e) => e.toolName))].join(', ')
-        toast.warning(
-          stranded.length === 1
-            ? i18n.t('permissions:toast.cancelledOne', { names })
-            : i18n.t('permissions:toast.cancelledMany', {
-                count: stranded.length,
-                names,
-              }),
-          { description: i18n.t('permissions:toast.cancelledDescription') }
-        )
-      }
     },
 
     takeSecretAck: (toolCallId, findings) => {

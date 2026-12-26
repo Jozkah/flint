@@ -53,6 +53,47 @@ beforeEach(() => {
   } as never)
 })
 
+describe('how long a description may take', () => {
+  /** A model that takes four minutes, unless it is told to stop. */
+  const slow = ({ abortSignal }: { abortSignal: AbortSignal }) =>
+    new Promise((resolve, reject) => {
+      setTimeout(() => resolve('a red square'), 4 * 60_000)
+      abortSignal.addEventListener('abort', () => reject(new Error('aborted')))
+    })
+
+  it('is up to the machine for a model that runs on it', async () => {
+    vi.useFakeTimers()
+    try {
+      run.mockImplementation(slow)
+      const described = describeImagesInMessages(
+        [userMessage(png(1))],
+        { provider: 'llamacpp', modelId: 'local-vl' },
+        { session: 't1' }
+      )
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(JSON.stringify(await described)).toContain('a red square')
+      expect(toastFn.error).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('is a minute and a half for a hosted one', async () => {
+    vi.useFakeTimers()
+    try {
+      run.mockImplementation(slow)
+      const described = describeImagesInMessages([userMessage(png(2))], describer, {
+        session: 't1',
+      })
+      await vi.advanceTimersByTimeAsync(2 * 60_000)
+      await described
+      expect(toastFn.error).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('visionModels and pickDescriber', () => {
   it('lists models that can see, from providers that are on, without embedding models', () => {
     expect(visionModels(providers).map((m) => m.modelId)).toEqual(['local-vl', 'gpt-vision'])

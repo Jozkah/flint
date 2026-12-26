@@ -981,6 +981,7 @@
       },
       "error": "Akcja nie powiodła się: {{reason}}",
       "headline": {
+        "approval": "Czeka na Twoją zgodę",
         "planning": "Planowanie pracy",
         "working": "W toku: ukończono {{done}} z {{total}} zadań",
         "attention_one": "Wymaga Twojej uwagi: zadań czekających na Ciebie: {{count}}",
@@ -988,7 +989,7 @@
         "attention_few": "Wymaga Twojej uwagi: zadań czekających na Ciebie: {{count}}",
         "attention_many": "Wymaga Twojej uwagi: zadań czekających na Ciebie: {{count}}",
         "review": "Gotowe do Twojego przeglądu",
-        "merging": "Łączenie wyników",
+        "merging": "Czekam na zastosowanie zmian",
         "paused": "Wstrzymano: ukończono {{done}} z {{total}} zadań",
         "interrupted": "Zatrzymano po zamknięciu aplikacji: ukończono {{done}} z {{total}} zadań",
         "done": "Wszystko gotowe",
@@ -998,6 +999,7 @@
       },
       "progressLabel": "Ukończono {{done}} z {{total}} zadań",
       "planning": "Planowanie… czekam na plan koordynatora.",
+      "planWaits": "Koordynator prosi o Twoją zgodę w swojej rozmowie. Jeśli została przerwana, naciśnij tam „{{action}}”, a zapyta ponownie.",
       "group": {
         "needsYou": "Wymaga Ciebie",
         "working": "W toku",
@@ -1019,7 +1021,8 @@
         "skipped": "Pominięte",
         "resolving": "Rozwiązywanie konfliktu",
         "verifyBlocked": "Zakończone, ale kontrola nie mogła rozstrzygnąć",
-        "waitingSkipped": "Czeka na: {{tasks}} (pominięte)"
+        "waitingSkipped": "Czeka na: {{tasks}} (pominięte)",
+        "notStarted": "Nie udało się uruchomić"
       },
       "row": {
         "open": "Otwórz",
@@ -1033,12 +1036,12 @@
       "detailBranch": "Wyniki są zbierane w {{branch}}",
       "statusWord": {
         "draft": "Start",
-        "planned": "Start",
+        "planned": "Czeka na Twoją zgodę",
         "approved": "Start",
         "running": "W toku",
         "paused": "Wstrzymana",
         "reviewing": "Gotowa do przeglądu",
-        "merging": "Scalanie",
+        "merging": "Gotowa do przeglądu",
         "done": "Gotowa",
         "failed": "Niepowodzenie",
         "cancelled": "Anulowana",
@@ -1065,6 +1068,7 @@
           "noOutput": "Nic nie zapisano.",
           "stoppedPlain": "Zatrzymano bez ukończenia.",
           "finishedNoFiles": "Zakończono bez zmian w plikach.",
+          "checkFailed": "Nie przeszło kontroli.",
           "working_one": "W trakcie pracy, dotąd kroków: {{count}}.",
           "working_other": "W trakcie pracy, dotąd kroków: {{count}}.",
           "working_few": "W trakcie pracy, dotąd kroków: {{count}}.",
@@ -1072,7 +1076,9 @@
           "starting": "Dopiero się zaczyna.",
           "conflict": "Zakończone, ale zmiany kolidują z tym, co zapisały inne zadania.",
           "waiting": "Najpierw czeka na zakończenie: {{tasks}}.",
+          "notStarted": "Nie udało się uruchomić.",
           "queued": "Wystartuje, gdy tylko będzie miejsce.",
+          "planned": "Wystartuje, gdy zatwierdzisz plan.",
           "needsInput": "Wstrzymane: zadało Ci pytanie.",
           "needsApproval": "Wstrzymane: potrzebuje Twojej zgody, aby kontynuować.",
           "skipped": "Pominięte.",
@@ -1109,6 +1115,7 @@
         },
         "next": {
           "retry": "Spróbuj ponownie i napisz, co ma zrobić inaczej.",
+          "start": "Spróbuj ponownie. Jeśli znów się nie uda, powód powyżej mówi, co przeszkadza.",
           "conflict": "Otwórz rozmowę i poproś o odbudowanie na najnowszych wynikach albo pomiń zadanie.",
           "open": "Wykorzystano wszystkie próby. Otwórz rozmowę, aby zobaczyć, gdzie utknęło, albo pomiń zadanie.",
           "answer": "Otwórz rozmowę i odpowiedz na pytanie.",
@@ -1219,6 +1226,7 @@
         "fix": "Napraw automatycznie",
         "retry": "Uruchom kontrole ponownie",
         "reviewAnyway": "Przejrzyj mimo to",
+        "proposeAnyway": "Mimo to utwórz propozycję",
         "reviewWarning": "Końcowe kontrole nie przeszły. Przeglądaj zmiany z tą świadomością."
       },
       "recheck": {

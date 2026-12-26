@@ -124,6 +124,18 @@ describe('speaking policy', () => {
     expect(consecutiveRun([speech('b'), speech('a'), speech('a')])).toEqual({ participantId: 'a', count: 2 })
   })
 
+  it('counts the turns in a row since the user last spoke', () => {
+    const asked = { ...speech('a'), author: { kind: 'user' as const }, kind: 'user' as const }
+    expect(consecutiveRun([speech('a'), asked])).toEqual({ participantId: 'a', count: 0 })
+    expect(consecutiveRun([speech('a'), asked, speech('a')])).toEqual({ participantId: 'a', count: 1 })
+    const room = { ...three(), mode: 'user-selected' as const, nextSpeakerId: 'a' }
+    const again = nextSpeaker({ room, messages: [speech('a'), asked] })
+    expect(again).toMatchObject({ kind: 'speaker', via: 'user-selected' })
+    // A question to all still goes on after the one who spoke last.
+    const all = nextSpeaker({ room: { ...three(), round: 1, spokenThisRound: ['a', 'b', 'c'] }, messages: [speech('a'), asked] })
+    expect(all.kind === 'speaker' && all.participant.id).toBe('b')
+  })
+
   it('resolveParticipant accepts @names', () => {
     expect(resolveParticipant('@bob', three().participants)?.id).toBe('b')
     expect(resolveParticipant('', three().participants)).toBeNull()

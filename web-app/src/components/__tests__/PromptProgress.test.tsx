@@ -40,6 +40,33 @@ describe('PromptProgress', () => {
     expect(screen.getByTestId('model-loader')).toHaveTextContent(/common:modelLoader.failed/)
   })
 
+  it('says when a server that went away is tried again, and what is wrong', () => {
+    const at = (wait: unknown) =>
+      mockUseAppState.mockImplementation((selector) =>
+        selector({
+          promptProgress: undefined,
+          loadingModel: false,
+          promptProgresses: {},
+          loadingModels: {},
+          modelLoadProgressByThread: {},
+          connectionWaits: { s1: wait },
+        })
+      )
+    at({ reason: 'Service Unavailable', until: Date.now() + 12_000, attempt: 3 })
+    // Shown to a caller that hides the idle line too: this one is news.
+    const { rerender } = render(<PromptProgress stateKey="s1" hideIdle />)
+    expect(screen.getByRole('status')).toHaveTextContent('sweep:hub.retryingIn')
+    expect(screen.getByText('Service Unavailable')).toBeInTheDocument()
+
+    // Nothing is counted down while an engine loads.
+    at({ reason: 'the engine is gone', until: null, attempt: 1 })
+    rerender(<PromptProgress stateKey="s1" hideIdle />)
+    expect(screen.getByRole('status')).toHaveTextContent('chat:turnRecovery.restarting')
+
+    rerender(<PromptProgress stateKey="s2" hideIdle />)
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('does not show a failure for another thread', () => {
     route.params = { threadId: 't1' }
     mockUseAppState.mockImplementation((selector) =>

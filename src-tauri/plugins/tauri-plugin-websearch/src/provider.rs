@@ -118,6 +118,12 @@ pub trait SearchProvider: Send + Sync {
     async fn search(&self, query: &str, count: u32) -> Result<Vec<SearchResult>, String>;
     async fn fetch(&self, url: &str) -> Result<FetchedPage, String>;
 
+    /// Whether `fetch` reads the page from its own site, at the latest when the
+    /// provider refuses. The provider's rate limit does not hold such reads up.
+    fn reads_from_site(&self) -> bool {
+        false
+    }
+
     /// Find images for `query`. Backends with a native image API override this;
     /// the default searches the web and reads each result page's `og:image`, so
     /// every provider (keyless ones included) can answer.
@@ -1279,6 +1285,10 @@ impl SearchProvider for YouComProvider {
             }
         }
     }
+
+    fn reads_from_site(&self) -> bool {
+        matches!(self.mode, YouComMode::Hosted)
+    }
 }
 
 /// `page_age` of a raw result as `published_at`; empty means none.
@@ -1485,6 +1495,10 @@ impl SearchProvider for SearxngProvider {
     async fn fetch(&self, url: &str) -> Result<FetchedPage, String> {
         http_get_page(url, "SearXNG").await
     }
+
+    fn reads_from_site(&self) -> bool {
+        true
+    }
 }
 
 /// Fetch a page over a plain HTTP GET and return bounded readable content.
@@ -1562,6 +1576,10 @@ impl SearchProvider for BraveProvider {
 
     async fn fetch(&self, url: &str) -> Result<FetchedPage, String> {
         http_get_page(url, "Brave").await
+    }
+
+    fn reads_from_site(&self) -> bool {
+        true
     }
 
     async fn search_images(&self, query: &str, count: u32) -> Result<Vec<ImageResult>, String> {
@@ -1662,6 +1680,10 @@ impl SearchProvider for SerperProvider {
 
     async fn fetch(&self, url: &str) -> Result<FetchedPage, String> {
         http_get_page(url, "Serper").await
+    }
+
+    fn reads_from_site(&self) -> bool {
+        true
     }
 
     async fn search_images(&self, query: &str, count: u32) -> Result<Vec<ImageResult>, String> {
@@ -1815,6 +1837,10 @@ impl SearchProvider for DuckDuckGoProvider {
 
     async fn fetch(&self, url: &str) -> Result<FetchedPage, String> {
         http_get_page(url, "DuckDuckGo").await
+    }
+
+    fn reads_from_site(&self) -> bool {
+        true
     }
 }
 

@@ -9,6 +9,7 @@ import type {
   CampaignTask,
   CampaignTaskStatus,
 } from '@/lib/campaignModel'
+import { forTheNextAttempt } from '@/lib/campaignSeed'
 import type { CampaignLink } from '@/types/coworkSession'
 
 // ---------------------------------------------------------------------------
@@ -57,6 +58,27 @@ export function skippedDepsOf<
   return task.dependsOn
     .map((d) => all.find((t) => t.id === d))
     .filter((t): t is T => !!t && t.status === 'cancelled')
+}
+
+/**
+ * A task that was due and could not be started: its working copy could not be
+ * made, for one. Its `detail` says why. Nothing starts it again by itself, so
+ * it needs a person; one that is held up by another task does not.
+ */
+export function couldNotStart(
+  task: Pick<CampaignTask, 'status'> & Partial<Pick<CampaignTask, 'dependsOn'>>,
+  all: readonly Pick<CampaignTask, 'id' | 'status'>[]
+): boolean {
+  return (
+    task.status === 'blocked' &&
+    !all.some((t) => t.status !== 'merged' && task.dependsOn?.includes(t.id))
+  )
+}
+
+/** Why a task could not start, without what its `detail` keeps for the next try. */
+export function whyNotStarted(task: Pick<CampaignTask, 'detail'>): string {
+  const { detail } = task
+  return detail.slice(0, detail.length - forTheNextAttempt(detail).length).trim()
 }
 
 const CLOSED: ReadonlySet<CampaignTaskStatus> = new Set(['merged', 'cancelled'])
@@ -180,7 +202,8 @@ export function taskCheckOf(task: object): TaskCheck | null {
   const text = String(raw.tail ?? raw.output ?? '')
   const lines = text.trim().split(/\r?\n/)
   return {
-    passed: typeof raw.passed === 'boolean' ? raw.passed : null,
+    passed:
+      typeof raw.passed === 'boolean' && !raw.undecided && !raw.asBefore ? raw.passed : null,
     tail: lines.slice(-12).join('\n').slice(-1200),
     tokens,
   }
@@ -234,6 +257,16 @@ export function isVerificationBlocked(
   return task.status === 'completed' && task.verdict === 'BLOCKED'
 }
 
+/** A task that ran to its end and that the check then turned down. */
+export function isVerificationFailed(
+  task: Pick<CampaignTask, 'status'> & Partial<Pick<CampaignTask, 'verdict'>>
+): boolean {
+  return (
+    task.status === 'failed' &&
+    (task.verdict === 'FAIL' || task.verdict === 'PARTIAL')
+  )
+}
+
 export function dotOf(
   task: Pick<CampaignTask, 'status' | 'dependsOn'> &
     Partial<Pick<CampaignTask, 'verdict'>>,
@@ -250,7 +283,9 @@ export function dotOf(
     case 'interrupted':
       return 'queued'
     case 'blocked':
-      return skippedDepsOf(task, all as never).length > 0 ? 'needs-you' : 'blocked'
+      return couldNotStart(task, all) || skippedDepsOf(task, all as never).length > 0
+        ? 'needs-you'
+        : 'blocked'
     case 'running':
       return 'running'
     case 'awaiting_input':
@@ -290,10 +325,10 @@ export function coordinatorDotOf(
       return 'failed'
     case 'cancelled':
       return 'cancelled'
+    // `merging`: the changes are put together and wait to be applied.
     case 'reviewing':
-      return 'review'
     case 'merging':
-      return 'verifying'
+      return 'review'
     case 'paused':
     case 'interrupted':
       return 'queued'
@@ -379,6 +414,8 @@ export type TaskWord =
   | 'waiting'
   /** Waits for a task that was skipped: a person decides. */
   | 'waitingSkipped'
+  /** Was due, but could not be started: a person tries again or skips it. */
+  | 'notStarted'
   | 'queued'
   | 'merged'
   | 'skipped'
@@ -398,6 +435,7 @@ export function wordOf(
   if (skipped.length > 0) {
     return { word: 'waitingSkipped', waitingFor: skipped.map((t) => t.title) }
   }
+  if (couldNotStart(task, all)) return only('notStarted')
   switch (task.status) {
     case 'pending':
     case 'blocked':
@@ -438,6 +476,8 @@ export function wordOf(
 
 export type HeadlineKey =
   | 'planning'
+  /** The plan is made and waits for the person. */
+  | 'approval'
   | 'working'
   | 'attention'
   | 'review'
@@ -502,6 +542,7 @@ export function headlineOf(
       break
   }
   if (total === 0) return make('planning')
+  if (c.status === 'planned' || c.status === 'draft') return make('approval')
   const needs = countIn('needs-you')
   if (needs > 0) return make('attention', needs)
   return make('working', countIn('working') + countIn('up-next'))
@@ -721,7 +762,8 @@ export const CAMPAIGN_MAX_RETRIES = 2
 /** What the board offers for a task; the backend still enforces every edge. */
 export function taskActionsOf(
   task: Pick<CampaignTask, 'status' | 'sessionId' | 'attempt'> &
-    Partial<Pick<CampaignTask, 'verdict'>>
+    Partial<Pick<CampaignTask, 'verdict' | 'dependsOn'>>,
+  all: readonly Pick<CampaignTask, 'id' | 'status'>[] = []
 ): {
   open: boolean
   note: boolean
@@ -743,7 +785,8 @@ export function taskActionsOf(
     note: hasSession && LIVE.has(s),
     stop: LIVE.has(s) || s === 'queued' || s === 'blocked' || s === 'pending',
     retry:
-      (s === 'failed' || s === 'conflict') && task.attempt < CAMPAIGN_MAX_RETRIES,
+      couldNotStart(task, all) ||
+      ((s === 'failed' || s === 'conflict') && task.attempt < CAMPAIGN_MAX_RETRIES),
     verify: s === 'completed' || s === 'verifying',
     resolve: s === 'conflict',
     accept: isVerificationBlocked(task),
@@ -802,6 +845,16 @@ export function recoveryOf(
       .map((t) => t.id),
     actions,
   }
+}
+
+/** What a check found wrong with a task it turned down; null for any other task. */
+export function checkFindingsOf(
+  task: Pick<CampaignTask, 'status' | 'detail'> &
+    Partial<Pick<CampaignTask, 'verdict'>>
+): string | null {
+  return isVerificationFailed(task)
+    ? task.detail.replace(/^verification (fail|partial):\s*/i, '').trim()
+    : null
 }
 
 /** Distinct files a session changed, from its recorded tool activity. */

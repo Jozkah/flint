@@ -37,7 +37,9 @@ import { untilAborted } from '../untilAborted'
 import { runChatToolLoop } from '../chatToolLoop'
 import { createChatFinishHandler } from '../chatFinishHandler'
 import { stopChatTurn } from '@/lib/chatSteering'
+import { learnServerLimit } from '@/lib/runningWindow'
 import { useAppState } from '@/hooks/useAppState'
+import { useModelProvider } from '@/hooks/useModelProvider'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import type { SessionData } from '@/stores/chat-session-store'
 import type { ServiceHub } from '@/services'
@@ -128,14 +130,12 @@ describe('Stop mid-stream', () => {
           ({ selectedModel: undefined, selectedProvider: 'llamacpp' }) as never,
         continueReplaceIdRef: { current: null },
         pendingAssistantParentId: { current: null },
-        pendingContinuationRef: { current: null },
         recoverContextLimitRef: { current: null },
         setChatMessagesRef: { current: null },
         toolCallAbortController: toolAbort,
         toolApprovalPromises,
         titleAbortRef: { current: null },
         setContextLimitError: () => {},
-        setPendingContinueMessage: () => {},
         resolveAssistantParent: () => null,
         getAddToolOutput: () => ran,
         addMessage,
@@ -163,6 +163,58 @@ describe('Stop mid-stream', () => {
     expect(
       reply.parts.some((p) => p.type === 'text' && (p as { text: string }).text === 'Reading it')
     ).toBe(true)
+  })
+})
+
+describe('A reply that ends where the window does', () => {
+  it('goes on in a shorter conversation, though nobody had named that window', async () => {
+    const base_url = 'https://llm-host/v1'
+    useModelProvider.setState({ providers: [{ provider: 'gateway', base_url, models: [] }] as never })
+    const recover = vi.fn(async () => true)
+    const persisted = vi.fn()
+    const finish = createChatFinishHandler({
+      threadId: 'full',
+      sessionData: { tools: [] } as unknown as SessionData,
+      serviceHub: {} as ServiceHub,
+      projectId: undefined,
+      getModelSelection: () =>
+        ({ selectedModel: { id: 'house-model' }, selectedProvider: 'gateway' }) as never,
+      continueReplaceIdRef: { current: null },
+      pendingAssistantParentId: { current: null },
+      recoverContextLimitRef: { current: recover },
+      setChatMessagesRef: { current: null },
+      toolCallAbortController: { current: null },
+      toolApprovalPromises: { current: new Map() },
+      titleAbortRef: { current: null },
+      setContextLimitError: () => {},
+      resolveAssistantParent: () => null,
+      getAddToolOutput: () => vi.fn(),
+      addMessage: persisted,
+      updateMessage: () => {},
+      deleteMessage: () => {},
+    })
+    const reply = {
+      id: 'r1',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'The first of the' }],
+      metadata: { finishReason: 'length', usage: { inputTokens: 16_061, outputTokens: 323 } },
+    } as UIMessage
+    const ended = () =>
+      finish({ message: reply, messages: [reply], isAbort: false, isError: false, isDisconnect: false } as never)
+
+    ended()
+    expect(recover).not.toHaveBeenCalled()
+    expect(persisted).toHaveBeenCalledTimes(1)
+
+    // The layer below tells a full window by what was read and written.
+    learnServerLimit(
+      { provider: 'gateway', baseUrl: base_url, model: 'house-model' },
+      { contextTokens: 16_384, requestTokens: null, via: 'full-window' }
+    )
+    ended()
+    expect(recover).toHaveBeenCalledWith(reply)
+    await tick()
+    expect(persisted).toHaveBeenCalledTimes(1)
   })
 })
 

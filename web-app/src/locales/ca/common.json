@@ -1268,7 +1268,7 @@
     "stoppedSteps": "Aturat als {{max}} passos. L'agent no ha acabat.",
     "keepGoing": "Continua",
     "stoppedTokens": "Aturat: aquesta sol·licitud ha esgotat la seva assignació de {{max}} tokens. Continua inicia una assignació nova.",
-    "stoppedWindow": "Aturat abans d'enviar: la conversa ja no cap a la finestra de context del model ({{detail}}). Si el model n'accepta més, augmenta Max Context Tokens a la configuració del model de l'assistent; si no, inicia una sessió nova.",
+    "stoppedWindow": "Aturat abans d'enviar: la conversa ja no cap a la finestra de context del model ({{detail}}).",
     "compact": "Compacta",
     "compacting": "Compactant…",
     "compactFailed": "Encara no hi ha res a compactar.",

@@ -9,10 +9,10 @@ import type { UIMessage, UIMessageChunk } from 'ai'
 import { runTurn, type ToolOutcome } from '../coworkRunner'
 import {
   compactHistory,
+  compactionTriggerTokens,
   estimateHistoryTokens,
   hasUnresolvedToolCall,
   isSummaryMessage,
-  shouldCompact,
   type CompactionRecord,
 } from '../compaction'
 
@@ -76,9 +76,8 @@ describe('Cowork run crossing the compaction threshold', () => {
     const summarize = vi.fn(async () => 'read c0..cN; nothing changed yet')
     const compact = vi.fn(
       async (messages: UIMessage[], why: 'threshold' | 'context-error') => {
-        if (why === 'threshold' && !shouldCompact(estimateHistoryTokens(messages), WINDOW)) {
-          return null
-        }
+        const size = estimateHistoryTokens(messages)
+        if (why === 'threshold' && size < compactionTriggerTokens(WINDOW)) return null
         const result = await compactHistory(messages, {
           summarize,
           keepRecent: 2,

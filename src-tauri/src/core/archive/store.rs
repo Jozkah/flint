@@ -268,25 +268,28 @@ fn free_name(dir: &Path, id: &str) -> Result<String, String> {
 }
 
 fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let from = entry.path();
-        let to = dst.join(entry.file_name());
-        let ty = entry.file_type()?;
-        if ty.is_dir() {
-            copy_dir(&from, &to)?;
-        } else if ty.is_file() {
-            fs::copy(&from, &to)?;
-        } else {
-            // Links are not followed or recreated (an archive must not reach
-            // outside the directory it was given), and silently skipping one
-            // would lose it when the source is removed: fail the copy so the
-            // source stays.
-            return Err(io::Error::other(format!(
-                "{} is a link or special file and cannot be copied",
-                from.display()
-            )));
+    let mut left = vec![(src.to_path_buf(), dst.to_path_buf())];
+    while let Some((src, dst)) = left.pop() {
+        fs::create_dir_all(&dst)?;
+        for entry in fs::read_dir(&src)? {
+            let entry = entry?;
+            let from = entry.path();
+            let to = dst.join(entry.file_name());
+            let ty = entry.file_type()?;
+            if ty.is_dir() {
+                left.push((from, to));
+            } else if ty.is_file() {
+                fs::copy(&from, &to)?;
+            } else {
+                // Links are not followed or recreated (an archive must not reach
+                // outside the directory it was given), and silently skipping one
+                // would lose it when the source is removed: fail the copy so the
+                // source stays.
+                return Err(io::Error::other(format!(
+                    "{} is a link or special file and cannot be copied",
+                    from.display()
+                )));
+            }
         }
     }
     Ok(())
@@ -313,17 +316,18 @@ fn move_dir(src: &Path, dst: &Path) -> Result<(), String> {
 }
 
 fn dir_size(path: &Path) -> u64 {
-    let Ok(entries) = fs::read_dir(path) else {
-        return 0;
-    };
-    entries
-        .flatten()
-        .map(|e| match e.file_type() {
-            Ok(t) if t.is_dir() => dir_size(&e.path()),
-            Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
-            _ => 0,
-        })
-        .sum()
+    let mut size = 0;
+    let mut left = vec![path.to_path_buf()];
+    while let Some(dir) = left.pop() {
+        for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => left.push(e.path()),
+                Ok(t) if t.is_file() => size += e.metadata().map(|m| m.len()).unwrap_or(0),
+                _ => {}
+            }
+        }
+    }
+    size
 }
 
 pub(super) fn read_meta(dir: &Path) -> Result<ArchiveMeta, String> {
@@ -1203,6 +1207,19 @@ mod tests {
         let report = sweep(d.path(), 30, now, &mut allow);
         assert_eq!(report.purged, 2);
         assert!(list(d.path()).is_empty());
+    }
+
+    /// A room is archived with the copies its participants worked in.
+    #[test]
+    fn a_folder_copied_into_itself_does_not_end_the_program() {
+        use crate::core::migration::fsutil::deep;
+        let d = data();
+        let (src, dst) = (d.path().join("a"), d.path().join("c"));
+        let files = deep::copied_into_itself(&src);
+        deep::on_a_small_stack(|| {
+            copy_dir(&src, &dst).unwrap();
+            assert_eq!(dir_size(&dst), files as u64);
+        });
     }
 
     #[test]

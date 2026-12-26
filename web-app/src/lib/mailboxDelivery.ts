@@ -25,6 +25,7 @@
  * Nothing here reads or writes approvals, grants or policy.
  */
 import { useSplitConversation } from '@/hooks/useSplitConversation'
+import { useHostedSessions } from '@/lib/coworkHosting'
 import {
   sessionMailbox,
   wrapForModel,
@@ -198,10 +199,12 @@ export async function dequeueClaimedReady(
  */
 /**
  * A session is in view when it is the current Cowork session or is open in a
- * split-view pane.
+ * split-view pane. One whose page the campaign host has mounted counts as well:
+ * that page is its own, so what is sent goes nowhere else.
  */
 export function isSessionInView(sid: string): boolean {
   if (useCoworkSessions.getState().currentId === sid) return true
+  if (useHostedSessions.getState().hidden[sid]) return true
   return useSplitConversation
     .getState()
     .panes.some((p) => p.kind === 'cowork' && p.refId === sid)
@@ -209,25 +212,34 @@ export function isSessionInView(sid: string): boolean {
 
 export async function drainIdleSession(
   sid: string,
-  /** `attachments`: a phone's message queued with them, to send with it. */
+  /**
+   * `attachments`: a phone's message queued with them, to send with it.
+   * `refused`: to be called when no run took the message after all. It goes
+   * back to its place then: behind a run that began meanwhile, else held for
+   * the user, since asking again would be refused again.
+   */
   run: (
     text: string,
-    from?: QueuedMessageSender,
-    attachments?: QueuedAttachments
+    from: QueuedMessageSender | undefined,
+    attachments: QueuedAttachments | undefined,
+    refused: () => void
   ) => void,
-  mailbox: ClaimMailbox = sessionMailbox
+  mailbox: ClaimMailbox = sessionMailbox,
+  /** `run` sends into what its page shows, which can be another session by then. */
+  shows: () => boolean = () => true
 ): Promise<void> {
   const next = await dequeueClaimedReady(sid, mailbox)
   if (!next) return
-  if (!isSessionInView(sid)) {
-    if (next.from) rememberBounded(preclaimed, next.from.messageId)
+  const putBack = (message: QueuedMessage) => {
+    if (message.from) rememberBounded(preclaimed, message.from.messageId)
     useMessageQueue.setState((state) => ({
-      queues: { ...state.queues, [sid]: [next, ...(state.queues[sid] ?? [])] },
+      queues: { ...state.queues, [sid]: [message, ...(state.queues[sid] ?? [])] },
     }))
-    return
   }
-  if (next.attachments) run(next.text, next.from, next.attachments)
-  else run(next.text, next.from)
+  if (!shows() || !isSessionInView(sid)) return putBack(next)
+  run(next.text, next.from, next.attachments, () =>
+    putBack(isRunning(sid) ? next : { ...next, held: true })
+  )
 }
 
 /** The sender fields a transcript row carries, from a queued message's sender. */
@@ -334,7 +346,7 @@ export function createMailboxDelivery(
       if (wakeable(sid).length > 0) {
         useSplitConversation
           .getState()
-          .addPane({ kind: 'cowork', refId: sid })
+          .addPane({ kind: 'cowork', refId: sid }, { behind: true })
       }
       return
     }

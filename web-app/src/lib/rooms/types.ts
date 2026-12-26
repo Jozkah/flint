@@ -13,6 +13,7 @@
 
 import type { WorkProfileId } from '@/lib/workProfiles'
 import type { CoworkMode } from '@/lib/coworkMode'
+import type { Waiting } from '@/lib/model/patientModel'
 
 import type { ClearScope } from './clearRoom'
 
@@ -499,6 +500,8 @@ export type LiveTurn = {
   tools?: RoomToolActivity[]
   /** The call running right now, if any. */
   activity?: { name: string; args?: unknown }
+  /** The model's server is down or busy, and is being waited for. */
+  waiting?: Waiting
 }
 
 /** Whether a room runs in compare mode (see `SpeakingMode`). */

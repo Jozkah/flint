@@ -245,6 +245,16 @@ describe('web block', () => {
     expect(p).toContain('web_fetch')
     expect(p).toContain('[[cite:URL]]')
   })
+
+  // On a small window it waits behind `enable_tools`; the instructions went on
+  // to speak of it as if it were there.
+  it('speaks of the search for pictures only where the model has it', () => {
+    const having = (availableTools: string[]) =>
+      buildCoworkSystemPrompt(opts({ webSearch: true, availableTools }))
+    expect(having(['web_search', 'web_fetch', 'image_search'])).toContain('`image_search`')
+    expect(having(['web_search', 'web_fetch'])).toContain('# Web')
+    expect(having(['web_search', 'web_fetch'])).not.toContain('image_search')
+  })
 })
 
 describe('project instructions (FLINT.md)', () => {
@@ -405,6 +415,12 @@ describe('the opening turn', () => {
   it('says nothing about it on an ordinary turn', () => {
     // The posture is one turn's, not a mode: it must not leak into the next
     // request once the user has answered.
+    const judged = buildCoworkSystemPrompt({ ...base, openingJudged: true })
+    expect(judged).toContain('FIRST MESSAGE')
+    expect(judged).toContain('continue_proposal')
+    expect(judged).not.toContain('OPENING TURN')
+    // A mode that changes nothing keeps its own contract alone.
+    expect(buildCoworkSystemPrompt({ ...base, planMode: true, openingJudged: true })).not.toContain('FIRST MESSAGE')
     const prompt = buildCoworkSystemPrompt({ ...base, openingInspection: false })
 
     expect(prompt).not.toContain('OPENING TURN')

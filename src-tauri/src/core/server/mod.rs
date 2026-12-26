@@ -2,6 +2,7 @@
 // CLI is a headless agent client with no local API server.
 #[cfg(not(feature = "cli"))]
 pub mod commands;
+mod claude_models;
 pub mod converters;
 #[cfg(test)]
 pub(crate) mod golden;

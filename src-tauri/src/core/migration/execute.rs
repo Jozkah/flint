@@ -908,45 +908,30 @@ fn stage_tree(
     if !src.is_dir() {
         return Ok(());
     }
-    let entries = std::fs::read_dir(src).map_err(|e| e.to_string())?;
-    let mut made_dir = false;
-    for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let child = entry.path();
-        let child_staging = staging.join(entry.file_name());
-        // Never descend into a directory link: one pointing at an ancestor
-        // would recurse until the stack overflows (#173).
-        if fsutil::is_linked_dir(&child) {
-            continue;
-        }
-        if child.is_dir() {
-            stage_tree(
-                &child,
-                &child_staging,
-                item_root,
-                quarantine_dir,
-                item_name,
-                skipped,
-                ok_files,
-            )?;
-        } else {
+    let mut left = vec![(src.to_path_buf(), staging.to_path_buf())];
+    while let Some((src, staging)) = left.pop() {
+        for entry in std::fs::read_dir(&src).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let child = entry.path();
+            let child_staging = staging.join(entry.file_name());
+            // Never descend into a directory link: one pointing at an ancestor
+            // would go round for ever (#173).
+            if fsutil::is_linked_dir(&child) {
+                continue;
+            }
+            if child.is_dir() {
+                left.push((child, child_staging));
+                continue;
+            }
             let status = schema::classify_item(&child, None);
             if status.is_quarantinable() {
                 quarantine(&child, item_root, quarantine_dir, item_name, &status, skipped)?;
                 continue;
             }
-            if !made_dir {
-                std::fs::create_dir_all(staging).map_err(|e| e.to_string())?;
-                made_dir = true;
-            }
+            // Makes the folder too: one without a file of its own stays out.
             fsutil::copy_file_preserving_mtime(&child, &child_staging).map_err(|e| e.to_string())?;
             *ok_files += 1;
         }
-    }
-    // Ensure the staging dir exists even if empty when the source dir existed
-    // and had only subdirectories (they created their own).
-    if !made_dir && !staging.exists() && fsutil::list_files(src).is_empty() {
-        // leave absent; caller handles empty item
     }
     Ok(())
 }
@@ -1272,6 +1257,20 @@ mod tests {
         let d = detect_legacy(roots).unwrap();
         let f = flint_paths(roots);
         plan(&d, &f, Category::all(), mode, conflict)
+    }
+
+    #[test]
+    fn a_folder_copied_into_itself_is_taken_over() {
+        use fsutil::deep;
+        let td = tempfile::tempdir().unwrap();
+        let (src, staging) = (td.path().join("a"), td.path().join("c"));
+        let files = deep::copied_into_itself(&src);
+        let (mut skipped, mut ok) = (Vec::new(), 0);
+        deep::on_a_small_stack(|| {
+            stage_tree(&src, &staging, &src, td.path(), "a", &mut skipped, &mut ok).unwrap();
+        });
+        assert_eq!((ok, skipped.len()), (files, 0));
+        assert_eq!(fsutil::count_files(&staging), files);
     }
 
     #[test]

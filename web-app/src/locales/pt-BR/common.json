@@ -1268,7 +1268,7 @@
     "stoppedSteps": "Parou em {{max}} etapas. O agente não terminou.",
     "keepGoing": "Continuar",
     "stoppedTokens": "Parado — esta solicitação usou sua cota de {{max}} tokens. Continuar inicia uma nova cota.",
-    "stoppedWindow": "Parado antes de enviar: a conversa não cabe mais na janela de contexto do modelo ({{detail}}). Se o modelo aceitar mais, aumente Max Context Tokens nas configurações do modelo do assistente; caso contrário, inicie uma nova sessão.",
+    "stoppedWindow": "Parado antes de enviar: a conversa não cabe mais na janela de contexto do modelo ({{detail}}).",
     "compact": "Compactar",
     "compacting": "Compactando…",
     "compactFailed": "Nada para compactar ainda.",
