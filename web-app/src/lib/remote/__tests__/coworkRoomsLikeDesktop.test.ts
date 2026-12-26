@@ -217,11 +217,26 @@ describe('approvals', () => {
 })
 
 describe('a room’s transcript', () => {
+  const said = (id: string, over: object) => ({
+    type: 'message',
+    message: { id, kind: 'speech', text: '', status: 'complete', createdAt: 1, author: { kind: 'participant', participantId: 'p', name: 'Tomas' }, ...over },
+  })
+
+  it('leaves out a turn that only ended the discussion, as the computer does', async () => {
+    const answer = said('m1', { seq: 1, text: 'The bridge stays open.' })
+    const empty = said('m2', { seq: 2 })
+    const other = said('m3', { seq: 3, text: 'Agreed.' })
+    const ended = said('m4', { seq: 4, kind: 'system', author: { kind: 'system' }, note: { key: 'objectiveMet' } })
+    const shown = async (...journal: unknown[]) => {
+      h.room = { room: { participants: [] }, journal }
+      return (await appSources.roomMessages('r1')).map((m) => m.id)
+    }
+    expect(await shown(answer, empty, ended)).toEqual(['m1', 'm4'])
+    // Any other empty turn is still explained.
+    expect(await shown(answer, empty, other, ended)).toEqual(['m1', 'm2', 'm3', 'm4'])
+  })
+
   it('says why a reply has no text, as the computer does', async () => {
-    const said = (id: string, over: object) => ({
-      type: 'message',
-      message: { id, kind: 'speech', text: '', status: 'complete', createdAt: 1, author: { kind: 'participant', participantId: 'p', name: 'Tomas' }, ...over },
-    })
     h.room = {
       room: { participants: [] },
       journal: [

@@ -6,6 +6,7 @@ import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { allApprovalRequests, useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { emptyReplyReason } from '@/lib/rooms/emptyReply'
+import { shownMessages } from '@/lib/rooms/shownMessages'
 import { useRoomsStore } from '@/lib/rooms/store'
 import type { RoomMessage } from '@/lib/rooms/types'
 import { getRoomPersistence } from '@/lib/rooms/persistence'
@@ -119,24 +120,16 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
   },
   roomMessages: async (id) => {
     const { room, journal } = await getRoomPersistence().getRoom(id)
-    return journal.flatMap((r): RemoteMessage[] =>
-      r.type === 'message'
-        ? [
-            {
-              id: r.message.id,
-              role:
-                r.message.author.kind === 'user' ? 'user' : r.message.kind === 'system' ? 'system' : 'assistant',
-              text: r.message.note ? t(`rooms:notes.${r.message.note.key}`, r.message.note.values) : r.message.text,
-              createdAt: r.message.createdAt,
-              author:
-                'name' in r.message.author ? r.message.author.name : undefined,
-              ...('participantId' in r.message.author
-                ? speakerOf(room, r.message.author.participantId)
-                : {}),
-              ...roomNotesOf(r.message),
-            },
-          ]
-        : []
+    return shownMessages(journal).map(
+      (m): RemoteMessage => ({
+        id: m.id,
+        role: m.author.kind === 'user' ? 'user' : m.kind === 'system' ? 'system' : 'assistant',
+        text: m.note ? t(`rooms:notes.${m.note.key}`, m.note.values) : m.text,
+        createdAt: m.createdAt,
+        author: 'name' in m.author ? m.author.name : undefined,
+        ...('participantId' in m.author ? speakerOf(room, m.author.participantId) : {}),
+        ...roomNotesOf(m),
+      })
     )
   },
   roomDetail: async (id) => {
