@@ -29,6 +29,7 @@ export type SweepContext = {
   startedAt: Map<string, number>
   onRunEnded: (sessionId: string) => Promise<void>
   integrate: (id: string) => Promise<unknown>
+  resolveWaiting: (id: string) => Promise<void>
 }
 
 export function createSweeper(ctx: SweepContext) {
@@ -132,6 +133,7 @@ export function createSweeper(ctx: SweepContext) {
       if (c.tasks.some((t) => t.status === 'verified' && t.detail.startsWith(NOT_MERGED))) {
         void ctx.integrate(id).catch(() => undefined)
       }
+      void ctx.resolveWaiting(id).catch(() => undefined)
       await announce(await api.get(id)).catch(() => undefined)
       return undefined
     })

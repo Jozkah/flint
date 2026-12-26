@@ -1367,6 +1367,27 @@ describe('campaign runner: conflict resolver', () => {
     expect(f.seeds.size).toBe(1)
   })
 
+  // Five conflicts at once started five runs, whatever the setting said.
+  it('waits for room like any task, without using up its attempt', async () => {
+    const f = fixture([conflicted(), task('b', 'running', [], { sessionId: 'sess-b' })])
+    f.live.add('sess-b')
+    f.state.maxParallel = 1
+    const resolve = withResolve(f)
+    const [out] = await f.runner.resolve('c1', ['a'])
+    expect(out).toMatchObject({ taskId: 'a', started: false, reason: expect.stringContaining('room') })
+    expect(resolve).not.toHaveBeenCalled()
+    expect(f.sessions.size).toBe(0)
+    // It is not forgotten, and nobody is told that it cannot be done.
+    await f.runner.sweep('c1')
+    expect(resolve).not.toHaveBeenCalled()
+    f.live.clear()
+    f.current().tasks[1].status = 'completed'
+    await f.runner.sweep('c1')
+    await vi.waitFor(() => expect(f.current().tasks[0].status).toBe('running'))
+    expect(resolve).toHaveBeenCalledTimes(1)
+    expect(f.notices.some((n) => n.text.includes('no resolver could start'))).toBe(false)
+  })
+
   it('starts one by itself when a merge conflicts', async () => {
     const f = fixture([task('a', 'verified', [], { sessionId: 'old' })])
     const resolve = withResolve(f)

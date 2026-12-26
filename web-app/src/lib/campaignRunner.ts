@@ -655,7 +655,7 @@ export function createCampaignRunner(
   // Verify, merge, resolve (campaign/verifyMerge.ts)
   // -------------------------------------------------------------------------
 
-  const { resolve, integrate, mergeOne, verifyTask, verify } = createVerifyMerge({
+  const { resolve, resolveWaiting, integrate, mergeOne, verifyTask, verify } = createVerifyMerge({
     host,
     api,
     now,
@@ -685,6 +685,7 @@ export function createCampaignRunner(
     startedAt,
     onRunEnded,
     integrate,
+    resolveWaiting,
   })
 
   /**

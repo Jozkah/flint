@@ -54,6 +54,9 @@ describe('createSweeper', () => {
       announce: async () => false,
       limitReasons,
       startedAt: new Map(),
+      onRunEnded: async () => undefined,
+      integrate: async () => undefined,
+      resolveWaiting: async () => undefined,
     })
     return { sweep, abortRun, limitReasons, api }
   }

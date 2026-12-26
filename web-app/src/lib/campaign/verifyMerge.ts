@@ -11,6 +11,7 @@ import type {
   VerifyOutcome,
 } from '@/lib/campaignApi'
 import {
+  isLiveTask,
   isServerDriven,
   taskModeFor,
   type Campaign,
@@ -25,6 +26,8 @@ import {
   findVerdict,
   parseModel,
 } from '@/lib/campaign/runnerText'
+
+const NO_ROOM = 'it starts by itself as soon as there is room for it'
 
 export type VerifyMergeContext = {
   host: RunnerHost
@@ -48,6 +51,8 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
   const { host, api, now, serialize, tellCoordinator, tick, kick, startedAt, wentOn } =
     ctx
   const verifying = new Set<string>()
+  /** Conflicts whose resolver waits for room. */
+  const waiting = new Set<string>()
 
   const reviewingNotice = async (c: Campaign) => {
     await tellCoordinator(
@@ -80,6 +85,15 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
     if ((task.resolver?.attempts ?? 0) >= 1) {
       return { ok: false, reason: 'a resolver already tried this conflict' }
     }
+    // As for any task: there is a pane and a place for it, or nothing else runs. Asked
+    // before the attempt is used.
+    const live = c.tasks.filter((t) => t.sessionId && isLiveTask(t.status))
+    const busy = new Set(live.map((t) => t.sessionId as string))
+    if (live.length > 0 && (live.length >= host.maxParallel() || host.freePanes(busy) < 1)) {
+      waiting.add(`${c.id}/${task.id}`)
+      return { ok: false, reason: NO_ROOM }
+    }
+    waiting.delete(`${c.id}/${task.id}`)
     let dataFolder = ''
     try {
       dataFolder = await host.dataFolder()
@@ -137,13 +151,14 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
   }
 
   /** Start resolvers for every newly conflicted task, when that is switched on. */
-  const autoResolve = async (c: Campaign, taskIds: string[]) => {
-    if (host.autoResolve && !host.autoResolve()) return
+  const autoResolve = async (c: Campaign, taskIds: string[], asked = false) => {
+    if (!asked && host.autoResolve && !host.autoResolve()) return
     for (const taskId of taskIds) {
       const fresh = await api.get(c.id).catch(() => c)
       const task = fresh.tasks.find((t) => t.id === taskId)
       if (!task || task.status !== 'conflict' || task.resolver) continue
       const r = await resolveOne(fresh, task)
+      if (!r.ok && r.reason === NO_ROOM) continue
       await tellCoordinator(
         fresh,
         r.ok
@@ -152,6 +167,17 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
         undefined
       )
     }
+  }
+
+  /** Start the resolvers that found no room, once there is some. */
+  const resolveWaiting = async (id: string) => {
+    if (![...waiting].some((key) => key.startsWith(`${id}/`))) return
+    await serialize(id, async () => {
+      const c = await api.get(id)
+      const due = c.tasks.filter((t) => waiting.has(`${id}/${t.id}`))
+      for (const t of due) if (t.status !== 'conflict') waiting.delete(`${id}/${t.id}`)
+      await autoResolve(c, due.filter((t) => t.status === 'conflict').map((t) => t.id), true)
+    })
   }
 
   /** Resolve the named conflicted tasks (default: every conflicted one). */
@@ -379,5 +405,5 @@ export function createVerifyMerge(ctx: VerifyMergeContext) {
     return results
   }
 
-  return { resolve, integrate, mergeOne, verifyTask, verify }
+  return { resolve, resolveWaiting, integrate, mergeOne, verifyTask, verify }
 }
