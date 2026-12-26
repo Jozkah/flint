@@ -166,11 +166,23 @@ async function dataFolderOf(): Promise<string> {
   return (await getServiceHub().app().getJanDataFolder()) ?? ''
 }
 
+type Made = { ok: true; record: WorktreeRecord } | { ok: false; reason: string }
+/** What is being set up. Another page of the session that asks gets the same answer. */
+const underway = new Map<string, Promise<Made>>()
+const once = (sessionId: string, project: string, work: () => Promise<Made>): Promise<Made> => {
+  const key = `${sessionId}\u0000${project}`
+  const running = underway.get(key)
+  if (running) return running
+  const made = work().finally(() => underway.delete(key))
+  underway.set(key, made)
+  return made
+}
+
 export const useCoworkWorktrees = create<WorktreesState>()((set, get) => ({
   bySession: {},
   errorBySession: {},
 
-  ensure: async (sessionId, project, dataFolder, options) => {
+  ensure: (sessionId, project, dataFolder, options) => once(sessionId, project, async () => {
     try {
       const record = await invokeCommand<WorktreeRecord>('agent_worktree_ensure', {
         dataFolder,
@@ -197,9 +209,9 @@ export const useCoworkWorktrees = create<WorktreesState>()((set, get) => ({
       }))
       return { ok: false, reason }
     }
-  },
+  }),
 
-  resume: async (sessionId, project, dataFolder) => {
+  resume: (sessionId, project, dataFolder) => once(sessionId, project, async () => {
     try {
       const record = await invokeCommand<WorktreeRecord | null>('agent_worktree_resume', {
         dataFolder,
@@ -215,7 +227,7 @@ export const useCoworkWorktrees = create<WorktreesState>()((set, get) => ({
     } catch (e) {
       return { ok: false, reason: messageOf(e) }
     }
-  },
+  }),
 
   merge: async (sessionId, dataFolder, commitMessage) => {
     const record = get().bySession[sessionId]

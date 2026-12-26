@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { useServiceHub } from '@/hooks/useServiceHub'
 import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
 import { resumeSessionWorktree } from '@/lib/worktreeResume'
+import { useHostedSessions } from '@/lib/coworkHosting'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { useCoworkParallel } from '@/hooks/useCoworkParallel'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
@@ -65,6 +66,8 @@ export function useAutoSessionWorktree(input: Input) {
   const [isGit, setIsGit] = useState<boolean | null>(null)
   const [asking, setAsking] = useState(false)
   const inFlight = useRef<string | null>(null)
+  /** The session whose worktree it may not write to. Asked for anew when it is opened again. */
+  const refused = useRef<string | null>(null)
   /** The same, for the page; and the last one that is over, whatever came of it. */
   const [settingUp, setSettingUp] = useState<string | null>(null)
   const [settled, setSettled] = useState<string | null>(null)
@@ -173,7 +176,8 @@ export function useAutoSessionWorktree(input: Input) {
     // A copy session resumes its copy; everything else needs Git.
     if (mark !== 'copy' && isGit === null) return
     const key = `${sid}\u0000${folder}`
-    if (inFlight.current === key) return
+    if (inFlight.current === key || refused.current === key) return
+    refused.current = null
     inFlight.current = key
     setSettingUp(key)
     void (async () => {
@@ -216,9 +220,15 @@ export function useAutoSessionWorktree(input: Input) {
           else toast.error(made.reason)
           return
         }
-        if (await attach(sid, folder, made.record.path, dataFolder))
+        if (await attach(sid, folder, made.record.path, dataFolder)) {
           parallel.mark(sid, folder, 'worktree')
-        else useCoworkWorktrees.getState().forget(sid)
+          return
+        }
+        // Another page of the session goes on with it when this one has moved on.
+        const { counts, hidden } = useHostedSessions.getState()
+        const left = inputRef.current.currentBinding().sessionId !== sid
+        if (!left) refused.current = key
+        if (!left || !(counts[sid] || hidden[sid])) useCoworkWorktrees.getState().forget(sid)
       } finally {
         inFlight.current = null
         setSettingUp(null)
