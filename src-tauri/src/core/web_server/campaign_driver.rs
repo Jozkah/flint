@@ -48,8 +48,11 @@ use crate::core::cli::PermissionMode;
 
 /// How often the driver looks at the records when nothing woke it.
 const TICK: Duration = Duration::from_secs(3);
-/// One model call (a verifier, the planner) may take this long.
-const MODEL_DEADLINE: Duration = Duration::from_secs(300);
+/// The planner may take this long: a client waits for its answer.
+const PLAN_DEADLINE: Duration = Duration::from_secs(300);
+/// The check of a finished task may take this long, as in the app: a model that
+/// thinks for minutes, or a server that restarts, must not end the campaign.
+const CHECK_DEADLINE: Duration = Duration::from_secs(3600);
 /// A task whose session keeps vanishing is failed after this many restarts.
 const MAX_RESTARTS: u32 = 3;
 /// Conflict resolvers started (or failed to start) for one task before a
@@ -1080,7 +1083,7 @@ impl<H: Host> Driver<H> {
         };
         let request = prepared.request.clone();
         let asked = tokio::time::timeout(
-            MODEL_DEADLINE,
+            CHECK_DEADLINE,
             self.host.ask_model(&folder, model_of(&c).as_deref(), "campaign-verifier", prepared.request),
         )
         .await;
@@ -1089,7 +1092,7 @@ impl<H: Host> Driver<H> {
             Ok(Ok(first)) if crate::core::agent::verification::find_verdict(&first.reply).is_none() => {
                 let again = crate::core::agent::verification::retry_request(&request, &first.reply);
                 match tokio::time::timeout(
-                    MODEL_DEADLINE,
+                    CHECK_DEADLINE,
                     self.host.ask_model(&folder, model_of(&c).as_deref(), "campaign-verifier", again),
                 )
                 .await
@@ -1565,7 +1568,7 @@ pub async fn plan_with_model<H: Host>(
     let mut last_issue = String::new();
     for round in 0..2 {
         let request = json!({ "model": model.unwrap_or(""), "messages": messages, "temperature": 0.2 });
-        let asked = tokio::time::timeout(MODEL_DEADLINE, host.ask_model(folder, model, "campaign-planner", request)).await;
+        let asked = tokio::time::timeout(PLAN_DEADLINE, host.ask_model(folder, model, "campaign-planner", request)).await;
         let Asked { reply, tokens: spent, .. } = match asked {
             Ok(Ok(r)) => r,
             Ok(Err(message)) => return Err(format!("the planner could not run: {message}")),
