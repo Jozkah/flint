@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { builtinToolCount } from '@/lib/cowork/builtinToolCount'
-import { APP_NOTE, withStopNote } from '@/lib/appNotes'
+import { APP_NOTE, withoutStopNote, withStopNote } from '@/lib/appNotes'
 import { closeBrowserSession } from '@/lib/browserTool'
 import { useBrowserVerify } from '@/hooks/useBrowserVerify'
 import { parseSlashMarker, slashDisplay } from '@/lib/slashCommands'
@@ -503,6 +503,10 @@ export async function runCoworkRequest(
       ]
     : []
   const rs = createRunState(initialTurns)
+  const saved = current?.messages ?? []
+  // Without words of the user's ("Continue", a folder picked for the run) it takes
+  // up again what was stopped.
+  const baseMessages = text === null || hidden ? withoutStopNote(saved) : saved
   // The transcript row of this run's prompt (the id coworkTurnsToUIMessages
   // gives it), where a plan the run writes is recorded. A run without a
   // prompt of its own records it at the last one.
@@ -519,7 +523,7 @@ export async function runCoworkRequest(
     sid,
     runId,
     runStartedAt: Date.now(),
-    runBaseCount: current?.messages?.length ?? 0,
+    runBaseCount: baseMessages.length,
     latestSnapshot: () => lastSnapshotRef.current[sid],
     projectRoot: () => runAuthority.folder ?? undefined,
   })
@@ -559,18 +563,17 @@ export async function runCoworkRequest(
     for (const resolve of handle.pendingAsks.values()) resolve(null)
     handle.pendingAsks.clear()
     // What the user asked is kept, as it is when a turn stops later on.
-    const prior = current?.messages ?? []
     const said = text
       ? [
-          ...prior,
+          ...baseMessages,
           {
-            id: `${sid}-user-${prior.length}`,
+            id: `${sid}-user-${baseMessages.length}`,
             role: 'user',
             parts: [{ type: 'text', text }],
             ...(hidden ? { metadata: APP_NOTE } : {}),
           } as any,
         ]
-      : prior
+      : baseMessages
     useCoworkSessions.getState().commitTurns(
       sid,
       rs.runTurns,
@@ -1002,7 +1005,6 @@ export async function runCoworkRequest(
     anchorMessageId: () => anchorMessageId(),
   })
 
-  const baseMessages = current?.messages ?? []
   // The message this run's work is reported under, named by the same rule the
   // transcript conversion uses. Read at dispatch rather than guessed up
   // front: the block's id depends on which turn opened it, and only the

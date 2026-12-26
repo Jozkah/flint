@@ -23,16 +23,24 @@ export function isAppNote(message: Message): boolean {
   return first?.type === 'text' && typeof first.text === 'string' && SAYS_SO.test(first.text)
 }
 
+const STOPPED =
+  'Note from Flint (not typed by the user): the work on the request above was stopped. ' +
+  'Do not carry on with it unless the user asks for it again.'
+
 /**
- * A conversation whose run the user stopped, with word of it for the model:
- * without one it did the stopped work along with whatever was asked next.
+ * A conversation whose run was stopped, with word of it for the model: without
+ * one it did the stopped work along with whatever was asked next.
  */
 export function withStopNote(sid: string, messages: UIMessage[]): UIMessage[] {
-  const text =
-    'Note from Flint (not typed by the user): the user stopped the work on the request above. ' +
-    'Do not carry on with it unless they ask for it again.'
-  const note = { id: `${sid}-user-${messages.length}`, role: 'user', metadata: APP_NOTE, parts: [{ type: 'text', text }] }
+  const parts = [{ type: 'text', text: STOPPED }]
+  const note = { id: `${sid}-user-${messages.length}`, role: 'user', metadata: APP_NOTE, parts }
   return [...messages, note as UIMessage]
+}
+
+/** The same conversation for a run that takes the stopped work up again. */
+export function withoutStopNote(messages: UIMessage[]): UIMessage[] {
+  const last = messages.at(-1)?.parts?.[0]
+  return last?.type === 'text' && last.text === STOPPED ? messages.slice(0, -1) : messages
 }
 
 /**
