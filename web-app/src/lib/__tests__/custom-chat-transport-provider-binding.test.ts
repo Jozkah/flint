@@ -40,8 +40,10 @@ import { ProviderBindingError } from '../threadModelBinding'
 
 class Harness extends CustomChatTransport {
   sent: Array<string | undefined> = []
+  models: Array<string | undefined> = []
   protected override async sendOnce(): Promise<ReadableStream<UIMessageChunk>> {
     this.sent.push(this.getModelSelection().selectedProvider)
+    this.models.push(this.getModelSelection().selectedModel?.id)
     return new ReadableStream<UIMessageChunk>({
       start(controller) {
         controller.close()
@@ -96,8 +98,25 @@ describe('a chat only ever sends to the provider it is bound to', () => {
     expect(t.sent).toEqual([])
   })
 
-  it('refuses another provider while the chat provider is on', async () => {
+  // The picker follows the chat on screen, which may be another one by now.
+  it('answers with the chat provider while the picker shows another', async () => {
     h.providers[0].active = true
+    const t = new Harness('sys', 't1')
+    await send(t)
+    expect(t.sent).toEqual(['v100b'])
+  })
+
+  it('answers with the chat model while the picker shows another of its provider', async () => {
+    h.providers[1].models.push({ id: 'other' })
+    h.threads.t1.model = { id: 'swift15', provider: 'qa401' }
+    h.selectedModel = { id: 'other' }
+    const t = new Harness('sys', 't1')
+    await send(t)
+    expect(t.models).toEqual(['swift15'])
+  })
+
+  it('refuses another provider when the chat provider is gone', async () => {
+    h.providers.shift()
     const t = new Harness('sys', 't1')
     await expect(send(t)).rejects.toMatchObject({
       problem: { reason: 'other-provider', provider: 'v100b', selected: 'qa401' },

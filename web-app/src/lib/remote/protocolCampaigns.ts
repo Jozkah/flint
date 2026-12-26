@@ -14,6 +14,10 @@ export type CampaignActionWire =
   | 'finalize'
   | 'apply'
   | 'retry'
+  /** Ask the checker again about a task its check could not decide. */
+  | 'verify'
+  /** Take such a task as done without a passing check. */
+  | 'accept'
   | 'skip'
   | 'stop'
 

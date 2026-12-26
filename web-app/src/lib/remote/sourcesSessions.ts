@@ -5,9 +5,13 @@ import { useThreads } from '@/hooks/useThreads'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { allApprovalRequests, useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
+import { emptyReplyReason } from '@/lib/rooms/emptyReply'
 import { useRoomsStore } from '@/lib/rooms/store'
+import type { RoomMessage } from '@/lib/rooms/types'
 import { getRoomPersistence } from '@/lib/rooms/persistence'
 import { pageOf, uiMessageText, type RemoteSources } from './handlers'
+import { shownTask } from './question'
+import { coworkTurnsToUIMessages, segmentAssistantMessage } from '@/lib/coworkTurns'
 import { coworkDetailOf, messageExtrasOf, roomDetailOf, toolStepsOf } from './details'
 import { toMs } from '@/lib/messageTime'
 import type { CoworkActivity, CoworkChanges, RemoteMessage } from './protocol'
@@ -30,6 +34,13 @@ import {
   chatActivePath,
   speakerOf,
 } from './sessionViews'
+
+/** Why a room message is not a full answer: it failed, was stopped, or has no text. */
+function roomNotesOf(m: RoomMessage): Pick<RemoteMessage, 'notes'> {
+  if (m.error) return { notes: [{ kind: 'error', text: m.error.message }] }
+  const stopped = m.status === 'interrupted' ? t('rooms:transcript.interrupted') : emptyReplyReason(m, t)
+  return stopped ? { notes: [{ kind: 'stopped', text: stopped }] } : {}
+}
 
 /** Sessions: lists, what is running, and their messages. */
 export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'rooms' | 'running' | 'chatMessages' | 'chatMessagesPage' | 'coworkMessages' | 'roomMessages' | 'roomDetail' | 'coworkDetail' | 'streamSnapshot' | 'queue' | 'coworkChanges' | 'coworkActivity'> = {
@@ -85,17 +96,24 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
         .filter((a) => a.threadId === id)
         .map((a) => a.toolCallId)
     )
-    return session.messages.map((m): RemoteMessage => {
+    // The transcript the computer draws. `messages` is what the model gets:
+    // summed up, cut down and with Flint's own notes in it.
+    const shown = coworkTurnsToUIMessages(session.turns, id, { omitHiddenTurns: true }).flatMap(segmentAssistantMessage)
+    return shown.map((m): RemoteMessage => {
       const tools = m.role === 'assistant' ? toolStepsOf(m, awaiting) : []
+      const extras = messageExtrasOf(m)
+      const question = m.role === 'user' ? shownTask(uiMessageText(m), m.metadata) : null
+      const attachments = [...(question?.attachments ?? []), ...(extras.attachments ?? [])]
       return {
         id: m.id,
         role: m.role as RemoteMessage['role'],
-        text: uiMessageText(m),
+        text: question ? question.text : uiMessageText(m),
         // Each message keeps its stored time; old rows without one fall back
         // to the session's last change.
         createdAt: toMs((m.metadata as { createdAt?: unknown } | undefined)?.createdAt) ?? session.updated,
         ...(tools.length ? { tools } : {}),
-        ...messageExtrasOf(m),
+        ...extras,
+        ...(attachments.length ? { attachments } : {}),
       }
     })
   },
@@ -115,11 +133,7 @@ export const sessionSources: Pick<RemoteSources, 'chats' | 'coworkSessions' | 'r
               ...('participantId' in r.message.author
                 ? speakerOf(room, r.message.author.participantId)
                 : {}),
-              ...(r.message.error
-                ? { notes: [{ kind: 'error' as const, text: r.message.error.message }] }
-                : r.message.status === 'interrupted'
-                  ? { notes: [{ kind: 'stopped' as const, text: t('rooms:transcript.interrupted') }] }
-                  : {}),
+              ...roomNotesOf(r.message),
             },
           ]
         : []

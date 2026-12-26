@@ -28,6 +28,19 @@ describe('pending input held for a session (janhq/jan#8864)', () => {
     expect(q().getQueue('A')).toHaveLength(2)
   })
 
+  it('holds what was typed here when the user leaves, not what a phone sent', () => {
+    q().enqueue('A', msg('typed'))
+    q().enqueue('A', { ...msg('phone'), phone: true, steer: true })
+    q().holdQueue('A', { leaving: true })
+    expect(q().getQueue('A').map((m) => [m.id, !!m.held, !!m.steer])).toEqual([
+      ['typed', true, false],
+      ['phone', false, true],
+    ])
+    // Stop and a failed run hold both.
+    q().holdQueue('A')
+    expect(q().getQueue('A').every((m) => m.held)).toBe(true)
+  })
+
   it('releases one held message to be sent, and keeps the rest held', () => {
     q().enqueue('A', msg('1'))
     q().enqueue('A', msg('2'))

@@ -14,12 +14,13 @@ import {
   stoppedAtContextLimit,
 } from '@/lib/knownContextWindow'
 import { uiMessageHasMeaningfulContent } from '@/lib/messages'
-import { buildAssistantThreadMessage } from '@/lib/assistantReply'
+import { buildAssistantThreadMessage, linkIn } from '@/lib/assistantReply'
 import { wasPersistedOnQuit } from '@/lib/persistInterruptedReplies'
 import {
   getParentId,
   hasBranching,
   planContinuation,
+  showingReply,
   withActiveChild,
 } from '@/lib/message-branching'
 import { OUT_OF_CONTEXT_SIZE } from '@/utils/error'
@@ -120,6 +121,16 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
     skipContextRecovery = false
   ): void {
     const { message, messages: finishedMessages, isAbort, isError, isDisconnect } = info
+    const notedParent = () =>
+      linkIn(
+        useMessages.getState().getMessages(threadId),
+        pendingAssistantParentId.current
+      )
+    const takeNotedParent = () => {
+      const parent = notedParent()
+      if (parent) pendingAssistantParentId.current = null
+      return parent
+    }
     const msgMeta = message.metadata as Record<string, unknown> | undefined
     const finishReason = msgMeta?.finishReason as string | undefined
     // Consume once per generation so a skipped persist (error/empty) can't
@@ -195,8 +206,7 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
       isEmptyReply({ message, isAbort, isError, finishReason })
     ) {
       const userTurnId =
-        pendingAssistantParentId.current ?? resolveAssistantParent(undefined)
-      pendingAssistantParentId.current = null
+        takeNotedParent() ?? resolveAssistantParent(undefined)
       if (userTurnId) {
         // Say how the step ended (finish reason, tokens) when the provider
         // reported it, so an empty `stop` can be told from a cut-off.
@@ -220,7 +230,7 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
     // words that do not blame the key or the connection.
     if (!isAbort && !isDisconnect && isRefusal(finishReason)) {
       const userTurnId =
-        pendingAssistantParentId.current ?? resolveAssistantParent(undefined)
+        notedParent() ?? resolveAssistantParent(undefined)
       if (userTurnId) {
         useMessageErrors
           .getState()
@@ -289,9 +299,8 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
         useMessages.getState().getMessages(threadId),
         message.id,
         continueReplaceId,
-        pendingAssistantParentId.current
+        takeNotedParent()
       )
-      pendingAssistantParentId.current = null
 
       let parentForAssistant = continuation.parentId
 
@@ -337,6 +346,9 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
               }
             : assistantMessage
         )
+        // Saved in part while it streamed, it is not the version shown yet.
+        const question = showingReply(existingMessages, existingMessage)
+        if (question) updateMessage(question)
       } else {
         addMessage(assistantMessage)
         // New generation becomes the active branch under its parent so
@@ -356,11 +368,11 @@ export function createChatFinishHandler(deps: ChatFinishDeps) {
         useMessageErrors.getState().clearError(continuation.deletePartialId)
       }
 
-      for (const m of existingMessages) {
+      for (const m of useMessages.getState().getMessages(threadId)) {
         const meta = m.metadata as Record<string, unknown> | undefined
-        // Not this reply: it was saved just now, and `m` is the copy from
-        // before. Writing that back lost the answer once it had an error.
-        if (meta?.error && m.id !== message.id) {
+        // Read again, not taken from before: a copy from before would undo what
+        // was saved above.
+        if (meta?.error) {
           const rest = { ...meta }
           delete rest.error
           updateMessage({ ...m, metadata: rest })

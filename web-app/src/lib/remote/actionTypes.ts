@@ -163,10 +163,11 @@ export type ActionContext = {
   cache: IdempotencyCache
   deliver: (
     kind: 'chat' | 'cowork',
-    id: string,
+    /** The conversation, or what makes it once the window is free. */
+    target: string | (() => string),
     text: string,
     steer: boolean,
-    busy: () => boolean,
+    busy: (id: string) => boolean,
     att?: PlannedAttachments
   ) => Promise<SendResult>
   prepare: (

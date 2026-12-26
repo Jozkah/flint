@@ -25,7 +25,7 @@ import { useMessages } from '@/hooks/useMessages'
 import { useThreads } from '@/hooks/useThreads'
 import { useAppState } from '@/hooks/useAppState'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
-import { BRANCH_CHANGED_EVENT } from '@/lib/branchSelect'
+import { useChatSessions } from '@/stores/chat-session-store'
 import { cancelPendingMessageWrites } from '@/lib/messageWriteQueue'
 import { appSources } from '../sources'
 import { appExtras } from '../appExtras'
@@ -81,13 +81,13 @@ describe('a branched chat on the phone', () => {
     expect(out.every((m) => !('versions' in m))).toBe(true)
   })
 
-  it('steps a version, and tells an open chat on the desktop', async () => {
-    const seen = vi.fn()
-    window.addEventListener(BRANCH_CHANGED_EVENT, seen)
+  // The chat stays in memory while the computer shows another one, and kept the
+  // old version there: a regenerate then failed, and the next message built on it.
+  it('steps a version, also in the live chat the computer does not show', async () => {
+    const chat = { messages: [{ id: 'u1' }, { id: 'a1b' }] }
+    useChatSessions.setState({ sessions: { c1: { chat } } } as never)
     expect(appExtras.selectVersion('c1', 'a1b', -1)).toBe(true)
-    window.removeEventListener(BRANCH_CHANGED_EVENT, seen)
-    expect(seen).toHaveBeenCalledTimes(1)
-    expect((seen.mock.calls[0][0] as CustomEvent).detail).toEqual({ threadId: 'c1' })
+    expect(chat.messages.map((m) => m.id)).toEqual(['u1', 'a1'])
     const u1 = useMessages.getState().getMessages('c1').find((m) => m.id === 'u1')
     expect(u1?.metadata?.activeChildId).toBe('a1')
   })
@@ -156,15 +156,10 @@ describe('chat and Cowork messages on the phone', () => {
         {
           id: 'w1',
           updated: 999,
-          messages: [
-            { id: 'a', role: 'user', parts: [{ type: 'text', text: 'hi' }], metadata: { createdAt: 100 } },
-            {
-              id: 'b',
-              role: 'assistant',
-              parts: [{ type: 'text', text: 'yo' }],
-              metadata: { createdAt: '1970-01-01T00:00:00.200Z' },
-            },
-            { id: 'c', role: 'assistant', parts: [{ type: 'text', text: 'old' }] },
+          turns: [
+            { role: 'user', content: 'hi', at: 100 },
+            { role: 'assistant', content: 'yo', at: 200 },
+            { role: 'user', content: 'old' },
           ],
         } as never,
       ],

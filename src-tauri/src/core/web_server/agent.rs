@@ -439,7 +439,7 @@ impl Agent {
                 if let Some(driver) = self.driver.as_ref().filter(|_| self.runner.is_some()) {
                     let c = campaign::get(&self.data_folder, &id).map_err(|e| failure(e.message))?;
                     if c.driver == campaign::DRIVER_SERVER {
-                        return to_json(driver.cancel(&id, &detail).await.map_err(failure)?);
+                        return to_json(driver.cancel_for_person(&id, &detail).await.map_err(failure)?);
                     }
                 }
                 to_json(campaign::cancel(&self.data_folder, &id, &detail).map_err(|e| failure(e.message))?)

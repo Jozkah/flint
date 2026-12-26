@@ -165,7 +165,7 @@ pub trait Host: Send + Sync + 'static {
     fn data(&self) -> PathBuf;
     fn roots(&self) -> Vec<PathBuf>;
     fn config(&self) -> DriverConfig;
-    /// Sessions in memory (the cap counts every one, driver's or not).
+    /// Sessions that hold their place, driver's or not (an idle one makes room).
     fn live_count(&self) -> usize;
     fn view(&self, session: &str) -> Option<SessionView>;
     /// Whether a stored session of this id exists and can be resumed.
@@ -1256,6 +1256,16 @@ impl<H: Host> Driver<H> {
         Ok(cancelled)
     }
 
+    /// A person's cancel. It also ends the turn the coordinator is in: left
+    /// alone, it went on with the cancelled work and planned a new campaign.
+    pub async fn cancel_for_person(&self, cid: &str, detail: &str) -> Result<Campaign, String> {
+        let cancelled = self.cancel(cid, detail).await?;
+        if self.host.view(&cancelled.coordinator_session).is_some() {
+            self.host.abort_turn(&cancelled.coordinator_session).await;
+        }
+        Ok(cancelled)
+    }
+
     // ---- a person's moves on a task or the gate ---------------------------
 
     fn client_event(&self, cid: &str, tid: Option<&str>, what: &str, who: &Caller) {
@@ -1897,7 +1907,7 @@ impl Host for RunnerHost {
     }
 
     fn live_count(&self) -> usize {
-        self.runner.live_count()
+        self.runner.held_count()
     }
 
     fn view(&self, session: &str) -> Option<SessionView> {
@@ -2537,6 +2547,35 @@ mod tests {
         // A cancelled campaign is left alone by later passes.
         pass(&driver).await;
         assert_eq!(host.started.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_persons_cancel_also_ends_the_coordinators_turn() {
+        let f = fx();
+        for id in ["c1", "c2"] {
+            make(&f, id, vec![task("a", &[], "src/a")], 4);
+        }
+        let host = Fake::new(&f.data, &f.root, 4);
+        host.sessions.lock().unwrap().insert(
+            "server".into(),
+            FakeSession {
+                task: "coordinator".into(),
+                status: "running".into(),
+                tokens: 0,
+                steps: 0,
+                last_turn: None,
+                reply: String::new(),
+            },
+        );
+        let driver = Driver::new(host.clone());
+        // Its own cancel is a step of the turn it is in.
+        driver.cancel("c1", "planning again").await.unwrap();
+        assert!(host.aborted.lock().unwrap().is_empty());
+        let cancelled = driver.cancel_for_person("c2", "enough").await.unwrap();
+        assert_eq!(cancelled.status, CampaignStatus::Cancelled);
+        assert_eq!(*host.aborted.lock().unwrap(), vec!["coordinator".to_string()]);
+        // The conversation itself stays open.
+        assert!(host.view("server").is_some());
     }
 
     #[tokio::test]

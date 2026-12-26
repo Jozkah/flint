@@ -60,18 +60,20 @@ export function useChatCompaction({
   const [compacting, setCompacting] = useState(false)
   const handleCompact = async (
     opts: { thenGoOn?: boolean; focus?: string } = {}
-  ) => {
+  ): Promise<string | void> => {
     if (compacting || status === 'streaming' || status === 'submitted') return
     setCompacting(true)
     const before = readChatCompaction(threadId)
     try {
       const record = await compactNow(chatMessages, opts.focus)
       if (!record) {
-        toast.info(t('common:budget.compactFailed'))
-        return
+        const nothing = t('common:budget.compactFailed')
+        toast.info(nothing)
+        return nothing
       }
+      const done = t('common:budget.compactDone', { model: record.model ?? '' })
       toast.success(
-        t('common:budget.compactDone', { model: record.model ?? '' }),
+        done,
         {
           action: {
             label: t('common:budget.compactUndo'),
@@ -91,13 +93,15 @@ export function useChatCompaction({
       // From the context banner: the request failed for room, so it is sent
       // again on the room compaction freed.
       if (opts.thenGoOn) handleGoOn()
+      return done
     } catch (e) {
       console.warn('[chat] compaction failed', e)
-      toast.error(
+      const failed =
         e instanceof CompactionSummaryError
           ? t('common:budget.compactFailedReason', { reason: e.reason })
           : t('common:budget.compactFailed')
-      )
+      toast.error(failed)
+      return failed
     } finally {
       setCompacting(false)
     }

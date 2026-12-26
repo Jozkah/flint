@@ -34,6 +34,8 @@ export type QueuedMessage = {
    * given; this records who sent it so the UI can attribute it and reply.
    */
   from?: QueuedMessageSender
+  /** Written on a phone: nobody may be there to come back to the conversation. */
+  phone?: boolean
   /** Sent with the text, through the conversation's composer. Never steering. */
   attachments?: QueuedAttachments
   /**
@@ -69,8 +71,11 @@ interface MessageQueueState {
   takeReady: (threadId: string) => QueuedMessage[]
   /** Remove and return the first message that is not held. */
   dequeueReady: (threadId: string) => QueuedMessage | undefined
-  /** Mark every queued message held. */
-  holdQueue: (threadId: string) => void
+  /**
+   * Mark every queued message held. `leaving`: the user only went elsewhere, so
+   * what a phone sent stays ready (see lib/remote/phoneQueue).
+   */
+  holdQueue: (threadId: string, options?: { leaving?: boolean }) => void
   /** Let one held message be sent. */
   release: (threadId: string, messageId: string) => void
   /** Hold one message that was ready. */
@@ -179,20 +184,19 @@ export const useMessageQueue = create<MessageQueueState>((set, get) => ({
     return first
   },
 
-  holdQueue: (threadId) => {
+  holdQueue: (threadId, options) => {
+    const stays = (m: QueuedMessage) => m.held || (options?.leaving && m.phone)
     set((state) => {
       const queue = state.queues[threadId]
-      if (!queue?.some((m) => !m.held)) return state
+      if (!queue?.some((m) => !stays(m))) return state
       return {
         queues: {
           ...state.queues,
           // A held message waits for the user; releasing it later sends it
           // as a turn of its own, not as steering for a run it missed.
-          [threadId]: queue.map((m) => ({
-            ...m,
-            steer: undefined,
-            held: true,
-          })),
+          [threadId]: queue.map((m) =>
+            stays(m) ? m : { ...m, steer: undefined, held: true }
+          ),
         },
       }
     })

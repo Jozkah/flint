@@ -47,6 +47,7 @@ import type { CoworkMode } from '@/lib/coworkMode'
 import {
   recordUserMessages,
   editorCommands,
+  pickNext,
   roomCommands,
   runCommands,
   type ControllerContext,
@@ -340,6 +341,12 @@ export function createRoomController(deps: ControllerDeps = {}): RoomControllerA
               }
             })
             .catch(reportError)
+        }
+        // A pick made after the run last looked for one belongs to the next turn.
+        const picked = s.override
+        s.override = null
+        if (picked && run.intent !== 'stop') {
+          void pickNext(ctx, roomId, picked).catch(reportError)
         }
       }
     })

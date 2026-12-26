@@ -163,6 +163,14 @@ describe('convertThreadMessageToUIMessage', () => {
     expect(result.parts).toContainEqual({ type: 'reasoning', text: 'my reasoning' })
   })
 
+  it('leaves the words of a person as they are', () => {
+    const typed = 'Why does it print <think>hm</think> first?'
+    const result = convertThreadMessageToUIMessage(makeTm({
+      role: 'user', content: [{ type: ContentType.Text, text: { value: typed, annotations: [] } }],
+    }) as any)
+    expect(result.parts).toEqual([{ type: 'text', text: typed }])
+  })
+
   it('handles old-format reasoning in <think> tags', () => {
     const result = convertThreadMessageToUIMessage(makeTm({
       content: [{ type: ContentType.Text, text: { value: '<think>reason</think>answer text', annotations: [] } }],

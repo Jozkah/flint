@@ -4,6 +4,7 @@ import { RemoteRpcError, type RemoteHandlers } from './bridge'
 import type { RoomControlParams, SessionKind } from './protocol'
 import type { ActionContext } from './actionTypes'
 import { isRecord, str } from './actionParams'
+import { inWindowTurn } from './windowTurn'
 
 /** Run control: stopping runs and steering rooms. */
 export function controlHandlers(ctx: ActionContext): Pick<RemoteHandlers, 'run.stop' | 'room.control'> {
@@ -28,7 +29,7 @@ export function controlHandlers(ctx: ActionContext): Pick<RemoteHandlers, 'run.s
       const id = str(p.id)
       if (!id) throw new RemoteRpcError('bad_params', 'id is required')
       if (!(await a.roomExists(id))) throw new RemoteRpcError('not_found', 'No such room')
-      a.open('room', id)
+      void inWindowTurn(() => a.open('room', id))
       switch (p.action) {
         case 'start':
           await a.room.start(id)

@@ -1380,6 +1380,8 @@
     "openCoordinator": "コーディネーターを開く",
     "openTask": "開く",
     "retry": "再試行",
+    "checkAgain": "もう一度チェック",
+    "accept": "そのまま承認",
     "skip": "スキップ",
     "skipConfirm": "このタスクをスキップしますか? キャンペーンはこのタスクなしで続行します。",
     "stop": "停止",

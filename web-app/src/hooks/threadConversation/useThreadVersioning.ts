@@ -1,12 +1,11 @@
 import { useRemoteChatActions } from '@/lib/remote/composer'
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useRef } from 'react'
 import { useThreads } from '@/hooks/useThreads'
 import { forkThread } from '@/lib/forkThread'
 import { useMessages } from '@/hooks/useMessages'
 import { partialOf } from '@/lib/chat/chatFinishHandler'
 import { planReplyResume } from '@/lib/chat/turnRecovery'
 import {
-  BRANCH_CHANGED_EVENT,
   repairActiveRoot,
   setActiveBranch as setActiveBranchFor,
 } from '@/lib/branchSelect'
@@ -40,6 +39,7 @@ import type { useTranslation } from '@/i18n/react-i18next-compat'
  */
 export function useThreadVersioning({
   threadId,
+  historyLoaded,
   updateMessage,
   addMessage,
   deleteMessage,
@@ -61,6 +61,8 @@ export function useThreadVersioning({
   t,
 }: {
   threadId: string
+  /** The transcript holds the saved history (see useThreadHistoryLoad). */
+  historyLoaded: boolean
   updateMessage: ReturnType<typeof useMessages.getState>['updateMessage']
   addMessage: ReturnType<typeof useMessages.getState>['addMessage']
   deleteMessage: ReturnType<typeof useMessages.getState>['deleteMessage']
@@ -83,12 +85,10 @@ export function useThreadVersioning({
 }) {
   // Versioning helpers --------------------------------------------------------
 
-  // Assign parentId along the current linear path the first time a thread forks,
-  // so siblings and subtrees are well-defined. Idempotent. Returns the store.
+  // Assign the parentIds that are missing before a thread forks, so siblings
+  // and subtrees are well-defined. Idempotent. Returns the store.
   const ensureBranched = useCallback(() => {
-    const msgs = useMessages.getState().getMessages(threadId)
-    if (hasBranching(msgs)) return msgs
-    const filled = backfillParentIds(msgs)
+    const filled = backfillParentIds(useMessages.getState().getMessages(threadId))
     filled.forEach((m) => updateMessage(m))
     return useMessages.getState().getMessages(threadId)
   }, [threadId, updateMessage])
@@ -111,16 +111,6 @@ export function useThreadVersioning({
       convertThreadMessagesToUIMessages(computeActivePath(msgs, activeRootId))
     )
   }, [threadId, setChatMessages])
-
-  // A version switched from the phone: show (and send from) the new path.
-  useEffect(() => {
-    const onChanged = (e: Event) => {
-      if ((e as CustomEvent<{ threadId?: string }>).detail?.threadId === threadId)
-        syncActivePath()
-    }
-    window.addEventListener(BRANCH_CHANGED_EVENT, onChanged)
-    return () => window.removeEventListener(BRANCH_CHANGED_EVENT, onChanged)
-  }, [threadId, syncActivePath])
 
   // Switch the visible version of a message (the `< n/m >` control).
   const handleSwitchVersion = useCallback(
@@ -299,7 +289,7 @@ export function useThreadVersioning({
 
   // Handle delete message
   // A paired phone regenerates and edits through these same handlers.
-  useRemoteChatActions(threadId, { regenerate: handleRegenerate, edit: handleEditMessage })
+  useRemoteChatActions(historyLoaded ? threadId : null, { regenerate: handleRegenerate, edit: handleEditMessage })
 
   const handleDeleteMessage = useCallback(
     (messageId: string) => {

@@ -112,6 +112,17 @@ fn answer_for(request: &Value) -> String {
             None,
         ));
         out.push_str(&chunk(json!({}), json!("tool_calls"), Some(usage)));
+    } else if last["role"] == "user" && last_text.contains("ASK_ME") {
+        let args = json!({"questions": [{"id": "db", "question": "Which one?",
+            "options": [{"label": "first"}, {"label": "second"}]}]})
+        .to_string();
+        out.push_str(&chunk(
+            json!({"role":"assistant","tool_calls":[{"index":0,"id":"call_ask","type":"function",
+                "function":{"name":"ask","arguments": args}}]}),
+            Value::Null,
+            None,
+        ));
+        out.push_str(&chunk(json!({}), json!("tool_calls"), Some(usage)));
     } else if last["role"] == "user" && last_text.contains("WRITE_FILE ") {
         let name = last_text
             .split("WRITE_FILE ")
@@ -384,17 +395,36 @@ fn the_runner_gate_confinement_cap_turn_and_stream() {
     let (status, _) = server.rpc("agent_run_create", json!({ "folder": folder, "access": "bypass" }));
     assert_eq!(status, 403);
 
-    // One session fits; a second is refused by the cap.
+    // One session fits. While it works a second is refused by the cap; idle,
+    // it leaves memory for the second and comes back with its next turn.
+    let (status, other) = server.rpc("agent_run_create", json!({ "folder": folder }));
+    assert_eq!(status, 200, "{other}");
+    let other = other["id"].as_str().unwrap().to_owned();
     let (status, created) = server.rpc("agent_run_create", json!({ "folder": folder, "access": "ask" }));
     assert_eq!(status, 200, "{created}");
     let id = created["id"].as_str().unwrap().to_owned();
+    let (_, listed) = server.rpc("agent_run_list", json!({}));
+    let live = |id: &str| listed["sessions"].as_array().unwrap().iter().any(|s| s["id"] == id && s["live"] == true);
+    assert!(live(&id) && !live(&other), "{listed}");
+    let (status, started) = server.rpc("agent_run_start", json!({ "id": other, "input": "SLOW hello" }));
+    assert_eq!(status, 200, "{started}");
     let (status, _) = server.rpc("agent_run_create", json!({ "folder": folder }));
     assert_eq!(status, 429);
+    server.events(&other, 0, Duration::from_secs(60), is_completed);
 
-    // It is listed and live before its first turn.
+    // Two at the same moment both find a place in turn.
+    let (one, two) = std::thread::scope(|scope| {
+        let create = || server.rpc("agent_run_create", json!({ "folder": folder })).0;
+        let one = scope.spawn(create);
+        let two = scope.spawn(create);
+        (one.join().unwrap(), two.join().unwrap())
+    });
+    assert_eq!((one, two), (200, 200));
+
+    // It made room in its turn, and is listed as before.
     let (_, listed) = server.rpc("agent_run_list", json!({}));
     let row = listed["sessions"].as_array().unwrap().iter().find(|s| s["id"] == id.as_str()).unwrap_or_else(|| panic!("{listed}"));
-    assert_eq!(row["live"], true);
+    assert_ne!(row["live"], true);
     assert_eq!(row["status"], "idle");
 
     // A turn: events arrive in order and the turn closes.
@@ -535,6 +565,33 @@ fn an_unanswered_approval_is_denied_after_the_timeout() {
     assert_eq!(resolved["payload"]["decision"], "deny");
     assert_eq!(resolved["payload"]["by"], "timeout");
     assert!(!target.exists());
+}
+
+/// It said it was running, so a campaign never told anyone that its task
+/// waited, nor gave the question up in the end.
+#[test]
+fn a_session_that_asked_something_says_it_waits_until_it_is_answered() {
+    let dir = scratch("asks");
+    let server = start(&dir, &[]);
+    let folder = dir.join("work").join("app").canonicalize().unwrap().to_string_lossy().into_owned();
+    let (_, created) = server.rpc("agent_run_create", json!({ "folder": folder }));
+    let id = created["id"].as_str().unwrap().to_owned();
+    let (status, _) = server.rpc("agent_run_start", json!({ "id": id, "input": "ASK_ME something" }));
+    assert_eq!(status, 200);
+    let got = || server.rpc("agent_run_get", json!({ "id": id })).1;
+    wait_for("the question", Duration::from_secs(60), || got()["pendingAsks"][0].is_object());
+    let asked = got();
+    assert_eq!(asked["status"], "awaiting_answer", "{asked}");
+    let (status, body) = server.rpc(
+        "agent_run_answer_ask",
+        json!({ "id": id, "requestId": asked["pendingAsks"][0]["request_id"],
+            "results": [{ "id": "db", "selected": ["second"] }] }),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_ne!(got()["status"], "awaiting_answer");
+    let seen = server.events(&id, 0, Duration::from_secs(60), is_completed);
+    assert_eq!(seen.last().unwrap()["payload"]["stopReason"], "completed");
+    assert_eq!(got()["status"], "idle");
 }
 
 #[test]

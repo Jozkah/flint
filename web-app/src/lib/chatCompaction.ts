@@ -112,7 +112,7 @@ export function stateAfter(
  * Manual compaction from the composer (`/compact`): the open conversation
  * registers how to compact itself, and the composer asks by thread id.
  */
-type Compactor = (focus?: string) => Promise<void>
+type Compactor = (focus?: string) => Promise<string | void>
 const compactors = new Map<string, Compactor>()
 
 export function registerChatCompactor(threadId: string, fn: Compactor): () => void {
@@ -124,11 +124,13 @@ export function registerChatCompactor(threadId: string, fn: Compactor): () => vo
 
 export function requestChatCompaction(
   threadId: string,
-  focus?: string
+  focus?: string,
+  /** Told in words how it ended, as the open conversation says it. */
+  onEnd?: (outcome: string) => void
 ): boolean {
   const fn = compactors.get(threadId)
   if (!fn) return false
-  void fn(focus)
+  void fn(focus).then((outcome) => outcome && onEnd?.(outcome))
   return true
 }
 

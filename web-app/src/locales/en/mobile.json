@@ -90,6 +90,8 @@
     "openCoordinator": "Open coordinator",
     "openTask": "Open",
     "retry": "Retry",
+    "checkAgain": "Check again",
+    "accept": "Accept anyway",
     "skip": "Skip",
     "skipConfirm": "Skip this task? The campaign carries on without it.",
     "stop": "Stop",

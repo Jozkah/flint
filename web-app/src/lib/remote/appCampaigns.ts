@@ -15,6 +15,8 @@ import { RemoteRpcError } from './bridge'
 import type { RemoteCampaigns } from './campaigns'
 import type { CampaignTaskWire, CampaignWire } from './protocol'
 
+/** Time in which a check that cannot start says so. */
+const CHECK_STARTS_MS = 1_500
 const NOT_STARTED = new Set(['pending', 'blocked', 'queued'])
 
 function wire(c: Campaign, files: Record<string, CampaignTaskWire['files']> = {}): CampaignWire {
@@ -141,6 +143,16 @@ export const appCampaigns: RemoteCampaigns = {
         return apply(id, opts.acknowledged ?? [])
       case 'retry':
         return fromResult(await board.retryTask(id, need()))
+      case 'verify':
+        // A check can take minutes; the phone sees the task change while it runs.
+        return fromResult(
+          await Promise.race([
+            board.verifyAgain(id, need()),
+            new Promise<{ ok: true }>((done) => setTimeout(() => done({ ok: true }), CHECK_STARTS_MS)),
+          ])
+        )
+      case 'accept':
+        return fromResult(await board.acceptAnyway(id, need(), 'you', 'Accepted from a phone'))
       case 'skip':
         return fromResult(await board.skipTask(id, need()))
       case 'stop':

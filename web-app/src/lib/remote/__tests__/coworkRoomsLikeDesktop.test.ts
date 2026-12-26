@@ -20,6 +20,7 @@ import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useCoworkUserEdits } from '@/hooks/useCoworkUserEdits'
 import { useCoworkWorktrees } from '@/hooks/useCoworkWorktrees'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
+import { i18n } from '@/i18n/react-i18next-compat'
 import { useRoomsStore } from '@/lib/rooms/store'
 import { coworkExtras } from '../appExtrasCowork'
 import { approvalOf, todosOf } from '../details'
@@ -56,7 +57,64 @@ beforeEach(() => {
   useRoomsStore.setState({ summaries: [], runningRoomIds: [], room: null } as never)
 })
 
+describe('a Cowork transcript', () => {
+  it('names the documents sent with a question', () => {
+    const line = i18n.t('common:coworkHelpers.attached', { names: 'notes.txt, plan.md' })
+    session({ turns: [{ role: 'user', content: `Where is the key?\n\n${line}` }] })
+    expect(appSources.coworkMessages('w1')).toMatchObject([
+      {
+        text: 'Where is the key?',
+        attachments: [
+          { name: 'notes.txt', kind: 'file' },
+          { name: 'plan.md', kind: 'file' },
+        ],
+      },
+    ])
+  })
+
+  // What goes to the model is cut down and annotated; that is not the transcript.
+  it('is the one the computer shows, not what the model gets', () => {
+    const usage = { prompt_tokens: 1 }
+    session({
+      turns: [
+        { role: 'user', content: 'Write a story.' },
+        { role: 'assistant', content: 'First a file.', usage },
+        wrote('story.md'),
+        { role: 'assistant', content: 'Done.', usage },
+        { role: 'user', content: 'Go on.', hidden: true },
+        { role: 'user', content: 'Thanks.' },
+      ],
+      messages: [
+        { id: 's', role: 'user', parts: [{ type: 'text', text: 'Summary of the conversation so far' }], metadata: { compaction: {} } },
+      ],
+    })
+    const shown = appSources.coworkMessages('w1')!
+    expect(shown.map((m) => [m.role, m.text, (m.tools ?? []).length])).toEqual([
+      ['user', 'Write a story.', 0],
+      ['assistant', 'First a file.', 1],
+      ['assistant', 'Done.', 0],
+      ['user', 'Thanks.', 0],
+    ])
+    expect(new Set(shown.map((m) => m.id)).size).toBe(4)
+  })
+})
+
 describe('the files of a Cowork session', () => {
+  it.each([
+    ['without a folder', {}],
+    ['that may only review its folder', { folder: 'C:/work', access: 'review-only' }],
+  ])('opens a file made in a session %s', async (_, over) => {
+    files['C:/data/sandbox/w1/calc.py'] = 'def area(w, h): return w * h'
+    session({ ...over, turns: [{ ...wrote('calc.py'), diff: '+1 def area(w, h): return w * h' }] })
+    expect(await coworkExtras.coworkFile('w1', 'calc.py')).toMatchObject({
+      status: 'ready',
+      content: 'def area(w, h): return w * h',
+      touched: ['calc.py'],
+    })
+    files['C:/data/sandbox/w1/other.py'] = 'x'
+    expect(await coworkExtras.coworkFile('w1', 'other.py')).toMatchObject({ status: 'missing', content: '' })
+  })
+
   it('previews a page made in a session without a folder', async () => {
     files['C:/data/sandbox/w1/radar.html'] = '<h1>Radar</h1>'
     session({ turns: [wrote('radar.html')] })
@@ -159,6 +217,25 @@ describe('approvals', () => {
 })
 
 describe('a room’s transcript', () => {
+  it('says why a reply has no text, as the computer does', async () => {
+    const said = (id: string, over: object) => ({
+      type: 'message',
+      message: { id, kind: 'speech', text: '', status: 'complete', createdAt: 1, author: { kind: 'participant', participantId: 'p', name: 'Tomas' }, ...over },
+    })
+    h.room = {
+      room: { participants: [] },
+      journal: [
+        said('m1', { finishReason: 'length', usage: { inputTokens: 1, outputTokens: 8192, estimated: false } }),
+        said('m2', { kind: 'final-position' }),
+        said('m3', { text: 'Yes.' }),
+      ],
+    }
+    const [cut, none, answered] = await appSources.roomMessages('r1')
+    expect(cut.notes).toEqual([{ kind: 'stopped', text: expect.stringContaining('8192 tokens') }])
+    expect(none.notes).toEqual([{ kind: 'stopped', text: 'No text reply.' }])
+    expect(answered.notes).toBeUndefined()
+  })
+
   it('sets notes apart from speakers and says why a turn failed', async () => {
     const m = (id: string, over: object) => ({ type: 'message', message: { id, text: '', createdAt: 1, status: 'complete', kind: 'speech', ...over } })
     h.room = {

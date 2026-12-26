@@ -98,7 +98,14 @@ export const computeActivePath = (
 ): ThreadMessage[] => {
   if (!hasBranching(messages)) return messages
 
-  const roots = childrenOf(messages, null)
+  // Links that are missing, or lead out of this thread, must not cut it short.
+  const stored = new Map(messages.map((m) => [m.id, m]))
+  let linked = messages
+  for (const repair of [backfillParentIds, repairDanglingParents]) {
+    const writes = new Map(repair(linked).map((m) => [m.id, m]))
+    if (writes.size) linked = linked.map((m) => writes.get(m.id) ?? m)
+  }
+  const roots = childrenOf(linked, null)
   if (roots.length === 0) return messages
 
   const root =
@@ -110,8 +117,8 @@ export const computeActivePath = (
   const seen = new Set<string>()
   while (cur && !seen.has(cur.id)) {
     seen.add(cur.id)
-    path.push(cur)
-    cur = pickActiveChild(messages, cur)
+    path.push(stored.get(cur.id) ?? cur)
+    cur = pickActiveChild(linked, cur)
   }
   return path
 }
@@ -135,6 +142,20 @@ export const withActiveChild = (
 })
 
 /**
+ * The message `reply` answers, made to show it, when it still shows an earlier
+ * version. One that names no version shows the newest, so nothing is to do.
+ */
+export const showingReply = (
+  messages: ThreadMessage[],
+  reply: ThreadMessage
+): ThreadMessage | undefined => {
+  const parentId = getParentId(reply)
+  const parent = messages.find((m) => m.id === parentId)
+  const shown = parent && getActiveChildId(parent)
+  return shown && shown !== reply.id ? withActiveChild(parent, reply.id) : undefined
+}
+
+/**
  * Link a new user turn into the branch on screen, and say which message its
  * reply hangs off of. Every way of sending goes through this: a turn added
  * without the link in a branched thread is on no path, so it and its reply
@@ -154,13 +175,24 @@ export const planUserTurn = (
 }
 
 /**
- * Assign `parentId` along a linear path so the tree is well-formed before the
- * first fork. Returns only the messages that need a write (empty if already
- * branched). `path` must be in conversation order.
+ * Link the messages that have no `parentId` yet, each to the one before it, so
+ * the tree is well-formed before the first fork. Mostly that is the whole
+ * thread; a reply saved while it streams is linked already, and what follows
+ * it. Returns only the messages that need a write. A reply left out between
+ * linked messages is damage: see `repairDetachedAssistants`.
  */
-export const backfillParentIds = (path: ThreadMessage[]): ThreadMessage[] => {
-  if (path.some((m) => meta(m).parentId !== undefined)) return []
-  return path.map((m, i) => withParentId(m, i === 0 ? null : path[i - 1].id))
+export const backfillParentIds = (
+  messages: ThreadMessage[]
+): ThreadMessage[] => {
+  if (messages.every((m) => rawParent(m) !== undefined)) return []
+  const ordered = [...messages].sort(byCreatedAt)
+  const linked = ordered.findIndex((m) => rawParent(m) !== undefined)
+  return ordered.flatMap((m, i) => {
+    const start = linked === -1 || i < linked
+    if (rawParent(m) !== undefined) return []
+    if (!start && m.role !== ChatCompletionRole.User) return []
+    return [withParentId(m, i === 0 ? null : ordered[i - 1].id)]
+  })
 }
 
 /**
@@ -333,6 +365,13 @@ export const repairDanglingParents = (
     if (active === undefined || !present.has(active)) {
       writes.set(previous.id, withActiveChild(current(previous), m.id))
     }
+    // While the reply was out of the conversation, the next question was linked
+    // to the question before it.
+    if (m.role !== ChatCompletionRole.Assistant || previous.role !== ChatCompletionRole.User) return
+    const next = ordered
+      .slice(i + 1)
+      .find((c) => c.role === ChatCompletionRole.User && rawParent(current(c)) === previous.id)
+    if (next) writes.set(next.id, withParentId(current(next), m.id))
   })
 
   return [...writes.values()]

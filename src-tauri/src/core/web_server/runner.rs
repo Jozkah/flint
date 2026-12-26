@@ -199,6 +199,8 @@ struct Feed {
     model: String,
     access: &'static str,
     turns: u32,
+    /// When something last happened here.
+    touched: Instant,
     /// The seq a client subscribes after to see the turn in flight from its
     /// first event (what `agent_run_start` returned as `after`).
     turn_after: u64,
@@ -210,6 +212,19 @@ struct Feed {
     last_reply: String,
     /// How the last turn ended, for a host that drives sessions itself.
     last_turn: Option<TurnEnd>,
+}
+
+impl Feed {
+    /// A turn's status by what it waits for, if anything. A campaign reads it
+    /// to say whom a task waits for, and to give up on an answer in the end.
+    fn status_of_turn(&mut self) -> &'static str {
+        self.status = match (self.pending.is_empty(), self.asks.is_empty()) {
+            (false, _) => "awaiting_approval",
+            (true, false) => "awaiting_answer",
+            (true, true) => "running",
+        };
+        self.status
+    }
 }
 
 /// How a session's last turn ended.
@@ -252,6 +267,7 @@ impl Shared {
                 model: model.to_owned(),
                 access,
                 turns: 0,
+                touched: Instant::now(),
                 turn_after: 0,
                 tokens: 0,
                 steps: 0,
@@ -268,6 +284,7 @@ impl Shared {
     fn publish(&self, kind: &str, payload: Value) -> u64 {
         let mut feed = self.feed.lock().unwrap();
         feed.seq += 1;
+        feed.touched = Instant::now();
         let seq = feed.seq;
         let frame: Arc<str> = json!({
             "seq": seq,
@@ -332,6 +349,15 @@ enum Cmd {
 struct Live {
     tx: mpsc::Sender<Cmd>,
     shared: Arc<Shared>,
+    /// A campaign drives it, so it keeps its place between turns.
+    driven: bool,
+}
+
+impl Live {
+    /// Nothing is lost when it leaves memory: no turn, no question, no driver.
+    fn can_rest(&self) -> bool {
+        !self.driven && self.shared.with(|f| f.status == "idle" && f.pending.is_empty() && f.asks.is_empty())
+    }
 }
 
 /// The agent's own state for one session.
@@ -440,6 +466,37 @@ impl Runner {
     /// Live sessions' count, for the probe.
     pub fn live_count(&self) -> usize {
         self.live.lock().unwrap().len()
+    }
+
+    /// The live sessions that cannot give up their place: at work, waiting for
+    /// an answer, or a campaign's.
+    pub fn held_count(&self) -> usize {
+        self.live.lock().unwrap().values().filter(|live| !live.can_rest()).count()
+    }
+
+    /// A place for one more session. With all of them taken, the idle session
+    /// unused for longest leaves memory early (see [`IDLE_EVICT`]), one that a
+    /// page shows only when there is no other.
+    async fn make_room(&self) -> Result<(), Fail> {
+        let max = self.options.max_sessions as usize;
+        for _ in 0..=max {
+            if self.live_count() < max {
+                return Ok(());
+            }
+            let resting = {
+                let map = self.live.lock().unwrap();
+                map.iter()
+                    .filter(|(_, live)| live.can_rest())
+                    .min_by_key(|(_, live)| (live.shared.tail.receiver_count() > 0, live.shared.with(|f| f.touched)))
+                    .map(|(id, live)| (id.clone(), live.clone()))
+            };
+            let Some((id, live)) = resting else { break };
+            // Refused when a turn began meanwhile; the next round looks again.
+            if self.send(&live, |reply| Cmd::Close { reply }).await.is_ok() {
+                remove_own_live(self, &id, &live.shared);
+            }
+        }
+        Err(fail(429, format!("this server runs at most {max} sessions at once")))
     }
 
     // ---- stream -----------------------------------------------------------
@@ -848,12 +905,7 @@ impl Runner {
                 ));
             }
         }
-        if self.live_count() >= self.options.max_sessions as usize {
-            return Err(fail(
-                429,
-                format!("this server runs at most {} sessions at once", self.options.max_sessions),
-            ));
-        }
+        self.make_room().await?;
         let id = uuid::Uuid::new_v4().to_string();
         let mut metadata = json!({
             "source": "runner",
@@ -913,7 +965,11 @@ impl Runner {
         };
         // A refusal here (the session cap, a stub that cannot be written)
         // must not leave the checkout and its branch behind.
-        let info = match self.write_stub(&session).and_then(|()| self.admit(session)) {
+        let admitted = match self.write_stub(&session) {
+            Ok(()) => self.admit(session).await,
+            Err(error) => Err(error),
+        };
+        let info = match admitted {
             Ok(info) => info,
             Err(error) => {
                 if let Some(record) = worktree {
@@ -1033,25 +1089,27 @@ impl Runner {
     }
 
     /// Put a built session live: its feed, its actor.
-    fn admit(self: &Arc<Self>, session: Session) -> Result<Value, Fail> {
+    async fn admit(self: &Arc<Self>, session: Session) -> Result<Value, Fail> {
         let id = session.id.clone();
         let shared = Arc::new(Shared::new(&session.agent.model, access_name(session.mode)));
         let (tx, rx) = mpsc::channel(32);
-        let live = Arc::new(Live { tx: tx.clone(), shared: shared.clone() });
-        {
-            let mut map = self.live.lock().unwrap();
-            // Two resumes of one stored session can race; the second must not
-            // replace the first's live entry with a second actor.
-            if map.contains_key(&id) {
-                return Err(fail(409, "that session is already live"));
+        let driven = session.metadata.get("campaign").is_some_and(|c| !c.is_null());
+        let live = Arc::new(Live { tx: tx.clone(), shared: shared.clone(), driven });
+        loop {
+            {
+                let mut map = self.live.lock().unwrap();
+                // Two resumes of one stored session can race; the second must not
+                // replace the first's live entry with a second actor.
+                if map.contains_key(&id) {
+                    return Err(fail(409, "that session is already live"));
+                }
+                if map.len() < self.options.max_sessions as usize {
+                    map.insert(id.clone(), live);
+                    break;
+                }
             }
-            if map.len() >= self.options.max_sessions as usize {
-                return Err(fail(
-                    429,
-                    format!("this server runs at most {} sessions at once", self.options.max_sessions),
-                ));
-            }
-            map.insert(id.clone(), live);
+            // One that started at the same moment took the place made for this.
+            self.make_room().await?;
         }
         let info = json!({
             "id": id,
@@ -1095,12 +1153,7 @@ impl Runner {
         let history = rebuild_wire_history(&messages);
         let model = thread.pointer("/model/id").and_then(Value::as_str).map(str::to_owned);
         let title = thread.get("title").and_then(Value::as_str).unwrap_or_default().to_owned();
-        if self.live_count() >= self.options.max_sessions as usize {
-            return Err(fail(
-                429,
-                format!("this server runs at most {} sessions at once", self.options.max_sessions),
-            ));
-        }
+        self.make_room().await?;
         if meta.get("worktreeDiscarded").and_then(Value::as_bool) == Some(true) {
             return Err(fail(409, "this session's worktree was discarded; start a new session"));
         }
@@ -1125,7 +1178,7 @@ impl Runner {
         let session = self
             .build_session(&folder, model, mode, id, history, meta, title, record, coordinator)
             .await?;
-        if let Err(refused) = self.admit(session) {
+        if let Err(refused) = self.admit(session).await {
             // Another resume got there first: use its live session.
             return self.get(id).ok_or(refused);
         }
@@ -1195,12 +1248,7 @@ impl Runner {
     /// A session for one campaign task (or resolver): live, confined, with its
     /// worktree under the server's own folder. The turn is started separately.
     pub async fn open_task_session(self: &Arc<Self>, spec: TaskSessionSpec) -> Result<TaskSession, Fail> {
-        if self.live_count() >= self.options.max_sessions as usize {
-            return Err(fail(
-                429,
-                format!("this server runs at most {} sessions at once", self.options.max_sessions),
-            ));
-        }
+        self.make_room().await?;
         let id = spec.id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let title: String = spec.title.chars().filter(|c| !c.is_control()).take(MAX_TITLE).collect();
         let (record, created) = match spec.worktree {
@@ -1252,7 +1300,11 @@ impl Runner {
                 return Err(error);
             }
         };
-        if let Err(error) = self.write_stub(&session).and_then(|()| self.admit(session).map(|_| ())) {
+        let admitted = match self.write_stub(&session) {
+            Ok(()) => self.admit(session).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = admitted {
             if created {
                 if let Ok(owned) = wt::owned_root(&self.data_folder) {
                     let _ = worktree::discard_owned(&record, &owned, true);
@@ -1860,14 +1912,8 @@ impl SessionActor {
                             "approval.resolved",
                             json!({ "requestId": request_id, "decision": word, "by": by }),
                         );
-                        let waiting = self.shared.with(|f| {
-                            f.pending.retain(|p| p["request_id"] != json!(request_id));
-                            f.pending.len()
-                        });
-                        if waiting == 0 && self.active.is_some() {
-                            self.shared.with(|f| f.status = "running");
-                            self.ping("running");
-                        }
+                        self.shared.with(|f| f.pending.retain(|p| p["request_id"] != json!(request_id)));
+                        self.answered();
                         Ok(json!({}))
                     }
                 }
@@ -1877,6 +1923,17 @@ impl SessionActor {
             let _ = reply.send(answer);
         }
         Flow::Continue
+    }
+
+    /// Something the turn waited for was answered: it goes on, unless it waits
+    /// for something else as well.
+    fn answered(&self) {
+        if self.active.is_some() {
+            let (before, now) = self.shared.with(|f| (f.status, f.status_of_turn()));
+            if now != before {
+                self.ping(now);
+            }
+        }
     }
 
     async fn on_answer_ask(&mut self, request_id: String, results: Vec<crate::core::agent::interaction::QuestionResult>, reply: Reply) -> Flow {
@@ -1891,6 +1948,7 @@ impl SessionActor {
                         self.ask_requests.remove(&request_id);
                         self.shared.with(|f| f.asks.retain(|a| a["request_id"] != json!(request_id)));
                         self.shared.publish("ask.answered", json!({ "requestId": request_id }));
+                        self.answered();
                         Ok(json!({}))
                     }
                 },
@@ -2110,7 +2168,7 @@ impl SessionActor {
                         }
                         self.shared.with(|f| {
                             f.pending.push(scrub(wire));
-                            f.status = "awaiting_approval";
+                            f.status_of_turn();
                         });
                         self.runner.bus.publish(
                             "agent-approval-pending",
@@ -2139,12 +2197,16 @@ impl SessionActor {
                     StreamEvent::AskRequest { request_id, request, .. } => {
                         self.ask_requests.insert(request_id.clone(), request.clone());
                         let wire = serde_json::to_value(&event).unwrap_or(Value::Null);
-                        self.shared.with(|f| f.asks.push(scrub(wire)));
-                        self.ping("awaiting_answer");
+                        let status = self.shared.with(|f| {
+                            f.asks.push(scrub(wire));
+                            f.status_of_turn()
+                        });
+                        self.ping(status);
                     }
                     StreamEvent::AskResolved { request_id } => {
                         self.ask_requests.remove(request_id);
                         self.shared.with(|f| f.asks.retain(|a| a["request_id"] != json!(request_id)));
+                        self.answered();
                     }
                     StreamEvent::TurnUsage { usage, .. } => {
                         let used = usage
@@ -2495,7 +2557,7 @@ fn x() {}
                 }
             }
         });
-        let live = Arc::new(Live { tx, shared: Arc::new(Shared::new("m", "ask")) });
+        let live = Arc::new(Live { tx, shared: Arc::new(Shared::new("m", "ask")), driven: false });
         runner.live.lock().unwrap().insert("mine".into(), live);
         let caller = Caller::digest("t", "10.0.0.1".parse().unwrap());
         for (decision, scope) in [("allow_always", json!({"type": "run"})), ("defer", Value::Null)] {

@@ -104,6 +104,14 @@ describe('chat compaction kept with the thread', () => {
     off()
     expect(requestChatCompaction('t3')).toBe(false)
   })
+
+  it('tells whoever asked from elsewhere how it ended', async () => {
+    const off = registerChatCompactor('t3', async () => 'Nothing to compact yet.')
+    const ended = vi.fn()
+    requestChatCompaction('t3', undefined, ended)
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledExactlyOnceWith('Nothing to compact yet.'))
+    off()
+  })
 })
 
 describe('room compaction settings per participant', () => {

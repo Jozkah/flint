@@ -129,6 +129,25 @@ export async function recordUserMessages(
     : canResumeOnMessage(room, ctx.now())
 }
 
+/** Keep the user's pick for the next turn in a room at rest, which goes on if it waited for it. */
+export async function pickNext(
+  ctx: Pick<ControllerContext, 'persistence' | 'enqueue' | 'saveRoom' | 'launch'>,
+  roomId: string,
+  participantId: string
+): Promise<void> {
+  let continueRoom = false
+  await ctx.enqueue(roomId, async () => {
+    const { room } = await ctx.persistence().getRoom(roomId)
+    const target = activeParticipants(room).find((p) => p.id === participantId)
+    if (!target) {
+      throw roomError('invalid_room', 'That participant cannot speak now.')
+    }
+    await ctx.saveRoom({ ...room, nextSpeakerId: participantId })
+    continueRoom = room.mode === 'user-selected' && room.status === 'awaiting-user'
+  })
+  if (continueRoom) void ctx.launch(roomId, { kind: 'discuss' })
+}
+
 /** Run control: start, pause, stop, messages and engine commands. */
 export function runCommands(
   ctx: ControllerContext
@@ -225,23 +244,7 @@ export function runCommands(
           s.override = participantId
           return
         }
-        let continueRoom = false
-        await enqueue(roomId, async () => {
-          const { room } = await persistence().getRoom(roomId)
-          const target = activeParticipants(room).find(
-            (p) => p.id === participantId
-          )
-          if (!target) {
-            throw roomError(
-              'invalid_room',
-              'That participant cannot speak now.'
-            )
-          }
-          await saveRoom({ ...room, nextSpeakerId: participantId })
-          continueRoom =
-            room.mode === 'user-selected' && room.status === 'awaiting-user'
-        })
-        if (continueRoom) void launch(roomId, { kind: 'discuss' })
+        await pickNext(ctx, roomId, participantId)
       }),
 
     sendUserMessage: (roomId, text, to) =>

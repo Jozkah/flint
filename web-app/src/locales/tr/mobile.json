@@ -1396,6 +1396,8 @@
     "openCoordinator": "Koordinatörü aç",
     "openTask": "Aç",
     "retry": "Yeniden dene",
+    "checkAgain": "Yeniden kontrol et",
+    "accept": "Yine de kabul et",
     "skip": "Atla",
     "skipConfirm": "Bu görev atlansın mı? Kampanya onsuz devam eder.",
     "stop": "Durdur",

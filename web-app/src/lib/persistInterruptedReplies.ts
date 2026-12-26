@@ -11,9 +11,10 @@ import { getServiceHub } from '@/hooks/useServiceHub'
 import { cancelPendingMessageWrites } from '@/lib/messageWriteQueue'
 import { uiMessageHasMeaningfulContent } from '@/lib/messages'
 import { planReplyResume } from '@/lib/chat/turnRecovery'
-import { getParentId, planContinuation } from '@/lib/message-branching'
+import { getParentId, planContinuation, showingReply } from '@/lib/message-branching'
 import {
   buildAssistantThreadMessage,
+  linkIn,
   resolveAssistantParentIn,
 } from '@/lib/assistantReply'
 import { redactText } from '@/lib/redactToolOutput'
@@ -90,7 +91,7 @@ async function persistOne(threadId: string, { chat, data }: ChatSession) {
     saved,
     message.id,
     data.turn.continues.current,
-    data.turn.replyParent.current ??
+    linkIn(saved, data.turn.replyParent.current) ??
       resolveAssistantParentIn(saved, activeRootId, undefined)
   )
   const existing = saved.find((m) => m.id === message.id)
@@ -119,6 +120,11 @@ async function persistOne(threadId: string, { chat, data }: ChatSession) {
   } else {
     written = (await messages.createMessage(built)) ?? built
   }
+  const question = showingReply(saved, built)
+  if (question) {
+    cancelPendingMessageWrites(threadId, question.id)
+    await messages.modifyMessage(question)
+  }
   if (continuation.deletePartialId) {
     cancelPendingMessageWrites(threadId, continuation.deletePartialId)
     await messages.deleteMessage(threadId, continuation.deletePartialId)
@@ -131,6 +137,7 @@ async function persistOne(threadId: string, { chat, data }: ChatSession) {
     const next = list.some((m) => m.id === written.id)
       ? list.map((m) => (m.id === written.id ? written : m))
       : [...list, written]
+    if (question) next[next.findIndex((m) => m.id === question.id)] = question
     return { messages: { ...state.messages, [threadId]: next } }
   })
 }
@@ -205,7 +212,7 @@ async function checkpointOne(threadId: string, { chat, data }: ChatSession) {
       saved,
       message.id,
       undefined,
-      data.turn.replyParent.current ??
+      linkIn(saved, data.turn.replyParent.current) ??
         resolveAssistantParentIn(saved, activeRootId, undefined)
     ).parentId
 
@@ -228,6 +235,9 @@ async function checkpointOne(threadId: string, { chat, data }: ChatSession) {
   // Same path onFinish takes, so its final save replaces this one in place.
   if (existing) useMessages.getState().updateMessage(built)
   else await useMessages.getState().addMessage(built)
+  // It is the version to show from now on, also when the app dies here.
+  const question = showingReply(useMessages.getState().getMessages(threadId), built)
+  if (question) useMessages.getState().updateMessage(question)
 }
 
 /**

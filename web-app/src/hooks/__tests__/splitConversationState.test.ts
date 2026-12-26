@@ -345,7 +345,7 @@ describe('model per conversation', () => {
     expect(gone.selectedModel?.id).toBe('global-model')
   })
 
-  it('lets a transport send with a pane’s model, and go back to the global one', () => {
+  it('a transport sends with its thread’s model, or with what a pane says', () => {
     const transport = new CustomChatTransport(undefined, 'thread-b')
     const selection = () =>
       (
@@ -354,13 +354,13 @@ describe('model per conversation', () => {
         }
       ).getModelSelection()
 
-    expect(selection().selectedModel?.id).toBe('global-model')
-    transport.setModelSelectionResolver(() =>
-      resolveThreadModelSelection('thread-b')
-    )
     expect(selection().selectedModel?.id).toBe('model-b')
+    transport.setModelSelectionResolver(() =>
+      resolveThreadModelSelection('thread-a')
+    )
+    expect(selection().selectedModel?.id).toBe('model-a')
     transport.setModelSelectionResolver(undefined)
-    expect(selection().selectedModel?.id).toBe('global-model')
+    expect(selection().selectedModel?.id).toBe('model-b')
   })
 
   it('records a model on the named thread, not the current one', () => {

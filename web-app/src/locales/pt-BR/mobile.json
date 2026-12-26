@@ -1414,6 +1414,8 @@
     "openCoordinator": "Abrir coordenador",
     "openTask": "Abrir",
     "retry": "Tentar de novo",
+    "checkAgain": "Verificar de novo",
+    "accept": "Aceitar mesmo assim",
     "skip": "Pular",
     "skipConfirm": "Pular esta tarefa? A campanha continua sem ela.",
     "stop": "Parar",

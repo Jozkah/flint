@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { fitWithin, downscaleImage } from '../ui/downscale'
-import { attachments, addDeskFile, addFiles, outgoing, insertIntoComposer } from '../state/attachments'
+import { MAX_FILES, attachments, addDeskFile, addFiles, outgoing, insertIntoComposer } from '../state/attachments'
 import { Composer } from '../shell/Composer'
 import { resetApp, useFixtures } from './helpers'
 import { sendMessage } from '../state/app'
@@ -65,6 +65,44 @@ describe('uploads', () => {
   it('files on the computer go as @ references', () => {
     addDeskFile('cowork:w1', 'src/app.ts')
     expect(outgoing('cowork:w1')).toMatchObject({ ok: true, uploadIds: [], refs: ['@src/app.ts'] })
+  })
+})
+
+describe('pasting', () => {
+  const paste = (data: { files?: File[]; text?: string }) =>
+    fireEvent.paste(screen.getByLabelText('Message'), { clipboardData: { files: data.files ?? [], getData: () => data.text ?? '' } })
+  const chips = () => (attachments.get().by['chat:c1'] ?? []).map((a) => a.name)
+
+  beforeEach(() => {
+    const client = useFixtures()
+    ;(client as unknown as { upload: unknown }).upload = vi.fn(async (f: File) => ({ uploadId: 'u', name: f.name, size: f.size, mime: f.type }))
+    render(<Composer placeholder="Ask" onSend={vi.fn()} plus={{ for: 'chat', id: 'c1' }} />)
+  })
+
+  it.each([
+    ['too many characters', 'word '.repeat(20_001)],
+    ['too many bytes', '語'.repeat(90_000)],
+  ])('attaches a text with %s for one message', async (_, text) => {
+    expect(paste({ text })).toBe(false)
+    await waitFor(() => expect(chips()).toEqual(['pasted-text-1.txt']))
+  })
+
+  it('attaches a picture', async () => {
+    expect(paste({ files: [new File(['x'], 'shot.png', { type: 'image/png' })] })).toBe(false)
+    await waitFor(() => expect(chips()).toEqual(['shot.png']))
+  })
+
+  it('leaves other text to the box', () => {
+    expect(paste({ text: 'a few words' })).toBe(true)
+    expect(chips()).toEqual([])
+  })
+
+  // Neither attached nor in the box, it was gone.
+  it('leaves a long text to the box when no more files fit', async () => {
+    paste({ files: Array.from({ length: MAX_FILES }, (_, i) => new File(['x'], `${i}.txt`, { type: 'text/plain' })) })
+    await waitFor(() => expect(chips()).toHaveLength(MAX_FILES))
+    expect(paste({ text: 'word '.repeat(20_001) })).toBe(true)
+    expect(chips()).toHaveLength(MAX_FILES)
   })
 })
 

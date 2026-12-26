@@ -68,6 +68,16 @@ function TaskRow({ task, all, run }: { task: CampaignTaskWire; all: CampaignWire
             {t('campaigns.retry')}
           </button>
         )}
+        {can.accept && (
+          <button type="button" className="btn sm pri" onClick={() => run('verify', task.id, t('campaigns.word.checking'))}>
+            {t('campaigns.checkAgain')}
+          </button>
+        )}
+        {can.accept && (
+          <button type="button" className="btn sm" onClick={() => run('accept', task.id, t('campaigns.word.ready'))}>
+            {t('campaigns.accept')}
+          </button>
+        )}
         {can.skip && (
           <button
             type="button"

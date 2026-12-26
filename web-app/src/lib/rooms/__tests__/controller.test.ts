@@ -623,6 +623,30 @@ describe('room controller', () => {
     expect(persistence.rooms.get(room.id)!.status).toBe('awaiting-user')
   })
 
+  // The run had already asked for a pick: this one was left behind, nobody spoke,
+  // and it took the floor in the next run from the participant chosen then.
+  it('selectNext while a run is ending lets the chosen one speak next', async () => {
+    const { fn, calls } = scriptedStream(() => ({ text: uniqueText() }))
+    const { ctl, persistence } = setup(fn)
+    const room = await createDefault(ctl, { mode: 'user-selected', limits: { maxTurns: 5 } })
+    const saveRoom = persistence.saveRoom.bind(persistence)
+    let picked = false
+    vi.spyOn(persistence, 'saveRoom').mockImplementation(async (r) => {
+      if (r.status === 'awaiting-user' && !picked) {
+        picked = true
+        await ctl.selectNext(room.id, room.participants[1].id)
+      }
+      return saveRoom(r)
+    })
+    await ctl.start(room.id)
+    await vi.waitFor(() => expect(calls.map(speakerOf)).toEqual(['Bob']))
+    await ctl.whenIdle(room.id)
+    await ctl.selectNext(room.id, room.participants[0].id)
+    await ctl.whenIdle(room.id)
+    expect(calls.map(speakerOf)).toEqual(['Bob', 'Alice'])
+    expect(persistence.rooms.get(room.id)!.status).toBe('awaiting-user')
+  })
+
   it('sendUserMessage parses a leading address', async () => {
     const { ctl, persistence } = setup(scriptedStream(() => ({ text: 'x' })).fn)
     const room = await createDefault(ctl)

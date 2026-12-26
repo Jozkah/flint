@@ -36,6 +36,16 @@ fn bytes_decide_the_type() {
 }
 
 #[test]
+fn text_in_an_older_encoding_is_text() {
+    // "Zoë öffnet um 8" as a spreadsheet writes it in Windows-1252.
+    let csv = b"name;note\r\nZo\xeb;\xf6ffnet um 8\r\n";
+    assert_eq!(decide_mime("text/csv", "list.csv", csv).unwrap(), "text/csv");
+    assert_eq!(decide_mime("", "list.txt", csv).unwrap(), "text/plain");
+    // Bytes no text has, whatever it is called.
+    assert!(decide_mime("text/plain", "a.txt", b"\x93\x01\x02\xfe\x07\xff").is_err());
+}
+
+#[test]
 fn uploads_are_sized_ordered_and_owned() {
     let dir = tempfile::tempdir().unwrap();
     let now = Instant::now();
@@ -112,6 +122,51 @@ fn too_many_pending_uploads_are_refused() {
     }
     assert_eq!(b.start(dir.path(), "d", "a.txt", 1, "text/plain", 25, now), Err(UploadError::TooMany));
     assert!(b.start(dir.path(), "other", "a.txt", 1, "text/plain", 25, now).is_ok());
+}
+
+/// One finished upload of `size` bytes, taken for its message when `sent`.
+fn upload(b: &mut UploadBook, dir: &std::path::Path, size: u64, sent: bool, now: Instant) -> Upload {
+    let mb = (size / (1024 * 1024)) as u32 + 1;
+    let u = b.start(dir, "d", "a.txt", size, "text/plain", mb, now).unwrap();
+    b.wrote(&u.id, size as usize, now);
+    b.finish("d", &u.id, b"hi").unwrap();
+    if sent {
+        assert_eq!(b.take("d", std::slice::from_ref(&u.id)).len(), 1);
+    }
+    u
+}
+
+#[test]
+fn files_that_were_sent_do_not_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let mut b = UploadBook::default();
+    let first = upload(&mut b, dir.path(), 2, true, now);
+    for _ in 0..MAX_PENDING_PER_DEVICE {
+        upload(&mut b, dir.path(), 2, true, now);
+    }
+    for _ in 0..MAX_PENDING_PER_DEVICE {
+        upload(&mut b, dir.path(), 2, false, now);
+    }
+    assert_eq!(b.start(dir.path(), "d", "a.txt", 1, "text/plain", 25, now), Err(UploadError::TooMany));
+    // A send that is tried again still finds its file.
+    assert_eq!(b.take("d", std::slice::from_ref(&first.id)).len(), 1);
+}
+
+#[test]
+fn the_oldest_sent_files_make_room_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let t0 = Instant::now();
+    let mut b = UploadBook::default();
+    let third = MAX_PENDING_BYTES / 3;
+    let old = upload(&mut b, dir.path(), third, true, t0);
+    let newer = upload(&mut b, dir.path(), third, true, t0 + Duration::from_secs(1));
+    let waiting = upload(&mut b, dir.path(), third, false, t0);
+    let next = upload(&mut b, dir.path(), third, false, t0 + Duration::from_secs(2));
+    assert!(b.get("d", &old.id).is_none());
+    for kept in [&newer, &waiting, &next] {
+        assert!(b.get("d", &kept.id).is_some());
+    }
 }
 
 #[test]

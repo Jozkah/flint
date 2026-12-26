@@ -1380,6 +1380,8 @@
     "openCoordinator": "코디네이터 열기",
     "openTask": "열기",
     "retry": "다시 시도",
+    "checkAgain": "다시 확인",
+    "accept": "그대로 수락",
     "skip": "건너뛰기",
     "skipConfirm": "이 작업을 건너뛸까요? 캠페인은 이 작업 없이 계속됩니다.",
     "stop": "중지",

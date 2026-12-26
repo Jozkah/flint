@@ -1380,6 +1380,8 @@
     "openCoordinator": "Buka koordinator",
     "openTask": "Buka",
     "retry": "Coba lagi",
+    "checkAgain": "Periksa lagi",
+    "accept": "Terima saja",
     "skip": "Lewati",
     "skipConfirm": "Lewati tugas ini? Campaign berlanjut tanpanya.",
     "stop": "Hentikan",

@@ -31,7 +31,7 @@ export function ConversationErrorNotice({
   contextBannerMessage: string | undefined
   compacting: boolean
   selectedProvider: string
-  handleCompact: (opts?: { thenGoOn?: boolean }) => Promise<void>
+  handleCompact: (opts?: { thenGoOn?: boolean }) => Promise<unknown>
   handleContextSizeIncrease: () => void | Promise<void>
   handleRegenerate: (messageId?: string) => void
   /** Go on with the reply the failure broke off, or ask for one. */
