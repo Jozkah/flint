@@ -81,6 +81,7 @@ import { withoutSilentTurns } from '@/lib/model/silentTurns'
 import { boundToChat, thinkingBesideTools } from '@/lib/model/thinkingBesideTools'
 import { plainTools } from '@/lib/model/plainTools'
 import { endsWithoutAWord } from '@/lib/model/unendedReplies'
+import { withoutEmptyThinking } from '@/lib/model/emptyThinking'
 import {
   pastCallsNeedTools,
   toolsStayInView,
@@ -694,6 +695,7 @@ export class ModelFactory {
         endsWithoutAWord(),
         // A call the server could not make sense of otherwise ends the work.
         ...(readsItsCalls(provider) ? [] : [textToolCallMiddleware()]),
+        ...(provider.provider === 'llamacpp' ? [withoutEmptyThinking()] : []),
       ],
     })
   }

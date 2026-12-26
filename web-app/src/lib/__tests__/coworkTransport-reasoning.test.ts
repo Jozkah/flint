@@ -122,6 +122,16 @@ describe('Cowork request reasoning', () => {
     expect(params.thinking_budget_tokens).toBe(6554)
   })
 
+  it('llama.cpp: thinking off beats a level that is still stored', async () => {
+    provide('llamacpp', {
+      id: 'qwen',
+      settings: { reasoning: setting('off'), thinking_budget_tokens: setting('high') },
+    })
+    const { params } = await send('llamacpp', 'qwen')
+    expect(params.thinking_budget_tokens).toBe(0)
+    expect(params.chat_template_kwargs).toEqual({ enable_thinking: false })
+  })
+
   it('sends no token budget to a provider that does not take one', async () => {
     provide('openai', {
       id: 'gpt-5',

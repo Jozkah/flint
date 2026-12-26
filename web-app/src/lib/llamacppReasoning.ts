@@ -47,6 +47,12 @@ export async function resolveThinkingBudgetTokens(
 
 type ChatTemplateKwargs = Record<string, boolean | number | string>
 
+export type LlamacppReasoningParams = {
+  chat_template_kwargs?: ChatTemplateKwargs
+  thinking_budget_tokens?: number
+  reasoning_budget_message?: string
+}
+
 /**
  * Build the per-request `chat_template_kwargs` for llama-server's chat
  * completions endpoint, merging the reasoning toggle with any user-set
@@ -58,12 +64,19 @@ type ChatTemplateKwargs = Record<string, boolean | number | string>
  * omits `enable_thinking` so the server falls back to its --reasoning-budget
  * default; `enable_thinking` from the reasoning control always wins over a
  * user-supplied value. The function is a no-op for non-llamacpp providers.
+ *
+ * Off also sends a thinking budget of zero. Some models think whatever their
+ * template is told (LFM2.5's has no `enable_thinking` at all), and only the
+ * budget stops those: llama-server closes the thinking block as soon as it
+ * opens. Where the template did switch thinking off no block opens, and the
+ * budget has nothing to do. The empty message keeps the server's "budget used
+ * up" note out of a block nobody asked for.
  */
 export function buildLlamacppReasoningParams(
   providerName: string | null | undefined,
   reasoning: 'auto' | 'on' | 'off' | undefined,
   userKwargs?: ChatTemplateKwargs | null
-): { chat_template_kwargs?: ChatTemplateKwargs } {
+): LlamacppReasoningParams {
   if (providerName !== 'llamacpp') return {}
   const kwargs: ChatTemplateKwargs = {}
   if (userKwargs && typeof userKwargs === 'object') {
@@ -79,5 +92,12 @@ export function buildLlamacppReasoningParams(
     kwargs.enable_thinking = reasoning === 'on'
   }
   if (Object.keys(kwargs).length === 0) return {}
+  if (reasoning === 'off') {
+    return {
+      chat_template_kwargs: kwargs,
+      thinking_budget_tokens: 0,
+      reasoning_budget_message: '',
+    }
+  }
   return { chat_template_kwargs: kwargs }
 }

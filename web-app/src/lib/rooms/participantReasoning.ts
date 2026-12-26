@@ -152,7 +152,7 @@ export function withParticipantReasoning(
 /**
  * Build one turn's reasoning fields.
  *
- * - llama.cpp: `chat_template_kwargs.enable_thinking` for On/Off, and the
+ * - llama.cpp: `buildLlamacppReasoningParams` for On/Off, and the
  *   Thinking Budget resolved against the live context size, then clamped
  *   against this turn's output cap -- the same rules chat applies.
  * - openai / anthropic / google / gemini: native `providerOptions`.
@@ -178,7 +178,8 @@ export async function buildParticipantReasoningRequest(
   const params: Record<string, unknown> = {
     ...buildLlamacppReasoningParams(providerId, applicable.mode),
   }
-  if (providerId === 'llamacpp') {
+  // Off already sends a budget of zero, which a stored level must not raise.
+  if (providerId === 'llamacpp' && applicable.mode !== 'off') {
     const budget = await resolveThinkingBudgetTokens(resolved, modelId)
     if (budget !== undefined) {
       params.thinking_budget_tokens = clampThinkingBudget(

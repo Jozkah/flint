@@ -6,6 +6,7 @@
  * a model. `generateServerDescription` is the one call that reaches a model,
  * through the hidden utility agent: no tools, nothing shown, always recorded.
  */
+import { buildLlamacppReasoningParams } from '@/lib/llamacppReasoning'
 import type { MCPServerConfig, MCPServers } from '@/hooks/useMCPServers'
 import type { MCPTool } from '@/types/completion'
 import { runUtilityAgent } from './utilityAgents'
@@ -189,7 +190,7 @@ export async function generateServerDescription(
   if (!provider) throw new Error(`Provider not found: ${providerName}`)
   const params: Record<string, unknown> = {}
   if (providerName === 'llamacpp') {
-    params.chat_template_kwargs = { enable_thinking: false }
+    Object.assign(params, buildLlamacppReasoningParams('llamacpp', 'off'))
     params.id_slot = BACKGROUND_SLOT_ID
   }
   const model = await ModelFactory.createModel(modelId, provider, params)
