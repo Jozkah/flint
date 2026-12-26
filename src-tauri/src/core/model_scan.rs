@@ -83,11 +83,41 @@ fn is_gguf(path: &Path) -> bool {
         && &magic == b"GGUF"
 }
 
-/// Skip multimodal projectors (they are not models) and every shard but the
-/// first of a split model, which is the file llama.cpp loads.
+/// Whether a file name marks a GGUF that is no model of its own: an importance
+/// matrix, or a speculative-decoding head or draft, which llama.cpp only loads
+/// beside its target. `mtp` further into a name says nothing: full models with
+/// the extra layers built in carry it too. The architecture catches the rest,
+/// see [`is_draft_architecture`]. The Hub's rule is `fileKind` in
+/// `web-app/src/lib/huggingface.ts`.
+fn is_companion_name(lower: &str) -> bool {
+    let stem = lower.strip_suffix(".gguf").unwrap_or(lower);
+    let tokens: Vec<&str> = stem.split(['-', '_', '.']).collect();
+    let has = |token: &str| tokens.contains(&token);
+    let first = tokens.first().copied().unwrap_or_default();
+    let last = tokens.last().copied().unwrap_or_default();
+    matches!(first, "imatrix" | "mtp" | "eagle3")
+        || last == "imatrix"
+        || has("dflash")
+        || has("dflash2")
+        || has("dspark")
+        // Gemma 4's draft model is published as `<model>-assistant`.
+        || (stem.contains("gemma-4") || stem.contains("gemma4")) && has("assistant")
+}
+
+/// Architectures that only run beside a target model.
+fn is_draft_architecture(arch: &str) -> bool {
+    matches!(
+        arch.to_ascii_lowercase().as_str(),
+        "gemma4-assistant" | "dflash" | "dspark" | "eagle3"
+    )
+}
+
+/// Skip multimodal projectors (they are not models), files that only help
+/// another model run, and every shard but the first of a split model, which is
+/// the file llama.cpp loads.
 fn is_loadable_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    if !lower.ends_with(".gguf") || lower.contains("mmproj") {
+    if !lower.ends_with(".gguf") || lower.contains("mmproj") || is_companion_name(&lower) {
         return false;
     }
     // The last "-of-": a model name may contain one too.
@@ -156,6 +186,12 @@ fn push_kind(
     let Ok(meta) = fs::metadata(path) else { return };
     let safetensors = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("safetensors"));
     if meta.len() < MIN_MODEL_BYTES || (!safetensors && !is_gguf(path)) {
+        return;
+    }
+    if kind == ModelKind::Text
+        && !safetensors
+        && gguf_architecture(path).is_some_and(|arch| is_draft_architecture(&arch))
+    {
         return;
     }
     // The same blob is reachable from several paths (HF snapshots symlink into
@@ -695,6 +731,40 @@ mod tests {
         assert!(is_loadable_name("model.gguf"));
         assert!(!is_loadable_name("model.bin"));
         assert!(!is_loadable_name("mmproj-F16.gguf"));
+    }
+
+    #[test]
+    fn helper_files_are_not_models_but_built_in_mtp_is() {
+        for name in [
+            "mtp-gemma-4-E2B-it.gguf",
+            "gemma-4-26B-A4B-it-assistant.Q8_0.gguf",
+            "Qwen3.6-27B-DFlash.Q8_0.gguf",
+            "Qwen3.6-27B-DFlash2-Q8_0.gguf",
+            "eagle3-llama-Q8_0.gguf",
+            "imatrix_unsloth.gguf",
+            "Qwen3-8B.imatrix.gguf",
+        ] {
+            assert!(!is_loadable_name(name), "{name}");
+        }
+        for name in [
+            "Qwen3.6-27B-MTP-Q4_K_M.gguf",
+            "Qwen3.6-27B-UDT-Q6_K_MTP.gguf",
+            "Gemma-NEO-IMATRIX-MAX.Q4_K_M.gguf",
+            "my-assistant-7b.gguf",
+        ] {
+            assert!(is_loadable_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_renamed_draft_is_known_by_its_architecture() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(".lmstudio/models/a/b");
+        gguf_with_arch(&root.join("small.gguf"), "gemma4-assistant", 2_000_000);
+        gguf_with_arch(&root.join("full.gguf"), "gemma4", 2_000_000);
+        let found = scan(&env(dir.path()));
+        let names: Vec<_> = found.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, vec!["a/b / full"]);
     }
 
     #[test]

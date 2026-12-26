@@ -317,11 +317,65 @@ export type HuggingFaceFileGroup = {
   kind: 'model' | 'mmproj' | 'draft'
 }
 
-function fileKind(name: string): HuggingFaceFileGroup['kind'] {
-  const lower = name.toLowerCase()
-  if (lower.includes('mmproj')) return 'mmproj'
-  if (/(^|[-_.])(draft|mtp|eagle|dflash|dspark)([-_.]|$)/i.test(lower)) return 'draft'
-  return 'model'
+/** A file's own name: no folders, shard number or extension. */
+function ggufStem(name: string): string {
+  const base = splitInfo(name)?.base ?? name.replace(/\.gguf$/i, '')
+  return (base.split('/').pop() ?? base).toLowerCase()
+}
+
+/**
+ * Importance matrices are GGUF files too, but hold no weights. Only a name
+ * that starts or ends with the word is one: a model can carry it inside.
+ */
+function isImatrix(name: string): boolean {
+  return /^imatrix([-_.]|$)|[-_.]imatrix$/.test(ggufStem(name))
+}
+
+/** Heads and drafts that only run beside a full model, whatever else is there. */
+function isDraftName(name: string): boolean {
+  const stem = ggufStem(name)
+  return (
+    /(^|\/)mtp\//i.test(name) ||
+    /^mtp[-_.]/.test(stem) ||
+    /(^|[-_.])(draft|eagle3?|dflash2?|dspark)([-_.]|$)/.test(stem) ||
+    // Gemma 4's draft model is published as `<model>-assistant`.
+    /gemma[-_.]?4.*[-_.]assistant([-_.]|$)/.test(stem)
+  )
+}
+
+/**
+ * Whether a file with `mtp` further into its name is a head for another file
+ * of the repository. The name alone does not say: `Qwen3.6-27B-MTP-Q4_K_M` is
+ * a full model with the extra layers built in. It is a head when the same
+ * model is there without the tag, and is several times its size.
+ */
+function isMtpHead(file: HuggingFaceFile, files: HuggingFaceFile[]): boolean {
+  const stem = ggufStem(file.name)
+  const tag = /[-_.]mtp(?=[-_.]|$)/.exec(stem)
+  if (!tag) return false
+  const model = stem.slice(0, tag.index)
+  const plain = files.filter((other) => {
+    const name = ggufStem(other.name)
+    return (
+      !/(^|[-_.])mtp([-_.]|$)/.test(name) &&
+      !isCompanionName(other.name) &&
+      (name === model || /^[-_.]/.test(name.slice(model.length))) &&
+      name.startsWith(model)
+    )
+  })
+  if (!plain.length) return false
+  const sizes = plain.map((other) => other.size).filter((n): n is number => typeof n === 'number')
+  if (typeof file.size !== 'number' || !sizes.length) return true
+  return file.size < Math.min(...sizes) / 2
+}
+
+function isCompanionName(name: string): boolean {
+  return /mmproj/i.test(name) || isImatrix(name) || isDraftName(name)
+}
+
+function fileKind(file: HuggingFaceFile, files: HuggingFaceFile[]): HuggingFaceFileGroup['kind'] {
+  if (/mmproj/i.test(file.name)) return 'mmproj'
+  return isDraftName(file.name) || isMtpHead(file, files) ? 'draft' : 'model'
 }
 
 export function isGgufFile(file: HuggingFaceFile): boolean {
@@ -338,9 +392,16 @@ export function isMlxRuntimeFile(file: HuggingFaceFile): boolean {
 
 export function groupHuggingFaceFiles(files: HuggingFaceFile[]): HuggingFaceFileGroup[] {
   const groups = new Map<string, HuggingFaceFile[]>()
-  for (const file of files.filter(isGgufFile)) {
+  const weights = files.filter((file) => isGgufFile(file) && !isImatrix(file.name))
+  // Judged on the first shard, so a small last one cannot split the group.
+  const kindOf = (file: HuggingFaceFile) => {
+    const base = splitInfo(file.name)?.base
+    const first = base ? weights.find((other) => splitInfo(other.name)?.base === base) : file
+    return fileKind(first ?? file, weights)
+  }
+  for (const file of weights) {
     const split = splitInfo(file.name)
-    const key = split ? `${fileKind(file.name)}:${split.base}` : `${fileKind(file.name)}:${file.name}`
+    const key = `${kindOf(file)}:${split ? split.base : file.name}`
     const list = groups.get(key) ?? []
     list.push(file)
     groups.set(key, list)
@@ -359,7 +420,7 @@ export function groupHuggingFaceFiles(files: HuggingFaceFile[]): HuggingFaceFile
       quantization: quantizationFromFilename(sorted[0].name),
       totalSize: knownSizes.length === sorted.length ? knownSizes.reduce((a, b) => a + b, 0) : null,
       multipart: sorted.length > 1,
-      kind: fileKind(sorted[0].name),
+      kind: id.slice(0, id.indexOf(':')) as HuggingFaceFileGroup['kind'],
     }
   })
 }
