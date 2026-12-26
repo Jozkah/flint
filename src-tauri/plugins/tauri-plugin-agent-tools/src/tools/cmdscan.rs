@@ -1014,6 +1014,11 @@ fn tokenize(s: &str) -> Vec<String> {
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
+        // The line goes on: neither sign is there for the shell.
+        if c == '\\' && chars.get(i + 1) == Some(&'\n') && quote != Some('\'') {
+            i += 2;
+            continue;
+        }
         if let Some(q) = quote {
             if c == q {
                 quote = None;
@@ -1023,7 +1028,7 @@ fn tokenize(s: &str) -> Vec<String> {
                 // Inside double quotes a backslash escapes only these; before
                 // anything else it is literal, so `"C:\Program Files\git.exe"`
                 // keeps its separators (Jozkah/jan#209).
-                && matches!(chars[i + 1], '$' | '`' | '"' | '\\' | '\n')
+                && matches!(chars[i + 1], '$' | '`' | '"' | '\\')
             {
                 cur.push(chars[i + 1]);
                 has = true;
@@ -1115,21 +1120,8 @@ fn as_it_stands(command: &str) -> Vec<String> {
 /// first says. What only the later ways find makes the line one that is not plain.
 pub fn read_commands(command: &str) -> Option<Vec<String>> {
     // PowerShell's reading knows the comments by itself.
-    if cfg!(windows) { read_text(command) } else { read_text(&without_comments(command)) }
-}
-
-fn read_text(command: &str) -> Option<Vec<String>> {
-    let ends = |text: &str| crate::resource::split_words(text).is_some();
-    let mut shown = command.to_string();
-    let mut out = Some(as_it_stands(command)).filter(|read| ends(command) && read.iter().all(|c| ends(c)));
-    if out.is_none() {
-        let calm = without_document_quotes(command).filter(|text| ends(text));
-        let read = calm.as_deref().map(as_it_stands).filter(|read| read.iter().all(|c| ends(c)));
-        if let (Some(calm), Some(mut read)) = (calm, read) {
-            read.push(non_plain(&calm));
-            (out, shown) = (Some(read), calm);
-        }
-    }
+    let (mut out, mut shown) =
+        if cfg!(windows) { read_posix(command) } else { read_posix(&without_comments(command)) };
     if let Some(text) = powershell_as_posix(command).filter(|_| cfg!(windows)) {
         let mut read = Vec::new();
         collect_commands(&text, &mut read, 0, true);
@@ -1157,63 +1149,60 @@ fn read_text(command: &str) -> Option<Vec<String>> {
     out
 }
 
+/// A line as a POSIX shell reads it, and the text that was read.
+fn read_posix(command: &str) -> (Option<Vec<String>>, String) {
+    let ends = |text: &str| crate::resource::split_words(text).is_some();
+    let read = as_it_stands(command);
+    if ends(command) && read.iter().all(|c| ends(c)) {
+        return (Some(read), command.to_string());
+    }
+    let calm = without_document_quotes(command).filter(|text| ends(text));
+    let read = calm.as_deref().map(as_it_stands).filter(|read| read.iter().all(|c| ends(c)));
+    if let (Some(calm), Some(mut read)) = (calm, read) {
+        read.push(non_plain(&calm));
+        return (Some(read), calm);
+    }
+    (None, command.to_string())
+}
+
 /// `command` without its comments, as a POSIX shell reads it. The apostrophe in
 /// `# Let's look` opened a quote, which made the line one that cannot be read, or hid
-/// what stood before the next such comment. Only what is one beyond doubt is left
-/// out, since a command in it is judged by nobody: no quote, bracket or here-document
-/// is open before it, and no quotes have stood in one another.
+/// what stood before the next such comment.
+///
+/// A command that is taken for a comment is judged by nobody. So a comment counts as
+/// one only while the line is plain: words, quotes with nothing in them that is run or
+/// escaped, `;`, `&`, `|`, `<` and `>`. From the first bracket, backslash, backtick,
+/// here-document or `$` that is no mere name on, the rest is left as it is. (Compared
+/// with what bash and dash ran of some 20,000 random lines.)
 fn without_comments(command: &str) -> String {
     let mut out = String::with_capacity(command.len());
-    let mut documents: std::collections::VecDeque<(String, bool)> = Default::default();
-    // The sign that ends the quote; `$` for that of `$'it\'s'`.
     let mut quote: Option<char> = None;
-    let mut open = 0i32;
-    let mut ticks = 0usize;
-    let mut nested = false;
     let mut before = '\n';
-    for line in command.split_inclusive('\n') {
-        if quote.is_none() {
-            if let Some((word, tabs)) = documents.front() {
-                if ends_document(line, word, *tabs) {
-                    documents.pop_front();
-                }
-                out.push_str(line);
-                continue;
+    let mut chars = command.char_indices().peekable();
+    let mut copied = 0;
+    while let Some((at, c)) = chars.next() {
+        let next = chars.peek().map(|(_, c)| *c);
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some('\''), _) => {}
+            (_, '\\' | '`') => break,
+            (_, '$') if !next.is_some_and(|n| n.is_ascii_alphanumeric() || "_?!@*#-".contains(n)) => break,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '(' | ')' | '{' | '}' | '[' | ']') => break,
+            (None, '<') if next == Some('<') => break,
+            (None, '#') if "<>".contains(before) => break,
+            (None, '#') if " \t\n;&|".contains(before) => {
+                let end = command[at..].find('\n').map_or(command.len(), |n| at + n);
+                out.push_str(&command[copied..at]);
+                copied = end;
+                while chars.next_if(|(i, _)| *i < end).is_some() {}
             }
+            _ => {}
         }
-        let mut end = line.len();
-        let mut chars = line.char_indices();
-        while let Some((at, c)) = chars.next() {
-            match (quote, c) {
-                (Some('\''), _) if c != '\'' => {}
-                (_, '\\') => {
-                    chars.next();
-                }
-                (Some('$') | Some('\''), '\'') | (Some('"'), '"') => quote = None,
-                (None, '\'') => quote = Some(if before == '$' { '$' } else { '\'' }),
-                (None, '"') => quote = Some('"'),
-                (None, '#')
-                    if !nested && open == 0 && ticks % 2 == 0 && " \t\n;&|()".contains(before) =>
-                {
-                    end = at;
-                    break;
-                }
-                (None, '<') if before != '<' => documents.extend(document_of(&line[at..])),
-                (None, '`') => ticks += 1,
-                (None, '(' | '{') => open += 1,
-                (None, ')' | '}') => open -= 1,
-                (Some('"'), '`') => nested = true,
-                (Some('"'), '(' | '{') if before == '$' => nested = true,
-                _ => {}
-            }
-            before = c;
-        }
-        out.push_str(&line[..end]);
-        if end < line.len() {
-            out.push_str(&line[line.trim_end_matches(['\n', '\r']).len()..]);
-            before = '\n';
-        }
+        before = c;
     }
+    out.push_str(&command[copied..]);
     out
 }
 
@@ -1634,7 +1623,7 @@ pub fn normalize(command: &str) -> String {
 
 #[cfg(test)]
 mod simple_command_tests {
-    use super::{as_it_stands, powershell_as_posix, read_text, simple_commands, without_comments, NON_PLAIN_MARK};
+    use super::{as_it_stands, powershell_as_posix, read_posix, simple_commands, without_comments, NON_PLAIN_MARK};
 
     /// What PowerShell runs, told by its own rules.
     fn powershell(command: &str) -> Vec<String> {
@@ -1673,39 +1662,55 @@ mod simple_command_tests {
         assert!(["rm -rf x", "rm -rf z"].iter().all(|c| found.contains(&c.to_string())), "{found:?}");
     }
 
-    /// The apostrophe in a comment is no quote, and what is dropped is a comment: a
-    /// command that a shell runs is still there for the guards.
+    /// The apostrophe in a comment is no quote. What a shell runs is there for the
+    /// guards whatever stands around it.
     #[test]
-    fn a_comment_is_left_out_of_a_posix_line() {
-        for (line, left) in [
-            ("# Let's look\nls -la", "\nls -la"),
-            ("ls # don't\n\t# it's\r\npwd", "ls \n\t\r\npwd"),
-            ("ls;# it's one\nrm -rf x\n# it's two", "ls;\nrm -rf x\n"),
-            ("cat > a.sh <<'EOF'\n# it's text\nEOF\nls # that's all", "cat > a.sh <<'EOF'\n# it's text\nEOF\nls "),
-            ("git commit -m \"one\n# two\nthree\" # don't", "git commit -m \"one\n# two\nthree\" "),
-            ("echo $(ls) `pwd` # it's", "echo $(ls) `pwd` "),
+    fn a_comment_does_not_change_how_a_posix_line_is_read() {
+        let read = |line: &str| read_posix(&without_comments(line)).0;
+        for (line, commands) in [
+            ("# Let's look\nls -la", &["ls -la"][..]),
+            ("ls -la # don't stop\n\t# it's all\r\npwd", &["ls -la", "pwd"]),
+            ("ls;# it's one\nrm -rf x\n# it's two", &["ls", "rm -rf x"]),
+            ("git commit -m \"one\n# two\nthree\" # don't", &["git commit -m 'one\n# two\nthree'"]),
+            ("echo $HOME $? # it's\ncat a > b # isn't", &["echo $HOME $?", "cat a > b"]),
+            ("echo 'a # b' c#d # don't", &["echo 'a # b' c#d"]),
+            ("cd a # it's here; rm -rf x", &["cd a"]),
+            // A name that a line goes on with is the program, not a part of it.
+            ("\\\nrm -rf x", &["rm -rf x"]),
+            ("docker run \\\n  --rm \"a\\\nb\"", &["docker run --rm ab"]),
         ] {
-            assert_eq!(without_comments(line), left, "{line}");
+            let found = read(line).unwrap_or_else(|| panic!("not read: {line}"));
+            assert_eq!(found, commands, "{line}");
         }
+        // Each runs `rm` in bash or dash. It is listed, or the line is not read at all.
         for line in [
-            "echo a#b ${#x} $# \\# '# c' \"# d\" $'it\\'s # e'; rm -rf x",
+            "echo } ${x:- # }; rm -rf x",
+            "case a in a) echo ${x:- # };; esac; rm -rf x",
+            "[[ a =~ b|# ]]; rm -rf x",
+            "declare -A a; a[ # ]=1; rm -rf x",
+            "echo $[ 1 # 2 ] | cat; rm -rf x",
+            "cat <<--EOF\nEOF\n# $(rm -rf x)\n-EOF",
+            "cat <<EOF\nfoo\\\nEOF\n# $(rm -rf x)\nEOF",
+            "cat <\\\n<EOF\n# $(rm -rf x)\nEOF",
+            "echo \"$\\\n(echo \" # \")\"; rm -rf x",
+            "echo $((1 << 2))\necho '\n2\n# ' ; rm -rf x",
+            "echo a \\\n# it's\necho ' # ' ; rm -rf x",
+            "(true # it's\n)\necho ')' ' # ' ; rm -rf x",
+            "cat <<'E F'\nE\n'\nE F\necho ' # ' ; rm -rf x",
+            "echo $\\\n'\\' # ' ; rm -rf x",
+            "echo `true '` ' ` # ' ; rm -rf x",
+            "echo $$'\\' ' # ' ; rm -rf x",
+            "echo $'it\\'s # e'; rm -rf x",
             "echo a\\\n#b; rm -rf x",
-            "echo \"$(echo \"a # b\")\"; rm -rf x",
             "echo \"$(echo \")\" \"a # b's\")\"; rm -rf x",
             "echo \"${x:-\"a # b\"}\" \"`echo \"a # b\"`\"; rm -rf x",
-            "echo ${x:- # b}; rm -rf x",
             "echo a\u{a0}# b; rm -rf x",
             "echo a\r# b; rm -rf x",
             "echo $(( 1 # 2 )); rm -rf x",
         ] {
-            assert_eq!(without_comments(line), line);
+            let found = read(line);
+            assert!(found.as_ref().is_none_or(|f| f.iter().any(|c| c.starts_with("rm -rf x"))), "{line}: {found:?}");
         }
-        let read = |line: &str| read_text(&without_comments(line));
-        assert_eq!(read("# Let's look\nls -la"), Some(vec!["ls -la".to_string()]));
-        assert_eq!(
-            read("# it's one\nrm -rf x\n# it's two"),
-            Some(vec!["rm -rf x".to_string()])
-        );
     }
 
     /// What both read alike is listed once, and a rule for its programs covers it.
