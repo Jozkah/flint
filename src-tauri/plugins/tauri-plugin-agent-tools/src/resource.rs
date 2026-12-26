@@ -1489,12 +1489,11 @@ mod tests {
             "@'\nit's\n'@ | Set-Content a.md",
         ] {
             let found = read(command);
-            assert_eq!(unknown(&found), !cfg!(windows), "{command}: {found:?}");
+            // Only a POSIX shell runs them elsewhere, and makes something else of them.
+            assert!(!cfg!(windows) || !unknown(&found), "{command}: {found:?}");
             // No rule for one program vouches for a line that was hard to read.
-            if cfg!(windows) {
-                let rule = ResourceRule::parse("bash(Set-Content*)").unwrap();
-                assert!(!rule.matches_allow("bash", &found, &crate::subject::Subject::MainAgent), "{command}");
-            }
+            let rule = ResourceRule::parse("bash(Set-Content*)").unwrap();
+            assert!(!rule.matches_allow("bash", &found, &crate::subject::Subject::MainAgent), "{command}: {found:?}");
         }
     }
 

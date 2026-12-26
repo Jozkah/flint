@@ -167,8 +167,9 @@ fn browser_processes_using(marker: &str) -> usize {
     }
     #[cfg(not(windows))]
     {
-        let out = std::process::Command::new("pgrep").args(["-fc", marker]).output();
-        out.ok().and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok()).unwrap_or(0)
+        // Counted here, as the pgrep of macOS has no `-c`.
+        let out = std::process::Command::new("pgrep").args(["-f", marker]).output();
+        out.map(|o| String::from_utf8_lossy(&o.stdout).lines().count()).unwrap_or(0)
     }
 }
 

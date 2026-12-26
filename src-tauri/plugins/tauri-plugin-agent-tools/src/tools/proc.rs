@@ -779,13 +779,14 @@ pub(crate) const POWERSHELL_CORE_ASSEMBLIES: &str = "'Microsoft.PowerShell.Comma
 
 /// First line of the PowerShell script: makes the inbox cmdlets available
 /// before anything else (even `New-PSDrive`) runs. 5.1 imports the core
-/// modules; pwsh 7 autoloads when its token can open the `C:` drive root, and
+/// modules, and says nothing of what a locked-down PowerShell refuses them;
+/// pwsh 7 autoloads when its token can open the `C:` drive root, and
 /// only when it did not (no `Write-Output`) loads the cmdlet assemblies
 /// directly, reporting a failed load on stderr. That restores everything but
 /// `Expand-Archive`/`Compress-Archive`, which are a script module there.
 fn powershell_core_prelude() -> String {
     format!(
-        "if ($PSVersionTable.PSVersion.Major -lt 6) {{ Import-Module {POWERSHELL_CORE_MODULES} -ErrorAction SilentlyContinue }}
+        "if ($PSVersionTable.PSVersion.Major -lt 6) {{ Import-Module {POWERSHELL_CORE_MODULES} -ErrorAction SilentlyContinue 2>$null }}
          elseif (-not (Get-Command Write-Output -ErrorAction SilentlyContinue)) {{ foreach ($dll in {POWERSHELL_CORE_ASSEMBLIES}) {{ try {{ Import-Module -Assembly ([System.Reflection.Assembly]::LoadFrom([System.IO.Path]::Combine($PSHOME, $dll))) -ErrorAction Stop }} catch {{ [Console]::Error.WriteLine('jan: could not load ' + $dll + ': ' + $_.Exception.Message) }} }} }}
 "
     )
@@ -1534,7 +1535,9 @@ mod located_tests {
         ] {
             let child = spawn(&cfg, command, dir.path(), None).await.unwrap();
             let pid = child.id().unwrap();
-            let out = tokio::time::timeout(std::time::Duration::from_secs(20), child.wait_with_output()).await;
+            // PowerShell looks for a command in every module of the PC: 20 seconds on
+            // GitHub's, which has 264 and keeps the list of them in a place of its own.
+            let out = tokio::time::timeout(std::time::Duration::from_secs(120), child.wait_with_output()).await;
             kill_tree(pid);
             let out = out.unwrap_or_else(|_| panic!("it never came back: {command}")).unwrap();
             assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "there", "{}", String::from_utf8_lossy(&out.stderr));
