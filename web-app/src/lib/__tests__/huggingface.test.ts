@@ -78,9 +78,9 @@ describe('GGUF variant grouping', () => {
 
   it('separates model, mmproj and speculative draft companions', () => {
     const groups = groupHuggingFaceFiles([
-      file('model-Q4_K_M.gguf'),
+      file('model-Q4_K_M.gguf', 5_000),
       file('mmproj-F16.gguf'),
-      file('model-Q4_K_M-mtp.gguf'),
+      file('model-Q4_K_M-mtp.gguf', 100),
     ])
     expect(groups.map((group) => group.kind).sort()).toEqual([
       'draft',
@@ -90,6 +90,84 @@ describe('GGUF variant grouping', () => {
     expect(chooseMmproj(groups)?.primary.name).toBe('mmproj-F16.gguf')
     expect(chooseDraft(groups, groups.find((group) => group.kind === 'model')!)?.primary.name)
       .toBe('model-Q4_K_M-mtp.gguf')
+  })
+
+  const kinds = (...files: Array<[string, number?]>) =>
+    Object.fromEntries(
+      groupHuggingFaceFiles(files.map(([name, size]) => file(name, size))).map((group) => [
+        group.primary.name,
+        group.kind,
+      ])
+    )
+
+  it('offers full models that have the MTP layers built in', () => {
+    expect(
+      kinds(
+        ['Qwen3.6-27B-MTP-Q4_K_M.gguf', 17_000],
+        ['Qwen3.6-27B-MTP-Q8_0.gguf', 29_000],
+        ['Qwen3.6-27B-UDT-Q6_K_MTP.gguf', 21_600]
+      )
+    ).toEqual({
+      'Qwen3.6-27B-MTP-Q4_K_M.gguf': 'model',
+      'Qwen3.6-27B-MTP-Q8_0.gguf': 'model',
+      'Qwen3.6-27B-UDT-Q6_K_MTP.gguf': 'model',
+    })
+  })
+
+  it('tells an MTP head from a full model beside the plain one by its size', () => {
+    expect(
+      kinds(
+        ['gemma-4-31B-it-Q4_K_M.gguf', 19_000],
+        ['gemma-4-31B-it-MTP-Q8_0.gguf', 500],
+        ['gemma-4-31B-it-MTP-Q4_K_M.gguf', 19_500]
+      )
+    ).toEqual({
+      'gemma-4-31B-it-Q4_K_M.gguf': 'model',
+      'gemma-4-31B-it-MTP-Q8_0.gguf': 'draft',
+      'gemma-4-31B-it-MTP-Q4_K_M.gguf': 'model',
+    })
+  })
+
+  it('never offers a draft that cannot run alone as a model', () => {
+    expect(
+      kinds(
+        ['mtp-gemma-4-E2B-it.gguf'],
+        ['MTP/gemma-4-31B-it-Q8_0.gguf'],
+        ['gemma-4-26B-A4B-it-assistant.Q8_0.gguf'],
+        ['Qwen3.6-27B-DFlash.Q8_0.gguf'],
+        ['Qwen3.6-27B-DFlash2-Q8_0.gguf'],
+        ['eagle3-llama-Q8_0.gguf']
+      )
+    ).toEqual({
+      'mtp-gemma-4-E2B-it.gguf': 'draft',
+      'MTP/gemma-4-31B-it-Q8_0.gguf': 'draft',
+      'gemma-4-26B-A4B-it-assistant.Q8_0.gguf': 'draft',
+      'Qwen3.6-27B-DFlash.Q8_0.gguf': 'draft',
+      'Qwen3.6-27B-DFlash2-Q8_0.gguf': 'draft',
+      'eagle3-llama-Q8_0.gguf': 'draft',
+    })
+  })
+
+  it('leaves out importance matrices, but not a model named after one', () => {
+    expect(
+      kinds(
+        ['imatrix_unsloth.gguf'],
+        ['Qwen3-8B.imatrix.gguf'],
+        ['Gemma-NEO-IMATRIX-MAX.Q4_K_M.gguf']
+      )
+    ).toEqual({ 'Gemma-NEO-IMATRIX-MAX.Q4_K_M.gguf': 'model' })
+  })
+
+  it('keeps the shards of a model with MTP layers together', () => {
+    const groups = groupHuggingFaceFiles([
+      file('Big-Q4_K_M.gguf', 900),
+      file('Big-MTP-Q4_K_M-00001-of-00002.gguf', 800),
+      file('Big-MTP-Q4_K_M-00002-of-00002.gguf', 5),
+    ])
+    expect(groups.map((group) => [group.kind, group.files.length])).toEqual([
+      ['model', 1],
+      ['model', 2],
+    ])
   })
 })
 
