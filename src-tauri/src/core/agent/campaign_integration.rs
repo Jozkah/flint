@@ -811,23 +811,35 @@ fn task_diff_evidence(c: &Campaign, t: &CampaignTask, record: &WorktreeRecord) -
     let without_merged = |names: &str| names.lines().filter(|p| !merged.contains(*p)).collect::<Vec<_>>().join("\n");
     let (excluded, shown): (Vec<&str>, Vec<&str>) =
         changed.lines().partition(|p| cache(p) || merged.contains(*p));
-    // The shorter list: hundreds of names do not fit into a command line.
-    let paths: Vec<String> = if excluded.is_empty() {
-        Vec::new()
-    } else if shown.is_empty() || excluded.len() <= shown.len() {
+    // Hundreds of names do not fit into a command line: what is left out is named while
+    // it is little, else what is shown, a hundred at once. (Git writes a name with
+    // special signs in quotes, which finds nothing.)
+    let parts: Vec<Vec<String>> = if excluded.is_empty() {
+        vec![Vec::new()]
+    } else if excluded.len() <= 100 || shown.iter().any(|p| p.starts_with('"')) {
         let left_out = excluded.iter().map(|p| format!(":(exclude,literal){p}"));
-        std::iter::once(".".to_string()).chain(left_out).collect()
+        vec![std::iter::once(".".to_string()).chain(left_out).collect()]
     } else {
-        shown.iter().map(|p| format!(":(literal){p}")).collect()
+        shown.chunks(100).map(|some| some.iter().map(|p| format!(":(literal){p}")).collect()).collect()
     };
     let (changed, fresh) = (without_merged(&changed), without_merged(&fresh));
-    let mut stat_args: Vec<&str> = vec!["diff", "--no-color", "--stat", &base, "--"];
-    let mut diff_args: Vec<&str> = vec!["diff", "--no-color", &base, "--"];
-    for args in [&mut stat_args, &mut diff_args] {
-        args.extend(paths.iter().map(String::as_str));
-    }
-    let stat = git(&stat_args);
-    let diff = git(&diff_args);
+    let compared = |head: &[&str]| {
+        let mut out = String::new();
+        for paths in &parts {
+            let some = git(&head.iter().copied().chain(paths.iter().map(String::as_str)).collect::<Vec<_>>());
+            if !out.is_empty() && !some.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&some);
+            // The rest would be cut anyway.
+            if out.len() > MAX_DIFF * 4 {
+                break;
+            }
+        }
+        out
+    };
+    let stat = compared(&["diff", "--no-color", "--stat", &base, "--"]);
+    let diff = compared(&["diff", "--no-color", &base, "--"]);
     let pending = worktree::pending(record);
     let mut diffs = format!("{stat}\n\n{}", clip_text(&diff, MAX_DIFF));
     if diff.chars().count() > MAX_DIFF {
@@ -908,10 +920,16 @@ fn merged_already<'a>(
     let mut same: BTreeSet<String> =
         deleted.into_iter().filter(|p| !there.contains_key(p)).map(str::to_string).collect();
     let here: Vec<&str> = here.into_iter().filter(|p| there.contains_key(p)).collect();
-    // As many at once as fit into a command line.
+    // As many at once as fit into a command line; each on its own where one of them is
+    // no file that Git could read.
     for some in here.chunks(60) {
-        let ids = git(&[&["hash-object", "--"], some].concat()).unwrap_or_default();
-        same.extend(ids.lines().zip(some).filter(|(id, p)| there.get(*p) == Some(id)).map(|(_, p)| p.to_string()));
+        let ids = |paths: &[&str]| git(&[&["hash-object", "--"], paths].concat());
+        let ids: Vec<String> = match ids(some) {
+            Some(all) => all.lines().map(str::to_string).collect(),
+            None => some.iter().map(|p| ids(&[p]).unwrap_or_default()).collect(),
+        };
+        let merged = some.iter().zip(&ids).filter(|(p, id)| there.get(**p) == Some(&id.trim()));
+        same.extend(merged.map(|(p, _)| p.to_string()));
     }
     same
 }
@@ -3680,26 +3698,38 @@ two
         let f = fixture("many", vec![plan("a", &[]), plan("b", &[])]);
         start(&f);
         let own = finished(&f, "b", None);
-        let write = |dir: &str| {
+        let write = |dir: &str, what: &str, text: &str| {
             for i in 0..450 {
-                let name = format!("generated-from-the-schema-of-the-service-with-a-long-name-{i:04}.txt");
-                std::fs::write(Path::new(dir).join(name), "same\n").unwrap();
+                let name = format!("{what}-from-the-schema-of-the-service-with-a-long-name-{i:04}.txt");
+                std::fs::write(Path::new(dir).join(name), text).unwrap();
             }
             git(Path::new(dir), &["add", "-A"]);
             git(Path::new(dir), &["commit", "-q", "-m", "many"]);
         };
-        write(&own.path);
+        write(&own.path, "generated", "same\n");
         std::fs::write(Path::new(&own.path).join("own.txt"), "my own work\n").unwrap();
+        // A folder where the others have a file: Git cannot tell what that holds.
+        std::fs::remove_file(Path::new(&own.path).join("shared.txt")).unwrap();
+        std::fs::create_dir(Path::new(&own.path).join("shared.txt")).unwrap();
+        std::fs::write(Path::new(&own.path).join("shared.txt/in.txt"), "inside\n").unwrap();
         git(Path::new(&own.path), &["add", "-A"]);
         git(Path::new(&own.path), &["commit", "-q", "-m", "own"]);
-        let merged = work(&f, "a", "a.txt", "a\n");
-        write(&merged.path);
+        let merged = work(&f, "a", "shared.txt", "a\n");
+        write(&merged.path, "generated", "same\n");
         assert!(merge_task(&f.data, &f.roots, &f.id, "a").unwrap().merged);
 
-        let req = verify_prepare(&f.data, &f.roots, &f.id, "b", "m", false).unwrap();
-        let seen = req.request["messages"][1]["content"].as_str().unwrap();
-        assert!(seen.contains("+my own work"), "{}", seen.chars().take(3_000).collect::<String>());
-        assert!(!seen.contains("+same"));
+        let shown = || {
+            let req = verify_prepare(&f.data, &f.roots, &f.id, "b", "m", false).unwrap();
+            let seen = req.request["messages"][1]["content"].as_str().unwrap().to_string();
+            mv(&f, "b", TaskStatus::Completed, None, TaskPatch::default());
+            assert!(!seen.contains("+same"));
+            seen
+        };
+        let seen = shown();
+        assert!(seen.contains("+my own work") && seen.contains("+inside"), "{}", seen.chars().take(3_000).collect::<String>());
+        // And where its own files are as many.
+        write(&own.path, "a-own", "mine\n");
+        assert!(shown().contains("+mine"));
     }
 
     /// Seen live: the last task of a plan was to see that every helper is exported.
