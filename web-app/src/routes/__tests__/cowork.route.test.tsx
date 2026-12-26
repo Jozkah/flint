@@ -1767,12 +1767,13 @@ describe('the folder the session is bound to', () => {
   })
 })
 
+const untilStopped = (signal: AbortSignal) =>
+  new Promise((_, reject) => {
+    const stopped = Object.assign(new Error('aborted'), { name: 'AbortError' })
+    signal.addEventListener('abort', () => reject(stopped))
+  })
+
 describe('a folder that is attached while a run is going', () => {
-  const untilStopped = (signal: AbortSignal) =>
-    new Promise((_, reject) => {
-      const stopped = Object.assign(new Error('aborted'), { name: 'AbortError' })
-      signal.addEventListener('abort', () => reject(stopped))
-    })
   const written = () =>
     h.executeAgentTool.mock.calls.filter(([name]) => name === 'write').map((args) => args[3])
   const soon = (check: () => void) => waitFor(check, { timeout: 5000 })
@@ -1795,6 +1796,8 @@ describe('a folder that is attached while a run is going', () => {
 
     await soon(() => expect(written()).toHaveLength(1))
     expect(written()[0]).toMatchObject({ readOnlyProject: '/another/repo', writeGrant: 'grant-1' })
+    // Its run was stopped for the folder: the model is not told to leave the work.
+    expect(h.runTurn.mock.calls[1][0].messages.filter(isAppNote)).toEqual([])
   })
 
   it('does not hold up what is sent after a run that began without the right to edit it', async () => {
@@ -2425,6 +2428,23 @@ describe('runRequest, characterized', () => {
       'finishRun:aborted',
     ])
     expect(useMessageQueue.getState().getQueue(SESSION).every((m) => m.held)).toBe(true)
+  })
+
+  it.each([
+    ['is told so with the next message', () => send(), true],
+    ['is not when "Continue" takes it up again', async () => userEvent.click(await screen.findByText('results:actions.continue')), false],
+  ] as const)('stop: the model that was at work %s', async (_when, goOn, told) => {
+    seedSession({ turns: PRIOR_TURNS })
+    h.runTurn.mockImplementationOnce(({ signal }: any) => untilStopped(signal))
+    await renderRoute()
+    await send()
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    await userEvent.click(screen.getByTestId('stop'))
+    await settled()
+    await goOn()
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(2))
+    const messages = JSON.stringify(h.runTurn.mock.calls[1][0].messages)
+    expect(messages.includes('Do not carry on with it')).toBe(told)
   })
 
   it('error: a fault in the loop ends the run as an error with its message', async () => {
