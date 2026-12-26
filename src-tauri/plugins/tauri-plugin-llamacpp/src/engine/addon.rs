@@ -850,22 +850,6 @@ pub struct Progress {
     pub total: u64,
 }
 
-/// Free bytes on the volume holding `path`.
-pub fn free_space(path: &Path) -> Option<u64> {
-    let disks = sysinfo::Disks::new_with_refreshed_list();
-    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let path_s = path.to_string_lossy().to_ascii_lowercase();
-    let path_s = path_s.trim_start_matches(r"\\?\");
-    disks
-        .list()
-        .iter()
-        .filter(|d| {
-            path_s.starts_with(&d.mount_point().to_string_lossy().to_ascii_lowercase().to_string())
-        })
-        .max_by_key(|d| d.mount_point().as_os_str().len())
-        .map(|d| d.available_space())
-}
-
 /// Space a download still needs: what is left to fetch, the extracted files,
 /// and room for the old add-on until the swap.
 pub fn space_needed(archive: u64, already: u64, installed: u64) -> u64 {
@@ -1082,7 +1066,7 @@ pub async fn download_and_install(
     let need = space_needed(archive.size, have, manifest.installed_size());
     let probe_root = root.to_path_buf();
     let free = jan_utils::system::run_bounded(std::time::Duration::from_secs(3), move || {
-        free_space(&probe_root)
+        jan_utils::disk::free_space(&probe_root)
     })
     .await
     .flatten();

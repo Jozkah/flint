@@ -1,5 +1,7 @@
 pub mod cli;
 pub mod crypto;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod disk;
 pub mod fs_retry;
 pub mod http;
 pub mod math;
