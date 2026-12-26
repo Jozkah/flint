@@ -57,7 +57,7 @@ import { CoworkPinnedProgress } from '@/containers/CoworkPinnedProgress'
 import { CoworkSessionDetails } from '@/containers/CoworkSessionDetails'
 import { usePrompt } from '@/hooks/usePrompt'
 import { type PromptSnapshotRef } from '@/lib/providerFetch'
-import { type SubmittedFile } from '@/lib/coworkAttachments'
+import { ATTACHMENTS_ONLY, type SubmittedFile } from '@/lib/coworkAttachments'
 import type { Attachment } from '@/types/attachment'
 import { useChatAttachments } from '@/hooks/useChatAttachments'
 import {
@@ -950,7 +950,7 @@ export function CoworkPage() {
       return
     }
     const hasFiles = docs.length > 0 || (files?.length ?? 0) > 0
-    const body = text.trim() || !hasFiles ? text : 'Please look at the attached file(s).'
+    const body = text.trim() || !hasFiles ? text : ATTACHMENTS_ONLY
     void runRequest(
       body,
       undefined,

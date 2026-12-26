@@ -510,9 +510,11 @@ const CLAUDE_TOOL_NAMES = new Map<string, string | null>(Object.entries({
   askuserquestion: null,
   skill: null,
   slashcommand: null,
-  agent: null,
-  task: null,
+  agent: 'task',
+  task: 'task',
 }))
+/** Tools that an agent may ask for and do without: most runs of one have none. */
+const DISPENSABLE_TOOLS = ['task']
 
 /** The tools a definition asks for, by the names they have here. */
 function namedHere(tools: readonly string[] | undefined): string[] | undefined {
@@ -572,10 +574,11 @@ export function classifyCompatAgent(
   // Which tools there are is known once a run has put them together. Before that
   // none is missing, and what is not there is taken away when the agent is called.
   const asked = namedHere(probe.tools)
-  const { granted, missing } =
+  const { granted, missing: absent } =
     opts.availableTools.length > 0
       ? intersectAgentTools(asked, opts.availableTools)
       : { granted: asked, missing: [] }
+  const missing = absent.filter((tool) => !DISPENSABLE_TOOLS.includes(tool))
   const unsupported = probe.unsupportedFields ?? []
 
   if (!opts.enabled) {

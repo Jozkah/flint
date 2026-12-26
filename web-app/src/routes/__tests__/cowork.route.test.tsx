@@ -411,6 +411,7 @@ import { CoworkPaneContext, PaneChromeContext } from '@/hooks/useCoworkPane'
 import { useCoworkView } from '@/hooks/useCoworkView'
 import { useSplitConversation } from '@/hooks/useSplitConversation'
 import { useMessageQueue } from '@/stores/message-queue-store'
+import { HiddenHostContext } from '@/lib/coworkHosting'
 import { useChatAttachments } from '@/hooks/useChatAttachments'
 import { useInterfaceSettings } from '@/hooks/useInterfaceSettings'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
@@ -932,6 +933,47 @@ describe('what a run carries, decided by the route', () => {
       vi.useRealTimers()
       h.runTurn.mockReset()
     }
+  })
+
+  // Two dropped files with the same name have the same path here: only the name.
+  it('sends a message that waited with its own file, not one of the same name', async () => {
+    seedSession({ access: 'edit-folder' })
+    const doc = (size: number) => ({ type: 'document', name: 'index.ts', path: 'index.ts', size }) as never
+    const staged = useChatAttachments.getState()
+    let grant = () => {}
+    h.directEditAuthorize.mockImplementationOnce((async () => {
+      await new Promise<void>((r) => (grant = r))
+      return 'grant-1'
+    }) as never)
+    await renderRoute()
+    staged.setAttachments(SESSION, [doc(1)])
+    await userEvent.click(screen.getByTestId('submit'))
+    staged.setAttachments(SESSION, [doc(2)])
+    await act(async () => grant())
+    await waitFor(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    expect(h.attached.mock.calls[0][0].docs).toEqual([doc(1)])
+    expect(staged.getAttachments(SESSION)).toEqual([doc(2)])
+    staged.clearAttachments(SESSION)
+    h.runTurn.mockReset()
+  })
+
+  // It goes on with a session that was left; what was asked of the window is for the
+  // page that is seen.
+  it('leaves a request for a folder to the page in view', async () => {
+    seedSession()
+    useCoworkRun.setState({ attachFolderRequested: true })
+    const hidden = render(
+      <HiddenHostContext.Provider value={true}>
+        <CoworkPage />
+      </HiddenHostContext.Provider>
+    )
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))))
+    expect(h.pickFolder).not.toHaveBeenCalled()
+    expect(useCoworkRun.getState().attachFolderRequested).toBe(true)
+    useCoworkRun.setState({ pendingPreview: { sessionId: SESSION, path: 'a.html' } as never })
+    hidden.unmount()
+    expect(useCoworkRun.getState().pendingPreview).toMatchObject({ path: 'a.html' })
+    useCoworkRun.setState({ attachFolderRequested: false, pendingPreview: null as never })
   })
 
   // Both show the same folder, and what had been read for it was thrown away because

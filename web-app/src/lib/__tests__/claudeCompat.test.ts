@@ -304,6 +304,9 @@ describe('imported agent definitions', () => {
     const mine = ['read', 'find', 'edit', 'web_fetch']
     expect(judge(asked, [...mine, 'bash'])).toMatchObject({ state: 'active', dependencies: mine })
     expect(judge(asked, [])).toMatchObject({ state: 'active', dependencies: mine })
+    // Agents that start others keep that tool where there is one.
+    expect(judge(['read', 'task', 'Agent'], ['read', 'task']).dependencies).toEqual(['read', 'task'])
+    expect(judge(['read', 'task'], ['read'])).toMatchObject({ state: 'active', dependencies: ['read'] })
     // One that may do a part only is not given the whole.
     expect(judge(['Read', 'Bash(git log:*)'], [...mine, 'bash'])).toMatchObject({
       state: 'missing-dependency',
