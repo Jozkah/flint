@@ -59,7 +59,11 @@ describe('participant reasoning request', () => {
         8192
       )
     ).toEqual({
-      params: { chat_template_kwargs: { enable_thinking: false }, thinking_budget_tokens: 2000 },
+      params: {
+        chat_template_kwargs: { enable_thinking: false },
+        thinking_budget_tokens: 0,
+        reasoning_budget_message: '',
+      },
     })
     expect(
       await buildParticipantReasoningRequest('llamacpp', configured, 'm', { mode: 'auto' }, 8192)

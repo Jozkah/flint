@@ -406,10 +406,14 @@ describe('buildLlamacppReasoningParams', () => {
     })
   })
 
-  it('emits chat_template_kwargs.enable_thinking=false for off', () => {
+  // A template without `enable_thinking` (LFM2.5) ignores the kwarg, so the
+  // zero budget is what stops those models.
+  it('emits enable_thinking=false and a zero thinking budget for off', () => {
     const params = buildLlamacppReasoningParams('llamacpp', 'off')
     expect(params).toEqual({
       chat_template_kwargs: { enable_thinking: false },
+      thinking_budget_tokens: 0,
+      reasoning_budget_message: '',
     })
   })
 
@@ -458,9 +462,7 @@ describe('buildLlamacppReasoningParams', () => {
     const params = buildLlamacppReasoningParams('llamacpp', 'off', {
       enable_thinking: true,
     })
-    expect(params).toEqual({
-      chat_template_kwargs: { enable_thinking: false },
-    })
+    expect(params.chat_template_kwargs).toEqual({ enable_thinking: false })
   })
 
   it('drops non-primitive user kwarg values', () => {

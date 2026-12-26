@@ -1,3 +1,4 @@
+import { buildLlamacppReasoningParams } from '@/lib/llamacppReasoning'
 import type { LanguageModel } from 'ai'
 import { runUtilityAgentWithin } from '@/lib/utilityWindow'
 import { ModelFactory } from '@/lib/model-factory'
@@ -62,7 +63,7 @@ export function modelSummarizer(input: {
       if (!provider) throw new Error(`Provider ${input.provider} not found`)
       const params: Record<string, unknown> = {}
       if (input.provider === 'llamacpp') {
-        params.chat_template_kwargs = { enable_thinking: false }
+        Object.assign(params, buildLlamacppReasoningParams('llamacpp', 'off'))
         params.id_slot = BACKGROUND_SLOT_ID
       }
       model = await ModelFactory.createModel(input.modelId, provider, params)

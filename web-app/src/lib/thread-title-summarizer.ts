@@ -1,3 +1,4 @@
+import { buildLlamacppReasoningParams } from '@/lib/llamacppReasoning'
 import { engineSlotsIdle } from '@janhq/tauri-plugin-llamacpp-api'
 import { runUtilityAgent } from './utilityAgents'
 import { ModelFactory } from './model-factory'
@@ -425,7 +426,7 @@ async function runUtilityText(
         // count disagreed -- which a per-model `parallel` override does.
         const params: Record<string, unknown> = {}
         if (providerId === 'llamacpp') {
-          params.chat_template_kwargs = { enable_thinking: false }
+          Object.assign(params, buildLlamacppReasoningParams('llamacpp', 'off'))
           params.id_slot = BACKGROUND_SLOT_ID
         }
         const model = await ModelFactory.createModel(
