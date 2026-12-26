@@ -68,7 +68,8 @@ EOF
   out="$WORK/x"
   rm -rf "$out" && mkdir -p "$out"
   case "$archive" in
-    *.zip) unzip -q "$archive" -d "$out" ;;
+    # Python, which this script needs anyway: the hosted Windows image has no unzip.
+    *.zip) "$PY" -m zipfile -e "$archive" "$out" ;;
     *.tar.xz) tar -xJf "$archive" -C "$out" ;;
     *) echo "fetch-cuda-redist: unknown archive type $archive" >&2; exit 1 ;;
   esac
