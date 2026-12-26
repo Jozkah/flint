@@ -2048,7 +2048,8 @@ We build with make.")
         let block = runtime_environment_block(&root, Some(&root.join("agent-scratch")));
         if tauri_plugin_agent_tools::tools::host_tools::probe_toolchains().is_some() {
             assert!(!block.contains("POSIX") && !block.contains("bash.exe"), "{block}");
-            assert!(block.contains("powershell.exe` (PowerShell syntax)"), "{block}");
+            // PowerShell 7 where it is installed.
+            assert!(["powershell.exe", "pwsh.exe"].iter().any(|exe| block.contains(&format!("{exe}` (PowerShell syntax)"))), "{block}");
             assert!(block.contains("PowerShell 5.1 syntax") && block.contains("Sandbox programs:"), "{block}");
         }
         let _ = std::fs::remove_dir_all(&root);
