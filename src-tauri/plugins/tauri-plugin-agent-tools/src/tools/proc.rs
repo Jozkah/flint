@@ -876,6 +876,7 @@ fn located_in(flavor: ShellFlavor, command: &str, parts: usize, cwd: &Path) -> S
             let shims = POWERSHELL_CMD_SHIMS;
             let files = POWERSHELL_WORKSPACE_FILE_CMDS;
             let prelude = powershell_core_prelude();
+            let encodings = if runspaces(command) { "" } else { POWERSHELL_FILES_UTF8 };
             // Constrained language mode allows neither what follows nor the
             // script block the command is compiled in, so it runs plainly.
             let constrained = format!(
@@ -890,7 +891,7 @@ fn located_in(flavor: ShellFlavor, command: &str, parts: usize, cwd: &Path) -> S
                  Set-Location JanWorkspace:\\; $env:JAN_WORKSPACE = '{ws}'; $global:__JanOk = $true\n\
                  {constrained}\n\
                  {POWERSHELL_UTF8}\n\
-                 {POWERSHELL_FILES_UTF8}\n\
+                 {encodings}\n\
                  [Environment]::CurrentDirectory = '{ws}'; $global:__JanErrors = $Error.Count\n\
                  {web}\n\
                  {here}\n\
@@ -919,6 +920,14 @@ fn located_in(flavor: ShellFlavor, command: &str, parts: usize, cwd: &Path) -> S
             format!("eval \"unset {}\n${}\"", parts.join(" "), parts.join("$"))
         }
     }
+}
+
+/// Whether a PowerShell command runs something in a second runspace. The methods of a
+/// class run in the one that defined it, which waits for the other meanwhile: reading
+/// a file there with [`POWERSHELL_FILES_UTF8`] never came to an end.
+fn runspaces(command: &str) -> bool {
+    let command = command.to_ascii_lowercase();
+    ["runspace", "[powershell]", "automation.powershell]", "threadjob"].iter().any(|word| command.contains(word))
 }
 
 /// Where a shell of Windows finds a command that is too long for its command line.
@@ -969,17 +978,21 @@ const POWERSHELL_UTF8: &str = "try { [Console]::OutputEncoding = $OutputEncoding
 /// found in a file that has it, and letters the code page lacks were written as `?`.
 ///
 /// A file that is no UTF-8 is still read in the old code page, and what is written
-/// next is too, so `(Get-Content a.ini) -replace ... | Set-Content a.ini` leaves it
-/// as it was. A cmdlet does not say which file it is about; hence one read counts
-/// for one write, and a binary file for none. The first 1,024 letters decide whether
-/// the code page has them all; one further on that it lacks is a `?`, as in 5.1.
+/// after it is too, so `(Get-Content a.ini) -replace ... | Set-Content a.ini` leaves it
+/// as it was. A cmdlet does not say which file it is about; hence the last text file
+/// that was read decides. (Those that write open a reader as well, and read nothing.)
+/// The first 1,024 letters decide whether the code page has them all; one further on
+/// that it lacks is a `?`, as in 5.1.
 ///
 /// The first letters that are not English decide. `$m` bytes that are UTF-8 give
 /// fewer characters and no more bytes back; one that is not becomes a replacement
 /// character, which has three. A letter cut off by the end of a block of 1,024 bytes
 /// waits for the next; a shorter block is the file's last, and there it is no UTF-8.
+/// (Nobody tells the decoder of the end. A file that fills its last block and has its
+/// only such letter there, in the old code page, loses it.)
 ///
 /// PowerShell keeps its default in a field of its own; without that nothing changes.
+/// Not for a command with [`runspaces`] of its own.
 const POWERSHELL_FILES_UTF8: &str = r#"if ($PSVersionTable.PSVersion.Major -lt 6) { try {
 $__jf = [psobject].Assembly.GetType('System.Management.Automation.ClrFacade').GetField('_defaultEncoding', 'NonPublic, Static')
 $__jf.SetValue($null, (& ([scriptblock]::Create(@'
@@ -990,14 +1003,16 @@ static [bool] $IsOld = $false
 JanText() : base($false) { }
 [int] GetMaxCharCount([int]$n) { return $n + 8 }
 [Text.Decoder] GetDecoder() { return [JanTextDecoder]::new() }
-[Text.Encoder] GetEncoder() { $e = [JanTextEncoder]::new(); [JanText]::IsOld = $false; return $e }
+[Text.Encoder] GetEncoder() { return [JanTextEncoder]::new() }
 }
 class JanTextDecoder : Text.Decoder {
 [Text.Decoder] $By
 [byte[]] $Held = [byte[]]::new(0)
+[bool] $Begun = $false
 [int] GetCharCount([byte[]]$b, [int]$i, [int]$n) { return $n + 8 }
 [int] GetChars([byte[]]$b, [int]$i, [int]$n, [char[]]$c, [int]$at) {
 if ($this.By) { return $this.By.GetChars($b, $i, $n, $c, $at) }
+if (-not $this.Begun) { $this.Begun = $true; [JanText]::IsOld = $false }
 $m = $n + $this.Held.Length
 if ($this.Held.Length) { $a = [byte[]]::new($m); [Buffer]::BlockCopy($this.Held, 0, $a, 0, $this.Held.Length); [Buffer]::BlockCopy($b, $i, $a, $this.Held.Length, $n); $b = $a; $i = 0 }
 $t = [char[]]::new($m + 1)
@@ -1498,6 +1513,34 @@ mod located_tests {
         assert_eq!((job.0, job.1.trim()), (Some(5), "Größe ✓"));
     }
 
+    /// A method of a PowerShell class runs in the runspace that defined it, and that one
+    /// waits for the other: reading a file there took for ever.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn files_can_be_read_in_another_runspace() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("f.txt"), "there").unwrap();
+        let cfg = ShellConfig {
+            program: "powershell".into(),
+            args: ["-NoProfile", "-NonInteractive", "-Command"].map(String::from).to_vec(),
+            via_stdin: false,
+            flavor: ShellFlavor::PowerShell,
+            description: "test",
+        };
+        for command in [
+            "[powershell]::Create().AddScript(\"Get-Content '$PWD\\f.txt'\").Invoke()",
+            "$p = [RunspaceFactory]::CreateRunspacePool(1, 2); $p.Open(); $s = [PowerShell]::Create(); $s.RunspacePool = $p; \
+             [void]$s.AddScript(\"Get-Content '$PWD\\f.txt'\"); $s.EndInvoke($s.BeginInvoke())",
+        ] {
+            let child = spawn(&cfg, command, dir.path(), None).await.unwrap();
+            let pid = child.id().unwrap();
+            let out = tokio::time::timeout(std::time::Duration::from_secs(20), child.wait_with_output()).await;
+            kill_tree(pid);
+            let out = out.unwrap_or_else(|_| panic!("it never came back: {command}")).unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "there", "{}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+
     /// The bash of Git for Windows cut a command after 8,191 characters and said
     /// nothing: a file written with `cat > f <<'EOF'` ended in the middle, what came
     /// after it was not run, and all that was "exit 0". PowerShell could not be
@@ -1580,13 +1623,24 @@ mod located_tests {
         );
         let split = "[IO.File]::WriteAllText((Join-Path $env:JAN_WORKSPACE 'j.txt'), ('x' * 1023) + 'éà und ✓')";
         assert_eq!(ran(format!("{split}; $t = Get-Content j.txt -Raw; $t.Length; $t.Substring(1022)")), "1031\nxéà und ✓");
-        // A picture says nothing about the next file, and neither does a file about
-        // the one after that.
+        // What is written after it is alike, however often: a list made line by line,
+        // and a file with its backup.
+        let old = |text: &str| text.chars().map(|c| format!("{:02x}", c as u32)).collect::<String>();
+        let list = format!("{o}; {}; foreach ($n in (Get-Content q.txt)) {{ \"$n;1\" >> r.csv }}; {}", bytes("q.txt", "\"ä`nö`nü`n\""), show("r.csv"));
+        assert_eq!(ran(list), old("ä;1\r\nö;1\r\nü;1\r\n"));
+        let backup = format!(
+            "{o}; {}; $t = Get-Content s.ini; $t | Set-Content s.bak; $t -replace 'ä','ö' | Set-Content s.ini; {}; {}",
+            bytes("s.ini", "'ä'"),
+            show("s.bak"),
+            show("s.ini")
+        );
+        assert_eq!(ran(backup), format!("{}\n{}", old("ä\r\n"), old("ö\r\n")));
+        // A picture says nothing about the next file, and the next file read decides anew.
         let picture = "[IO.File]::WriteAllBytes((Join-Path $env:JAN_WORKSPACE 'k.png'), [byte[]](0x89, 0x50, 0, 0xE4, 0x20, 0xF6))";
         let written = |file: &str| show(file);
         assert_eq!(ran(format!("{picture}; $null = Get-Content k.png; Set-Content l.txt 'Größe'; {}", written("l.txt"))), utf8("Größe\r\n"));
         assert_eq!(
-            ran(format!("{o}; {}; $null = Get-Content h.txt; Set-Content m.txt 'ü'; Set-Content n.txt 'ü'; {}", bytes("h.txt", "'café'"), written("n.txt"))),
+            ran(format!("{o}; {}; {put}; $null = Get-Content h.txt; $null = Get-Content a.txt; Set-Content n.txt 'ü'; {}", bytes("h.txt", "'café'"), written("n.txt"))),
             utf8("ü\r\n")
         );
         // What the old code page lacks makes a file one in UTF-8.
