@@ -564,7 +564,8 @@ test('two sessions never see each other’s events', { skip: missingRuntime }, a
   const events = await collect(turn)
   await turn.result()
 
-  assert.ok(events.some((event) => event.type === 'token' && event.text === 'alpha'))
+  const text = events.filter((event) => event.type === 'token').map((event) => event.text).join('')
+  assert.equal(text, 'alpha')
   assert.deepEqual(noise, [], 'the other session heard nothing')
 
   // A fork is its own session, with its own id - and an address the runtime
