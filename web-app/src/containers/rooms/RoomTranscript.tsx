@@ -23,6 +23,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/h
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { emptyReplyReason } from '@/lib/rooms/emptyReply'
 import { liveStatus } from '@/lib/rooms/liveStatus'
+import { shownMessages } from '@/lib/rooms/shownMessages'
 import { useMessageWindow } from '@/hooks/useMessageWindow'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { useInterfaceSettings } from '@/hooks/useInterfaceSettings'
@@ -32,8 +33,6 @@ import {
   addressLabel,
   compareLayout,
   findParticipant,
-  messagesOf,
-  shownMessages,
   participantAttribution,
   participantColor,
   participantColorsByName,
@@ -1094,7 +1093,7 @@ function liveStatusLabel(status: ReturnType<typeof liveStatus>, t: T): string {
 
 export function RoomTranscript({ room, journal, liveTurn, liveTurns }: RoomTranscriptProps) {
   const { t } = useTranslation()
-  const messages = useMemo(() => shownMessages(messagesOf(journal)), [journal])
+  const messages = useMemo(() => shownMessages(journal), [journal])
   const compare = isCompareRoom(room)
   const items = useMemo(() => (compare ? compareLayout(messages) : null), [compare, messages])
   const tallies = useMemo(() => voteTallies(messages), [messages])

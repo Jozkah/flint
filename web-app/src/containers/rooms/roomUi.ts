@@ -12,7 +12,10 @@ import type {
   VoteChoice,
 } from '@/lib/rooms/types'
 import { ROOM_LIMIT_CEILINGS } from '@/lib/rooms/types'
+import { messagesOf } from '@/lib/rooms/shownMessages'
 import { formatDuration as formatTime, timeAgo as ageText } from '@/lib/time'
+
+export { messagesOf }
 
 type T = (key: string, options?: Record<string, unknown>) => string
 
@@ -115,25 +118,6 @@ export function limitCeiling(key: keyof RoomLimits): number | null {
       return ROOM_LIMIT_CEILINGS[key]
   }
 }
-
-export const messagesOf = (journal: RoomJournalRecord[]): RoomMessage[] =>
-  journal
-    .flatMap((r) => (r.type === 'message' ? [r.message] : []))
-    .sort((a, b) => a.seq - b.seq)
-
-/**
- * The messages the transcript shows. A participant that only ended the
- * discussion said nothing, and the note right after it says so.
- */
-export const shownMessages = (messages: RoomMessage[]): RoomMessage[] =>
-  messages.filter(
-    (m, i) =>
-      m.kind !== 'speech' ||
-      m.status !== 'complete' ||
-      !!m.text.trim() ||
-      !!m.toolCalls?.length ||
-      messages[i + 1]?.note?.key !== 'objectiveMet'
-  )
 
 export type TranscriptItem =
   | { kind: 'message'; message: RoomMessage }
