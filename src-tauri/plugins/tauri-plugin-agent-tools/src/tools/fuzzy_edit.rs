@@ -199,12 +199,6 @@ fn reindent(new_string: &str, old_lines: &[&str], file_lines: &[&str], eol: &str
     s
 }
 
-/// How many letters `a` is away from `b`.
-pub(crate) fn distance(a: &str, b: &str) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    levenshtein(&a, &b)
-}
-
 fn levenshtein(a: &[char], b: &[char]) -> usize {
     if a.is_empty() {
         return b.len();

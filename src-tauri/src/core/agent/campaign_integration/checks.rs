@@ -88,7 +88,9 @@ fn on_a_copy<T>(source: &Path, commit: &str, work: impl FnOnce(&Path) -> Option<
 /// The lines of a check's output that name a failure, without what differs from
 /// one run to the next: colours, times, places in a file and the copy's folder.
 pub(super) fn failures(output: &str, copy: &Path) -> BTreeSet<String> {
-    static FORMS: OnceLock<Option<(Regex, Vec<(Regex, &str)>)>> = OnceLock::new();
+    /// What names a failure, and what is replaced by what.
+    type Forms = (Regex, Vec<(Regex, &'static str)>);
+    static FORMS: OnceLock<Option<Forms>> = OnceLock::new();
     let forms = FORMS.get_or_init(|| {
         let names = r"(?i)fail|error|✖|✗|✘|×|\bnot ok\b|panick|exception|cannot|could not|traceback";
         let varies = [

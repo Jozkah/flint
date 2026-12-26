@@ -2599,7 +2599,7 @@ fn tried_path(args: &serde_json::Value, roots: &[PathBuf]) -> (String, String) {
         }
         let mut off = own.iter().zip(&given).filter(|(a, b)| !same(a, b));
         let (a, b) = off.next().filter(|(a, _)| a.chars().count() > 3)?;
-        if off.next().is_some() || crate::tools::fuzzy_edit::distance(a, b) > 2 {
+        if off.next().is_some() || crate::tools::call_shape::distance(a, b) > 2 {
             return None;
         }
         let mut path = PathBuf::from(root);

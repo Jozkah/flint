@@ -173,7 +173,8 @@ pub fn explain(tool: &str, args: &Value, output: String) -> String {
     )
 }
 
-fn distance(a: &str, b: &str) -> usize {
+/// How many letters `a` is away from `b`.
+pub(crate) fn distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     for (i, ca) in a.chars().enumerate() {

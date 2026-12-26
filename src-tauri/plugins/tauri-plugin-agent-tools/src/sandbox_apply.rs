@@ -432,7 +432,7 @@ mod tests {
             std::fs::write(at, text).unwrap();
         }
         assert_eq!(copied_folders(&sandbox, &[app, notes.clone()], &["docs".into()]), BTreeMap::new());
-        assert_eq!(copied_folders(&sandbox, &[notes.clone()], &["docs".into()]), BTreeMap::from([("docs".into(), notes)]));
+        assert_eq!(copied_folders(&sandbox, std::slice::from_ref(&notes), &["docs".into()]), BTreeMap::from([("docs".into(), notes)]));
     }
 
     #[test]
