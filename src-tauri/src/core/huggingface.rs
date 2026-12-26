@@ -1056,26 +1056,7 @@ fn file_system_name(_path: &std::path::Path) -> Option<String> {
     None
 }
 
-fn normalize_for_mount_match(path: &std::path::Path) -> PathBuf {
-    let text = path.to_string_lossy();
-    let text = text.strip_prefix("\\\\?\\").unwrap_or(&text);
-    #[cfg(windows)]
-    let text = text.to_lowercase();
-    PathBuf::from(text.to_string())
-}
-
-/// Free bytes of the disk that holds `path`: the mount with the longest prefix
-/// of it. `None` when no mount matches, so the caller skips the check.
-fn free_space_on(path: &std::path::Path, mounts: &[(PathBuf, u64)]) -> Option<u64> {
-    let target = normalize_for_mount_match(path);
-    mounts
-        .iter()
-        .filter(|(mount, _)| target.starts_with(normalize_for_mount_match(mount)))
-        .max_by_key(|(mount, _)| normalize_for_mount_match(mount).components().count())
-        .map(|(_, free)| *free)
-}
-
-// `sysinfo` is not linked on phones, which skip the free-space check.
+// Phones skip the free-space check.
 #[cfg(any(target_os = "android", target_os = "ios"))]
 fn free_space_for_path(_path: &std::path::Path) -> Option<u64> {
     None
@@ -1083,13 +1064,7 @@ fn free_space_for_path(_path: &std::path::Path) -> Option<u64> {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn free_space_for_path(path: &std::path::Path) -> Option<u64> {
-    let disks = sysinfo::Disks::new_with_refreshed_list();
-    let mounts: Vec<(PathBuf, u64)> = disks
-        .list()
-        .iter()
-        .map(|disk| (disk.mount_point().to_path_buf(), disk.available_space()))
-        .collect();
-    free_space_on(path, &mounts)
+    jan_utils::disk::free_space(path)
 }
 
 /// How long the free-space query may take before the check is skipped.
@@ -1528,7 +1503,7 @@ pub async fn huggingface_download_model<R: Runtime>(
             .await
             .map(|meta| meta.len())
             .unwrap_or(0);
-        // On the blocking pool with a bound: the disk list can hang on a dead
+        // On the blocking pool with a bound: the query can hang on a dead
         // network mount, and this runs before every file of a download.
         let probe_path = part_path.clone();
         if let Some(free) = jan_utils::system::run_bounded(FREE_SPACE_TIMEOUT, move || {
@@ -2007,19 +1982,6 @@ mod tests {
         assert!(!p.should_emit(t0 + std::time::Duration::from_millis(160), 50, Some(1000)));
         assert!(p.should_emit(t0 + std::time::Duration::from_millis(165), 1000, Some(1000)), "the completing chunk always reports");
         assert!(!p.should_emit(t0 + std::time::Duration::from_millis(170), 1001, None), "unknown total is throttled too");
-    }
-
-    #[test]
-    fn free_space_uses_the_most_specific_mount() {
-        let (root, data, inside, outside) = if cfg!(windows) {
-            ("C:\\", "C:\\Data", "C:\\Data\\models\\a.part", "C:\\Users\\a.part")
-        } else {
-            ("/", "/data", "/data/models/a.part", "/home/a.part")
-        };
-        let mounts = vec![(PathBuf::from(root), 100), (PathBuf::from(data), 7)];
-        assert_eq!(free_space_on(std::path::Path::new(inside), &mounts), Some(7));
-        assert_eq!(free_space_on(std::path::Path::new(outside), &mounts), Some(100));
-        assert_eq!(free_space_on(std::path::Path::new("relative/a.part"), &mounts), None);
     }
 
     #[test]
