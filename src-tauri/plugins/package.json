@@ -3,7 +3,8 @@
   "workspaces": {
     "packages": [
       "**",
-      "!**/vendor/**"
+      "!**/vendor/**",
+      "!**/target/**"
     ]
   },
   "installConfig": {
