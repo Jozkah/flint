@@ -312,6 +312,12 @@ pub enum AccessPrepareResult {
         #[serde(flatten)]
         prepared: crate::access::Prepared,
     },
+    /// Do not prompt: the session has that right.
+    #[serde(rename = "held")]
+    Held {
+        #[serde(rename = "modelResult")]
+        model_result: String,
+    },
     /// Do not prompt. `modelResult` is what the tool call returns.
     #[serde(rename = "refused")]
     Refused {
@@ -336,6 +342,9 @@ async fn access_env(
 
 /// Canonicalize and vet what a model asked `request_access` for, before the
 /// user is asked. The prompt shows `display`, which is what a grant enforces.
+/// Nobody is asked for what the session may do already, by `write_grant` for one: a
+/// model that mistyped a path in its own folder asks for the right one.
+#[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "tauri", tauri::command)]
 pub async fn access_prepare(
     data_folder: String,
@@ -344,6 +353,7 @@ pub async fn access_prepare(
     access_mode: Option<String>,
     reason: Option<String>,
     scope: Option<WorkspaceScope>,
+    write_grant: Option<String>,
     audit: Option<crate::access::AuditIds>,
 ) -> Result<AccessPrepareResult, AgentToolsError> {
     let env = access_env(&data_folder, &session_id, scope).await?;
@@ -351,7 +361,25 @@ pub async fn access_prepare(
     let ids = audit.unwrap_or_default();
     let prepared = crate::access::AccessMode::parse(access_mode.as_deref())
         .and_then(|mode| crate::access::prepare(&path, mode, &env));
+    let holds = |prepared: &crate::access::Prepared| {
+        let (read, write) = crate::access::active_roots(data, &session_id, crate::access::now_secs());
+        let edits = write_grant.as_deref().map(|id| crate::grants::resolve_all(id, &session_id)).unwrap_or_default();
+        let reads = if prepared.mode == crate::access::AccessMode::Read { read } else { Vec::new() };
+        edits.iter().chain(&write).chain(&reads).any(|root| prepared.canonical.starts_with(root))
+    };
     Ok(match prepared {
+        Ok(prepared) if holds(&prepared) => AccessPrepareResult::Held {
+            model_result: crate::access::result_json(
+                "granted",
+                serde_json::json!({
+                    "path": prepared.display,
+                    "mode": prepared.mode.as_str(),
+                    "message": "This session has that access already. Nobody was asked.",
+                    "next": "Repeat your call with exactly this path. If it was refused before, \
+                             the path in it was another one: compare them for a typo.",
+                }),
+            ),
+        },
         Ok(prepared) => {
             crate::access::audit_event_as(
                 data,
@@ -1479,6 +1507,7 @@ async fn run_tool_call(
         // model retries the same write until the step budget runs out.
         Decision::Prompt(PromptKind::WriteEscape) => {
             return Err(match read_roots.first() {
+                _ if !write_roots.is_empty() => write_escape_message(&name, &args, &write_roots),
                 Some(attached) => format!(
                     "tool '{name}' cannot write outside the agent workspace yet. The attached \
                      folder {} is mounted read-only. Call request_access with access_mode \
@@ -2521,22 +2550,67 @@ fn read_escape_message(
     root: &Path,
     read_roots: &[PathBuf],
 ) -> String {
-    let tried = ["path", "file_path", "dir", "directory", "cwd"]
-        .iter()
-        .find_map(|k| args.get(*k).and_then(|v| v.as_str()))
-        .map(|p| format!(" ({p})"))
-        .unwrap_or_default();
+    let (tried, typo) = tried_path(args, read_roots);
     let mut allowed: Vec<String> = read_roots.iter().map(|r| r.display().to_string()).collect();
     allowed.push(root.display().to_string());
     format!(
         "tool '{name}' was refused: that path{tried} is outside the workspace and every \
-         folder the user has granted. Allowed folders: {}. First check the path for a \
-         typo. Call request_access with the narrowest required path and explain why \
+         folder the user has granted. Allowed folders: {}. {typo} \
+         Call request_access with the narrowest required path and explain why \
          access is needed, then retry this call. (Skill files are the \
          exception: read one with skill_read and its `file` argument; request_access \
          cannot grant Flint's own data folder.)",
         allowed.join(", ")
     )
+}
+
+/// The refusal for a write beside the folders that the run may change.
+fn write_escape_message(name: &str, args: &serde_json::Value, write_roots: &[PathBuf]) -> String {
+    let (tried, typo) = tried_path(args, write_roots);
+    let allowed: Vec<String> = write_roots.iter().map(|r| crate::access::display_path(r)).collect();
+    format!(
+        "tool '{name}' was refused: that path{tried} is outside the folders this session may \
+         change: {}. {typo} If you do have to change something there, call request_access with \
+         access_mode \"write\", the narrowest path and a one-sentence reason: the user decides, \
+         and on a grant you retry this call.",
+        allowed.join(", ")
+    )
+}
+
+/// The path of a refused call, and what to say of a typo in it: one part of a long path
+/// is a letter or two off a folder of `roots`, as `\nnight` for `\night`.
+fn tried_path(args: &serde_json::Value, roots: &[PathBuf]) -> (String, String) {
+    let tried = ["path", "file_path", "dir", "directory", "cwd"]
+        .iter()
+        .find_map(|k| args.get(*k).and_then(|v| v.as_str()));
+    let Some(tried) = tried else {
+        return (String::new(), "First check the path for a typo.".into());
+    };
+    let parts = |path: &str| -> Vec<String> {
+        path.split(['/', '\\']).filter(|p| !p.is_empty()).map(str::to_string).collect()
+    };
+    let same = |a: &str, b: &str| if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b };
+    let given = parts(tried);
+    let meant = roots.iter().find_map(|root| {
+        let root = crate::access::display_path(root);
+        let own = parts(&root);
+        if given.len() < own.len() {
+            return None;
+        }
+        let mut off = own.iter().zip(&given).filter(|(a, b)| !same(a, b));
+        let (a, b) = off.next().filter(|(a, _)| a.chars().count() > 3)?;
+        if off.next().is_some() || crate::tools::fuzzy_edit::distance(a, b) > 2 {
+            return None;
+        }
+        let mut path = PathBuf::from(root);
+        path.extend(&given[own.len()..]);
+        (path.exists() || path.parent().is_some_and(Path::exists)).then(|| path.display().to_string())
+    });
+    let typo = match meant {
+        Some(path) => format!("There is a typo in it: did you mean {path}? Then repeat your call with that."),
+        None => "First check the path for a typo.".into(),
+    };
+    (format!(" ({tried})"), typo)
 }
 
 #[cfg(test)]

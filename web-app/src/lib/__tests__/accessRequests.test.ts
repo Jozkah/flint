@@ -261,6 +261,22 @@ describe('runAccessRequest', () => {
     expect(calls('access_grant')).toHaveLength(0)
   })
 
+  // The person was asked for a file of the very folder that the session edits.
+  it('does not prompt for what the session may do already', async () => {
+    backend({
+      access_prepare: () => ({ status: 'held', modelResult: '{"status":"granted"}' }),
+    })
+    const out = await runAccessRequest(
+      { path: 'D:\\p\\a.js', reason: 'add a test', access_mode: 'write' },
+      't1',
+      { ...opts, writeGrant: 'grant-1' }
+    )
+    expect(JSON.parse(out)).toEqual({ status: 'granted' })
+    expect(calls('access_prepare')[0][1].writeGrant).toBe('grant-1')
+    expect(useAccessRequests.getState().queue).toHaveLength(0)
+    expect(calls('access_grant')).toHaveLength(0)
+  })
+
   it('asks for write only when the model asks for write, as its own request', async () => {
     const run = runAccessRequest(
       { path: 'D:\\p', reason: 'fix typo', access_mode: 'write' },

@@ -1080,6 +1080,7 @@ export async function executeAgentTool(
           dataFolder,
           bypass: options.approvalSource === 'bypass',
           scope: options.scope,
+          writeGrant: options.writeGrant,
           signal: options.signal,
           taskLabel: options.taskLabel,
           origin: options.origin,

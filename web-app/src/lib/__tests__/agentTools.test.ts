@@ -912,12 +912,16 @@ describe('agentTools host-answered tools', () => {
     const out = await executeAgentTool(
       'request_access',
       { path: 'C:/', reason: 'look' },
-      't1'
+      't1',
+      { writeGrant: 'grant-1' }
     )
     expect(executeTool).not.toHaveBeenCalled()
     expect(out.error).toBeUndefined()
     expect(JSON.parse(out.content as string).code).toBe('drive_root')
-    expect(invoke.mock.calls[0][0]).toBe('plugin:agent-tools|access_prepare')
+    expect(invoke.mock.calls[0]).toEqual([
+      'plugin:agent-tools|access_prepare',
+      expect.objectContaining({ writeGrant: 'grant-1' }),
+    ])
   })
 })
 

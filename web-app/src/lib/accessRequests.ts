@@ -39,6 +39,9 @@ export type RefusedAccess = {
   modelResult: string
 }
 
+/** Nobody is asked for what the session may do already. */
+export type HeldAccess = { status: 'held'; modelResult: string }
+
 export type AccessGrant = {
   id: string
   session: string
@@ -73,8 +76,9 @@ export const prepareAccess = (args: {
   accessMode: AccessMode
   reason: string
   scope?: WorkspaceScope
+  writeGrant?: string | null
   audit?: AccessAuditIds
-}) => invoke<PreparedAccess | RefusedAccess>(`${PLUGIN}access_prepare`, args)
+}) => invoke<PreparedAccess | HeldAccess | RefusedAccess>(`${PLUGIN}access_prepare`, args)
 
 export const grantAccess = (args: {
   dataFolder: string
@@ -254,6 +258,8 @@ export type RunAccessRequestOptions = {
   dataFolder: string
   bypass?: boolean
   scope?: WorkspaceScope
+  /** The run's right to edit its folder: that is not asked for again. */
+  writeGrant?: string | null
   taskLabel?: string
   origin?: string
   signal?: AbortSignal
@@ -305,9 +311,10 @@ export async function runAccessRequest(
     accessMode,
     reason,
     scope: opts.scope,
+    writeGrant: opts.writeGrant,
     audit: opts.audit,
   })
-  if (prepared.status === 'refused') return prepared.modelResult
+  if (prepared.status !== 'ok') return prepared.modelResult
   if (opts.signal?.aborted) {
     return result('cancelled', {
       path: prepared.display,
