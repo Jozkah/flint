@@ -1577,13 +1577,23 @@ pub fn ensure_owned(record: &WorktreeRecord, worktrees_root: &Path) -> Result<()
     let known = list(Path::new(&record.source_root), worktrees_root)
         .into_iter()
         .any(|w| w.branch == record.branch && normal(&w.path) == wanted);
-    if !known {
-        return Err(format!(
-            "{} is not a worktree Flint manages on branch {} of {}, so Flint will not remove it",
-            record.path, record.branch, record.source_root
-        ));
+    if known {
+        return Ok(());
     }
-    Ok(())
+    let (path, branch) = (normal(&record.path), &record.branch);
+    // A task that changes branches in its own folder leaves it like this.
+    let on = Path::new(&record.path)
+        .join(".git")
+        .is_file()
+        .then(|| run(Path::new(&record.path), &["branch", "--show-current"]).ok())
+        .flatten();
+    Err(match on {
+        Some(on) if on.trim() != branch => {
+            let on = if on.trim().is_empty() { "a commit of no branch".to_string() } else { format!("{:?}", on.trim()) };
+            format!("the folder {path} is on {on} and not on its branch {branch}. `git switch {branch}` there puts that right")
+        }
+        _ => format!("{path} is not a worktree Flint manages on branch {branch} of {}", normal(&record.source_root)),
+    })
 }
 
 /// Every Flint-owned worktree of this repository that is actually on disk.

@@ -2708,7 +2708,10 @@ mod tests {
         assert_eq!(rep.errors.len(), 1);
         let t = task();
         assert_eq!((t.status, t.verdict), (TaskStatus::Completed, Some(TaskVerdict::Blocked)));
-        assert!(t.detail.starts_with(NOT_MERGED) && t.detail.contains(branch), "{}", t.detail);
+        // What is wrong and what puts it right, in words for a person.
+        let says = format!("a commit of no branch and not on its branch {branch}. `git switch {branch}` there");
+        assert!(t.detail.starts_with(NOT_MERGED) && t.detail.contains(&says), "{}", t.detail);
+        assert!(!t.detail.contains(r"\\?\"), "{}", t.detail);
         let told = campaign::events(&f.data, &f.id).unwrap().iter().filter(|e| e["kind"] == "task-merge-failed").count();
         assert_eq!(told, 2);
 
