@@ -104,7 +104,8 @@ pub async fn run(args: &Value, ctx: &crate::tools::ToolContext<'_>) -> String {
 ///
 /// At the end only the exit code of a program counts. `$?` is also false after
 /// `Get-Process x -ErrorAction SilentlyContinue` without a hit, and every script that
-/// ended in such a question was called failed.
+/// ended in such a question was called failed. One exit code means nothing, see
+/// [`selection_rule`](crate::tools::proc::selection_rule).
 ///
 /// The error is caught before `Out-Default`, which holds a table back for a moment and
 /// would lose it. There the lines of a program's error stream become text again: shown
@@ -120,6 +121,7 @@ try { $null = [scriptblock]::Create($__JanScript) } catch { [Console]::Error.Wri
 $global:__JanOk = $true; $global:__JanSaid = $null
 . { try { . ([scriptblock]::Create("$__JanScript`n`$global:__JanOk = `$?")) } catch { $global:__JanSaid = $_.Exception.Message } } | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord] -and $_.FullyQualifiedErrorId -like 'NativeCommandError*') { $_.ToString() } else { $_ } } | Out-Default
 if ($null -ne $__JanSaid) { [Console]::Error.WriteLine($__JanSaid); exit 1 }
+if ($LASTEXITCODE -eq -1 -and $__JanScript -match '@SELECTION@') { '@CUT@'; exit 0 }
 if (-not $__JanOk -and $LASTEXITCODE) { exit $LASTEXITCODE }
 exit 0"#;
 
@@ -128,7 +130,7 @@ async fn execute(plan: &Plan, cwd: &Path) -> String {
     use std::process::Stdio;
     let mut cmd = tokio::process::Command::new("powershell.exe");
     // Not `-EncodedCommand`: PowerShell answers that with XML on the error stream.
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", RUN])
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &crate::tools::proc::selection_rule(RUN)])
         .env("JAN_SCRIPT", &plan.script)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -222,6 +224,8 @@ mod tests {
         }
         let plain = run(r#"cmd /c "echo one 1>&2& echo two 1>&2" 2>&1"#).await.replace(" \r\n", "\n");
         assert_eq!(plain.trim(), "Finished (exit code 0).\none\ntwo");
+        let cut = run(r#"cmd /c "for /l %i in (1,1,3000) do @echo %i" | Select-Object -First 1"#).await;
+        assert!(cut.starts_with("Finished (exit code 0).\n1") && cut.contains("ended the program"), "{cut}");
         // The longest script, all of it in characters that take the most room.
         let long = format!("'{}'.Length", "\u{1F600}".repeat(MAX_SCRIPT_CHARS - 9));
         assert!(run(&long).await.contains(&(2 * (MAX_SCRIPT_CHARS - 9)).to_string()));

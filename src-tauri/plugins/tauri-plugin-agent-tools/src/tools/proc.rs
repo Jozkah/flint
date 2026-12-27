@@ -887,7 +887,7 @@ fn located_in(flavor: ShellFlavor, command: &str, parts: usize, cwd: &Path) -> S
             let shims = POWERSHELL_CMD_SHIMS;
             let files = POWERSHELL_WORKSPACE_FILE_CMDS;
             let prelude = powershell_core_prelude();
-            let quiet = POWERSHELL_QUIET.replace("@WS@", &ws);
+            let quiet = selection_rule(POWERSHELL_QUIET).replace("@WS@", &ws);
             let encodings = if runspaces(command) { "" } else { POWERSHELL_FILES_UTF8 };
             // Constrained language mode allows neither what follows nor the
             // script block the command is compiled in, so it runs plainly.
@@ -1161,12 +1161,27 @@ $__jy = { $args[0] | Out-Default }"##;
 /// answer; anything else (no access, say) is a failure, and says why. So is a missing
 /// path or drive elsewhere: the sandbox may only hide it. `Ignore` leaves no error.
 /// Follows either verdict, so it keeps to what a locked-down PowerShell allows.
-const POWERSHELL_QUIET: &str = r#"$__jo = { param($e) $t = [string]$e.TargetObject
+/// First of all comes [`selection_rule`].
+const POWERSHELL_QUIET: &str = r#"if ($LASTEXITCODE -eq -1 -and $__JanBody -match '@SELECTION@') { $global:LASTEXITCODE = 0; $global:__JanOk = $true; & $__jy '@CUT@' }
+$__jo = { param($e) $t = [string]$e.TargetObject
   $e.FullyQualifiedErrorId -like 'DriveNotFound*' -or ($e.FullyQualifiedErrorId -like 'PathNotFound*' -and $t -match '^([a-z]:|\\)' -and $t -notmatch ('^' + [regex]::Escape('@WS@'))) }
 if (-not $global:__JanOk -and -not $global:__JanThrown -and -not $LASTEXITCODE) {
   $__je = $__jn | Select-Object -First 1
   if (-not $__je) { $global:__JanOk = $true }
   elseif (& $__jh $__je) { if ($__je.CategoryInfo.Category -eq 'ObjectNotFound' -and -not (& $__jo $__je)) { $global:__JanOk = $true } else { & $__jy "$__je" } } }"#;
+
+/// `cargo build 2>&1 | Select-Object -First 40` ends the program as soon as it has its
+/// lines, and PowerShell gives it the exit code -1. That is no failure, and neither
+/// does it say that the build went well. Puts the pattern for such a command and the
+/// note into a script.
+pub(crate) fn selection_rule(script: &str) -> String {
+    script
+        .replace("@SELECTION@", r"(?is)\|\s*select(-object)?\s[^|;]*-(f|fi|fir|firs|first|i|in|ind|inde|index)\b")
+        .replace(
+            "@CUT@",
+            "[shell: the selection ended the program as soon as it had its lines, so it is not known whether it would have succeeded.]",
+        )
+}
 
 /// Ends a command with the status it earned; see [`located`].
 const POWERSHELL_EXIT: &str = "if ($global:__JanThrown -or -not $global:__JanOk) \
@@ -1841,7 +1856,28 @@ mod located_tests {
         assert_eq!(locked("Get-Command no-such-thing-jan -ErrorAction SilentlyContinue; 'ok'").0, 0);
     }
 
+    /// `cargo build 2>&1 | Select-Object -First 40` ends the program once it has its
+    /// lines. PowerShell gives it the exit code -1 then, and the command had failed.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_that_a_selection_cut_off_has_not_failed() {
+        let locked = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n";
+        for before in ["", locked] {
+            let run = |command: &str| run_script(|ws| before.to_string() + &located(ShellFlavor::PowerShell, command, ws));
+            for select in ["Select-Object -First 2", "select -f 2", "Select-Object -Index 0,1"] {
+                let (code, out, err) = run(&format!("cmd /c \"for /l %i in (1,1,3000) do @echo %i\" | {select}"));
+                assert_eq!(code, 0, "{select}: {out} / {err}");
+                assert!(out.starts_with("1\r\n2\r\n") && !out.contains("3000"), "{select}: {out}");
+                assert!((out + &err).contains("ended the program"), "{select}: {err}");
+            }
+            // What the program says itself counts, and so does -1 without a selection.
+            assert_eq!(run("cmd /c \"echo a& exit 3\" | Select-Object -First 5").0, 3);
+            assert_eq!(run("cmd /c \"exit -1\"").0, -1);
+        }
+    }
+
     /// Windows takes 32,767 characters, and a quote is one more on the way there.
+    #[cfg(windows)]
     #[test]
     fn the_longest_command_in_a_line_fits_in_it() {
         for quote in ['\'', '"'] {
