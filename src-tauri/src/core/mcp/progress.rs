@@ -4,7 +4,7 @@ use crate::core::mcp::elicitation::{
 use rmcp::{
     handler::client::ClientHandler,
     model::{
-        ClientInfo, ElicitRequestParams, ElicitResult, ErrorData as McpError,
+        ClientConfig, ElicitRequestParams, ElicitResult, ErrorData as McpError,
         ProgressNotificationParam,
     },
     service::{NotificationContext, RequestContext},
@@ -62,7 +62,7 @@ type ProgressSink = Arc<dyn Fn(ToolProgress) + Send + Sync>;
 /// the handler, and the previous `()` handler dropped them.
 #[derive(Clone)]
 pub struct JanClientHandler {
-    info: ClientInfo,
+    info: ClientConfig,
     server: String,
     emit: ProgressSink,
     /// Asks the user when the server elicits input; `None` declines.
@@ -72,7 +72,7 @@ pub struct JanClientHandler {
 }
 
 impl JanClientHandler {
-    pub fn new<R: Runtime>(info: ClientInfo, server: String, app: AppHandle<R>) -> Self {
+    pub fn new<R: Runtime>(info: ClientConfig, server: String, app: AppHandle<R>) -> Self {
         let name = server.clone();
         let elicit_app = app.clone();
         let list_app = app.clone();
@@ -105,7 +105,7 @@ impl JanClientHandler {
     /// client rather than a stand-in for them — which is the part worth
     /// testing.
     #[cfg(test)]
-    pub(crate) fn for_test(info: ClientInfo, server: String) -> Self {
+    pub(crate) fn for_test(info: ClientConfig, server: String) -> Self {
         Self {
             info,
             server,
@@ -124,7 +124,7 @@ impl JanClientHandler {
 }
 
 impl ClientHandler for JanClientHandler {
-    fn get_info(&self) -> ClientInfo {
+    fn get_info(&self) -> ClientConfig {
         self.info.clone()
     }
 
@@ -167,7 +167,7 @@ mod tests {
     fn a_tool_list_change_reaches_the_sink() {
         let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = hits.clone();
-        let mut handler = JanClientHandler::for_test(ClientInfo::default(), "s".into());
+        let mut handler = JanClientHandler::for_test(ClientConfig::default(), "s".into());
         handler.list_changed = Arc::new(move || {
             counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         });

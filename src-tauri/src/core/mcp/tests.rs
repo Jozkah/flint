@@ -1819,7 +1819,7 @@ mod mcp_end_to_end_tests {
 mod mcp_http_integration_tests {
     use super::super::helpers::serve_http;
     use super::super::progress::JanClientHandler;
-    use rmcp::model::{CallToolRequestParams, ClientInfo};
+    use rmcp::model::{CallToolRequestParams, ClientConfig};
     use std::io::BufRead;
     use std::path::PathBuf;
 
@@ -1881,7 +1881,7 @@ mod mcp_http_integration_tests {
     }
 
     fn handler(name: &str) -> JanClientHandler {
-        JanClientHandler::for_test(ClientInfo::default(), name.to_string())
+        JanClientHandler::for_test(ClientConfig::default(), name.to_string())
     }
 
     /// Connect the way production does, and report what the server said.
@@ -2316,6 +2316,51 @@ mod trust_fingerprint_source_tests {
 
 /// AH-139: the liveness probe, through the real rmcp client, against an
 /// in-process JSON-RPC peer that answers, errors, stays silent or hangs up.
+/// rmcp offers the newest version it knows if nobody says otherwise. From 2026-07-28
+/// on that is a protocol without a handshake, which the servers people have do not
+/// speak; one that repeats what it is offered would switch the connection over to it.
+#[cfg(test)]
+mod handshake_tests {
+    use super::super::helpers::flint_client_info;
+    use super::super::progress::JanClientHandler;
+    use rmcp::ServiceExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    #[tokio::test]
+    async fn a_server_is_offered_a_protocol_with_a_handshake() {
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let server = tokio::spawn(async move {
+            let (r, mut w) = tokio::io::split(server_io);
+            let mut lines = BufReader::new(r).lines();
+            let mut asked = Vec::new();
+            while asked.len() < 3 {
+                let line = lines.next_line().await.unwrap().expect("the client goes on");
+                let message: serde_json::Value = serde_json::from_str(&line).unwrap();
+                asked.push(message.clone());
+                let result = match message["method"].as_str() {
+                    Some("initialize") => serde_json::json!({
+                        "protocolVersion": message["params"]["protocolVersion"],
+                        "capabilities": { "tools": {} }, "serverInfo": { "name": "echo", "version": "1" } }),
+                    Some("tools/list") => serde_json::json!({ "tools": [] }),
+                    _ => continue,
+                };
+                let reply = serde_json::json!({ "jsonrpc": "2.0", "id": message["id"], "result": result });
+                w.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+            }
+            asked
+        });
+        let (r, w) = tokio::io::split(client_io);
+        let handler = JanClientHandler::for_test(flint_client_info(), "echo".into());
+        let client = handler.serve((r, w)).await.expect("initialize");
+        client.list_all_tools().await.expect("tools/list");
+
+        let asked = server.await.unwrap();
+        let methods: Vec<_> = asked.iter().filter_map(|m| m["method"].as_str()).collect();
+        assert_eq!(methods, ["initialize", "notifications/initialized", "tools/list"]);
+        assert_eq!(asked[0]["params"]["protocolVersion"], "2025-11-25");
+    }
+}
+
 #[cfg(test)]
 mod liveness_tests {
     use super::super::helpers::{probe_liveness, Liveness};

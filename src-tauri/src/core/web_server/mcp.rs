@@ -730,8 +730,8 @@ mod tests {
     struct Stalled;
 
     impl rmcp::ServerHandler for Stalled {
-        fn get_info(&self) -> rmcp::model::ServerInfo {
-            rmcp::model::ServerInfo::new(
+        fn get_info(&self) -> rmcp::model::ServerConfig {
+            rmcp::model::ServerConfig::new(
                 rmcp::model::ServerCapabilities::builder().enable_tools().build(),
             )
         }

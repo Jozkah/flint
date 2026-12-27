@@ -179,7 +179,7 @@ pub async fn request_stop(server: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rmcp::model::{CallToolResponse, ContentBlock, ServerCapabilities, ServerInfo};
+    use rmcp::model::{CallToolResponse, ContentBlock, ServerCapabilities, ServerConfig};
     use rmcp::service::RequestContext;
     use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceExt};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -191,8 +191,8 @@ mod tests {
     }
 
     impl ServerHandler for Sleeper {
-        fn get_info(&self) -> ServerInfo {
-            ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+        fn get_info(&self) -> ServerConfig {
+            ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
         }
 
         async fn call_tool(

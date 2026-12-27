@@ -10,6 +10,17 @@ ignore = [
   # rsa Marvin Attack timing side channel. No patched release exists upstream;
   # revisit when rsa publishes a fix or the dependency is dropped.
   { id = "RUSTSEC-2023-0071", reason = "no patched rsa release available; track upstream" },
+  # chrono and chrono-tz have no maintainer any more. Nothing is known to be wrong
+  # with them, and there is no successor release to move to.
+  { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained, no known fault, no successor release" },
+  { id = "RUSTSEC-2026-0555", reason = "chrono-tz: unmaintained, no known fault, no successor release" },
+  # A crafted database together with its -wal file makes SQLite before 3.54 return
+  # stale memory. Flint opens the databases that it wrote itself. The fix needs
+  # rusqlite 0.41, nine breaking versions on.
+  { id = "RUSTSEC-2026-0459", reason = "needs a crafted database and -wal file; Flint opens its own" },
+  # curve25519-dalek 4.1 is wrong only in its AVX-512 code, which it leaves out
+  # unless a nightly compiler builds it. The fix comes with ed25519-dalek 3.
+  { id = "RUSTSEC-2026-0620", reason = "only in builds with a nightly compiler; ours use stable" },
 ]
 
 [licenses]
