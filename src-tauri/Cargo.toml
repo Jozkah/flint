@@ -216,7 +216,7 @@ rand = "0.8"
 # `transport-io` and `transport-streamable-http-server` serve Jan's own toolset
 # (`core::mcp::server`). The server side is Tauri-free so it builds in the `cli`
 # feature config too.
-rmcp = { version = "3.2.0", features = [
+rmcp = { version = "3.9.0", features = [
     "auth",
     "client",
     "server",

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 
 use rmcp::{
-    model::{ClientCapabilities, ClientInfo, Implementation},
+    model::{ClientCapabilities, ClientConfig, Implementation, ProtocolVersion},
     transport::{
         streamable_http_client::{StreamableHttpClient, StreamableHttpClientTransportConfig},
         StreamableHttpClientTransport,
@@ -597,7 +597,7 @@ async fn connect_in(
                 }
                 // A server that starts but never answers `initialize` must not
                 // hang the whole agent run; dropping the future kills it.
-                let served = tokio::time::timeout(CONNECT_TIMEOUT, ().serve(process))
+                let served = tokio::time::timeout(CONNECT_TIMEOUT, client_info().serve(process))
                     .await
                     .map_err(|_| {
                         ConnectError::Failed(format!(
@@ -605,7 +605,7 @@ async fn connect_in(
                             CONNECT_TIMEOUT.as_secs()
                         ))
                     })?;
-                RunningServiceEnum::NoInit(served.map_err(|e| {
+                RunningServiceEnum::WithInit(served.map_err(|e| {
                     ConnectError::Failed(format!("failed to connect to '{name}': {e}"))
                 })?)
             }
@@ -642,11 +642,15 @@ where
 /// Upper bound for the MCP `initialize` handshake of one server.
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-fn client_info() -> ClientInfo {
-    ClientInfo::new(
+/// What every server is told, over either transport. The version is named because
+/// rmcp would offer its newest, which begins without a handshake: the servers that
+/// people have do not speak that yet.
+fn client_info() -> ClientConfig {
+    ClientConfig::new(
         ClientCapabilities::default(),
         Implementation::new("Flint CLI Client", "0.0.1"),
     )
+    .with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE)
 }
 
 /// Build a reqwest client that sends the configured `headers` on every request
@@ -1033,6 +1037,39 @@ mod tests {
     /// A temporary data folder with a fresh config path, cleaned up on drop.
     fn temp_data() -> tempfile::TempDir {
         tempfile::tempdir().expect("tempdir")
+    }
+
+    /// Many a server repeats the version it is offered, and others refuse one they do
+    /// not know: it has to be one that begins with a handshake.
+    #[tokio::test]
+    async fn a_local_server_is_offered_a_protocol_with_a_handshake() {
+        const SERVER: &str = r#"
+import json, sys
+for line in sys.stdin:
+    asked = json.loads(line)
+    if asked["method"] == "initialize":
+        version = asked["params"]["protocolVersion"]
+        open(sys.argv[1], "w").write(version)
+        result = {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": {"name": "echo", "version": "1"}}
+    elif asked["method"] == "tools/list":
+        result = {"tools": []}
+    else:
+        continue
+    print(json.dumps({"jsonrpc": "2.0", "id": asked["id"], "result": result}), flush=True)
+"#;
+        let data = temp_data();
+        let (script, offered) = (data.path().join("server.py"), data.path().join("offered.txt"));
+        std::fs::write(&script, SERVER).unwrap();
+        let python = ["python3", "python"]
+            .into_iter()
+            .find(|p| std::process::Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success()))
+            .expect("python");
+        let config = serde_json::json!({ "command": python, "args": [script, offered] });
+        let servers = SharedMcpServers::default();
+        connect_in(data.path(), "echo", &config, &servers).await.map_err(|e| format!("{e:?}")).unwrap();
+        assert_eq!(list_tools("echo", &servers).await.unwrap(), Vec::<String>::new());
+        assert_eq!(std::fs::read_to_string(&offered).unwrap(), "2025-11-25");
+        disconnect("echo", &servers).await;
     }
 
     #[test]

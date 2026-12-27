@@ -1,7 +1,7 @@
 use rmcp::{
     model::{
-        ClientCapabilities, ClientInfo, ElicitationCapability, FormElicitationCapability,
-        Implementation, UrlElicitationCapability,
+        ClientCapabilities, ClientConfig, ElicitationCapability, FormElicitationCapability,
+        Implementation, ProtocolVersion, UrlElicitationCapability,
     },
     transport::{
         streamable_http_client::StreamableHttpClient,
@@ -1085,8 +1085,10 @@ fn header_map(
 }
 
 /// Identity sent on `initialize` for every transport, so servers see one
-/// consistent "Flint" client with the real app version.
-pub(super) fn flint_client_info() -> ClientInfo {
+/// consistent "Flint" client with the real app version. The protocol version is
+/// named because rmcp would offer its newest, which begins without a handshake:
+/// the servers that people have do not speak that yet.
+pub(super) fn flint_client_info() -> ClientConfig {
     // The desktop app can put an elicitation in front of the user (form and URL
     // modes); a headless run declines. The CLI connects through its own client
     // and does not declare the capability.
@@ -1096,10 +1098,11 @@ pub(super) fn flint_client_info() -> ClientInfo {
             .with_form(FormElicitationCapability::new())
             .with_url(UrlElicitationCapability::new()),
     );
-    ClientInfo::new(
+    ClientConfig::new(
         capabilities,
         Implementation::new("Flint", env!("CARGO_PKG_VERSION")),
     )
+    .with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE)
 }
 
 /// Serve the streamable-http transport over any client that implements it, so
