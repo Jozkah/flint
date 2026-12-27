@@ -529,8 +529,16 @@ pub fn is_cim_refusal(output: &str) -> bool {
     output.contains("CimException") || output.contains("Access to a CIM resource was not available")
 }
 
-pub const CIM_HINT: &str = "\n[sandbox: commands here cannot ask Windows through CIM or WMI, so what this one printed \
-     about ports, processes, services, disks or tasks is not an answer. Ask with the host_query tool instead.]";
+/// The commands that ask through CIM. PowerShell 7 does not find them in the sandbox.
+pub fn asks_cim(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["get-net", "get-scheduledtask", "get-volume", "get-disk", "get-partition", "get-ciminstance", "get-wmiobject"]
+        .iter()
+        .any(|start| name.starts_with(start))
+}
+
+pub const CIM_HINT: &str = "\n[sandbox: commands here cannot ask Windows through CIM or WMI, so nothing this one printed \
+     about ports, processes, services, disks or tasks is an answer. Ask with the host_query tool instead.]";
 
 /// The note for a model that typed the name of one of its tools as a command.
 pub fn tool_as_command_hint(name: &str) -> String {
@@ -1481,6 +1489,7 @@ mod tests {
                       + CategoryInfo          : ObjectNotFound: (npm:String) [], CommandNotFoundException";
         assert_eq!(missing_program(german).as_deref(), Some("npm"));
         assert_eq!(missing_program("test failed").as_deref(), None);
+        assert!(asks_cim("Get-NetTCPConnection") && asks_cim("get-scheduledtask") && !asks_cim("Get-NuGetPackage"));
         // A name that is really a path or a phrase is not guessed at.
         assert_eq!(
             missing_program("The term 'C:\\x\\y.exe' is not recognized").as_deref(),

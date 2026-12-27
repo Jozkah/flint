@@ -124,6 +124,8 @@ impl OutputNotes {
                     out.push_str(&crate::tools::host_tools::bare_script_hint(name));
                 } else if let Some(name) = missing.as_deref().filter(|name| crate::tools::lookup(name).is_some()) {
                     out.push_str(&crate::tools::host_tools::tool_as_command_hint(name));
+                } else if missing.as_deref().is_some_and(crate::tools::host_tools::asks_cim) {
+                    out.push_str(crate::tools::host_tools::CIM_HINT);
                 } else if let Some(name) = missing {
                     let host = std::env::var_os("PATH").unwrap_or_default();
                     let pathext =
