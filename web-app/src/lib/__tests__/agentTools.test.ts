@@ -115,15 +115,12 @@ describe('agentTools', () => {
   // as "needs user approval (Ask) and is not available yet" with no card, so
   // the model had to ask in prose. The refusal is now the question.
   describe('a backend Ask', () => {
-    const ASK = {
-      content: "tool 'bash' needs user approval (Ask) and is not available yet",
-      diff: null,
-      isError: true,
-    }
+    // An error, as every refusal of the backend is, not a result.
+    const ASK = { message: "tool 'bash' needs user approval (Ask) and is not available yet" }
 
     it('puts the call to the user and sends it again with their answer', async () => {
       executeTool
-        .mockResolvedValueOnce(ASK)
+        .mockRejectedValueOnce(ASK)
         .mockResolvedValueOnce({ content: 'ran', diff: null, isError: false })
       const { executeAgentTool } = await import('../agentTools')
       const { useToolApprovalRequests } = await import('@/hooks/useToolApprovalRequests')
@@ -143,7 +140,7 @@ describe('agentTools', () => {
     })
 
     it('does not run it again when the user declines', async () => {
-      executeTool.mockResolvedValueOnce(ASK)
+      executeTool.mockRejectedValueOnce(ASK)
       const { executeAgentTool } = await import('../agentTools')
       const { useToolApprovalRequests } = await import('@/hooks/useToolApprovalRequests')
       const run = executeAgentTool('bash', { command: 'rm -rf ~' }, 'thread-1', {
@@ -158,7 +155,7 @@ describe('agentTools', () => {
     })
 
     it('says nobody can approve it in an unattended run', async () => {
-      executeTool.mockResolvedValueOnce(ASK)
+      executeTool.mockRejectedValueOnce(ASK)
       const { executeAgentTool } = await import('../agentTools')
       const r = await executeAgentTool('bash', { command: 'rm -rf ~' }, 'thread-1', {
         unattended: true,
@@ -168,7 +165,7 @@ describe('agentTools', () => {
     })
 
     it('asks only once: a call already answered on a card is not asked again', async () => {
-      executeTool.mockResolvedValueOnce(ASK)
+      executeTool.mockRejectedValueOnce(ASK)
       const { executeAgentTool } = await import('../agentTools')
       const r = await executeAgentTool('bash', { command: 'x' }, 'thread-1', {
         approvalSource: 'prompted',

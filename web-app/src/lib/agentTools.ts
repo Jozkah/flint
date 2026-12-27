@@ -1143,18 +1143,18 @@ export async function executeAgentTool(
             extraProjectsOf(opts, threadId),
             approvalOf(opts)
           )
-    let result = await run(options)
-    // The backend asks about some calls every time, whatever the mode: a
-    // recursive delete of a home folder, a write to a shell startup file, a
-    // project `ask` rule. The chat cannot tell those from the arguments, so
-    // the refusal is the question: put this exact call to the person, and on
-    // a yes send it once more with that answer. Before, the model was only
-    // told "not available yet" and had to ask in prose (Discord report).
-    if (
-      result.isError &&
-      isBackendAsk(result.content) &&
-      approvalOf(options) !== 'prompted'
-    ) {
+    let result: Awaited<ReturnType<typeof run>>
+    try {
+      result = await run(options)
+    } catch (e) {
+      // The backend asks about some calls every time, whatever the mode: a
+      // recursive delete of a home folder, a write to a shell startup file, a
+      // project `ask` rule. The chat cannot tell those from the arguments, so
+      // the refusal, which comes as an error, is the question: put this exact
+      // call to the person, and on a yes send it once more with that answer.
+      // Before, the model was only told "not available yet" and had to ask in
+      // prose (Discord report).
+      if (!isBackendAsk(messageOf(e)) || approvalOf(options) === 'prompted') throw e
       const asked = await askAfterBackendAsk(toolName, input, threadId, options)
       if ('refusal' in asked) return { error: asked.refusal }
       options = asked.options
