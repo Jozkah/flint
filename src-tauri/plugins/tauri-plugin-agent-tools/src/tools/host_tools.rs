@@ -510,6 +510,18 @@ pub fn not_installed_hint(name: &str) -> String {
     )
 }
 
+/// The note for a file of the current folder that was started by its bare name, which
+/// PowerShell does not do. It said that the script the model had just written "is not
+/// available in this sandbox".
+pub fn bare_script_hint(name: &str) -> String {
+    format!("\n[shell: `{name}` is in the current folder, and PowerShell starts it from there only as `.\\{name}`.]")
+}
+
+/// The note for a model that typed the name of one of its tools as a command.
+pub fn tool_as_command_hint(name: &str) -> String {
+    format!("\n[shell: `{name}` is not a program but one of your tools. Call that tool instead of `bash`.]")
+}
+
 /// The assignment in `command` whose unquoted value PowerShell ran as a
 /// program called `name`: `$env:GOTOOLCHAIN=local` makes PowerShell look up a
 /// command `local`, and saying "`local` is not available in this sandbox"

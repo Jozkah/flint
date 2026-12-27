@@ -115,8 +115,15 @@ impl OutputNotes {
                 let quoting = missing.as_deref().and_then(|name| {
                     crate::tools::host_tools::unquoted_assignment(command_text, name)
                 });
+                let script = missing.as_deref().filter(|name| {
+                    shell_flavor == proc::ShellFlavor::PowerShell && Path::new(cwd_display).join(name).is_file()
+                });
                 if let Some(note) = quoting {
                     out.push_str(&note);
+                } else if let Some(name) = script {
+                    out.push_str(&crate::tools::host_tools::bare_script_hint(name));
+                } else if let Some(name) = missing.as_deref().filter(|name| crate::tools::lookup(name).is_some()) {
+                    out.push_str(&crate::tools::host_tools::tool_as_command_hint(name));
                 } else if let Some(name) = missing {
                     let host = std::env::var_os("PATH").unwrap_or_default();
                     let pathext =

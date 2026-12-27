@@ -939,6 +939,50 @@ async fn bash_runs_only_when_the_sandbox_can_enforce() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
+/// Seen in a real run: a script that the model had just written "is not available in
+/// this sandbox", another ended in "AuthorizationManager check failed", and asking
+/// whether a program still runs failed each time that it did not.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_windows_shell_runs_the_scripts_of_the_agent_and_answers_its_questions() {
+    if jail::backend() != jail::Backend::AppContainer {
+        eprintln!("skipping: AppContainer is not available here");
+        return;
+    }
+    let sid: &str = &unique_thread("windows_scripts");
+    let data = unique_data_folder();
+    let df = data.to_string_lossy().to_string();
+    let call = |tool: &str, args: serde_json::Value| {
+        execute_tool(
+            df.clone(), sid.into(), None, tool.into(), args, None, None, None, None, None, None, None, None, None, None,
+            None,
+        )
+    };
+    let bash = |command: &str| call("bash", json!({ "command": command }));
+    let script = "param([string]$Name = 'nobody')\n\"hello $Name from a script\"\n";
+    assert!(!call("write", json!({ "path": "hello.ps1", "content": script })).await.unwrap().is_error);
+
+    for command in [
+        "powershell -NoProfile -ExecutionPolicy Bypass -File hello.ps1 -Name you",
+        "powershell -File .\\hello.ps1 -Name you",
+        ".\\hello.ps1 -Name you",
+        "& (Join-Path $env:JAN_WORKSPACE 'hello.ps1') -Name you",
+    ] {
+        let out = bash(command).await.unwrap();
+        assert!(!out.is_error && out.content.contains("hello you from a script"), "{command}: {}", out.content);
+    }
+    // PowerShell starts nothing by its bare name; the note says what does.
+    let out = bash("hello.ps1").await.unwrap().content;
+    assert!(out.contains(r".\hello.ps1") && !out.contains("not available in this sandbox"), "{out}");
+
+    let out = bash("host_powershell").await.unwrap().content;
+    assert!(out.contains("one of your tools") && !out.contains("not available in this sandbox"), "{out}");
+
+    let out = bash("Get-Process -Name no-such-one-jan -ErrorAction SilentlyContinue | Select-Object Id").await.unwrap();
+    assert!(!out.is_error, "{}", out.content);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
 /// Windows, end to end: under "Edit this folder" the sandboxed shell writes
 /// the authorized folder and its extra folders and not the one beside
 /// them; under Review only it reads an attached folder and cannot write
