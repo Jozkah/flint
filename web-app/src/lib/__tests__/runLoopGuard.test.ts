@@ -352,6 +352,50 @@ it('stops a call that keeps failing the same way', () => {
   expect(verdict).toMatchObject({ tripped: true, reason: 'repeated-failure' })
 })
 
+describe('failures that say nothing', () => {
+  // What a PowerShell search without a hit came back with, whatever it looked for.
+  const nothing =
+    "[shell: PowerShell (powershell). Use PowerShell syntax: `2>$null` / `| Out-Null` to discard output (not cmd's `2>nul`), `$env:NAME` for variables, `;` to chain.]\n\n[exit 1]"
+  const bash = (command: string, failed: boolean, result = 'ok') =>
+    call({ tool: 'bash', input: { command }, failed, ...(failed ? { error: nothing } : { result }) })
+
+  it('are not the same error when the commands are different', () => {
+    expect(
+      detectLoop([
+        bash('Get-Process -Name java -EA 0', true),
+        bash('Get-ChildItem . -Filter .gitconfig -EA 0', true),
+        bash('Get-Process -Id 43048 -EA 0', true),
+        bash('findstr /c:"x" a.txt', true),
+      ])
+    ).toEqual({ tripped: false })
+  })
+
+  it('still stop a run that sends the same command again and again', () => {
+    const again = bash('findstr /c:"x" a.txt', true)
+    expect(detectLoop([again, again, again])).toMatchObject({
+      tripped: true,
+      reason: 'repeated-failure',
+      detail: 'bash failed 3 times the same way',
+    })
+  })
+})
+
+it('forgets a failure once the same call has worked', () => {
+  const poll = (failed: boolean, result = '') =>
+    call({
+      tool: 'bash',
+      input: { command: 'curl -f localhost:3000' },
+      failed,
+      ...(failed ? { error: 'connection refused' } : { result }),
+    })
+  // Not up yet, up, down for a restart: a server that is asked about, not a loop.
+  expect(detectLoop([poll(true), poll(true), poll(false, 'v1'), poll(true)])).toEqual({ tripped: false })
+  expect(detectLoop([poll(true), poll(true), poll(true)])).toMatchObject({
+    tripped: true,
+    reason: 'repeated-failure',
+  })
+})
+
 it('does not count two different failures as a repeat', () => {
   expect(
     detectLoop([
