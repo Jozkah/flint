@@ -519,6 +519,20 @@ function genericFailureScope(call: ObservedCall, error: string): string {
   return ''
 }
 
+/** What Flint puts around the output of a failed command. */
+const COMMAND_FRAME = /^\[shell: [^\n]*\]$|^\[exit -?\d+\]$/gm
+
+/**
+ * What makes two failures the same one: what the error says, or the call itself
+ * where the error says nothing. "[exit 1]" is how every search without a hit ends,
+ * whatever it looked for.
+ */
+function failureKey(call: ObservedCall, callKey: string): string {
+  const error = call.error ?? ''
+  if (!error.replace(COMMAND_FRAME, '').trim()) return callKey
+  return `${call.tool}::${genericFailureScope(call, error)}::${error}`
+}
+
 const MISSING_PATH_ERROR =
   /File not found|cannot find the (path|file)|path specified|no such file or directory|os error [23]\b/i
 
@@ -576,7 +590,7 @@ function detectLoopCore(calls: ObservedCall[]): LoopVerdict {
   const exact = new Map<string, number>()
   const lastResult = new Map<string, string>()
   const changes = new Set<string>()
-  const failures = new Map<string, number>()
+  const failures = new Map<string, { count: number; callKey: string }>()
   const firstCall = oncePerStep()
   const firstFailure = oncePerStep()
   for (const call of calls) {
@@ -598,6 +612,12 @@ function detectLoopCore(calls: ObservedCall[]): LoopVerdict {
       if (lastResult.has(key) && lastResult.get(key) !== call.result) seen = 1
       lastResult.set(key, call.result)
     }
+    if (call.failed === false) {
+      // It works again: what was in the way is gone.
+      for (const [failure, seen] of failures) {
+        if (seen.callKey === key) failures.delete(failure)
+      }
+    }
     exact.set(key, seen)
     if (seen >= REPEAT_LIMIT) {
       const spellings = new Set(
@@ -613,21 +633,21 @@ function detectLoopCore(calls: ObservedCall[]): LoopVerdict {
     }
 
     if (!call.failed) continue
-    const error = call.error ?? ''
-    const failureKey = `${call.tool}::${genericFailureScope(call, error)}::${error}`
-    if (!firstFailure(failureKey, call)) continue
-    const count = (failures.get(failureKey) ?? 0) + 1
-    failures.set(failureKey, count)
+    const failure = failureKey(call, key)
+    if (!firstFailure(failure, call)) continue
+    const count = (failures.get(failure)?.count ?? 0) + 1
+    failures.set(failure, { count, callKey: key })
     if (count < (isDenial(call.error) ? DENIAL_LIMIT : FAILURE_LIMIT)) continue
 
     const kind = call.tool === SHELL_TOOL ? classifyShellFailure(call.error) : null
     const inputs = new Set(
       calls
-        .filter((one) => {
-          if (!one.failed || one.tool !== call.tool) return false
-          const oneError = one.error ?? ''
-          return `${one.tool}::${genericFailureScope(one, oneError)}::${oneError}` === failureKey
-        })
+        .filter(
+          (one) =>
+            one.failed &&
+            one.tool === call.tool &&
+            failureKey(one, canonicalKey(one)) === failure
+        )
         .map((one) => canonicalKey(one))
     )
     return {
