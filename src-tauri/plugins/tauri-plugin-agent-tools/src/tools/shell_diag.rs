@@ -115,6 +115,7 @@ pub fn cmd_nul_refusal(constructs: &[String]) -> String {
 
 const MISSING_COMMAND: &[&str] = &[
     "is not recognized as the name of a cmdlet",
+    "is not recognized as a name of a cmdlet",
     "is not recognized as an internal or external command",
     "command not found",
     "commandnotfoundexception",
@@ -375,6 +376,11 @@ mod tests {
     fn other_failures_are_not_access_problems() {
         assert_eq!(
             classify("foo", "foo : The term 'foo' is not recognized as the name of a cmdlet", ShellFlavor::PowerShell),
+            FailureClass::MissingCommand
+        );
+        // PowerShell 7 says "a name".
+        assert_eq!(
+            classify("foo", "foo: The term 'foo' is not recognized as a name of a cmdlet", ShellFlavor::PowerShell),
             FailureClass::MissingCommand
         );
         assert_eq!(

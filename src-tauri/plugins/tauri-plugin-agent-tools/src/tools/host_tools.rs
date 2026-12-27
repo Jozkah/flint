@@ -24,6 +24,12 @@ pub fn missing_program(output: &str) -> Option<String> {
             return clean(&rest[..end]);
         }
     }
+    // Windows PowerShell in any language: "ObjectNotFound: (node:String) [], CommandNotFoundException"
+    if let Some(end) = output.find(":String) [], CommandNotFoundException") {
+        if let Some(start) = output[..end].rfind('(') {
+            return clean(&output[start + 1..end]);
+        }
+    }
     // cmd: "'node' is not recognized as an internal or external command"
     if let Some(end) = output.find("' is not recognized as an internal or external command") {
         let head = &output[..end];
@@ -1461,6 +1467,10 @@ mod tests {
             missing_program("bash: cargo: command not found\n[exit 127]").as_deref(),
             Some("cargo")
         );
+        // Windows PowerShell speaks the language of Windows, but for the type of the error.
+        let german = "npm : Die Benennung \"npm\" wurde nicht als Name eines Cmdlet erkannt.\n    \
+                      + CategoryInfo          : ObjectNotFound: (npm:String) [], CommandNotFoundException";
+        assert_eq!(missing_program(german).as_deref(), Some("npm"));
         assert_eq!(missing_program("test failed").as_deref(), None);
         // A name that is really a path or a phrase is not guessed at.
         assert_eq!(

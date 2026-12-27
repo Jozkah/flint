@@ -778,6 +778,12 @@ pub(crate) const POWERSHELL_CORE_MODULES: &str = "Microsoft.PowerShell.Managemen
 /// assembly, so it is not here.
 pub(crate) const POWERSHELL_CORE_ASSEMBLIES: &str = "'Microsoft.PowerShell.Commands.Management.dll',      'Microsoft.PowerShell.Commands.Utility.dll', 'Microsoft.PowerShell.Security.dll'";
 
+/// Leaves out the folders of PowerShell 7, which a program started from there
+/// inherits and hands on: its modules carry the names of the older one's, and
+/// each command began with "The following error occurred while loading the
+/// extended type data file".
+const POWERSHELL_OWN_MODULES: &str = r"$env:PSModulePath = ($env:PSModulePath -split ';' -notmatch '\\PowerShell\\') -join ';'";
+
 /// First line of the PowerShell script: makes the inbox cmdlets available
 /// before anything else (even `New-PSDrive`) runs. 5.1 imports the core
 /// modules, and says nothing of what a locked-down PowerShell refuses them;
@@ -787,7 +793,7 @@ pub(crate) const POWERSHELL_CORE_ASSEMBLIES: &str = "'Microsoft.PowerShell.Comma
 /// `Expand-Archive`/`Compress-Archive`, which are a script module there.
 fn powershell_core_prelude() -> String {
     format!(
-        "if ($PSVersionTable.PSVersion.Major -lt 6) {{ Import-Module {POWERSHELL_CORE_MODULES} -ErrorAction SilentlyContinue 2>$null }}
+        "if ($PSVersionTable.PSVersion.Major -lt 6) {{ {POWERSHELL_OWN_MODULES}; Import-Module {POWERSHELL_CORE_MODULES} -ErrorAction SilentlyContinue 2>$null }}
          elseif (-not (Get-Command Write-Output -ErrorAction SilentlyContinue)) {{ foreach ($dll in {POWERSHELL_CORE_ASSEMBLIES}) {{ try {{ Import-Module -Assembly ([System.Reflection.Assembly]::LoadFrom([System.IO.Path]::Combine($PSHOME, $dll))) -ErrorAction Stop }} catch {{ [Console]::Error.WriteLine('jan: could not load ' + $dll + ': ' + $_.Exception.Message) }} }} }}
 "
     )
@@ -1327,7 +1333,9 @@ mod located_tests {
     fn the_script_makes_inbox_cmdlets_available_before_anything_else() {
         let script = located(ShellFlavor::PowerShell, "Write-Output hi", Path::new(r"C:\ws"));
         assert!(
-            script.starts_with("if ($PSVersionTable.PSVersion.Major -lt 6) { Import-Module Microsoft.PowerShell.Management,"),
+            script.starts_with(&format!(
+                "if ($PSVersionTable.PSVersion.Major -lt 6) {{ {POWERSHELL_OWN_MODULES}; Import-Module Microsoft.PowerShell.Management,"
+            )),
             "5.1 imports the core modules it cannot autoload in the sandbox"
         );
         let load = script.find("elseif (-not (Get-Command Write-Output").expect("pwsh 7 fallback");
@@ -2044,6 +2052,27 @@ mod located_tests {
             );
             assert_eq!((code, out.trim(), err.as_str()), (0, answer, ""), "{command}");
         }
+    }
+
+    /// Started from PowerShell 7, the terminal version hands on that one's modules, and
+    /// each command of the older PowerShell began with what is wrong with them for it.
+    #[cfg(windows)]
+    #[test]
+    fn modules_of_powershell_7_are_not_for_the_older_one() {
+        let base = crate::test_temp_root().join(format!("jan-modules-{}", std::process::id()));
+        let seven = base.join(r"PowerShell\7\Modules");
+        let module = seven.join("Microsoft.PowerShell.Security");
+        std::fs::create_dir_all(&module).unwrap();
+        std::fs::write(module.join("Microsoft.PowerShell.Security.psm1"), "[Console]::Error.WriteLine('wrong module')").unwrap();
+        let own = std::env::var("SystemRoot").unwrap() + r"\System32\WindowsPowerShell\v1.0\Modules";
+        let (code, out, err) = run_script_with(
+            |ws| located(ShellFlavor::PowerShell, "(Get-Module Microsoft.PowerShell.Security).Path -like '*v1.0*'", ws),
+            |shell| {
+                shell.env("PSModulePath", format!("{};{own}", seven.display()));
+            },
+        );
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!((code, out.trim(), err.as_str()), (0, "True", ""));
     }
 
     /// PowerShell reads the type files of a module on several threads, and what makes
