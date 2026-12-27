@@ -86,6 +86,12 @@ pub(crate) fn build_bash_policy(ctx: &ToolContext<'_>, roots: &AnchoredRoots) ->
     // sandbox-only shell and the mode is not offered in the first place.
     // On AppContainer that means Jan-owned worktrees only: see
     // [`jail::can_confine_write_roots`].
+    // A folder whose rights Windows does not let this user change is left to the
+    // file tools, or no shell would start at all.
+    let confined = ctx.sandbox && jail::backend() == jail::Backend::AppContainer;
+    let (closed, write_abs): (Vec<PathBuf>, Vec<PathBuf>) =
+        write_abs.iter().cloned().partition(|r| confined && r.is_dir() && !crate::tools::appcontainer::may_share(r));
+    let write_abs = &write_abs;
     let owned = roots.mask.as_deref().map(crate::workspace::worktrees_dir);
     let mut start = root.to_path_buf();
     if !write_abs.is_empty()
@@ -111,20 +117,24 @@ pub(crate) fn build_bash_policy(ctx: &ToolContext<'_>, roots: &AnchoredRoots) ->
             start = policy.start_dir().to_path_buf();
         }
     }
+    // Granted to the file tools, out of the shell's reach: named in failure
+    // notes only.
     if ctx.sandbox && policy.write_roots.is_empty() && !write_abs.is_empty() {
-        // Granted to the file tools, out of the shell's reach: named in
-        // failure notes only.
         policy = policy.with_unreachable_grants(write_abs.clone());
+    } else if !closed.is_empty() {
+        policy = policy.with_unreachable_grants(closed.clone());
     }
-    if ctx.sandbox && jail::backend() == jail::Backend::AppContainer {
+    if confined {
         // The helper skips a read-only folder it will never grant (a drive
-        // root, the profile, a system folder): named in failure notes, so the
-        // model is not told to build from a folder its shell cannot open.
+        // root, the profile, a system folder) or cannot: named in failure notes,
+        // so the model is not told to build from a folder its shell cannot open.
         let refused: Vec<PathBuf> = read_abs
             .iter()
             .filter(|r| {
                 !policy.write_roots.contains(r)
-                    && crate::tools::appcontainer::grant_refusal(r).is_some()
+                    && !closed.contains(r)
+                    && (crate::tools::appcontainer::grant_refusal(r).is_some()
+                        || !crate::tools::appcontainer::may_share(r))
             })
             .cloned()
             .collect();

@@ -68,6 +68,13 @@ impl OutputNotes {
                 out.insert_str(0, &cwd_note(cwd_display, in_worktree));
             }
             let hint = match class {
+                // Asking for access helps neither where the shell did not start nor in a
+                // folder that the run has already, which is explained below.
+                crate::tools::shell_diag::FailureClass::FileAccessDenied
+                    if unreachable.is_some() || out.contains(crate::tools::appcontainer::SETUP_FAILED) =>
+                {
+                    None
+                }
                 crate::tools::shell_diag::FailureClass::FileAccessDenied
                 | crate::tools::shell_diag::FailureClass::Network
                     if !sandboxed =>

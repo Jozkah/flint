@@ -1532,14 +1532,19 @@ pub fn denial_hint(policy: &Policy) -> String {
     )
 }
 
+/// `text` with the paths in it made comparable: one case and one separator, and
+/// without the `\\?\` that the folders of a policy carry and no message does.
+fn plain_paths(text: &str) -> String {
+    text.replace('\\', "/").replace("//?/", "").to_lowercase()
+}
+
 /// Is `path` inside a directory the shell may write (workspace, scratch or a
 /// granted write root)? Compared case-insensitively with either separator,
 /// which is how Windows resolves paths; on Unix a false match costs only a
 /// missing hint sentence, never access.
 fn shell_writable(policy: &Policy, path: &Path) -> bool {
     fn norm(p: &Path) -> String {
-        let s = p.to_string_lossy().replace('\\', "/").to_lowercase();
-        s.trim_end_matches('/').to_string()
+        plain_paths(&p.to_string_lossy()).trim_end_matches('/').to_string()
     }
     let candidate = norm(path);
     let roots = std::iter::once(policy.workspace.as_path())
@@ -1738,12 +1743,23 @@ pub fn unreachable_grant_note(policy: &Policy, output: &str) -> Option<String> {
         };
         shell_writable(&probe, p)
     };
+    // As text: a path with a space in it is not one of `named`. PowerShell also breaks
+    // its messages at the width of the window, in the middle of a name.
+    let said = plain_paths(output);
+    let said = [said.replace(['\r', '\n'], ""), said];
+    let is_named = |root: &Path| {
+        let root = plain_paths(&root.to_string_lossy());
+        let ends = |rest: &str| !rest.starts_with(|c: char| c.is_alphanumeric() || "-_. ".contains(c));
+        !root.is_empty() && said.iter().any(|said| said.match_indices(&root).any(|(at, _)| ends(&said[at + root.len()..])))
+    };
     let hits = |roots: &[PathBuf]| -> Vec<String> {
-        roots
-            .iter()
-            .filter(|r| named.iter().any(|p| within(r, p)))
-            .map(|r| r.display().to_string())
-            .collect()
+        roots.iter().filter(|r| is_named(r)).map(|r| r.display().to_string()).collect()
+    };
+    // Where it is Windows that refuses, the user can do something about it.
+    let hint = |roots: &[PathBuf]| -> Option<String> {
+        let closed = |r: &&PathBuf| r.is_dir() && !super::appcontainer::may_share(r);
+        let root = roots.iter().filter(|r| is_named(r)).find(closed)?;
+        Some(format!(" {}.", super::appcontainer::take_over_hint(root)))
     };
     let edit = hits(&policy.unreachable_grants);
     if !edit.is_empty() {
@@ -1752,20 +1768,26 @@ pub fn unreachable_grant_note(policy: &Policy, output: &str) -> Option<String> {
              commands cannot open it on this platform, so any command there fails with \"Access \
              is denied\" or \"does not exist\" whatever its exit code says. Do not retry it from \
              the shell or request access again. Use the file tools for that folder, and give the \
-             user the command to run there themselves.]",
-            edit.join(", ")
+             user the command to run there themselves.{}]",
+            edit.join(", "),
+            hint(&policy.unreachable_grants).unwrap_or_default()
         ));
     }
     let read = hits(&policy.unreachable_read_grants);
     if !read.is_empty() {
+        let hint = hint(&policy.unreachable_read_grants);
+        let why = match hint {
+            Some(_) => "",
+            None => " (the sandbox is never granted a drive root, a folder that is or holds the user profile, or a system folder)",
+        };
         return Some(format!(
             "\n[sandbox: {} is attached to this session for reading, but shell commands cannot \
-             open it on this platform (the sandbox is never granted a drive root, a folder that \
-             is or holds the user profile, or a system folder), so any command there fails with \
+             open it on this platform{why}, so any command there fails with \
              \"Access is denied\" or \"does not exist\" whatever its exit code says. Do not retry \
              it from the shell or request access again. Use the read, ls, find and grep tools \
-             for that folder, and give the user the command to run there themselves.]",
-            read.join(", ")
+             for that folder, and give the user the command to run there themselves.{}]",
+            read.join(", "),
+            hint.unwrap_or_default()
         ));
     }
     // Read-only to the shell: only a denial on a path it could not write

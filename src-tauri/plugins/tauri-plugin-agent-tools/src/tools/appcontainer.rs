@@ -653,6 +653,33 @@ pub fn grant_refusal_in(
     None
 }
 
+/// Whether Windows lets this user open `path` to the sandbox, which takes the right to
+/// change who may use it. The owner of a folder has it. A folder that an installer or a
+/// terminal started as administrator made belongs to the administrators, though anyone
+/// may write files there; and some drives (FAT) keep no rights at all.
+#[cfg(windows)]
+pub fn may_share(path: &Path) -> bool {
+    win::may_share(path)
+}
+
+#[cfg(not(windows))]
+pub fn may_share(_path: &Path) -> bool {
+    true
+}
+
+/// How the user makes a folder shareable that [`may_share`] is not.
+pub fn take_over_hint(path: &Path) -> String {
+    let var = |name| std::env::var(name).unwrap_or_default();
+    let path = path.to_string_lossy();
+    format!(
+        "Windows lets only an administrator change who may open it. The user can make it theirs in a \
+         terminal started as administrator: icacls \"{}\" /setowner \"{}\\{}\" /T /C /Q",
+        path.strip_prefix(r"\\?\").unwrap_or(&path),
+        var("USERDOMAIN"),
+        var("USERNAME"),
+    )
+}
+
 /// Does this SDDL string carry an allow ACE for every AppContainer?
 ///
 /// That is `ALL APPLICATION PACKAGES` (`AC`, `S-1-15-2-1`). A lowbox token
@@ -1004,6 +1031,9 @@ pub fn build_sandbox_path(
     )
 }
 
+/// What a command says whose shell could not be started in the sandbox.
+pub const SETUP_FAILED: &str = "ERROR: sandbox setup failed";
+
 /// Run the confined spawn and exit with the child's status, when this process
 /// was re-exec'd as the helper. Returns immediately on a normal launch, so it is
 /// safe (and required) to call first thing in `main`.
@@ -1019,7 +1049,7 @@ pub fn run_helper_if_requested() {
             // reads. Neither carries an environment value, a command, or a
             // credential.
             eprintln!(
-                "ERROR: sandbox setup failed [stage={} api={} code={} after_process_creation={}]",
+                "{SETUP_FAILED} [stage={} api={} code={} after_process_creation={}]",
                 failure.stage.as_str(),
                 failure.api,
                 failure
@@ -1782,7 +1812,8 @@ mod win {
     ) -> Result<(), String> {
         // A write grant on a forbidden folder is refused outright; a read one
         // is simply not made, so the run keeps its file tools and loses only
-        // the shell's view of that folder.
+        // the shell's view of that folder. So is one that Windows does not let
+        // this user make.
         for root in roots {
             if let Some(why) = grant_refusal(root) {
                 return Err(format!("refusing to grant the sandbox {why}"));
@@ -1790,7 +1821,7 @@ mod win {
         }
         let read_roots: Vec<PathBuf> = read_roots
             .iter()
-            .filter(|r| r.is_dir() && grant_refusal(r).is_none())
+            .filter(|r| r.is_dir() && grant_refusal(r).is_none() && may_share(r))
             .cloned()
             .collect();
         let _lock = RecordLock::acquire(record)?;
@@ -2251,13 +2282,59 @@ mod win {
                     );
                     return Ok(());
                 }
-                if dacl_is_protected(&child) {
+                // One whose rights this user may not change stays closed to the
+                // container: Flint cannot have opened it either.
+                if dacl_is_protected(&child) && may_share(&child) {
                     set_access_one(&child, sid, mode, mask)?;
                 }
                 pending.push(child);
             }
         }
         Ok(())
+    }
+
+    /// See [`super::may_share`].
+    pub(super) fn may_share(path: &Path) -> bool {
+        use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED};
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, GetVolumeInformationByHandleW, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, READ_CONTROL, WRITE_DAC,
+        };
+        const FILE_PERSISTENT_ACLS: u32 = 8;
+        let name = wide(path.as_os_str());
+        // SAFETY: `name` is a NUL-terminated wide string alive for the call; nothing is changed, and the handle is closed below.
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                READ_CONTROL | WRITE_DAC,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            // SAFETY: reads this thread's last error. Any other one is for the grant to report.
+            return unsafe { GetLastError() } != ERROR_ACCESS_DENIED;
+        }
+        let mut flags = 0u32;
+        // SAFETY: `handle` is open; `flags` is a local out-pointer and the buffers left out are allowed to be null.
+        let known = unsafe {
+            GetVolumeInformationByHandleW(
+                handle,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut flags,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        // SAFETY: `handle` came from CreateFileW above and is not used after this.
+        unsafe { CloseHandle(handle) };
+        known == 0 || flags & FILE_PERSISTENT_ACLS != 0
     }
 
     fn is_reparse_point(path: &Path) -> bool {
@@ -2727,7 +2804,12 @@ mod win {
         // installs on the scratch reaches it.
         let home = synthetic_home(req, name)?;
         grant_path(&req.workspace, sid.0).map_err(|detail| {
-            LaunchFailure::new(Stage::SandboxPolicy, "SetNamedSecurityInfoW", detail)
+            let failure = LaunchFailure::new(Stage::SandboxPolicy, "SetNamedSecurityInfoW", detail);
+            if may_share(&req.workspace) {
+                failure
+            } else {
+                failure.with_requirement(super::take_over_hint(&req.workspace))
+            }
         })?;
         isolate_workspace_jan(&req.workspace, sid.0).map_err(|detail| {
             LaunchFailure::new(Stage::SandboxPolicy, "SetNamedSecurityInfoW", detail)
