@@ -113,6 +113,39 @@ pub fn cmd_nul_refusal(constructs: &[String]) -> String {
     )
 }
 
+/// What takes the place of `[exit 1]` for [`answered_no`].
+pub const ANSWERED_NO: &str = "(exit 1 without output: nothing was found, the answer is no. This is not an error.)";
+
+/// Whether `out`, all that a command left, is the "no" of a question: `grep` without a
+/// hit, `test -f` for a file that is not there. They say it by the exit code 1. It counted
+/// as a failed command, and a run that searches a lot was ended for its failures.
+///
+/// In a chain the 1 may come from before, so there every other command has to be a
+/// question as well, or one that says why it fails.
+pub fn answered_no(command: &str, out: &str) -> bool {
+    if out.trim() != "[exit 1]" {
+        return false;
+    }
+    let base = |word: &str| {
+        let name = word.trim_matches(['\'', '"']).rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+        name.strip_suffix(".exe").map(str::to_string).unwrap_or(name)
+    };
+    let asks = |command: &str| {
+        matches!(
+            command.split_whitespace().next().map(base).as_deref(),
+            Some("grep" | "egrep" | "fgrep" | "zgrep" | "rg" | "ag" | "ack" | "findstr" | "pgrep" | "pidof" | "which" | "test" | "[" | "[[")
+        )
+    };
+    // The scan takes `command` for a wrapper and gives the name behind it.
+    let last_part = command.rsplit(['&', '|', ';', '\n']).next().unwrap_or_default().trim();
+    let looks_up = last_part.starts_with("command -v ") || last_part.starts_with("command -V ");
+    let says_why = |command: &str| matches!(command.split_whitespace().next(), Some("cd" | "pushd" | "echo" | "export"));
+    let commands = super::cmdscan::simple_commands(command);
+    let Some((last, before)) = commands.split_last() else { return false };
+    let chained = ["&&", "||", ";", "\n"].iter().any(|link| command.trim().contains(link));
+    (looks_up || asks(last)) && (!chained || before.iter().all(|c| asks(c) || says_why(c)))
+}
+
 const MISSING_COMMAND: &[&str] = &[
     "is not recognized as the name of a cmdlet",
     "is not recognized as a name of a cmdlet",
@@ -369,6 +402,32 @@ mod tests {
             ("cmd /c copy a b", "Access is denied.\n        0 file(s) copied.\n[exit 1]"),
         ] {
             assert_eq!(without_start_file_denials(command, out, "Access is denied."), out);
+        }
+    }
+
+    #[test]
+    fn a_search_without_a_hit_is_an_answer() {
+        for command in [
+            "grep -rn zzz src",
+            "cd src && grep zzz a.txt",
+            "cat a.txt | grep zzz",
+            "/usr/bin/grep 'a;b' a.txt",
+            "rg zzz",
+            "findstr /s zzz *.txt",
+            "Get-Content a.txt | findstr.exe zzz",
+            "test -f a.txt",
+            "[ -d dist ] && grep zzz dist/a.js",
+            "command -v pnpm",
+            "which pnpm",
+            "pgrep node",
+        ] {
+            assert!(answered_no(command, "[exit 1]\n"), "{command}");
+            assert!(!answered_no(command, "[exit 2]"), "{command}");
+            assert!(!answered_no(command, "grep: a.txt: No such file or directory\n[exit 1]"), "{command}");
+        }
+        // Here the 1 may be that of another program, or means something else.
+        for command in ["npm run build >/dev/null 2>&1 && grep zzz dist/a.js", "node check.js", "grep zzz a.txt; exit 1", "command ls", "false", ""] {
+            assert!(!answered_no(command, "[exit 1]"), "{command}");
         }
     }
 

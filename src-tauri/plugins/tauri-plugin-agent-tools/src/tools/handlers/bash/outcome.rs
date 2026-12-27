@@ -35,6 +35,9 @@ impl OutputNotes {
         } = self;
         let (sandboxed, shell_flavor, shell_description, in_worktree) =
             (*sandboxed, *shell_flavor, *shell_description, *in_worktree);
+        if crate::tools::shell_diag::answered_no(command_text, &out) {
+            return crate::tools::shell_diag::ANSWERED_NO.to_string();
+        }
         // `Permission denied` on its own tells the model nothing about *why*;
         // without this it retries the same command until it gives up. Only when
         // confined: unsandboxed, a denial is an ordinary filesystem permission
