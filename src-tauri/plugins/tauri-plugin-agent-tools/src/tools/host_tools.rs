@@ -523,6 +523,15 @@ pub fn bare_script_hint(name: &str) -> String {
     format!("\n[shell: `{name}` is in the current folder, and PowerShell starts it from there only as `.\\{name}`.]")
 }
 
+/// Whether a command failed because the sandbox may not ask Windows through CIM, as the
+/// commands for ports, disks, services and scheduled tasks do.
+pub fn is_cim_refusal(output: &str) -> bool {
+    output.contains("CimException") || output.contains("Access to a CIM resource was not available")
+}
+
+pub const CIM_HINT: &str = "\n[sandbox: commands here cannot ask Windows through CIM or WMI, so what this one printed \
+     about ports, processes, services, disks or tasks is not an answer. Ask with the host_query tool instead.]";
+
 /// The note for a model that typed the name of one of its tools as a command.
 pub fn tool_as_command_hint(name: &str) -> String {
     format!("\n[shell: `{name}` is not a program but one of your tools. Call that tool instead of `bash`.]")

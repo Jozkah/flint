@@ -1081,7 +1081,10 @@ const POWERSHELL_RUN_SCRIPTS: &str = "$env:PSExecutionPolicyPreference = 'Bypass
 ///
 /// An error that a function writes is no more than one of a cmdlet, and many commands
 /// of Windows are functions: `Get-NetTCPConnection`, `Get-ScheduledTask`. Only
-/// `Write-Error` in one is the script's own word that it failed.
+/// `Write-Error` in one is the script's own word that it failed. Where such a function
+/// crashes the question was not answered, whatever the script makes of it: in the
+/// sandbox `Get-NetTCPConnection` cannot ask Windows, and "free" was wrong. When it was
+/// called silently (`__jq`), the error is said here.
 ///
 /// The stack of an error names lines, not columns, and comes in the language of
 /// Windows. Its last entry is this script. An error may come from a loop a hundred
@@ -1092,6 +1095,9 @@ $__jp = { param($p) if (-not $__jt.ContainsKey("$p")) {
     $a = if ($p) { [Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$null) } else { [Management.Automation.Language.Parser]::ParseInput($__JanBody, [ref]$null, [ref]$null) }
     $__jt["$p"] = @($a.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] -or ($args[0] -is [Management.Automation.Language.TryStatementAst] -and $args[0].CatchClauses.Count) }, $true)) }
   $__jt["$p"] }
+$__js = '-(ea|erroraction)[\s:]+[''"]?(silentlycontinue|ignore|0|4)\b'
+$__jf = { param($e) foreach ($f in @($e.ScriptStackTrace -split "`n" | Select-Object -SkipLast 1)) {
+    if ($f -match '(\d+)\D*$') { $m = [int]$Matches[1]; @{ Line = $m; File = $(if ($f -match '[a-z]:\\[^<>|"*?]+\.psm?1') { $Matches[0] }) } } } }
 $__jw = { param($e)
   $asks = $e.FullyQualifiedErrorId -ne 'CommandNotFoundException'
   if ($asks -and $ErrorActionPreference -match '^(SilentlyContinue|Ignore)$') { return $true }
@@ -1101,23 +1107,25 @@ $__jw = { param($e)
       $b = $n.Body.Extent
       if (($l -gt $b.StartLineNumber -or ($l -eq $b.StartLineNumber -and $o -ge $b.StartColumnNumber)) -and ($l -lt $b.EndLineNumber -or ($l -eq $b.EndLineNumber -and $o -lt $b.EndColumnNumber))) { return $true }
     } elseif ($asks -and $n.Extent.StartLineNumber -eq $l -and $n.Extent.StartColumnNumber -eq $o) {
-      if ($n.Extent.Text -match '-(ea|erroraction)[\s:]+[''"]?(silentlycontinue|ignore|0|4)\b') { return $true }
+      if ($n.Extent.Text -match $__js) { return $true }
       for ($x = $n; $x; $x = $x.Parent) { foreach ($r in $x.Redirections) { if ($r -is [Management.Automation.Language.FileRedirectionAst] -and $r.FromStream -match 'Error|All') { return $true } } }
     }
   }
-  foreach ($f in @($e.ScriptStackTrace -split "`n" | Select-Object -SkipLast 1)) {
-    if ($f -notmatch '(\d+)\D*$') { continue }
-    $m = [int]$Matches[1]; if (-not $seen) { $seen = $true; if ($m -eq $l) { continue } }
-    foreach ($n in & $__jp $(if ($f -match '[a-z]:\\[^<>|"*?]+\.psm?1') { $Matches[0] })) { if ($n -is [Management.Automation.Language.TryStatementAst] -and $n.Body.Extent.StartLineNumber -le $m -and $n.Body.Extent.EndLineNumber -ge $m) { return $true } }
+  foreach ($f in & $__jf $e) {
+    if (-not $seen) { $seen = $true; if ($f.Line -eq $l) { continue } }
+    foreach ($n in & $__jp $f.File) { if ($n -is [Management.Automation.Language.TryStatementAst] -and $n.Body.Extent.StartLineNumber -le $f.Line -and $n.Body.Extent.EndLineNumber -ge $f.Line) { return $true } }
   }
   $false }
+$__jq = { param($e)
+  foreach ($f in @(& $__jf $e | Select-Object -Skip 1)) { foreach ($n in & $__jp $f.File) { if ($n -is [Management.Automation.Language.CommandAst] -and $n.Extent.StartLineNumber -le $f.Line -and $n.Extent.EndLineNumber -ge $f.Line -and $n.Extent.Text -match $__js) { return $true } } }
+  $ErrorActionPreference -match '^(SilentlyContinue|Ignore)$' }
 $__jh = { param($e) $i = $e.InvocationInfo; $k = "$($i.ScriptName)|$($i.ScriptLineNumber)|$($i.OffsetInLine)|$($e.ScriptStackTrace)"
   if (-not $__jk.ContainsKey($k)) { $__jk[$k] = try { & $__jw $e } catch { $false } }
   $__jk[$k] }
 $__jx = @($__jn | Where-Object { $m = $_.InvocationInfo.MyCommand
   $m -isnot [Management.Automation.CmdletInfo] -and $m -isnot [Management.Automation.ApplicationInfo] -and ($m -isnot [Management.Automation.FunctionInfo] -or $_.CategoryInfo.Activity -eq 'Write-Error') -and -not (& $__jh $_) })
 $global:__JanThrown = $__jx.Count
-if ($__jx.Count -and $ErrorActionPreference -match '^(SilentlyContinue|Ignore)$') { [Console]::Error.WriteLine($__jx[0].ToString()) }
+if ($__jx.Count -and (& $__jq $__jx[0])) { [Console]::Error.WriteLine($__jx[0].ToString()) }
 $__jo = { param($e) $t = [string]$e.TargetObject
   $e.FullyQualifiedErrorId -like 'DriveNotFound*' -or ($e.FullyQualifiedErrorId -like 'PathNotFound*' -and $t -match '^([a-z]:|\\)' -and -not $t.StartsWith('@WS@', [StringComparison]::OrdinalIgnoreCase)) }"#;
 
@@ -2027,6 +2035,7 @@ mod located_tests {
             ("try { [IO.File]::ReadAllText('nothere') } finally { 'after' }", "nothere"),
             ("function check { Write-Error 'bad input' }; check; 'after'", "bad input"),
             ("nosuch-jan 2>$null", "nosuch-jan"),
+            ("function ask { [CmdletBinding()]param() [IO.File]::ReadAllText('nothere') }\nif (ask -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }", "nothere"),
             ("$ErrorActionPreference = 'SilentlyContinue'; nosuch-jan; 'after'", "nosuch-jan"),
             ("[IO.File]::ReadAllText('nothere'); Get-Item nothere.txt -EA 0", "nothere"),
         ] {

@@ -149,6 +149,9 @@ impl OutputNotes {
                 {
                     out.push_str(crate::tools::host_tools::NO_NETWORK_HINT);
                 }
+                if crate::tools::host_tools::is_cim_refusal(&out) {
+                    out.push_str(crate::tools::host_tools::CIM_HINT);
+                }
             }
             // Which shell ran it, on a failure only: that is when the model is
             // about to write the next command and most needs the syntax.

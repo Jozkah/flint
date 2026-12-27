@@ -978,6 +978,11 @@ async fn the_windows_shell_runs_the_scripts_of_the_agent_and_answers_its_questio
     let out = bash("host_powershell").await.unwrap().content;
     assert!(out.contains("one of your tools") && !out.contains("not available in this sandbox"), "{out}");
 
+    // The sandbox may not ask Windows about ports, so "free" would be no answer.
+    let port = "if (Get-NetTCPConnection -LocalPort 59999 -ErrorAction SilentlyContinue) { 'taken' } else { 'free' }";
+    let out = bash(port).await.unwrap();
+    assert!(!out.is_error || out.content.contains("host_query"), "{}", out.content);
+
     let out = bash("Get-Process -Name no-such-one-jan -ErrorAction SilentlyContinue | Select-Object Id").await.unwrap();
     assert!(!out.is_error, "{}", out.content);
     let _ = std::fs::remove_dir_all(&data);
