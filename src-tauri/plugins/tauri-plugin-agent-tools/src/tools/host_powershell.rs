@@ -18,19 +18,13 @@
 use std::path::Path;
 use std::time::Duration;
 
-use base64::Engine as _;
 use serde_json::Value;
 
 use crate::tools::git_tool::Roots;
 
 const DEFAULT_TIMEOUT_SECS: u64 = 120;
 const MAX_TIMEOUT_SECS: u64 = 900;
-// The script travels as base64 of UTF-16 on the command line, which Windows
-// caps at 32,767 characters. The limit is on the encoded length, since an
-// astral character is four bytes of UTF-16: 24,000 bytes encode to 32,000
-// characters, which leaves room for the fixed arguments.
 const MAX_SCRIPT_CHARS: usize = 12_000;
-const MAX_ENCODED_CHARS: usize = 32_000;
 const HEAD_BYTES: usize = 6 * 1024;
 const TAIL_BYTES: usize = 40 * 1024;
 
@@ -46,8 +40,8 @@ pub fn plan(args: &Value) -> Result<Plan, String> {
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .ok_or("ERROR: host_powershell needs a 'script'.")?;
-    if script.chars().count() > MAX_SCRIPT_CHARS || encode(script).len() > MAX_ENCODED_CHARS {
-        return Err(format!("ERROR: host_powershell takes a script of at most {MAX_SCRIPT_CHARS} characters ({MAX_ENCODED_CHARS} once encoded for the command line; characters outside the basic plane count double); put a longer one in a file."));
+    if script.chars().count() > MAX_SCRIPT_CHARS {
+        return Err(format!("ERROR: host_powershell takes a script of at most {MAX_SCRIPT_CHARS} characters; put a longer one in a file."));
     }
     if script.contains('\0') {
         return Err("ERROR: a host_powershell script may not contain a NUL character.".into());
@@ -65,12 +59,6 @@ pub fn plan(args: &Value) -> Result<Plan, String> {
 /// What the user is shown: the complete script that will execute.
 pub fn display(plan: &Plan) -> String {
     plan.script.clone()
-}
-
-/// `-EncodedCommand` takes the script as base64 of UTF-16LE.
-pub fn encode(script: &str) -> String {
-    let bytes: Vec<u8> = script.encode_utf16().flat_map(|unit| unit.to_le_bytes()).collect();
-    base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
 fn trimmed(text: &str) -> String {
@@ -115,7 +103,8 @@ pub async fn run(args: &Value, ctx: &crate::tools::ToolContext<'_>) -> String {
 /// ended in such a question was called failed.
 ///
 /// The error is caught before `Out-Default`, which holds a table back for a moment and
-/// would lose it.
+/// would lose it. There the lines of a program's error stream become text again: shown
+/// as errors, the first one comes with its place in the script and "NativeCommandError".
 #[cfg(windows)]
 const RUN: &str = r#"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $ProgressPreference = 'SilentlyContinue'
@@ -125,7 +114,7 @@ $__m = [regex]::Match($__JanScript, '^\s*\$ErrorActionPreference\s*=\s*[''"]?Sto
 if ($__m.Success) { $__JanScript = ($__m.Value -replace '\S', ' ') + $__JanScript.Substring($__m.Length) }
 try { $null = [scriptblock]::Create($__JanScript) } catch { [Console]::Error.WriteLine($_.Exception.InnerException.Message); exit 1 }
 $global:__JanOk = $true; $global:__JanSaid = $null
-. { try { . ([scriptblock]::Create("$__JanScript`n`$global:__JanOk = `$?")) } catch { $global:__JanSaid = $_.Exception.Message } } | Out-Default
+. { try { . ([scriptblock]::Create("$__JanScript`n`$global:__JanOk = `$?")) } catch { $global:__JanSaid = $_.Exception.Message } } | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord] -and $_.FullyQualifiedErrorId -like 'NativeCommandError*') { $_.ToString() } else { $_ } } | Out-Default
 if ($null -ne $__JanSaid) { [Console]::Error.WriteLine($__JanSaid); exit 1 }
 if (-not $__JanOk -and $LASTEXITCODE) { exit $LASTEXITCODE }
 exit 0"#;
@@ -134,7 +123,8 @@ exit 0"#;
 async fn execute(plan: &Plan, cwd: &Path) -> String {
     use std::process::Stdio;
     let mut cmd = tokio::process::Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", &encode(RUN)])
+    // Not `-EncodedCommand`: PowerShell answers that with XML on the error stream.
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", RUN])
         .env("JAN_SCRIPT", &plan.script)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -184,9 +174,6 @@ mod tests {
             assert!(plan(&bad).is_err(), "{bad}");
         }
         assert!(plan(&json!({ "script": "x".repeat(MAX_SCRIPT_CHARS) })).is_ok());
-        // 10,000 astral characters pass the character count but not the encoded limit.
-        let err = plan(&json!({ "script": "\u{1F600}".repeat(10_000) })).unwrap_err();
-        assert!(err.contains("32000"), "{err}");
     }
 
     #[test]
@@ -195,14 +182,6 @@ mod tests {
         assert_eq!(plan(&json!({ "script": "x", "timeout_secs": 99999 })).unwrap().timeout, Duration::from_secs(900));
         assert_eq!(plan(&json!({ "script": "x", "timeout_secs": 1 })).unwrap().timeout, Duration::from_secs(5));
         assert!(plan(&json!({ "script": "x", "timeout_secs": "soon" })).is_err());
-    }
-
-    #[test]
-    fn the_script_is_encoded_as_utf16_base64() {
-        // "Get-Date" as UTF-16LE, base64: a known PowerShell -EncodedCommand value.
-        assert_eq!(encode("Get-Date"), "RwBlAHQALQBEAGEAdABlAA==");
-        let decoded = base64::engine::general_purpose::STANDARD.decode(encode("é日")).unwrap();
-        assert_eq!(decoded, [0xE9, 0x00, 0xE5, 0x65]);
     }
 
     #[test]
@@ -235,7 +214,13 @@ mod tests {
         ] {
             let out = run(script).await;
             assert!(out.starts_with("Finished (exit code 0).") && out.contains(said), "{script}: {out}");
+            assert!(!out.contains("CLIXML") && !out.contains("_x000D_"), "{script}: {out}");
         }
+        let plain = run(r#"cmd /c "echo one 1>&2& echo two 1>&2" 2>&1"#).await.replace(" \r\n", "\n");
+        assert_eq!(plain.trim(), "Finished (exit code 0).\none\ntwo");
+        // The longest script, all of it in characters that take the most room.
+        let long = format!("'{}'.Length", "\u{1F600}".repeat(MAX_SCRIPT_CHARS - 9));
+        assert!(run(&long).await.contains(&(2 * (MAX_SCRIPT_CHARS - 9)).to_string()));
         for (script, said) in [
             (r#"cmd /c "echo broken 1>&2& exit 7" 2>&1"#, "(exit code 7)"),
             ("$ErrorActionPreference = 'Stop'\nGet-Item nothere-jan; 'after'", "nothere-jan"),
@@ -248,6 +233,7 @@ mod tests {
             let out = run(script).await;
             assert!(out.starts_with("ERROR: the script failed (exit code ") && out.contains(said), "{script}: {out}");
             assert!(!out.contains("after"), "{script} went on: {out}");
+            assert!(!out.contains("CLIXML") && !out.contains("_x000D_"), "{script}: {out}");
         }
     }
 
