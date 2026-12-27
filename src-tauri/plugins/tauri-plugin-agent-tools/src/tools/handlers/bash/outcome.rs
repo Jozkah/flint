@@ -35,8 +35,10 @@ impl OutputNotes {
         } = self;
         let (sandboxed, shell_flavor, shell_description, in_worktree) =
             (*sandboxed, *shell_flavor, *shell_description, *in_worktree);
-        if crate::tools::shell_diag::answered_no(command_text, &out) {
-            return crate::tools::shell_diag::ANSWERED_NO.to_string();
+        // AppContainer shows the programs and ports of the computer.
+        let own_programs = sandboxed && !cfg!(windows);
+        if let Some(answer) = crate::tools::shell_diag::answered(command_text, &out, shell_flavor, own_programs) {
+            return answer;
         }
         // `Permission denied` on its own tells the model nothing about *why*;
         // without this it retries the same command until it gives up. Only when
