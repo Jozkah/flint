@@ -1501,31 +1501,28 @@ pub fn denial_hint(policy: &Policy) -> String {
     } else {
         String::new()
     };
-    // An attached folder the file tools can read but the shell cannot is a real
-    // asymmetry on Windows, where granting it would mean permanently rewriting
-    // the DACL of a directory Jan does not own and never revokes. Only folders
-    // the shell really cannot reach are named: one inside a write root (the
-    // managed worktree, say) is readable and writable there.
-    let unreachable: Vec<String> = policy
-        .read_roots
-        .iter()
-        .filter(|r| !shell_writable(policy, r))
-        .map(|r| r.display().to_string())
-        .collect();
-    let attached = if unreachable.is_empty() {
-        String::new()
-    } else if backend() == Backend::AppContainer {
-        format!(
-            " The attached folder ({}) is readable by the file tools but not by shell \
-             commands on this platform.",
-            unreachable.join(", ")
-        )
-    } else {
-        format!(
-            " The attached folder ({}) is readable but not writable.",
-            unreachable.join(", ")
-        )
+    // An attached folder is open to the shell for reading, except one that the
+    // backend cannot share. It used to be told on Windows that no attached folder
+    // was, and a model that believes it goes looking for a way around the shell.
+    // One inside a write root (the managed worktree, say) is writable there.
+    let named = |closed: bool| -> Option<String> {
+        let roots: Vec<String> = policy
+            .read_roots
+            .iter()
+            .filter(|r| !shell_writable(policy, r) && policy.unreachable_read_grants.contains(r) == closed)
+            .map(|r| r.display().to_string())
+            .collect();
+        (!roots.is_empty()).then(|| roots.join(", "))
     };
+    let mut attached = String::new();
+    if let Some(roots) = named(false) {
+        attached.push_str(&format!(" The attached folder ({roots}) is readable but not writable."));
+    }
+    if let Some(roots) = named(true) {
+        attached.push_str(&format!(
+            " The attached folder ({roots}) is readable by the file tools but not by shell commands."
+        ));
+    }
     format!(
         "\n[sandbox: writes are limited to {}.{start}{home}{net}{attached}]",
         writable.join(", ")
@@ -3288,6 +3285,20 @@ mod tests {
         Policy::new(Path::new("/data/agent-workspace/threads/t1"), false)
             .with_write_roots(vec![wt.clone()])
             .with_start_dir(&wt)
+    }
+
+    /// A run was told on Windows that the shell cannot read its project.
+    #[test]
+    fn denial_hint_says_which_attached_folder_the_shell_reads() {
+        let (open, closed) = (PathBuf::from("/srv/project"), PathBuf::from("/srv/tool"));
+        let mut p = policy().with_read_roots(vec![open.clone(), closed.clone()]);
+        let hint = denial_hint(&p);
+        assert!(hint.contains("(/srv/project, /srv/tool) is readable but not writable"), "{hint}");
+        assert!(!hint.contains("not by shell"), "{hint}");
+        p = p.with_unreachable_read_grants(vec![closed]);
+        let hint = denial_hint(&p);
+        assert!(hint.contains("(/srv/project) is readable but not writable"), "{hint}");
+        assert!(hint.contains("(/srv/tool) is readable by the file tools but not by shell commands"), "{hint}");
     }
 
     #[test]
