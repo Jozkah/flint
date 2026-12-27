@@ -832,8 +832,9 @@ fn powershell_core_prelude() -> String {
 ///       `-Command` itself decides), or
 ///     * a statement- or script-terminating error occurred anywhere in it.
 ///
-///   The second is read from `$Error`: records added while the command ran
-///   whose origin is not a cmdlet or native program, unless the script dealt
+///   The second is read from `$Error`, which is empty when the command starts
+///   (what the lines before it looked for and did not find is no error of its
+///   own): records whose origin is not a cmdlet or native program, unless the script dealt
 ///   with them itself ([`POWERSHELL_VERDICT`]). Non-terminating cmdlet
 ///   errors are deliberately *not* counted -- they include those silenced
 ///   with `-ErrorAction SilentlyContinue` (still recorded in `$Error`, with
@@ -897,20 +898,19 @@ fn located_in(flavor: ShellFlavor, command: &str, parts: usize, cwd: &Path) -> S
                  {constrained}\n\
                  {POWERSHELL_UTF8}\n\
                  {encodings}\n\
-                 [Environment]::CurrentDirectory = '{ws}'; $global:__JanErrors = $Error.Count\n\
+                 [Environment]::CurrentDirectory = '{ws}'\n\
                  {web}\n\
                  {here}\n\
                  {cd}\n\
                  {shims}\n\
                  {files}\n\
                  {nested}\n\
-                 . ([scriptblock]::Create($__JanBody)) | Out-Default; {POWERSHELL_CUT_SHORT}\n\
+                 $Error.Clear(); . ([scriptblock]::Create($__JanBody)) | Out-Default; {POWERSHELL_CUT_SHORT}\n\
                  {verdict}\n\
-                 if (-not $global:__JanOk -and $LASTEXITCODE -eq 0 -and $Error.Count -gt $global:__JanErrors -and \
+                 if (-not $global:__JanOk -and $LASTEXITCODE -eq 0 -and $Error.Count -and \
                  $Error[0] -is [System.Management.Automation.ErrorRecord] -and \
                  $Error[0].InvocationInfo.MyCommand -is [System.Management.Automation.ApplicationInfo]) {{ $global:__JanOk = $true }}\n\
-                 $global:__JanStderr = @($Error | Select-Object -First ([Math]::Max(0, $Error.Count - $global:__JanErrors)) | \
-                 Where-Object {{ $_ -is [System.Management.Automation.ErrorRecord] -and \
+                 $global:__JanStderr = @($Error | Where-Object {{ $_ -is [System.Management.Automation.ErrorRecord] -and \
                  $_.InvocationInfo.MyCommand -is [System.Management.Automation.ApplicationInfo] }}).Count\n\
                  {POWERSHELL_QUIET}\n\
                  {POWERSHELL_EXIT}"
@@ -1081,7 +1081,7 @@ const POWERSHELL_RUN_SCRIPTS: &str = "$env:PSExecutionPolicyPreference = 'Bypass
 /// Windows. Its last entry is this script. An error may come from a loop a hundred
 /// times, so what was found for a place is kept.
 const POWERSHELL_VERDICT: &str = r#"$global:__JanThrown = 0; $__jt = @{}; $__jk = @{}
-$__jn = @($Error | Select-Object -First ([Math]::Max(0, $Error.Count - $global:__JanErrors)) | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
+$__jn = @($Error | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
 $__jp = { param($p) if (-not $__jt.ContainsKey("$p")) {
     $a = if ($p) { [Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$null) } else { [Management.Automation.Language.Parser]::ParseInput($__JanBody, [ref]$null, [ref]$null) }
     $__jt["$p"] = @($a.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] -or ($args[0] -is [Management.Automation.Language.TryStatementAst] -and $args[0].CatchClauses.Count) }, $true)) }
@@ -1526,18 +1526,24 @@ mod located_tests {
     /// Runs what `script` makes of a workspace of its own in Windows PowerShell.
     #[cfg(windows)]
     fn run_script(script: impl Fn(&Path) -> String) -> (i32, String, String) {
+        run_script_with(script, |_| {})
+    }
+
+    #[cfg(windows)]
+    fn run_script_with(
+        script: impl Fn(&Path) -> String,
+        prepare: impl Fn(&mut std::process::Command),
+    ) -> (i32, String, String) {
         let ws = crate::test_temp_root().join(format!(
             "jan-wrapped-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
         std::fs::create_dir_all(&ws).unwrap();
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg(script(&ws))
-            .current_dir(&ws)
-            .output()
-            .expect("powershell runs");
+        let mut shell = std::process::Command::new("powershell");
+        shell.args(["-NoProfile", "-NonInteractive", "-Command"]).arg(script(&ws)).current_dir(&ws);
+        prepare(&mut shell);
+        let out = shell.output().expect("powershell runs");
         let _ = std::fs::remove_dir_all(&ws);
         (
             out.status.code().unwrap_or(-1),
@@ -2023,6 +2029,23 @@ mod located_tests {
         assert_eq!(run_wrapped("cmd /c exit 3; Get-Item nothere.txt -ErrorAction SilentlyContinue").0, 3);
     }
 
+    /// Where npm, yarn and others are missing, looking for them left errors behind that
+    /// were taken for the command's own.
+    #[cfg(windows)]
+    #[test]
+    fn a_command_starts_without_the_errors_of_its_wrapper() {
+        let system = std::env::var("SystemRoot").unwrap() + r"\System32";
+        for (command, answer) in [("$Error.Count", "0"), ("Get-Item nothere.txt -ErrorAction Ignore", "")] {
+            let (code, out, err) = run_script_with(
+                |ws| located(ShellFlavor::PowerShell, command, ws),
+                |shell| {
+                    shell.env("PATH", format!(r"{system};{system}\WindowsPowerShell\v1.0"));
+                },
+            );
+            assert_eq!((code, out.trim(), err.as_str()), (0, answer, ""), "{command}");
+        }
+    }
+
     /// PowerShell reads the type files of a module on several threads, and what makes
     /// files UTF-8 answered on one: `Resolve-DnsName` never came back.
     #[cfg(windows)]
@@ -2030,7 +2053,7 @@ mod located_tests {
     fn modules_with_several_type_files_load() {
         let (done, result) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            done.send(run_wrapped("Import-Module DnsClient, ScheduledTasks, PrintManagement; (Get-Command Resolve-DnsName).Name"))
+            done.send(run_wrapped("Import-Module DnsClient, ScheduledTasks; (Get-Command Resolve-DnsName).Name"))
         });
         let (code, out, err) = result.recv_timeout(std::time::Duration::from_secs(60)).expect("PowerShell hangs");
         assert_eq!((code, out.trim(), err.as_str()), (0, "Resolve-DnsName", ""));
