@@ -24,6 +24,12 @@ pub fn missing_program(output: &str) -> Option<String> {
             return clean(&rest[..end]);
         }
     }
+    // Windows PowerShell in any language: "ObjectNotFound: (node:String) [], CommandNotFoundException"
+    if let Some(end) = output.find(":String) [], CommandNotFoundException") {
+        if let Some(start) = output[..end].rfind('(') {
+            return clean(&output[start + 1..end]);
+        }
+    }
     // cmd: "'node' is not recognized as an internal or external command"
     if let Some(end) = output.find("' is not recognized as an internal or external command") {
         let head = &output[..end];
@@ -508,6 +514,35 @@ pub fn not_installed_hint(name: &str) -> String {
          user profile for it, do not download or install it, and do not retry; tell the user \
          the command to run themselves and treat the check as not run.]"
     )
+}
+
+/// The note for a file of the current folder that was started by its bare name, which
+/// PowerShell does not do. It said that the script the model had just written "is not
+/// available in this sandbox".
+pub fn bare_script_hint(name: &str) -> String {
+    format!("\n[shell: `{name}` is in the current folder, and PowerShell starts it from there only as `.\\{name}`.]")
+}
+
+/// Whether a command failed because the sandbox may not ask Windows through CIM, as the
+/// commands for ports, disks, services and scheduled tasks do.
+pub fn is_cim_refusal(output: &str) -> bool {
+    output.contains("CimException") || output.contains("Access to a CIM resource was not available")
+}
+
+/// The commands that ask through CIM. PowerShell 7 does not find them in the sandbox.
+pub fn asks_cim(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["get-net", "get-scheduledtask", "get-volume", "get-disk", "get-partition", "get-ciminstance", "get-wmiobject"]
+        .iter()
+        .any(|start| name.starts_with(start))
+}
+
+pub const CIM_HINT: &str = "\n[sandbox: commands here cannot ask Windows through CIM or WMI, so nothing this one printed \
+     about ports, processes, services, disks or tasks is an answer. Ask with the host_query tool instead.]";
+
+/// The note for a model that typed the name of one of its tools as a command.
+pub fn tool_as_command_hint(name: &str) -> String {
+    format!("\n[shell: `{name}` is not a program but one of your tools. Call that tool instead of `bash`.]")
 }
 
 /// The assignment in `command` whose unquoted value PowerShell ran as a
@@ -1449,7 +1484,12 @@ mod tests {
             missing_program("bash: cargo: command not found\n[exit 127]").as_deref(),
             Some("cargo")
         );
+        // Windows PowerShell speaks the language of Windows, but for the type of the error.
+        let german = "npm : Die Benennung \"npm\" wurde nicht als Name eines Cmdlet erkannt.\n    \
+                      + CategoryInfo          : ObjectNotFound: (npm:String) [], CommandNotFoundException";
+        assert_eq!(missing_program(german).as_deref(), Some("npm"));
         assert_eq!(missing_program("test failed").as_deref(), None);
+        assert!(asks_cim("Get-NetTCPConnection") && asks_cim("get-scheduledtask") && !asks_cim("Get-NuGetPackage"));
         // A name that is really a path or a phrase is not guessed at.
         assert_eq!(
             missing_program("The term 'C:\\x\\y.exe' is not recognized").as_deref(),
