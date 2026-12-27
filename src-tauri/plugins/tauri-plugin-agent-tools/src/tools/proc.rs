@@ -887,15 +887,15 @@ fn located_in(flavor: ShellFlavor, command: &str, parts: usize, cwd: &Path) -> S
             let shims = POWERSHELL_CMD_SHIMS;
             let files = POWERSHELL_WORKSPACE_FILE_CMDS;
             let prelude = powershell_core_prelude();
-            let verdict = POWERSHELL_VERDICT.replace("@WS@", &ws);
+            let quiet = POWERSHELL_QUIET.replace("@WS@", &ws);
             let encodings = if runspaces(command) { "" } else { POWERSHELL_FILES_UTF8 };
             // Constrained language mode allows neither what follows nor the
             // script block the command is compiled in, so it runs plainly.
             let constrained = format!(
-                "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {{ \
-                 Invoke-Expression $__JanBody | Out-Default; {POWERSHELL_CUT_SHORT}; \
-                 $global:__JanThrown = @($Error | Where-Object {{ $_.InvocationInfo -and \
-                 $_.InvocationInfo.MyCommand.CommandType -notmatch 'Cmdlet|Application' }}).Count\n\
+                "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {{ $__jb = $Error.Count\n\
+                 Invoke-Expression $__JanBody | Out-Default; {POWERSHELL_CUT_SHORT}\n\
+                 {POWERSHELL_VERDICT_LOCKED}\n\
+                 {quiet}\n\
                  {POWERSHELL_EXIT} }}"
             );
             format!(
@@ -912,13 +912,13 @@ fn located_in(flavor: ShellFlavor, command: &str, parts: usize, cwd: &Path) -> S
                  {files}\n\
                  {nested}\n\
                  $Error.Clear(); . ([scriptblock]::Create($__JanBody)) | Out-Default; {POWERSHELL_CUT_SHORT}\n\
-                 {verdict}\n\
+                 {POWERSHELL_VERDICT}\n\
                  if (-not $global:__JanOk -and $LASTEXITCODE -eq 0 -and $Error.Count -and \
                  $Error[0] -is [System.Management.Automation.ErrorRecord] -and \
                  $Error[0].InvocationInfo.MyCommand -is [System.Management.Automation.ApplicationInfo]) {{ $global:__JanOk = $true }}\n\
                  $global:__JanStderr = @($Error | Where-Object {{ $_ -is [System.Management.Automation.ErrorRecord] -and \
                  $_.InvocationInfo.MyCommand -is [System.Management.Automation.ApplicationInfo] }}).Count\n\
-                 {POWERSHELL_QUIET}\n\
+                 {quiet}\n\
                  {POWERSHELL_EXIT}"
             )
         }
@@ -960,7 +960,7 @@ pub(crate) const LONG_COMMAND_ENV: [&str; 12] = [
 /// The parts of `command` for [`LONG_COMMAND_ENV`]; none where it can go into the
 /// line, or is too long for these as well.
 fn long_command_parts(command: &str) -> Vec<&str> {
-    const LINE: usize = 8_000;
+    const LINE: usize = 6_000;
     const PART: usize = 30_000;
     let mut parts = Vec::new();
     let mut rest = command;
@@ -1131,18 +1131,42 @@ $__jx = @($__jn | Where-Object { $m = $_.InvocationInfo.MyCommand
   $m -isnot [Management.Automation.CmdletInfo] -and $m -isnot [Management.Automation.ApplicationInfo] -and ($m -isnot [Management.Automation.FunctionInfo] -or $_.CategoryInfo.Activity -eq 'Write-Error') -and -not (& $__jh $_) })
 $global:__JanThrown = $__jx.Count
 if ($__jx.Count -and (& $__jq $__jx[0])) { [Console]::Error.WriteLine($__jx[0].ToString()) }
-$__jo = { param($e) $t = [string]$e.TargetObject
-  $e.FullyQualifiedErrorId -like 'DriveNotFound*' -or ($e.FullyQualifiedErrorId -like 'PathNotFound*' -and $t -match '^([a-z]:|\\)' -and -not $t.StartsWith('@WS@', [StringComparison]::OrdinalIgnoreCase)) }"#;
+$__jy = { [Console]::Error.WriteLine($args[0]) }"#;
+
+/// [`POWERSHELL_VERDICT`] for a PowerShell that is locked down. Nothing may parse a
+/// script there, so it is read as text: the command at the place of an error, up to
+/// where it ends, and the `try` blocks that a `catch` follows. `__jl` has where each
+/// line begins. An error in a script file is not looked into.
+const POWERSHELL_VERDICT_LOCKED: &str = r##"$__jn = @($Error | Select-Object -First ($Error.Count - $__jb) | Where-Object { $_.InvocationInfo })
+$__jq = '''(?:[^'']|'''')*''|"(?:[^"`]|`.|"")*"'
+$__jt = @([regex]::Matches($__JanBody, '(?is)\btry\s*(\{(?>' + $__jq + '|#[^\n]*|[^{}''"#]|(?<d>\{)|(?<-d>\}))*(?(d)(?!))\})\s*catch\b') | ForEach-Object { $_.Groups[1] })
+$__jl = @(0); foreach ($__l in $__JanBody -split "`n") { $__jl += $__jl[-1] + $__l.Length + 1 }
+$__jh = { param($e) $i = $e.InvocationInfo; $o = $__jl[$i.ScriptLineNumber - 1] + $i.OffsetInLine - 1
+  if ($i.ScriptName -or $o -lt 0 -or $o -ge $__JanBody.Length) { return $false }
+  if ($e.FullyQualifiedErrorId -ne 'CommandNotFoundException') {
+    if ($ErrorActionPreference -match '^(SilentlyContinue|Ignore)$') { return $true }
+    if ($__JanBody.Substring($o) -match ('(?s)^(?>' + $__jq + '|`\r?\n|`.|\{(?>[^{}]+|(?<d>\{)|(?<-d>\}))*(?(d)(?!))\}|[^;|\r\n''"`{}])+') -and $Matches[0] -match '-(ea|erroraction)[\s:]+[''"]?(silentlycontinue|ignore|0|4)\b|2>\s*\$null') { return $true }
+  }
+  foreach ($t in $__jt) { if ($o -ge $t.Index -and $o -lt $t.Index + $t.Length) { return $true } }
+  foreach ($f in @($e.ScriptStackTrace -split "`n" | Select-Object -Skip 1 | Select-Object -SkipLast 1)) {
+    if ($f -match '(\d+)\D*$') { $m = [int]$Matches[1]; foreach ($t in $__jt) { if ($m -lt $__jl.Count -and $__jl[$m - 1] -lt $t.Index + $t.Length -and $__jl[$m] -gt $t.Index) { return $true } } } }
+  $false }
+$global:__JanThrown = @($__jn | Where-Object { $m = $_.InvocationInfo.MyCommand.CommandType
+  $m -notmatch 'Cmdlet|Application' -and ($m -ne 'Function' -or $_.CategoryInfo.Activity -eq 'Write-Error') -and -not (& $__jh $_) }).Count
+$__jy = { $args[0] | Out-Default }"##;
 
 /// What a command that ends in an error the script dealt with is worth. `$?` is false
 /// after `Get-Process java -ErrorAction SilentlyContinue` when none runs, and the call
 /// failed without a word, although it asked for just that. What is not there is an
 /// answer; anything else (no access, say) is a failure, and says why. So is a missing
 /// path or drive elsewhere: the sandbox may only hide it. `Ignore` leaves no error.
-const POWERSHELL_QUIET: &str = r#"if (-not $global:__JanOk -and -not $global:__JanThrown -and -not $LASTEXITCODE) {
+/// Follows either verdict, so it keeps to what a locked-down PowerShell allows.
+const POWERSHELL_QUIET: &str = r#"$__jo = { param($e) $t = [string]$e.TargetObject
+  $e.FullyQualifiedErrorId -like 'DriveNotFound*' -or ($e.FullyQualifiedErrorId -like 'PathNotFound*' -and $t -match '^([a-z]:|\\)' -and $t -notmatch ('^' + [regex]::Escape('@WS@'))) }
+if (-not $global:__JanOk -and -not $global:__JanThrown -and -not $LASTEXITCODE) {
   $__je = $__jn | Select-Object -First 1
   if (-not $__je) { $global:__JanOk = $true }
-  elseif (& $__jh $__je) { if ($__je.CategoryInfo.Category -eq 'ObjectNotFound' -and -not (& $__jo $__je)) { $global:__JanOk = $true } else { [Console]::Error.WriteLine($__je.ToString()) } } }"#;
+  elseif (& $__jh $__je) { if ($__je.CategoryInfo.Category -eq 'ObjectNotFound' -and -not (& $__jo $__je)) { $global:__JanOk = $true } else { & $__jy "$__je" } } }"#;
 
 /// Ends a command with the status it earned; see [`located`].
 const POWERSHELL_EXIT: &str = "if ($global:__JanThrown -or -not $global:__JanOk) \
@@ -1815,6 +1839,57 @@ mod located_tests {
             assert_eq!(code, 1, "{broken}: {out} / {err}");
         }
         assert_eq!(locked("Get-Command no-such-thing-jan -ErrorAction SilentlyContinue; 'ok'").0, 0);
+    }
+
+    /// Windows takes 32,767 characters, and a quote is one more on the way there.
+    #[test]
+    fn the_longest_command_in_a_line_fits_in_it() {
+        for quote in ['\'', '"'] {
+            let command: String = std::iter::repeat_n(quote, 200_000).collect();
+            let line = (0..command.len()).rev().find(|n| long_command_parts(&command[..*n]).is_empty()).unwrap();
+            let script = located(ShellFlavor::PowerShell, &command[..line], Path::new(r"C:\Users\someone\AppData\Roaming\Flint\data\agent-workspace\sessions\x"));
+            let sent = script.len() + script.matches('"').count();
+            assert!(sent < 32_000, "{line} times {quote}: {sent}");
+        }
+    }
+
+    /// The answers of [`an_error_that_the_script_dealt_with_is_an_answer`], where the
+    /// script can only be read as text.
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_down_powershell_knows_what_the_script_dealt_with() {
+        let locked = |command: &str| {
+            run_script(|ws| {
+                let script = located(ShellFlavor::PowerShell, command, ws);
+                format!("$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n{script}")
+            })
+        };
+        for (command, answer) in [
+            ("Get-Process -Name no-such-one-jan -ErrorAction SilentlyContinue | Select-Object Id", ""),
+            ("Get-Process no-such-one-jan `\n  -ErrorAction SilentlyContinue |\n  Select-Object Id", ""),
+            ("Get-Item nothere.txt -ErrorAction Ignore", ""),
+            ("Get-Item nothere.txt 2>$null", ""),
+            ("if (Get-NetTCPConnection -LocalPort 59999 -EA 0) { 'taken' } else { 'free' }", "free"),
+            ("try { throw 'on purpose' } catch { 'caught' }", "caught"),
+            ("$n = 1\ntry { \"a brace { in $n\"; # and } here\n  if ($n) { [IO.File]::ReadAllText('x') } } catch { 'caught' }", "a brace { in 1\r\ncaught"),
+            ("function read { nosuch-jan }\ntry { read } catch { 'caught' }", "caught"),
+        ] {
+            let (code, out, err) = locked(command);
+            assert_eq!((code, out.trim(), err.as_str()), (0, answer, ""), "{command}");
+        }
+        for (command, why) in [
+            ("Get-Item nothere.txt", "nothere.txt"),
+            ("Get-Item a.txt -ErrorAction SilentlyContinue; Get-Item nothere.txt", "nothere.txt"),
+            ("Get-ChildItem 'C:\\System Volume Information' -ErrorAction SilentlyContinue", "denied"),
+            ("Get-Item 'C:\\no-such-folder-jan\\a.txt' -ErrorAction SilentlyContinue", "no-such-folder-jan"),
+            ("try { throw 'on purpose' } catch { }", "on purpose"),
+            ("try { 1 } catch { }; nosuch-jan; 'after'", "nosuch-jan"),
+            ("try { throw 'a' } catch { nosuch-jan }; 'after'", "nosuch-jan"),
+        ] {
+            let (code, out, err) = locked(command);
+            assert_eq!(code, 1, "{command}: {out} / {err}");
+            assert!(out.contains(why) || err.contains(why), "{command}: {out} / {err}");
+        }
     }
 
     /// A model joins a path to the place it is in and gives it to whatever
