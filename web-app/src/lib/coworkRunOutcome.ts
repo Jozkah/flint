@@ -613,6 +613,13 @@ function makesUpFor(item: UnresolvedItem, tool: string, target: string): boolean
   return ARGUMENT_REFUSAL.test(failure) && !(WRITE_TOOLS.has(tool) && item.target)
 }
 
+/** What the output of a command begins with for the model; a person needs the error. */
+const MODEL_NOTES = /^(?:\[(?:shell|cwd): [^\n]*\]\s*)+/
+
+/** Why a call failed, in one line for the card. */
+const errorLine = (text: string) =>
+  redactSecrets(text.replace(MODEL_NOTES, '').replace(/\s+/g, ' ')).slice(0, 300)
+
 export function deriveRunOutcome(input: RunOutcomeInput): RunOutcome {
   const runTurns = lastRunTurns(input.turns)
   const toolTurns = runTurns.filter((turn) => turn.role === 'tool')
@@ -681,7 +688,7 @@ export function deriveRunOutcome(input: RunOutcomeInput): RunOutcome {
         kind: 'refused',
         tool,
         target,
-        ...(why ? { detail: redactSecrets(why.replace(/\s+/g, ' ')).slice(0, 300) } : {}),
+        ...(why ? { detail: errorLine(why) } : {}),
       })
     }
     else if (phase === 'cancelled' && !checkCalls.has(turn))
@@ -697,9 +704,7 @@ export function deriveRunOutcome(input: RunOutcomeInput): RunOutcome {
         kind: 'failed',
         tool,
         target,
-        ...(failure
-          ? { detail: redactSecrets(failure.replace(/\s+/g, ' ')).slice(0, 300) }
-          : {}),
+        ...(failure ? { detail: errorLine(failure) } : {}),
       })
     }
   }
