@@ -77,6 +77,22 @@ describe('dispatchCoworkTool', () => {
     }
   })
 
+  it('waits for a build on this computer as long as the tool may take', async () => {
+    vi.useFakeTimers()
+    try {
+      executeAgentTool.mockImplementation(
+        () => new Promise((done) => setTimeout(() => done({ content: 'built' }), 30 * 60_000))
+      )
+      const pending = dispatchCoworkTool(call('host_build', { command: 'cargo build' }), ctx())
+      await vi.advanceTimersByTimeAsync(30 * 60_000)
+      await expect(pending).resolves.toMatchObject({ output: 'built' })
+    } finally {
+      executeAgentTool.mockReset()
+      executeAgentTool.mockResolvedValue({ content: 'ok' })
+      vi.useRealTimers()
+    }
+  })
+
   it('gives a shell call whose backend never answers a last-resort limit, and says so', async () => {
     vi.useFakeTimers()
     try {

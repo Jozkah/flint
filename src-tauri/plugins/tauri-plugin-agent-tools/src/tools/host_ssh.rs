@@ -16,7 +16,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 const DEFAULT_TIMEOUT_SECS: u64 = 60;
-const MAX_TIMEOUT_SECS: u64 = 600;
+pub(crate) const MAX_TIMEOUT_SECS: u64 = 600;
 const MAX_COMMAND_CHARS: usize = 8_000;
 
 #[derive(Debug, PartialEq, Eq)]

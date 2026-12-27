@@ -24,7 +24,7 @@ use serde_json::Value;
 use crate::tools::git_tool::Roots;
 
 const DEFAULT_TIMEOUT_SECS: u64 = 120;
-const MAX_TIMEOUT_SECS: u64 = 900;
+pub(crate) const MAX_TIMEOUT_SECS: u64 = 900;
 // The script travels as base64 of UTF-16 on the command line, which Windows
 // caps at 32,767 characters. The limit is on the encoded length, since an
 // astral character is four bytes of UTF-16: 24,000 bytes encode to 32,000

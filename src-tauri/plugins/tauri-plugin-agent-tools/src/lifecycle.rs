@@ -402,6 +402,12 @@ impl Timeouts {
     /// The limit for one tool, by name. Unknown tools get the default rather
     /// than no limit: an unbounded tool is how a run hangs forever.
     pub fn for_tool(&self, tool: &str) -> Duration {
+        use crate::tools::{host_action, host_build, host_package, host_powershell, host_read, host_ssh, host_wsl, ocr};
+        // For a tool that ends its own work after `own` seconds at the latest, several
+        // of them when the model says. As with `bash`, the outer bound comes after that:
+        // at the default every build that took longer than a minute ended without a
+        // result, although the tool promises half an hour.
+        let after = |own: u64| self.default_secs.max(own + 30);
         let secs = match tool {
             "bash" => self.bash_secs,
             // A clone is a long network operation, but the limit is the
@@ -410,8 +416,16 @@ impl Timeouts {
             "web_search" | "web_fetch" => self.net_secs,
             "read" | "ls" | "find" | "grep" | "write" | "edit" => self.filesystem_secs,
             name if name.starts_with("mcp") || name.contains('.') => self.mcp_secs,
-            // Starting a browser, loading a page and letting it settle.
-            "browser" => self.default_secs.max(90),
+            // It waits this long for a download; a page is there sooner.
+            "browser" => after(crate::browser::download::MAX_DOWNLOAD_WAIT_MS / 1000),
+            "host_build" => after(host_build::MAX_TIMEOUT_SECS),
+            "host_powershell" => after(host_powershell::MAX_TIMEOUT_SECS),
+            "host_wsl" => after(host_wsl::MAX_TIMEOUT_SECS),
+            "host_ssh" => after(host_ssh::MAX_TIMEOUT_SECS),
+            "host_package" => after(host_package::CHANGE_TIMEOUT_SECS),
+            "host_query" => after(host_read::UPDATES_TIMEOUT_SECS),
+            "host_action" => after(host_action::TIMEOUT_SECS),
+            "ocr" => after(ocr::TIMEOUT_SECS),
             "computer" => self.default_secs.max(120), // portal consent can require user interaction
             // They wait for another session and end that wait themselves, so
             // like `bash` they need the outer bound to come after it.
@@ -766,6 +780,20 @@ mod tests {
         assert_eq!(t.for_tool("some.mcp.tool"), Duration::from_secs(120));
         assert_eq!(t.for_tool("send_message"), Duration::from_secs(130));
         assert_eq!(t.for_tool("wait_for_reply"), Duration::from_secs(130));
+        // What the tool is said to take at the most, and a little more.
+        for (tool, own) in [
+            ("host_build", 1800),
+            ("host_powershell", 900),
+            ("host_wsl", 900),
+            ("host_package", 900),
+            ("host_ssh", 600),
+            ("host_query", 90),
+            ("host_action", 60),
+            ("ocr", 120),
+            ("browser", 120),
+        ] {
+            assert_eq!(t.for_tool(tool), Duration::from_secs(own + 30), "{tool}");
+        }
         // The one that matters: an unknown tool is bounded, not unbounded.
         assert_eq!(
             t.for_tool("a_tool_added_next_year"),
