@@ -23,7 +23,7 @@ pub const MAX_PAGES: usize = 20;
 pub const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
 /// Characters of recognised text returned.
 pub const MAX_OUTPUT_CHARS: usize = 60_000;
-const TIMEOUT_SECS: u64 = 120;
+pub(crate) const TIMEOUT_SECS: u64 = 120;
 
 #[cfg(windows)]
 const WINDOWS_SCRIPT: &str = include_str!("ocr_windows.ps1");

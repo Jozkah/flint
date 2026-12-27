@@ -26,7 +26,7 @@ use serde_json::Value;
 use crate::tools::git_tool::{canon, in_jan_dir, inside, Roots};
 
 const DEFAULT_TIMEOUT_SECS: u64 = 600;
-const MAX_TIMEOUT_SECS: u64 = 1800;
+pub(crate) const MAX_TIMEOUT_SECS: u64 = 1800;
 const MAX_ARGS: usize = 40;
 const HEAD_BYTES: usize = 8 * 1024;
 const TAIL_BYTES: usize = 48 * 1024;

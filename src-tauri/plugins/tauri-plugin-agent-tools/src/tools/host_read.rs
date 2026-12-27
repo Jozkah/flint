@@ -19,6 +19,8 @@ use serde_json::Value;
 /// Longest output handed back to the model, in bytes.
 pub const OUTPUT_CAP: usize = 48 * 1024;
 const TIMEOUT_SECS: u64 = 30;
+/// Asking Windows Update what is missing takes longer than the rest.
+pub(crate) const UPDATES_TIMEOUT_SECS: u64 = 90;
 const DEFAULT_MAX: u64 = 40;
 const MAX_MAX: u64 = 200;
 
@@ -364,7 +366,7 @@ pub fn plan(args: &Value) -> Result<Plan, String> {
             ))
         }
     };
-    let timeout_secs = if query == "updates" { 90 } else { TIMEOUT_SECS };
+    let timeout_secs = if query == "updates" { UPDATES_TIMEOUT_SECS } else { TIMEOUT_SECS };
     Ok(Plan { script, env, timeout_secs })
 }
 

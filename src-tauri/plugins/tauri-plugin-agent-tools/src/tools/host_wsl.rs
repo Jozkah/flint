@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::tools::git_tool::Roots;
 
 const DEFAULT_TIMEOUT_SECS: u64 = 120;
-const MAX_TIMEOUT_SECS: u64 = 900;
+pub(crate) const MAX_TIMEOUT_SECS: u64 = 900;
 const MAX_COMMAND_CHARS: usize = 8_000;
 /// Base64 of the UTF-8 bytes rides the Windows command line (32,767 units):
 /// multibyte text can pass the character cap and still not fit (F5x3-011).

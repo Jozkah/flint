@@ -694,9 +694,11 @@ const BOUNDED_READ_TOOLS = new Set([
  * Commands get a generous last-resort wall clock of their own. The backend
  * bounds them far sooner (shell 150 s, git 120 s); this only matters when the
  * backend call itself never answers, which used to hold the run on "Running"
- * for good. It is not a shorter leash on a long build.
+ * for good. It is not a shorter leash on a long build: the host tools may take
+ * up to half an hour (`host_build`), so theirs comes after that.
  */
 const SHELL_TOOL_LIMIT_MS = 10 * 60_000
+const HOST_TOOL_LIMIT_MS = 35 * 60_000
 const isShellTool = (name: string) =>
   name === 'bash' ||
   name === 'git' ||
@@ -707,6 +709,7 @@ const isShellTool = (name: string) =>
 /** The wall clock for one call, or none. */
 function limitFor(name: string): number | undefined {
   if (BOUNDED_READ_TOOLS.has(name)) return READ_ONLY_TIMEOUT_MS
+  if (name.startsWith('host_')) return HOST_TOOL_LIMIT_MS
   if (isShellTool(name)) return SHELL_TOOL_LIMIT_MS
   return undefined
 }

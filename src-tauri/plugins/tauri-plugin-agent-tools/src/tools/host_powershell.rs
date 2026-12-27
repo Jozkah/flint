@@ -40,6 +40,10 @@ pub struct Plan {
     pub timeout: Duration,
 }
 
+impl Plan {
+    pub(crate) const LONGEST_SECS: u64 = MAX_TIMEOUT_SECS;
+}
+
 pub fn plan(args: &Value) -> Result<Plan, String> {
     let script = args
         .get("script")

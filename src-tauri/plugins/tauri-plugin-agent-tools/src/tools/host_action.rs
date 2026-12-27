@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-const TIMEOUT_SECS: u64 = 60;
+pub(crate) const TIMEOUT_SECS: u64 = 60;
 #[cfg_attr(not(windows), allow(dead_code))]
 const OUTPUT_CAP: usize = 4 * 1024;
 
