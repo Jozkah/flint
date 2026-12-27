@@ -1082,7 +1082,7 @@ const POWERSHELL_RUN_SCRIPTS: &str = "$env:PSExecutionPolicyPreference = 'Bypass
 /// SilentlyContinue`, `2>$null`), or the place is in a `try` that has a `catch`, be it
 /// through a function. `try { $tcp.Connect($at, 3000); 'open' } catch { 'closed' }`
 /// answered "closed" and was reported as failed. A program that is missing is no
-/// answer, however quietly it was called.
+/// answer, however quietly it was called, and nor is one whose module cannot be loaded.
 ///
 /// An error that a function writes is no more than one of a cmdlet, and many commands
 /// of Windows are functions: `Get-NetTCPConnection`, `Get-ScheduledTask`. Only
@@ -1104,7 +1104,7 @@ $__js = '-(ea|erroraction)[\s:]+[''"]?(silentlycontinue|ignore|0|4)\b'
 $__jf = { param($e) foreach ($f in @($e.ScriptStackTrace -split "`n" | Select-Object -SkipLast 1)) {
     if ($f -match '(\d+)\D*$') { $m = [int]$Matches[1]; @{ Line = $m; File = $(if ($f -match '[a-z]:\\[^<>|"*?]+\.psm?1') { $Matches[0] }) } } } }
 $__jw = { param($e)
-  $asks = $e.FullyQualifiedErrorId -ne 'CommandNotFoundException'
+  $asks = $e.CategoryInfo.Reason -ne 'CommandNotFoundException'
   if ($asks -and $ErrorActionPreference -match '^(SilentlyContinue|Ignore)$') { return $true }
   $i = $e.InvocationInfo; $l = $i.ScriptLineNumber; $o = $i.OffsetInLine; $seen = $false
   foreach ($n in & $__jp $i.ScriptName) {
@@ -1143,7 +1143,7 @@ $__jt = @([regex]::Matches($__JanBody, '(?is)\btry\s*(\{(?>' + $__jq + '|#[^\n]*
 $__jl = @(0); foreach ($__l in $__JanBody -split "`n") { $__jl += $__jl[-1] + $__l.Length + 1 }
 $__jh = { param($e) $i = $e.InvocationInfo; $o = $__jl[$i.ScriptLineNumber - 1] + $i.OffsetInLine - 1
   if ($i.ScriptName -or $o -lt 0 -or $o -ge $__JanBody.Length) { return $false }
-  if ($e.FullyQualifiedErrorId -ne 'CommandNotFoundException') {
+  if ($e.CategoryInfo.Reason -ne 'CommandNotFoundException') {
     if ($ErrorActionPreference -match '^(SilentlyContinue|Ignore)$') { return $true }
     if ($__JanBody.Substring($o) -match ('(?s)^(?>' + $__jq + '|`\r?\n|`.|\{(?>[^{}]+|(?<d>\{)|(?<-d>\}))*(?(d)(?!))\}|[^;|\r\n''"`{}])+') -and $Matches[0] -match '-(ea|erroraction)[\s:]+[''"]?(silentlycontinue|ignore|0|4)\b|2>\s*\$null') { return $true }
   }
@@ -1889,6 +1889,12 @@ mod located_tests {
         }
     }
 
+    /// The command is there, but its module cannot be loaded: nothing was asked.
+    #[cfg(windows)]
+    const BROKEN_MODULE: &str = "$null = mkdir mods\\JanBroken; \
+        Set-Content mods\\JanBroken\\JanBroken.psd1 \"@{ ModuleVersion = '1.0'; PowerShellVersion = '99.0'; FunctionsToExport = 'Get-JanBroken' }\"; \
+        $env:PSModulePath += \";$PWD\\mods\"; if (Get-JanBroken -EA 0) { 'taken' } else { 'free' }";
+
     /// The answers of [`an_error_that_the_script_dealt_with_is_an_answer`], where the
     /// script can only be read as text.
     #[cfg(windows)]
@@ -1905,7 +1911,7 @@ mod located_tests {
             ("Get-Process no-such-one-jan `\n  -ErrorAction SilentlyContinue |\n  Select-Object Id", ""),
             ("Get-Item nothere.txt -ErrorAction Ignore", ""),
             ("Get-Item nothere.txt 2>$null", ""),
-            ("if (Get-NetTCPConnection -LocalPort 59999 -EA 0) { 'taken' } else { 'free' }", "free"),
+            ("if (Get-Item nothere.txt -EA 0) { 'taken' } else { 'free' }", "free"),
             ("try { throw 'on purpose' } catch { 'caught' }", "caught"),
             ("$n = 1\ntry { \"a brace { in $n\"; # and } here\n  if ($n) { [IO.File]::ReadAllText('x') } } catch { 'caught' }", "a brace { in 1\r\ncaught"),
             ("function read { nosuch-jan }\ntry { read } catch { 'caught' }", "caught"),
@@ -1921,6 +1927,7 @@ mod located_tests {
             ("try { throw 'on purpose' } catch { }", "on purpose"),
             ("try { 1 } catch { }; nosuch-jan; 'after'", "nosuch-jan"),
             ("try { throw 'a' } catch { nosuch-jan }; 'after'", "nosuch-jan"),
+            (BROKEN_MODULE, "Get-JanBroken"),
         ] {
             let (code, out, err) = locked(command);
             assert_eq!(code, 1, "{command}: {out} / {err}");
@@ -2182,6 +2189,7 @@ mod located_tests {
             ("function ask { [CmdletBinding()]param() [IO.File]::ReadAllText('nothere') }\nif (ask -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }", "nothere"),
             ("$ErrorActionPreference = 'SilentlyContinue'; nosuch-jan; 'after'", "nosuch-jan"),
             ("[IO.File]::ReadAllText('nothere'); Get-Item nothere.txt -EA 0", "nothere"),
+            (BROKEN_MODULE, "Get-JanBroken"),
         ] {
             let (code, out, err) = run_wrapped(command);
             assert_eq!(code, 1, "{command}: {out} / {err}");
