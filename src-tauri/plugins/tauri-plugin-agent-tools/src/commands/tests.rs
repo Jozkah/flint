@@ -1049,6 +1049,69 @@ async fn the_windows_shell_edits_only_authorized_folders() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
+/// A folder that its user may write and may not share: what an installer, or a
+/// terminal started as administrator, leaves behind.
+#[cfg(windows)]
+fn locked_folder(tag: &str) -> PathBuf {
+    let dir = repo_outside_tmp(tag);
+    std::fs::write(dir.join("a.txt"), b"in the locked folder").unwrap();
+    let user = format!("{}\\{}", std::env::var("USERDOMAIN").unwrap(), std::env::var("USERNAME").unwrap());
+    let made = std::process::Command::new("icacls")
+        .arg(&dir)
+        // The rights of the owner, who could change them otherwise.
+        .args(["/inheritance:r", "/grant", "*S-1-3-4:(OI)(CI)(M)", &format!("{user}:(OI)(CI)(M)")])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    dir
+}
+
+/// Seen in a real run: an attached folder that an installer had made kept the shell
+/// from starting, for every command, and the advice was to ask for access to it.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_folder_that_cannot_be_shared_does_not_stop_the_shell() {
+    if jail::backend() != jail::Backend::AppContainer {
+        eprintln!("skipping: AppContainer is not available here");
+        return;
+    }
+    let sid: &str = &unique_thread("windows_locked_folder");
+    let data = unique_data_folder();
+    let df = data.to_string_lossy().to_string();
+    let (locked, repo) = (locked_folder("ac locked (x86)"), repo_outside_tmp("ac-beside"));
+    if crate::tools::appcontainer::may_share(&locked) {
+        eprintln!("skipping: no folder is locked for an administrator");
+        return;
+    }
+    let path = |p: &Path| p.to_string_lossy().to_string();
+    let bash = |command: String, project: &Path, grant: Option<String>| {
+        execute_tool(
+            df.clone(), sid.into(), None, "bash".into(), json!({ "command": command }), None, None, Some(path(project)),
+            grant, Some(WorkspaceScope::Session), None, None, None, None, None, None,
+        )
+    };
+    let says_so = |out: &ToolResult| {
+        assert!(out.content.contains("administrator"), "{}", out.content);
+        assert!(!out.content.contains("Call request_access"), "{}", out.content);
+    };
+    // Attached for reading.
+    let out = bash("echo works".into(), &locked, None).await.unwrap();
+    assert!(!out.is_error && out.content.contains("works"), "{}", out.content);
+    says_so(&bash(format!("Get-Content '{}\\a.txt'", path(&locked)), &locked, None).await.unwrap());
+
+    // Beside a folder that is edited: that one works, and only that one.
+    let grant = direct_edit_authorize(df.clone(), sid.into(), path(&repo), Some(vec![path(&locked)]), None).await.unwrap();
+    let edit = |dir: &Path| format!("Set-Content '{}\\b.txt' edited", path(dir));
+    let out = bash(edit(&repo), &repo, Some(grant.clone())).await.unwrap();
+    assert!(repo.join("b.txt").exists(), "{}", out.content);
+    says_so(&bash(edit(&locked), &repo, Some(grant)).await.unwrap());
+    assert!(!locked.join("b.txt").exists());
+
+    for dir in [&locked, &repo, &data] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// The network flag has to survive the whole IPC -> ToolContext -> jail path.
 /// Only the closed direction is asserted: opening it would make the test
 /// depend on the host actually having connectivity.

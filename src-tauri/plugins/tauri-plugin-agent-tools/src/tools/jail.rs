@@ -1501,35 +1501,38 @@ pub fn denial_hint(policy: &Policy) -> String {
     } else {
         String::new()
     };
-    // An attached folder the file tools can read but the shell cannot is a real
-    // asymmetry on Windows, where granting it would mean permanently rewriting
-    // the DACL of a directory Jan does not own and never revokes. Only folders
-    // the shell really cannot reach are named: one inside a write root (the
-    // managed worktree, say) is readable and writable there.
-    let unreachable: Vec<String> = policy
-        .read_roots
-        .iter()
-        .filter(|r| !shell_writable(policy, r))
-        .map(|r| r.display().to_string())
-        .collect();
-    let attached = if unreachable.is_empty() {
-        String::new()
-    } else if backend() == Backend::AppContainer {
-        format!(
-            " The attached folder ({}) is readable by the file tools but not by shell \
-             commands on this platform.",
-            unreachable.join(", ")
-        )
-    } else {
-        format!(
-            " The attached folder ({}) is readable but not writable.",
-            unreachable.join(", ")
-        )
+    // An attached folder is open to the shell for reading, except one that the
+    // backend cannot share. It used to be told on Windows that no attached folder
+    // was, and a model that believes it goes looking for a way around the shell.
+    // One inside a write root (the managed worktree, say) is writable there.
+    let named = |closed: bool| -> Option<String> {
+        let roots: Vec<String> = policy
+            .read_roots
+            .iter()
+            .filter(|r| !shell_writable(policy, r) && policy.unreachable_read_grants.contains(r) == closed)
+            .map(|r| r.display().to_string())
+            .collect();
+        (!roots.is_empty()).then(|| roots.join(", "))
     };
+    let mut attached = String::new();
+    if let Some(roots) = named(false) {
+        attached.push_str(&format!(" The attached folder ({roots}) is readable but not writable."));
+    }
+    if let Some(roots) = named(true) {
+        attached.push_str(&format!(
+            " The attached folder ({roots}) is readable by the file tools but not by shell commands."
+        ));
+    }
     format!(
         "\n[sandbox: writes are limited to {}.{start}{home}{net}{attached}]",
         writable.join(", ")
     )
+}
+
+/// `text` with the paths in it made comparable: one case and one separator, and
+/// without the `\\?\` that the folders of a policy carry and no message does.
+fn plain_paths(text: &str) -> String {
+    text.replace('\\', "/").replace("//?/", "").to_lowercase()
 }
 
 /// Is `path` inside a directory the shell may write (workspace, scratch or a
@@ -1538,8 +1541,7 @@ pub fn denial_hint(policy: &Policy) -> String {
 /// missing hint sentence, never access.
 fn shell_writable(policy: &Policy, path: &Path) -> bool {
     fn norm(p: &Path) -> String {
-        let s = p.to_string_lossy().replace('\\', "/").to_lowercase();
-        s.trim_end_matches('/').to_string()
+        plain_paths(&p.to_string_lossy()).trim_end_matches('/').to_string()
     }
     let candidate = norm(path);
     let roots = std::iter::once(policy.workspace.as_path())
@@ -1738,12 +1740,23 @@ pub fn unreachable_grant_note(policy: &Policy, output: &str) -> Option<String> {
         };
         shell_writable(&probe, p)
     };
+    // As text: a path with a space in it is not one of `named`. PowerShell also breaks
+    // its messages at the width of the window, in the middle of a name.
+    let said = plain_paths(output);
+    let said = [said.replace(['\r', '\n'], ""), said];
+    let is_named = |root: &Path| {
+        let root = plain_paths(&root.to_string_lossy());
+        let ends = |rest: &str| !rest.starts_with(|c: char| c.is_alphanumeric() || "-_. ".contains(c));
+        !root.is_empty() && said.iter().any(|said| said.match_indices(&root).any(|(at, _)| ends(&said[at + root.len()..])))
+    };
     let hits = |roots: &[PathBuf]| -> Vec<String> {
-        roots
-            .iter()
-            .filter(|r| named.iter().any(|p| within(r, p)))
-            .map(|r| r.display().to_string())
-            .collect()
+        roots.iter().filter(|r| is_named(r)).map(|r| r.display().to_string()).collect()
+    };
+    // Where it is Windows that refuses, the user can do something about it.
+    let hint = |roots: &[PathBuf]| -> Option<String> {
+        let closed = |r: &&PathBuf| r.is_dir() && !super::appcontainer::may_share(r);
+        let root = roots.iter().filter(|r| is_named(r)).find(closed)?;
+        Some(format!(" {}.", super::appcontainer::take_over_hint(root)))
     };
     let edit = hits(&policy.unreachable_grants);
     if !edit.is_empty() {
@@ -1752,20 +1765,26 @@ pub fn unreachable_grant_note(policy: &Policy, output: &str) -> Option<String> {
              commands cannot open it on this platform, so any command there fails with \"Access \
              is denied\" or \"does not exist\" whatever its exit code says. Do not retry it from \
              the shell or request access again. Use the file tools for that folder, and give the \
-             user the command to run there themselves.]",
-            edit.join(", ")
+             user the command to run there themselves.{}]",
+            edit.join(", "),
+            hint(&policy.unreachable_grants).unwrap_or_default()
         ));
     }
     let read = hits(&policy.unreachable_read_grants);
     if !read.is_empty() {
+        let hint = hint(&policy.unreachable_read_grants);
+        let why = match hint {
+            Some(_) => "",
+            None => " (the sandbox is never granted a drive root, a folder that is or holds the user profile, or a system folder)",
+        };
         return Some(format!(
             "\n[sandbox: {} is attached to this session for reading, but shell commands cannot \
-             open it on this platform (the sandbox is never granted a drive root, a folder that \
-             is or holds the user profile, or a system folder), so any command there fails with \
+             open it on this platform{why}, so any command there fails with \
              \"Access is denied\" or \"does not exist\" whatever its exit code says. Do not retry \
              it from the shell or request access again. Use the read, ls, find and grep tools \
-             for that folder, and give the user the command to run there themselves.]",
-            read.join(", ")
+             for that folder, and give the user the command to run there themselves.{}]",
+            read.join(", "),
+            hint.unwrap_or_default()
         ));
     }
     // Read-only to the shell: only a denial on a path it could not write
@@ -3266,6 +3285,20 @@ mod tests {
         Policy::new(Path::new("/data/agent-workspace/threads/t1"), false)
             .with_write_roots(vec![wt.clone()])
             .with_start_dir(&wt)
+    }
+
+    /// A run was told on Windows that the shell cannot read its project.
+    #[test]
+    fn denial_hint_says_which_attached_folder_the_shell_reads() {
+        let (open, closed) = (PathBuf::from("/srv/project"), PathBuf::from("/srv/tool"));
+        let mut p = policy().with_read_roots(vec![open.clone(), closed.clone()]);
+        let hint = denial_hint(&p);
+        assert!(hint.contains("(/srv/project, /srv/tool) is readable but not writable"), "{hint}");
+        assert!(!hint.contains("not by shell"), "{hint}");
+        p = p.with_unreachable_read_grants(vec![closed]);
+        let hint = denial_hint(&p);
+        assert!(hint.contains("(/srv/project) is readable but not writable"), "{hint}");
+        assert!(hint.contains("(/srv/tool) is readable by the file tools but not by shell commands"), "{hint}");
     }
 
     #[test]
