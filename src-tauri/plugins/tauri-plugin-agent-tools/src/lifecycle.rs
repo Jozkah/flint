@@ -419,7 +419,7 @@ impl Timeouts {
             // It waits this long for a download; a page is there sooner.
             "browser" => after(crate::browser::download::MAX_DOWNLOAD_WAIT_MS / 1000),
             "host_build" => after(host_build::MAX_TIMEOUT_SECS),
-            "host_powershell" => after(host_powershell::MAX_TIMEOUT_SECS),
+            "host_powershell" => after(host_powershell::Plan::LONGEST_SECS),
             "host_wsl" => after(host_wsl::MAX_TIMEOUT_SECS),
             "host_ssh" => after(host_ssh::MAX_TIMEOUT_SECS),
             "host_package" => after(host_package::CHANGE_TIMEOUT_SECS),
