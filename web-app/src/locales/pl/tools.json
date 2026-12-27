@@ -130,6 +130,8 @@
       "skillWrite": "Zapisz umiejętność",
       "memoryWrite": "Zapisz w pamięci",
       "default": "Zmień ten komputer",
+      "askHostQuery": "Pytanie za każdym razem: to wywołanie tylko odczytuje, ale z miejsc na tym komputerze, które mogą być prywatne, takich jak rejestr, tytuły okien lub połączenia sieciowe",
+      "askLocalHttp": "Pytanie za każdym razem: to wywołanie wysyła żądanie do serwera na tym komputerze",
       "askEveryTime": "Pytanie za każdym razem: to wywołanie usuwa folder domowy lub główny, zapisuje plik, który później uruchamia kod, albo pyta o nie reguła projektu",
       "studioGenerate": "Utwórz obraz w Studio",
       "studioOpen": "Otwórz obraz w edytorze"

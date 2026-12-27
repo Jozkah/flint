@@ -130,6 +130,8 @@
       "skillWrite": "Save a skill",
       "memoryWrite": "Save to memory",
       "default": "Change this computer",
+      "askHostQuery": "Asked every time: this call only reads, but from parts of this computer that can be private, such as the registry, window titles or network connections",
+      "askLocalHttp": "Asked every time: this call sends a request to a server on this computer",
       "askEveryTime": "Asked every time: this call deletes a home or root folder, writes a file that runs code later, or a project rule asks about it",
       "studioGenerate": "Make a picture in Studio",
       "studioOpen": "Open a picture in your editor"

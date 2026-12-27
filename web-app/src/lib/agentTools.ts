@@ -849,6 +849,12 @@ export const isBackendAsk = (text: unknown): boolean =>
   typeof text === 'string' &&
   /needs user approval \(Ask\) and is not available yet/.test(text)
 
+/** What such a question is about where the tool says it, instead of all it could be. */
+const BACKEND_ASK_CONTEXT: Record<string, string> = {
+  host_query: 'askHostQuery',
+  local_http: 'askLocalHttp',
+}
+
 /**
  * Ask the person about a call the backend refused with an `Ask`, the way a
  * host action is asked: every time, with no "always allow". Returns the
@@ -868,7 +874,7 @@ export async function askAfterBackendAsk(
   }
   // The id the question is asked under is the id the backend is told.
   const callId = options.callId ?? `${toolName}-${Date.now()}`
-  const context = hostText('context.askEveryTime')
+  const context = hostText(`context.${BACKEND_ASK_CONTEXT[toolName] ?? 'askEveryTime'}`)
   const ok = options.approve
     ? await options.approve({ context, alwaysAsk: true, input })
     : await useToolApprovalRequests

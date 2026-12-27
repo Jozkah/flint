@@ -130,6 +130,8 @@
       "skillWrite": "Simpan skill",
       "memoryWrite": "Simpan ke memori",
       "default": "Ubah komputer ini",
+      "askHostQuery": "Ditanyakan setiap kali: panggilan ini hanya membaca, tetapi dari bagian komputer ini yang bisa bersifat pribadi, seperti registri, judul jendela, atau koneksi jaringan",
+      "askLocalHttp": "Ditanyakan setiap kali: panggilan ini mengirim permintaan ke server di komputer ini",
       "askEveryTime": "Ditanyakan setiap kali: panggilan ini menghapus folder home atau root, menulis file yang menjalankan kode nanti, atau aturan proyek memintanya",
       "studioGenerate": "Buat gambar di Studio",
       "studioOpen": "Buka gambar di editor Anda"

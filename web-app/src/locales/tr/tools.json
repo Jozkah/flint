@@ -130,6 +130,8 @@
       "skillWrite": "Beceriyi kaydet",
       "memoryWrite": "Belleğe kaydet",
       "default": "Bu bilgisayarı değiştir",
+      "askHostQuery": "Her seferinde sorulur: bu çağrı yalnızca okur, ancak bu bilgisayarın kayıt defteri, pencere başlıkları veya ağ bağlantıları gibi özel olabilecek bölümlerinden",
+      "askLocalHttp": "Her seferinde sorulur: bu çağrı bu bilgisayardaki bir sunucuya istek gönderiyor",
       "askEveryTime": "Her seferinde sorulur: bu çağrı bir ev ya da kök klasörü siliyor, daha sonra kod çalıştıran bir dosya yazıyor veya bir proje kuralı bunu soruyor",
       "studioGenerate": "Studio'da resim oluştur",
       "studioOpen": "Resmi düzenleyicinde aç"
