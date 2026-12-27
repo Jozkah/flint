@@ -2731,7 +2731,7 @@ fn render_output(
 pub(crate) const CHANGED: &str = "there are changes";
 
 /// What exit 1 says where `shown` is a git lookup, for which it is an answer rather than
-/// a failure: `config --get*`, `grep`, `diff --quiet/--exit-code`,
+/// a failure: `config <name>`, `grep`, `diff --quiet/--exit-code`,
 /// `merge-base --is-ancestor`, `rev-parse --verify --quiet`, `show-ref`.
 pub(crate) fn exit_one_says(shown: &str) -> Option<&'static str> {
     const NO_MATCH: &str = "no match: nothing was found";
@@ -2747,7 +2747,8 @@ pub(crate) fn exit_one_says(shown: &str) -> Option<&'static str> {
     let flags = &rest[i + 1..];
     let has = |f: &str| flags.contains(&f);
     match *sub {
-        "config" if flags.iter().any(|w| w.starts_with("--get")) => Some(NO_MATCH),
+        // `git config user.name` asks, `git config user.name me` sets.
+        "config" if flags.iter().any(|w| w.starts_with("--get")) || flags.iter().filter(|w| !w.starts_with('-')).count() == 1 => Some(NO_MATCH),
         "grep" | "show-ref" => Some(NO_MATCH),
         "diff" if has("--quiet") || has("--exit-code") || has("--no-index") => Some(CHANGED),
         "merge-base" if has("--is-ancestor") => Some("no, it is not an ancestor"),
@@ -2889,7 +2890,7 @@ mod render_output_tests {
         let out = render_output(shown, &output(1, "", ""), None, None);
         assert!(!out.starts_with("ERROR"), "{out}");
         assert!(out.contains("no match"), "{out}");
-        for q in ["git grep foo", "git diff --quiet", "git -C x config --get user.name", "git merge-base --is-ancestor a b"] {
+        for q in ["git grep foo", "git config user.name", "git config --global user.name", "git diff --quiet", "git -C x config --get user.name", "git merge-base --is-ancestor a b"] {
             assert!(!render_output(q, &output(1, "", ""), None, None).starts_with("ERROR"), "{q}");
         }
         // For a diff it says that there are changes: "nothing was found" was wrong.
@@ -2900,7 +2901,9 @@ mod render_output_tests {
         // Exit 1 with output, other exit codes, or a non-lookup stay errors.
         assert!(render_output(shown, &output(1, "", "fatal: bad\n"), None, None).starts_with("ERROR"));
         assert!(render_output(shown, &output(2, "", ""), None, None).starts_with("ERROR"));
-        assert!(render_output("git commit -m x", &output(1, "", ""), None, None).starts_with("ERROR"));
+        for q in ["git commit -m x", "git config user.name me"] {
+            assert!(render_output(q, &output(1, "", ""), None, None).starts_with("ERROR"), "{q}");
+        }
     }
 }
 
