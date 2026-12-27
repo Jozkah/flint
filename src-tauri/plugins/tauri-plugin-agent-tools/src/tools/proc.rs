@@ -1228,13 +1228,14 @@ pub(crate) const POWERSHELL_WEB_DEFAULTS: &str = "if (Get-Command curl.exe -Comm
 /// AppContainer, because the provider reaches the file through the drive; the
 /// same call with the full path succeeds, as do the .NET methods. The path is
 /// sent to the cmdlet as a full one, from where the command is at that moment:
-/// after `cd build` it is `build` that `Remove-Item *` empties. Any other
+/// after `cd build` it is `build` that `Remove-Item *` empties. What is piped to one
+/// goes on to the cmdlet, a name as a full path as well. Any other
 /// drive-qualified, rooted or `~` path, and every other parameter, go through
 /// as given.
 pub(crate) const POWERSHELL_WORKSPACE_FILE_CMDS: &str = r#"foreach ($__jf in 'Rename-Item','Remove-Item','Move-Item') { Set-Item -Path "Function:global:$__jf" -Value ([scriptblock]::Create(@'
 $__cmd = $MyInvocation.MyCommand.Name
 $__switches = @('force','recurse','whatif','confirm','passthru','usetransaction')
-$__pathNames = @('path','literalpath')
+$__pathNames = @('path','literalpath','destination')
 $__named = @{}
 $__positional = New-Object System.Collections.ArrayList
 $__pos = 0
@@ -1255,7 +1256,9 @@ for ($__i = 0; $__i -lt $args.Count; $__i++) {
     $__pos++
   }
 }
-& ('Microsoft.PowerShell.Management\' + $__cmd) @__positional @__named
+$__real = 'Microsoft.PowerShell.Management\' + $__cmd
+if ($MyInvocation.ExpectingInput) { $input | ForEach-Object { if ($_ -is [string]) { __JanFull $_ } else { $_ } } | & $__real @__positional @__named }
+else { & $__real @__positional @__named }
 '@)) }"#;
 
 
@@ -1337,6 +1340,17 @@ pub(crate) fn ps_literal(text: &str) -> String {
     }
     out
 }
+
+/// Lines in which files are piped to a command that changes them, and what is there after.
+#[cfg(all(test, windows))]
+pub(crate) const PIPED_FILE_COMMANDS: [(&str, &str); 6] = [
+    ("'x' > a.log; 'x' > b.log; Get-ChildItem *.log | Remove-Item; @(Get-ChildItem).Count", "0"),
+    ("'x' > c1.log; mkdir sub | Out-Null; 'x' > sub/c2.log; Get-ChildItem -Recurse -Filter *.log | Remove-Item -Force; @(Get-ChildItem -Recurse -File).Count; Remove-Item sub", "0"),
+    ("'x' > d1.txt; 'x' > d2.txt; Get-ChildItem d?.txt | Rename-Item -NewName { $_.Name -replace 'txt', 'md' }; (Get-ChildItem -Name) -join ','; Remove-Item *.md", "d1.md,d2.md"),
+    ("'x' > e.txt; mkdir out | Out-Null; Get-ChildItem *.txt | Move-Item -Destination out; (Get-ChildItem -Recurse -File -Name) -join ','; Remove-Item out -Recurse", r"out\e.txt"),
+    ("'x' > f1.txt; 'x' > f2.txt; 'f1.txt', 'f2.txt' | Remove-Item; @(Get-ChildItem).Count", "0"),
+    ("'x' > g.txt; mkdir in | Out-Null; cd in; 'x' > h.txt; '../g.txt' | Move-Item -Destination .; (Get-ChildItem -Name) -join ','; cd ..; Remove-Item in -Recurse", "g.txt,h.txt"),
+];
 
 #[cfg(test)]
 mod located_tests {
@@ -2128,6 +2142,17 @@ mod located_tests {
         });
         let (code, out, err) = result.recv_timeout(std::time::Duration::from_secs(60)).expect("PowerShell hangs");
         assert_eq!((code, out.trim(), err.as_str()), (0, "Resolve-DnsName", ""));
+    }
+
+    /// The commands that Flint stands in for take what is piped to them:
+    /// `Get-ChildItem *.log | Remove-Item` deleted nothing.
+    #[cfg(windows)]
+    #[test]
+    fn files_can_be_piped_to_the_commands_that_change_them() {
+        for (command, answer) in PIPED_FILE_COMMANDS {
+            let (code, out, err) = run_wrapped(command);
+            assert_eq!((code, out.trim().replace("\r\n", " "), err.as_str()), (0, answer.to_string(), ""), "{command}");
+        }
     }
 
     /// PowerShell holds a table back for a moment to see how wide its columns
