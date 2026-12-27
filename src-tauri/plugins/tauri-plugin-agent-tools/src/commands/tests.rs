@@ -263,6 +263,13 @@ fn an_ask_is_honoured_only_when_the_user_answered_a_prompt() {
         assert!(!prompt_is_honoured(ask, "bash", Some(ApprovalSource::Bypass), no_ask_rule, true));
         assert!(!prompt_is_honoured(ask, "bash", None, no_ask_rule, true));
     }
+    // What only reads this computer needs no more than what changes it: Bypass answers.
+    for tool in ["host_query", "local_http", "host_powershell"] {
+        assert!(prompt_is_honoured(ask, tool, Some(ApprovalSource::Bypass), true, true), "{tool}");
+        assert!(!prompt_is_honoured(ask, tool, Some(ApprovalSource::Bypass), false, true), "{tool}");
+        assert!(!prompt_is_honoured(ask, tool, Some(ApprovalSource::Auto), true, true), "{tool}");
+        assert!(!prompt_is_honoured(ask, tool, None, true, true), "{tool}");
+    }
     // The browser keeps its own rule: an `ask` rule still refuses it.
     assert!(!prompt_is_honoured(ask, "browser", Some(ApprovalSource::Prompted), false, true));
 }

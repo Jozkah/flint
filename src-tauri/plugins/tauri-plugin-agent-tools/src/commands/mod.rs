@@ -2172,6 +2172,8 @@ fn prompt_is_honoured(
     match kind {
         PromptKind::Ask if name == "browser" && answered && no_ask_rule => true,
         PromptKind::Ask if crate::tools::is_always_ask(name) && answered && no_ask_rule => true,
+        // They read what may be private. Bypass lets `host_powershell` do that and more.
+        PromptKind::Ask if matches!(name, "host_query" | "local_http") && answered && no_ask_rule => true,
         // A person approved this exact call on a card (the token is bound to
         // its arguments and used once): that is the confirmation an `Ask`
         // wants, whatever raised it -- a recursive delete of a home folder, a
