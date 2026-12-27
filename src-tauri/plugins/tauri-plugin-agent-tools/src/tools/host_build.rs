@@ -217,6 +217,26 @@ pub fn resolve_cwd(raw: Option<&str>, roots: &Roots) -> Result<PathBuf, String> 
     ))
 }
 
+/// The folder a script or a command starts in, and what to say about it. Unlike a build
+/// it is not bound to the project: with only a read-only folder attached that was the
+/// default and was then refused, so every call without a `cwd` failed. The session's own
+/// folder takes its place.
+pub(crate) fn resolve_start(raw: Option<&str>, roots: &Roots) -> Result<(PathBuf, String), String> {
+    let refused = match resolve_cwd(raw, roots) {
+        Ok(cwd) => return Ok((cwd, String::new())),
+        Err(refused) => refused,
+    };
+    let own = roots.workspace.first().filter(|_| raw.is_none_or(|r| r.trim().is_empty()));
+    let Some(cwd) = own.and_then(|own| resolve_cwd(Some(&own.to_string_lossy()), roots).ok()) else {
+        return Err(refused);
+    };
+    let note = format!(
+        "\n[Started in the session's own folder, {}, because the attached folder is read-only. Name files of that one by their full path.]",
+        crate::tools::gate::strip_verbatim(&cwd).display()
+    );
+    Ok((cwd, note))
+}
+
 /// The head and the tail of a long build log: the start says what ran, the end
 /// says whether it worked.
 pub(crate) fn trimmed(text: &str) -> String {
@@ -377,6 +397,15 @@ mod tests {
         assert!(resolve_cwd(Some("../"), &roots).is_err());
         let read_only = Roots { granted: vec![], workspace: vec![], read: vec![dir.clone()] };
         assert!(resolve_cwd(None, &read_only).is_err());
+
+        // A script needs a place to start, not the project: the session's own folder does.
+        let beside = Roots { granted: vec![], workspace: vec![outside.clone()], read: vec![dir.clone()] };
+        assert!(resolve_cwd(None, &beside).is_err());
+        let (start, note) = resolve_start(None, &beside).unwrap();
+        assert_eq!(start, canon(&outside).unwrap());
+        assert!(note.contains("read-only") && note.contains("full path"), "{note}");
+        assert!(resolve_start(Some(&dir.to_string_lossy()), &beside).is_err());
+        assert_eq!(resolve_start(None, &roots).unwrap().1, "");
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&outside);
     }
