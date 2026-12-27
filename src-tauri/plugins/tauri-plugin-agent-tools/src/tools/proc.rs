@@ -982,6 +982,9 @@ const POWERSHELL_UTF8: &str = "try { [Console]::OutputEncoding = $OutputEncoding
 /// after it is too, so `(Get-Content a.ini) -replace ... | Set-Content a.ini` leaves it
 /// as it was. A cmdlet does not say which file it is about; hence the last text file
 /// that was read decides. (Those that write open a reader as well, and read nothing.)
+/// The scripts and modules that PowerShell reads for itself do not count: it looks
+/// through them for a command it does not know, and one in the old code page made the
+/// next new file one of those.
 /// The first 1,024 letters decide whether the code page has them all; one further on
 /// that it lacks is a `?`, as in 5.1.
 ///
@@ -1010,17 +1013,19 @@ class JanTextDecoder : Text.Decoder {
 [Text.Decoder] $By
 [byte[]] $Held = [byte[]]::new(0)
 [bool] $Begun = $false
+[bool] $Counts = $true
+[void] Say([bool]$old) { if ($this.Counts) { [JanText]::IsOld = $old } }
 [int] GetCharCount([byte[]]$b, [int]$i, [int]$n) { return $n + 8 }
 [int] GetChars([byte[]]$b, [int]$i, [int]$n, [char[]]$c, [int]$at) {
 if ($this.By) { return $this.By.GetChars($b, $i, $n, $c, $at) }
-if (-not $this.Begun) { $this.Begun = $true; [JanText]::IsOld = $false }
+if (-not $this.Begun) { $this.Begun = $true; $this.Counts = -not [Diagnostics.StackTrace]::new().ToString().Contains('.ReadScript'); $this.Say($false) }
 $m = $n + $this.Held.Length
 if ($this.Held.Length) { $a = [byte[]]::new($m); [Buffer]::BlockCopy($this.Held, 0, $a, 0, $this.Held.Length); [Buffer]::BlockCopy($b, $i, $a, $this.Held.Length, $n); $b = $a; $i = 0 }
 $t = [char[]]::new($m + 1)
 $k = [JanText]::Plain.GetDecoder().GetChars($b, $i, $m, $t, 0, $false)
 $good = [JanText]::Plain.GetByteCount($t, 0, $k)
-if ($good -le $m -and $k -lt $good) { $this.By = [JanText]::Plain.GetDecoder(); [JanText]::IsOld = $false }
-elseif ($good -gt $m -or ($k -lt $m -and $n -lt 1024)) { $this.By = [JanText]::Old.GetDecoder(); [JanText]::IsOld = [Array]::IndexOf($b, [byte]0, $i, $m) -lt 0 }
+if ($good -le $m -and $k -lt $good) { $this.By = [JanText]::Plain.GetDecoder(); $this.Say($false) }
+elseif ($good -gt $m -or ($k -lt $m -and $n -lt 1024)) { $this.By = [JanText]::Old.GetDecoder(); $this.Say([Array]::IndexOf($b, [byte]0, $i, $m) -lt 0) }
 if ($this.By) { return $this.By.GetChars($b, $i, $m, $c, $at) }
 $rest = [byte[]]::new($m - $k); [Buffer]::BlockCopy($b, $i + $k, $rest, 0, $m - $k); $this.Held = $rest
 [Array]::Copy($t, 0, $c, $at, $k)
@@ -1651,6 +1656,34 @@ mod located_tests {
             ran(format!("{o}; {}; $null = Get-Content h.txt; Set-Content p.txt 'ü✓'; {}", bytes("h.txt", "'café'"), written("p.txt"))),
             utf8("ü✓\r\n")
         );
+    }
+
+    /// PowerShell reads the modules it looks through for a command. One that is in the
+    /// old code page decided how the next file was written.
+    #[cfg(windows)]
+    #[test]
+    fn a_module_does_not_decide_how_files_are_written() {
+        let base = crate::test_temp_root().join(format!("jan-old-module-{}", std::process::id()));
+        // "ü" is 0xFC in the old code page.
+        for (name, author) in [("JanOld", &b"M\xFCller"[..]), ("JanNew", "Müller".as_bytes())] {
+            std::fs::create_dir_all(base.join(name)).unwrap();
+            let text = [b"# ", author, format!("\nfunction Get-{name} {{ 'found' }}\n").as_bytes()].concat();
+            std::fs::write(base.join(name).join(format!("{name}.psm1")), text).unwrap();
+        }
+        let bytes = "([IO.File]::ReadAllBytes((Join-Path $env:JAN_WORKSPACE 'b.txt')) | ForEach-Object { $_.ToString('x2') }) -join ''";
+        let ran = |command: &str| {
+            let modules = base.display();
+            let (code, out, err) = run_wrapped(&format!("$env:PSModulePath = '{modules};' + $env:PSModulePath; {command}; {bytes}"));
+            assert_eq!((code, err.as_str()), (0, ""), "{command}: {out}");
+            out.replace("\r\n", "\n").trim().to_string()
+        };
+        assert_eq!(ran("Get-JanOld; Set-Content b.txt 'ü'"), "found\nc3bc0d0a");
+        // Nor does one in UTF-8 change a file that is in the old code page.
+        if run_wrapped("[Text.Encoding]::Default.IsSingleByte").1.trim() == "True" {
+            let old = "[IO.File]::WriteAllBytes((Join-Path $env:JAN_WORKSPACE 'a.txt'), [byte[]](0xFC, 13, 10)); $t = Get-Content a.txt";
+            assert_eq!(ran(&format!("{old}; Get-JanNew; $t | Set-Content b.txt")), "found\nfc0d0a");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Where a policy locks PowerShell down (App Control, AppLocker), or its temp
