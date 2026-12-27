@@ -1072,6 +1072,10 @@ async fn a_folder_that_cannot_be_shared_does_not_stop_the_shell() {
     let data = unique_data_folder();
     let df = data.to_string_lossy().to_string();
     let (locked, repo) = (locked_folder("ac locked (x86)"), repo_outside_tmp("ac-beside"));
+    if crate::tools::appcontainer::may_share(&locked) {
+        eprintln!("skipping: no folder is locked for an administrator");
+        return;
+    }
     let path = |p: &Path| p.to_string_lossy().to_string();
     let bash = |command: String, project: &Path, grant: Option<String>| {
         execute_tool(
