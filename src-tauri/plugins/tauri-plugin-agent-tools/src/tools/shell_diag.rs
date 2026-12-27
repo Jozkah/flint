@@ -120,8 +120,8 @@ pub const ANSWERED_NO: &str = "(exit 1 without output: nothing was found, the an
 /// hit, `test -f` for a file that is not there. They say it by the exit code 1. It counted
 /// as a failed command, and a run that searches a lot was ended for its failures.
 ///
-/// In a chain the 1 may come from before, so there every other command has to be a
-/// question as well, or one that says why it fails.
+/// After `&&` the 1 may come from before, so there every other command has to be a
+/// question as well, or one that says why it fails. After `;` it is that of the last.
 pub fn answered_no(command: &str, out: &str) -> bool {
     if out.trim() != "[exit 1]" {
         return false;
@@ -142,7 +142,7 @@ pub fn answered_no(command: &str, out: &str) -> bool {
     let says_why = |command: &str| matches!(command.split_whitespace().next(), Some("cd" | "pushd" | "echo" | "export"));
     let commands = super::cmdscan::simple_commands(command);
     let Some((last, before)) = commands.split_last() else { return false };
-    let chained = ["&&", "||", ";", "\n"].iter().any(|link| command.trim().contains(link));
+    let chained = command.contains("&&") || command.contains("||");
     (looks_up || asks(last)) && (!chained || before.iter().all(|c| asks(c) || says_why(c)))
 }
 
@@ -420,6 +420,8 @@ mod tests {
             "command -v pnpm",
             "which pnpm",
             "pgrep node",
+            "'one' > a.log; findstr zzz a.log",
+            "node build.js\ngrep zzz dist/a.js",
         ] {
             assert!(answered_no(command, "[exit 1]\n"), "{command}");
             assert!(!answered_no(command, "[exit 2]"), "{command}");
