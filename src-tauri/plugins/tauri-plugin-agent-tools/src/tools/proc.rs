@@ -1104,7 +1104,7 @@ $__js = '-(ea|erroraction)[\s:]+[''"]?(silentlycontinue|ignore|0|4)\b'
 $__jf = { param($e) foreach ($f in @($e.ScriptStackTrace -split "`n" | Select-Object -SkipLast 1)) {
     if ($f -match '(\d+)\D*$') { $m = [int]$Matches[1]; @{ Line = $m; File = $(if ($f -match '[a-z]:\\[^<>|"*?]+\.psm?1') { $Matches[0] }) } } } }
 $__jw = { param($e)
-  $asks = $e.CategoryInfo.Reason -ne 'CommandNotFoundException'
+  $asks = $e.FullyQualifiedErrorId -notin 'CommandNotFoundException', 'CouldNotAutoloadMatchingModule'
   if ($asks -and $ErrorActionPreference -match '^(SilentlyContinue|Ignore)$') { return $true }
   $i = $e.InvocationInfo; $l = $i.ScriptLineNumber; $o = $i.OffsetInLine; $seen = $false
   foreach ($n in & $__jp $i.ScriptName) {
@@ -1143,7 +1143,7 @@ $__jt = @([regex]::Matches($__JanBody, '(?is)\btry\s*(\{(?>' + $__jq + '|#[^\n]*
 $__jl = @(0); foreach ($__l in $__JanBody -split "`n") { $__jl += $__jl[-1] + $__l.Length + 1 }
 $__jh = { param($e) $i = $e.InvocationInfo; $o = $__jl[$i.ScriptLineNumber - 1] + $i.OffsetInLine - 1
   if ($i.ScriptName -or $o -lt 0 -or $o -ge $__JanBody.Length) { return $false }
-  if ($e.CategoryInfo.Reason -ne 'CommandNotFoundException') {
+  if ($e.FullyQualifiedErrorId -notin 'CommandNotFoundException', 'CouldNotAutoloadMatchingModule') {
     if ($ErrorActionPreference -match '^(SilentlyContinue|Ignore)$') { return $true }
     if ($__JanBody.Substring($o) -match ('(?s)^(?>' + $__jq + '|`\r?\n|`.|\{(?>[^{}]+|(?<d>\{)|(?<-d>\}))*(?(d)(?!))\}|[^;|\r\n''"`{}])+') -and $Matches[0] -match '-(ea|erroraction)[\s:]+[''"]?(silentlycontinue|ignore|0|4)\b|2>\s*\$null') { return $true }
   }
@@ -1909,6 +1909,7 @@ mod located_tests {
         for (command, answer) in [
             ("Get-Process -Name no-such-one-jan -ErrorAction SilentlyContinue | Select-Object Id", ""),
             ("Get-Process no-such-one-jan `\n  -ErrorAction SilentlyContinue |\n  Select-Object Id", ""),
+            ("Get-Command no-such-jan -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source", ""),
             ("Get-Item nothere.txt -ErrorAction Ignore", ""),
             ("Get-Item nothere.txt 2>$null", ""),
             ("if (Get-Item nothere.txt -EA 0) { 'taken' } else { 'free' }", "free"),
@@ -2149,6 +2150,7 @@ mod located_tests {
             ("Get-Process -Name no-such-one-jan -EA 0", ""),
             ("Get-Process no-such-one-jan `\n  -ErrorAction SilentlyContinue |\n  Select-Object Id", ""),
             ("foreach ($name in 'no-a-jan','no-b-jan') { Get-Process $name -ea silentlycontinue }", ""),
+            ("Get-Command no-such-jan -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source", ""),
             ("Get-Item nothere.txt -ErrorAction Ignore", ""),
             ("Get-Item nothere.txt -ErrorAction:SilentlyContinue", ""),
             ("Get-Item nothere.txt 2>$null", ""),
