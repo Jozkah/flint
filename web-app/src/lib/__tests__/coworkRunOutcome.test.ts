@@ -1009,6 +1009,20 @@ describe('failed tool diagnostics', () => {
     expect(JSON.stringify(outcome.unresolved)).not.toContain('secret123')
   })
 
+  // The card has room for 300 characters, and the notes took most of them.
+  it('shows the error, not the notes for the model that come before it', () => {
+    const result =
+      "[shell: PowerShell (powershell). Use PowerShell syntax: `2>$null` / `| Out-Null` to discard output (not cmd's `2>nul`), `$env:NAME` for variables, `;` to chain.]\n" +
+      '[cwd: C:\\work. The project is not the working directory; use absolute paths.]\n' +
+      'Get-Content : Access is denied\nAt line:1 char:1\n\n[exit 1]'
+    const outcome = deriveRunOutcome(
+      input({ turns: [user(), bash('Get-Content a.txt', { toolState: 'failed', isError: true, result })] })
+    )
+    expect(outcome.unresolved).toMatchObject([
+      { kind: 'failed', detail: 'Get-Content : Access is denied At line:1 char:1 [exit 1]' },
+    ])
+  })
+
   it('drops a failure once the same call later succeeds', () => {
     const outcome = deriveRunOutcome(input({
       stoppedBy: 'loop',
