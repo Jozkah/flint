@@ -11,9 +11,9 @@
 //! time (no grant, mode or "always" covers it), the backend refuses a call the
 //! app did not record a person approving, and the question shows the whole
 //! script. The script runs non-interactively with no profile, from a folder the
-//! run may write to, with a time limit; it is passed as an encoded command, so
-//! no quoting of the script can change what the user was shown. Output is
-//! redacted for credentials and bounded.
+//! run may write to, with a time limit; it is passed in a variable, so no
+//! quoting of the script can change what the user was shown. Output is redacted
+//! for credentials and bounded.
 
 use std::path::Path;
 use std::time::Duration;
@@ -102,20 +102,40 @@ pub async fn run(args: &Value, ctx: &crate::tools::ToolContext<'_>) -> String {
     execute(&plan, &cwd).await
 }
 
+/// Runs the script in `JAN_SCRIPT` and ends with the status it earned.
+///
+/// An error of a command or of .NET ends the script, as it did. What a program writes to
+/// its error stream does not, as in PowerShell 7: `java -version 2>&1` was cut off after
+/// its first line and called failed. So commands get `-ErrorAction Stop` as their
+/// default instead of `$ErrorActionPreference`, and a script that begins by setting that
+/// to `Stop` is run without it (blanks keep the positions in messages right).
+///
+/// At the end only the exit code of a program counts. `$?` is also false after
+/// `Get-Process x -ErrorAction SilentlyContinue` without a hit, and every script that
+/// ended in such a question was called failed.
+///
+/// The error is caught before `Out-Default`, which holds a table back for a moment and
+/// would lose it.
+#[cfg(windows)]
+const RUN: &str = r#"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$ProgressPreference = 'SilentlyContinue'
+$PSDefaultParameterValues['*:ErrorAction'] = 'Stop'
+$global:__JanScript = $env:JAN_SCRIPT; Remove-Item Env:JAN_SCRIPT
+$__m = [regex]::Match($__JanScript, '^\s*\$ErrorActionPreference\s*=\s*[''"]?Stop[''"]?[ \t]*(;|(?=[\r\n]|$))', 'IgnoreCase')
+if ($__m.Success) { $__JanScript = ($__m.Value -replace '\S', ' ') + $__JanScript.Substring($__m.Length) }
+try { $null = [scriptblock]::Create($__JanScript) } catch { [Console]::Error.WriteLine($_.Exception.InnerException.Message); exit 1 }
+$global:__JanOk = $true; $global:__JanSaid = $null
+. { try { . ([scriptblock]::Create("$__JanScript`n`$global:__JanOk = `$?")) } catch { $global:__JanSaid = $_.Exception.Message } } | Out-Default
+if ($null -ne $__JanSaid) { [Console]::Error.WriteLine($__JanSaid); exit 1 }
+if (-not $__JanOk -and $LASTEXITCODE) { exit $LASTEXITCODE }
+exit 0"#;
+
 #[cfg(windows)]
 async fn execute(plan: &Plan, cwd: &Path) -> String {
     use std::process::Stdio;
-    // Output as UTF-8, then the user's script. A failure sets the exit code and
-    // lets the script end by itself: `exit` drops a table not yet printed.
-    let script = format!(
-        "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n\
-         $ErrorActionPreference='Stop'\n\
-         $ProgressPreference='SilentlyContinue'\n\
-         try {{\n{}\n}} catch {{ [Console]::Error.WriteLine($_.Exception.Message); $host.SetShouldExit(1) }}",
-        plan.script
-    );
     let mut cmd = tokio::process::Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encode(&script)])
+    cmd.args(["-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", &encode(RUN)])
+        .env("JAN_SCRIPT", &plan.script)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -193,6 +213,44 @@ mod tests {
         assert_eq!(display(&long), "x".repeat(2000));
     }
 
+    /// Seen in real runs: `java -version 2>&1` "failed" after its first line, and so did
+    /// every script that ended by asking for a process that was gone.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_script_fails_only_when_something_went_wrong() {
+        let dir = std::env::temp_dir();
+        let run = |script: &str| {
+            let plan = plan(&json!({ "script": script })).unwrap();
+            let dir = dir.clone();
+            async move { execute(&plan, &dir).await }
+        };
+        for (script, said) in [
+            (r#"cmd /c "echo one 1>&2& echo two 1>&2& exit 0" 2>&1"#, "two"),
+            (r#"$ErrorActionPreference = 'Stop'; cmd /c "echo one 1>&2& echo two 1>&2" 2>&1 | Out-String"#, "two"),
+            ("'listed'; Get-Process -Name no-such-one-jan -ErrorAction SilentlyContinue | Select-Object Id", "listed"),
+            ("'listed'; Get-Item nothere-jan 2>$null -ErrorAction Ignore", "listed"),
+            ("try { [IO.File]::ReadAllText('nothere-jan') } catch { 'caught' }", "caught"),
+            ("[pscustomobject]@{ step = 'table' }; return", "table"),
+            ("function f($n) { $global:kept = $n }; f 5; \"kept=$kept\"", "kept=5"),
+        ] {
+            let out = run(script).await;
+            assert!(out.starts_with("Finished (exit code 0).") && out.contains(said), "{script}: {out}");
+        }
+        for (script, said) in [
+            (r#"cmd /c "echo broken 1>&2& exit 7" 2>&1"#, "(exit code 7)"),
+            ("$ErrorActionPreference = 'Stop'\nGet-Item nothere-jan; 'after'", "nothere-jan"),
+            ("Set-Location nothere-jan; 'after'", "nothere-jan"),
+            ("[IO.File]::ReadAllText('nothere-jan'); 'after'", "nothere-jan"),
+            ("function f { Get-Item nothere-jan; 'after' }; f; 'after'", "nothere-jan"),
+            ("nosuch-jan; 'after'", "nosuch-jan"),
+            ("Write-Error 'on purpose'; 'after'", "on purpose"),
+        ] {
+            let out = run(script).await;
+            assert!(out.starts_with("ERROR: the script failed (exit code ") && out.contains(said), "{script}: {out}");
+            assert!(!out.contains("after"), "{script} went on: {out}");
+        }
+    }
+
     #[cfg(windows)]
     #[tokio::test]
     async fn runs_a_script_and_reports_output_exit_and_utf8() {
@@ -208,6 +266,10 @@ mod tests {
         let late = execute(&plan(&json!({ "script": "[pscustomobject]@{ step = 'first' }; throw 'second failed'" })).unwrap(), &dir).await;
         assert!(late.starts_with("ERROR: the script failed (exit code 1)."), "{late}");
         assert!(late.contains("first") && late.contains("second failed"), "{late}");
+        // A script that does not parse is told so in words.
+        let broken = execute(&plan(&json!({ "script": "'a'\n$x = 1 +" })).unwrap(), &dir).await;
+        assert!(broken.starts_with("ERROR: the script failed (exit code 1).") && broken.contains("At line:2"), "{broken}");
+        assert!(!broken.contains("CLIXML") && !broken.contains("JanOk"), "{broken}");
         let timed = execute(&plan(&json!({ "script": "Start-Sleep 30", "timeout_secs": 5 })).unwrap(), &dir).await;
         assert!(timed.contains("had not finished after 5 seconds"), "{timed}");
     }
