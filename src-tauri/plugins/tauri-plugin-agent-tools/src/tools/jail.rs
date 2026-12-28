@@ -475,12 +475,19 @@ pub fn wrap(cfg: &ShellConfig, policy: &Policy) -> Option<ShellConfig> {
     match backend() {
         Backend::Bubblewrap => {
             let bwrap = bwrap_path()?;
-            let inner = bwrap_args(policy, cfg);
+            let mut inner = bwrap_args(policy, cfg);
             // With the network allowed, run the whole bwrap invocation inside
             // pasta's own network namespace when pasta is installed, so the
             // `--share-net` below shares that one and not the host's.
-            let (program, args) = match pasta_path().filter(|_| policy.allow_network) {
-                Some(pasta) => (pasta, pasta_wrap_args(&bwrap, &inner)),
+            let pasta = pasta_path().filter(|_| policy.allow_network);
+            let (program, args) = match pasta.zip(PastaPlan::for_this_machine()) {
+                Some((pasta, plan)) => {
+                    if plan.uplink_resolvers {
+                        let file = std::fs::canonicalize(RESOLV_CONF).unwrap_or_else(|_| RESOLV_CONF.into());
+                        bind_uplink_resolvers(&mut inner, &file);
+                    }
+                    (pasta, pasta_wrap_args(&bwrap, &inner, &plan.options))
+                }
                 None => (bwrap, inner),
             };
             Some(ShellConfig {
@@ -704,15 +711,72 @@ fn run_probe(mut cmd: std::process::Command) -> Probe {
 /// Arguments for `pasta` that run `bwrap` + its argv in a fresh user and network
 /// namespace with outbound connectivity (`--config-net`), so the bwrap
 /// `--share-net` shares that namespace instead of the host's. `--no-map-gw`
-/// keeps the gateway address from reaching host loopback services.
-pub fn pasta_wrap_args(bwrap: &Path, bwrap_argv: &[String]) -> Vec<String> {
-    let mut args: Vec<String> = ["--config-net", "-q", "--no-map-gw", "--"]
+/// keeps the gateway address from reaching host loopback services. `--dns none`: it
+/// looks for name servers to hand out to a guest, and writes a warning into the output
+/// of every command when it finds none.
+pub fn pasta_wrap_args(bwrap: &Path, bwrap_argv: &[String], options: &[&str]) -> Vec<String> {
+    let mut args: Vec<String> = ["--config-net", "-q", "--no-map-gw", "--dns", "none"]
         .iter()
+        .chain(options)
+        .chain(&["--"])
         .map(|s| s.to_string())
         .collect();
     args.push(bwrap.to_string_lossy().to_string());
     args.extend(bwrap_argv.iter().cloned());
     args
+}
+
+const RESOLV_CONF: &str = "/etc/resolv.conf";
+/// The name servers that systemd-resolved itself asks.
+const UPLINK_RESOLVERS: &str = "/run/systemd/resolve/resolv.conf";
+
+/// How pasta is started on the network that the machine has at the moment.
+#[derive(Debug, PartialEq)]
+struct PastaPlan {
+    options: Vec<&'static str>,
+    /// Whether the command needs [`UPLINK_RESOLVERS`] in place of [`RESOLV_CONF`].
+    uplink_resolvers: bool,
+}
+
+impl PastaPlan {
+    fn for_this_machine() -> Option<Self> {
+        let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
+        Self::new(&read("/proc/net/route"), &read("/proc/net/ipv6_route"), &read(RESOLV_CONF), &read(UPLINK_RESOLVERS))
+    }
+
+    /// `None` where a command would have no network inside pasta, or pasta would not
+    /// start at all: without a route, and with a resolver that listens on this machine
+    /// alone. A namespace has a loopback of its own, so with `nameserver 127.0.0.53` no
+    /// name was found, and `npm install` gave up after 70 seconds.
+    fn new(route4: &str, route6: &str, resolv: &str, uplink: &str) -> Option<Self> {
+        // Interface, destination, gateway, flags, two counters, metric, mask.
+        let v4 = route4.lines().skip(1).map(|line| line.split_whitespace().collect::<Vec<_>>());
+        let v4 = v4.filter(|f| f.len() > 7).any(|f| f[1] == "00000000" && f[7] == "00000000");
+        // Destination and its length first, the interface last. The kernel keeps a route
+        // to nowhere on `lo`.
+        let v6 = route6.lines().map(|line| line.split_whitespace().collect::<Vec<_>>());
+        let v6 = v6.filter(|f| f.len() > 9).any(|f| f[0].trim_matches('0').is_empty() && f[1] == "00" && f[9] != "lo");
+        let options = match (v4, v6) {
+            (true, true) => vec![],
+            (true, false) => vec!["--ipv4-only"],
+            (false, true) => vec!["--ipv6-only"],
+            (false, false) => return None,
+        };
+        let reachable = |file: &str| {
+            file.lines()
+                .filter_map(|line| line.trim().strip_prefix("nameserver"))
+                .filter_map(|server| server.trim().split('%').next()?.parse::<std::net::IpAddr>().ok())
+                .any(|server| !server.is_loopback())
+        };
+        let uplink_resolvers = !reachable(resolv);
+        (!uplink_resolvers || reachable(uplink)).then_some(Self { options, uplink_resolvers })
+    }
+}
+
+/// Put [`UPLINK_RESOLVERS`] over `file`, as the last mount of a bubblewrap command line.
+fn bind_uplink_resolvers(bwrap_argv: &mut Vec<String>, file: &Path) {
+    let end = bwrap_argv.iter().position(|arg| arg == "--").unwrap_or(bwrap_argv.len());
+    bwrap_argv.splice(end..end, ["--ro-bind", UPLINK_RESOLVERS, &file.to_string_lossy()].map(str::to_string));
 }
 
 /// The user-mode network helper, when one is installed and a nested sandbox
@@ -766,7 +830,7 @@ fn probe_pasta() -> (Option<PathBuf>, bool) {
     .map(|s| s.to_string())
     .collect();
     let mut cmd = std::process::Command::new(&pasta);
-    cmd.args(pasta_wrap_args(&bwrap, &inner));
+    cmd.args(pasta_wrap_args(&bwrap, &inner, &[]));
     match run_probe(cmd) {
         Probe::Usable => (Some(pasta), true),
         Probe::Unusable => (None, true),
@@ -1021,6 +1085,12 @@ pub fn bwrap_args(policy: &Policy, cfg: &ShellConfig) -> Vec<String> {
     if policy.allow_network {
         for &keep in RUN_KEEP_NETWORK {
             push(&mut args, &["--ro-bind-try", keep, keep]);
+        }
+        // NetworkManager and resolvconf keep the file in folders of their own there.
+        let file = std::fs::canonicalize(RESOLV_CONF).unwrap_or_default();
+        if file.starts_with("/run") && !RUN_KEEP_NETWORK.iter().any(|keep| file.starts_with(keep)) {
+            let file = file.to_string_lossy();
+            push(&mut args, &["--ro-bind-try", &file, &file]);
         }
     }
     // `/tmp`: always a private tmpfs, writable and discarded with the sandbox,
@@ -2878,15 +2948,46 @@ mod tests {
     #[test]
     fn pasta_wraps_the_whole_bwrap_invocation() {
         let inner = vec!["--share-net".to_string(), "--".to_string(), "sh".to_string()];
-        let args = pasta_wrap_args(Path::new("/usr/bin/bwrap"), &inner);
+        let args = pasta_wrap_args(Path::new("/usr/bin/bwrap"), &inner, &["--ipv4-only"]);
         let line = joined(&args);
         assert!(
-            line.starts_with("--config-net -q --no-map-gw -- /usr/bin/bwrap --share-net -- sh"),
+            line.starts_with("--config-net -q --no-map-gw --dns none --ipv4-only -- /usr/bin/bwrap --share-net -- sh"),
             "{line}"
         );
         let real = bwrap_args(&Policy::new(Path::new("/data/ws"), true), &cfg());
         assert!(real.iter().any(|a| a == "--share-net"));
-        assert!(pasta_wrap_args(Path::new("bwrap"), &real).ends_with(&real));
+        assert!(pasta_wrap_args(Path::new("bwrap"), &real, &[]).ends_with(&real));
+        let mut bound = real.clone();
+        bind_uplink_resolvers(&mut bound, Path::new("/run/systemd/resolve/stub-resolv.conf"));
+        let at = bound.iter().position(|a| a == "--").expect("separator");
+        assert_eq!(bound[at - 3..at], ["--ro-bind", UPLINK_RESOLVERS, "/run/systemd/resolve/stub-resolv.conf"]);
+        assert_eq!(bound.len(), real.len() + 3);
+    }
+
+    /// The namespace of pasta has a loopback of its own, so a resolver on `127.0.0.53` is
+    /// not there, and without a route pasta does not start.
+    #[test]
+    fn pasta_is_started_for_the_network_that_there_is() {
+        let route4 = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+                      eth0\t00000000\t0101000A\t0003\t0\t0\t100\t00000000\t0\t0\t0\n\
+                      eth0\t0001000A\t00000000\t0001\t0\t0\t100\t00F0FFFF\t0\t0\t0\n";
+        let local4 = route4.lines().filter(|line| !line.contains("0101000A")).collect::<Vec<_>>().join("\n");
+        let zeros = "0".repeat(32);
+        let line6 = |interface: &str| format!("{zeros} 00 {zeros} 00 {zeros} 00000400 00000001 00000000 00000003 {interface}\n");
+        let (nowhere6, route6) = (line6("lo"), line6("lo") + &line6("eth0"));
+        let (stub, router) = ("# stub\nnameserver 127.0.0.53\noptions edns0\n", "search lan\nnameserver 192.168.1.1\n");
+        let plan = |options: &[&'static str], uplink_resolvers| Some(PastaPlan { options: options.to_vec(), uplink_resolvers });
+
+        assert_eq!(PastaPlan::new(route4, &route6, router, ""), plan(&[], false));
+        assert_eq!(PastaPlan::new(route4, &nowhere6, router, ""), plan(&["--ipv4-only"], false));
+        assert_eq!(PastaPlan::new(&local4, &route6, "nameserver fe80::1%eth0\n", ""), plan(&["--ipv6-only"], false));
+        assert_eq!(PastaPlan::new(route4, "", stub, router), plan(&["--ipv4-only"], true));
+        assert_eq!(PastaPlan::new(route4, "", "nameserver 127.0.0.1\nnameserver 192.168.1.1\n", ""), plan(&["--ipv4-only"], false));
+        // Better the network of the machine than none: no route, or another resolver on it.
+        assert_eq!(PastaPlan::new(&local4, &nowhere6, router, ""), None);
+        assert_eq!(PastaPlan::new(route4, &route6, stub, ""), None);
+        assert_eq!(PastaPlan::new(route4, &route6, "nameserver ::1\n", "nameserver 127.0.0.1\n"), None);
+        assert_eq!(PastaPlan::new(route4, &route6, "", ""), None);
     }
 
     /// sandbox-exec refuses a profile that references a parameter no `-D`
