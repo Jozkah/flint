@@ -3535,6 +3535,31 @@ fn bash_result_failed_detects_nonzero_and_signal_markers() {
     assert!(!bash_result_failed("plain output, no marker"));
 }
 
+/// `grep` without a hit was a failed command, and a run that searches a lot was ended
+/// for its failures.
+#[tokio::test]
+async fn a_search_without_a_hit_has_not_failed() {
+    let root = unique_root();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), "one\n").unwrap();
+    std::fs::write(root.join("b.txt"), "two\n").unwrap();
+    let search = if cfg!(windows) { "findstr" } else { "grep" };
+    let run = |command: String| {
+        let root = root.clone();
+        async move { execute_builtin(lookup("bash").unwrap(), &json!({ "command": command }), &root).await }
+    };
+    let none = run(format!("{search} zzz a.txt")).await;
+    assert!(!bash_result_failed(&none) && none.contains("not an error"), "{none}");
+    // In PowerShell `diff` is another command, and ends with 0.
+    if !cfg!(windows) {
+        let differ = run("diff a.txt b.txt".into()).await;
+        assert!(!bash_result_failed(&differ) && differ.contains("> two") && differ.contains("not an error"), "{differ}");
+    }
+    let hit = run(format!("{search} one a.txt")).await;
+    assert!(hit.contains("one") && !hit.contains("not an error"), "{hit}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn bash_nonzero_exit_is_not_error() {
     let root = unique_root();

@@ -113,6 +113,83 @@ pub fn cmd_nul_refusal(constructs: &[String]) -> String {
     )
 }
 
+/// The output of a command whose exit code of 1 is an answer, with the answer in words
+/// in place of `[exit 1]`; `None` where the command failed.
+///
+/// `grep` without a hit, `test -f` for a file that is not there and `diff` for files that
+/// are not the same end like that. They counted as failed commands, and a run that
+/// searches a lot was ended for its failures.
+///
+/// Alone and after `;` the 1 is that of the last command. In a chain it may come from any,
+/// so there every one has to be a question, or something that says why it fails.
+///
+/// `own_programs` is set where the sandbox hides the programs of the computer: that
+/// `pgrep` finds none is no answer about those.
+pub fn answered(command: &str, out: &str, flavor: ShellFlavor, own_programs: bool) -> Option<String> {
+    const NOTHING: &str = "nothing was found, the answer is no";
+    let said = out.trim().strip_suffix("[exit 1]")?.trim_end();
+    // The scan takes `command` for a wrapper and gives the name behind it.
+    let text = command.replace("command -v ", "which ");
+    // `! grep` turns the answer around.
+    if text.split([';', '|', '&', '\n']).any(|part| part.trim_start().starts_with('!')) {
+        return None;
+    }
+    let program = |command: &str| {
+        let word = command.split_whitespace().next().unwrap_or_default().trim_matches(['\'', '"']);
+        let name = word.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+        name.strip_suffix(".exe").map(str::to_string).unwrap_or(name)
+    };
+    let says = |command: &str| match program(command).as_str() {
+        "grep" | "egrep" | "fgrep" | "zgrep" | "rg" | "ag" | "ack" | "findstr" | "which" => Some(NOTHING),
+        "pgrep" | "pidof" | "lsof" | "fuser" => Some(NOTHING),
+        "nc" if command.split_whitespace().any(|word| word.starts_with('-') && word.contains('z')) => Some(NOTHING),
+        "test" | "[" | "[[" => Some("the answer is no"),
+        "diff" | "cmp" => Some("the two are different"),
+        "git" => super::git_tool::exit_one_says(command),
+        _ => None,
+    };
+    let fails_aloud = |command: &str| {
+        matches!(
+            program(command).as_str(),
+            "cd" | "pushd" | "echo" | "printf" | "export" | "cat" | "ls" | "find" | "head" | "tail" | "sort" | "wc" | "ps" | "ss" | "netstat"
+        )
+    };
+    let commands = super::cmdscan::simple_commands(&text);
+    let chained = ["&&", "||", "set -", "pipefail"].iter().any(|link| text.contains(link));
+    let (asked, answer) = if chained {
+        if !commands.iter().all(|c| says(c).is_some() || fails_aloud(c)) {
+            return None;
+        }
+        commands.iter().rev().find_map(|c| Some((program(c), says(c)?)))?
+    } else {
+        let last = commands.last()?;
+        (program(last), says(last)?)
+    };
+    // What was printed may be the reason of a failure. PowerShell also ends with 1 for an
+    // error before the last command, and `lsof` for one of its own.
+    if !said.is_empty() {
+        let lower = said.to_lowercase();
+        let complains = ["no such file", "denied", "not permitted", "not found", "cannot ", "can't ", "invalid ", "usage:"].iter().any(|w| lower.contains(w));
+        let conclusive = !chained && !matches!(asked.as_str(), "lsof" | "fuser");
+        if flavor == ShellFlavor::PowerShell || (complains && !conclusive) {
+            return None;
+        }
+    }
+    let looks_at_programs =
+        |command: &String| matches!(program(command).as_str(), "ps" | "pgrep" | "pidof" | "lsof" | "fuser" | "ss" | "netstat" | "nc");
+    let answer = if own_programs && commands.iter().any(looks_at_programs) {
+        "nothing was found, but a command here may only see the programs and ports of its own sandbox. Ask about those of the computer with the host_query tool"
+    } else {
+        answer
+    };
+    Some(if said.is_empty() {
+        format!("(exit 1 without output: {answer}. This is not an error.)")
+    } else {
+        // Whose exit code it is: with `npm test; grep zzz a.txt` not that of the tests.
+        format!("{said}\n(exit 1 of `{asked}`: {answer}. This is not an error.)")
+    })
+}
+
 const MISSING_COMMAND: &[&str] = &[
     "is not recognized as the name of a cmdlet",
     "is not recognized as a name of a cmdlet",
@@ -370,6 +447,74 @@ mod tests {
         ] {
             assert_eq!(without_start_file_denials(command, out, "Access is denied."), out);
         }
+    }
+
+    #[test]
+    fn a_search_without_a_hit_is_an_answer() {
+        let answer = |command: &str, out: &str| answered(command, out, ShellFlavor::Posix, false);
+        for (command, said, says) in [
+            ("grep -rn zzz src", "", "nothing was found"),
+            ("grep -c zzz a.txt", "0", "nothing was found"),
+            ("cd src && cat a.txt | grep zzz", "", "nothing was found"),
+            ("npm run build; grep zzz dist/a.js", "built in 3 s, 2 files not found", "exit 1 of `grep`: nothing was found"),
+            ("/usr/bin/grep 'a;b' a.txt", "", "nothing was found"),
+            ("git grep zzz", "", "nothing was found"),
+            ("rg zzz", "", "nothing was found"),
+            ("which pnpm", "", "nothing was found"),
+            ("command -v pnpm && echo there", "", "nothing was found"),
+            ("lsof -ti:3000", "", "nothing was found"),
+            ("nc -z localhost 3000", "", "nothing was found"),
+            ("[ -f a.txt ] && echo there", "", "the answer is no"),
+            ("[ -d dist ] && echo built; [ -f yarn.lock ] && echo yarn", "built", "the answer is no"),
+            ("[ ! -f a.txt ]", "", "the answer is no"),
+            ("diff a.txt b.txt", "2c2\n< not found\n---\n> three", "are different"),
+            ("cd app && diff -u a.txt b.txt", "--- a.txt\n+++ b.txt", "are different"),
+            ("cmp -s a.txt b.txt", "", "are different"),
+            ("cd app && git diff --quiet && echo same", "", "there are changes"),
+            ("git merge-base --is-ancestor a b", "", "not an ancestor"),
+        ] {
+            let text = answer(command, &format!("{said}\n[exit 1]\n")).unwrap_or_default();
+            assert!(text.starts_with(said) && text.contains(says) && text.contains("not an error") && !text.contains("[exit"), "{command}: {text}");
+            assert_eq!(answer(command, "[exit 2]"), None, "{command}");
+        }
+        // Here the 1 may be that of another program, or means something else.
+        for (command, said) in [
+            ("npm run build >/dev/null 2>&1 && grep zzz dist/a.js", ""),
+            ("npm test && diff a.txt b.txt", "1 failed"),
+            ("set -e; npm test; grep zzz a.txt", "1 failed"),
+            ("cd nothere && diff a.txt b.txt", "bash: cd: nothere: No such file or directory"),
+            ("! grep -q one a.txt", ""),
+            ("lsof -i :x", "lsof: unacceptable port specification in: -i :x\nusage: [-?abhlnNoOPRtUvVX]"),
+            ("node check.js", ""),
+            ("grep zzz a.txt; exit 1", ""),
+            ("command ls", ""),
+            ("git commit -qm x", ""),
+            ("false", ""),
+            ("", ""),
+        ] {
+            assert_eq!(answer(command, &format!("{said}\n[exit 1]")), None, "{command}");
+        }
+    }
+
+    /// PowerShell ends with 1 for its own errors as well, so there it has to be silent.
+    #[test]
+    fn a_search_in_powershell_is_an_answer_when_it_is_silent() {
+        let answer = |command: &str, out: &str| answered(command, out, ShellFlavor::PowerShell, false);
+        for command in ["findstr /s zzz *.txt", "Get-Content a.txt | findstr.exe zzz", "'one' > a.log; findstr zzz a.log"] {
+            assert!(answer(command, "[exit 1]").is_some_and(|text| text.contains("nothing was found")), "{command}");
+            assert_eq!(answer(command, "nosuch : The term 'nosuch' is not recognized\n[exit 1]"), None, "{command}");
+        }
+    }
+
+    /// The sandbox of Linux and macOS hides the programs of the computer: "no" would be
+    /// wrong for those.
+    #[test]
+    fn a_look_at_the_programs_of_the_sandbox_says_so() {
+        for command in ["pgrep node", "ps aux | grep node | grep -v grep", "lsof -ti:3000", "ss -ltnp | grep 3000"] {
+            let text = answered(command, "[exit 1]", ShellFlavor::Posix, true).unwrap_or_default();
+            assert!(text.contains("its own sandbox") && text.contains("host_query") && !text.contains("answer is no"), "{command}: {text}");
+        }
+        assert!(answered("grep zzz a.txt", "[exit 1]", ShellFlavor::Posix, true).unwrap().contains("the answer is no"));
     }
 
     #[test]
