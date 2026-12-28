@@ -96,11 +96,11 @@ pub async fn run(args: &Value, ctx: &crate::tools::ToolContext<'_>) -> String {
         Err(e) => return e,
     };
     let roots = Roots::from_ctx(ctx);
-    let cwd = match crate::tools::host_build::resolve_cwd(args.get("cwd").and_then(Value::as_str), &roots) {
+    let (cwd, note) = match crate::tools::host_build::resolve_start(args.get("cwd").and_then(Value::as_str), &roots) {
         Ok(c) => c,
         Err(e) => return format!("ERROR: host_wsl: {e}"),
     };
-    execute(&plan, &cwd).await
+    execute(&plan, &cwd).await + &note
 }
 
 #[cfg(windows)]

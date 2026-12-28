@@ -809,7 +809,7 @@
           },
           "cwd": {
             "type": "string",
-            "description": "Windows folder to start in, relative to the project or absolute inside a writable root. Default: the project folder."
+            "description": "Windows folder to start in, relative to the project or absolute inside a writable root. Default: the project folder, or the session's own folder when the project is read-only."
           },
           "timeout_secs": {
             "type": "integer",
@@ -891,7 +891,7 @@
           },
           "cwd": {
             "type": "string",
-            "description": "Folder to run in, relative to the project or absolute inside a writable root. Default: the project folder."
+            "description": "Folder to run in, relative to the project or absolute inside a writable root. Default: the project folder, or the session's own folder when the project is read-only."
           },
           "timeout_secs": {
             "type": "integer",
