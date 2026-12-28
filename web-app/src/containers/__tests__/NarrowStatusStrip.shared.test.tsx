@@ -116,8 +116,10 @@ describe('the shared-folder bar in the narrow status strip', () => {
       expect(chipIds().slice(0, 2)).toEqual(['strip-chip-waiting', 'strip-chip-shared'])
     )
     rerender(<Harness waiting={1} />)
-    await waitFor(() => expect(chipIds()).toContain('strip-chip-shared'))
-    expect(screen.getByTestId('strip-chip-shared')).not.toHaveClass('text-warning')
+    // The chip is there from before, so its colour is what to wait for.
+    await waitFor(() =>
+      expect(screen.getByTestId('strip-chip-shared')).not.toHaveClass('text-warning')
+    )
   })
 
   it('on a phone only the most urgent item shows, with its words', async () => {
