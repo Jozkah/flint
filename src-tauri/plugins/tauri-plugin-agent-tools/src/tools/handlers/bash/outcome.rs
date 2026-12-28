@@ -176,6 +176,9 @@ impl OutputNotes {
         if let Some(hint) = crate::tools::host_tools::go_flag_order_hint(&out) {
             out.push_str(hint);
         }
+        if sandboxed && crate::tools::host_tools::is_process_list_refusal(&out) {
+            out.push_str(crate::tools::host_tools::PROCESS_LIST_HINT);
+        }
         if shell_flavor == proc::ShellFlavor::PowerShell && !bash_result_failed(&out) {
             if let Some((code, note)) = crate::tools::host_tools::masked_failure(&out) {
                 crate::tools::host_tools::set_exit_marker(&mut out, code);

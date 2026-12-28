@@ -946,6 +946,59 @@ async fn bash_runs_only_when_the_sandbox_can_enforce() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
+/// On macOS no program in the shell could write to its temp folder. Git gave up over the
+/// settings of the user, and with Node over the folders above a project: this one is
+/// below the home there.
+#[cfg(unix)]
+#[tokio::test]
+async fn programs_in_the_shell_have_a_temp_folder_and_find_their_project() {
+    if jail::backend() == jail::Backend::None {
+        eprintln!("skipping: no sandbox here");
+        return;
+    }
+    let sid: &str = &unique_thread("temp_and_project");
+    let data = unique_data_folder();
+    let df = data.to_string_lossy().to_string();
+    let project = repo_outside_tmp("temp-and-project").canonicalize().unwrap();
+    for (name, text) in [
+        ("package.json", "{}"),
+        ("main.js", "console.log('node ' + require('./part.js'))"),
+        ("part.js", "module.exports = 'ran'"),
+        ("main.py", "import part\nprint('python ' + part.said)"),
+        ("part.py", "said = 'ran'"),
+    ] {
+        std::fs::write(project.join(name), text).unwrap();
+    }
+    let shown = project.to_string_lossy().to_string();
+    let grant = direct_edit_authorize(df.clone(), sid.into(), shown.clone(), None, None).await.expect("the folder is authorized");
+    let mut failed = Vec::new();
+    for (needs, command, answer) in [
+        ("mktemp", "f=$(mktemp) && echo kept > \"$f\" && cat \"$f\"".to_string(), "kept"),
+        ("mktemp", "d=$(mktemp -d) && touch \"$d/a\" && ls \"$d\"".to_string(), "a"),
+        ("git", "git init -q . && touch new.txt && git status --short".to_string(), "?? new.txt"),
+        ("git", format!("cd '{shown}' && git init -q . && git status --short"), "?? main.js"),
+        ("node", format!("cd '{shown}' && node main.js"), "node ran"),
+        ("python3", format!("cd '{shown}' && python3 main.py"), "python ran"),
+    ] {
+        let bash = |command: String| {
+            execute_tool(
+                df.clone(), sid.into(), None, "bash".into(), json!({ "command": command }), None, None, Some(shown.clone()),
+                Some(grant.clone()), Some(WorkspaceScope::Session), None, None, None, None, None, None,
+            )
+        };
+        if bash(format!("command -v {needs} >/dev/null || echo absent")).await.unwrap().content.contains("absent") {
+            eprintln!("skipping: no {needs} here");
+            continue;
+        }
+        let out = bash(command.clone()).await.unwrap();
+        if out.is_error || !out.content.contains(answer) {
+            failed.push(format!("{command}: {}", out.content));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&project);
+    assert!(failed.is_empty(), "{}", failed.join("\n---\n"));
+}
+
 /// Seen in a real run: a script that the model had just written "is not available in
 /// this sandbox", another ended in "AuthorizationManager check failed", and asking
 /// whether a program still runs failed each time that it did not.

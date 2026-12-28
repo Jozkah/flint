@@ -1275,6 +1275,13 @@ pub fn seatbelt_policy(policy: &Policy) -> String {
              (allow file-write* (subpath (param \"WRITE_ROOT_{i}\")))\n"
         ));
     }
+    // Git and Node resolve the path of a project one folder at a time, and end with an
+    // error at the first that they may not look at: `/Users/me`. So the folders above may
+    // be looked at. What is in them, next to the project, stays closed.
+    let rules = fs_rules(policy);
+    for i in 0..folders_above(policy, &rules).len() {
+        p.push_str(&format!("(allow file-read-metadata (literal (param \"ABOVE_{i}\")))\n"));
+    }
     // Last, so it wins over the workspace allow above: the agent's own state
     // directory is neither readable nor writable, however the command spells it.
     for i in 0..policy.hide_roots.len() {
@@ -1288,7 +1295,6 @@ pub fn seatbelt_policy(policy: &Policy) -> String {
     // home allows (later rules win). Denies first, then the allows -- a
     // carve-out inside a denied credential folder must come after the deny --
     // then `deny_write` last. Paths travel as parameters, one per entry.
-    let rules = fs_rules(policy);
     for i in 0..rules.deny_read.len() {
         p.push_str(&format!(
             "(deny file-read* (subpath (param \"FS_DENY_READ_{i}\")))\n\
@@ -1352,6 +1358,24 @@ pub fn seatbelt_policy(policy: &Policy) -> String {
     p
 }
 
+/// The folders above everything that the shell may open.
+fn folders_above(policy: &Policy, rules: &FsRules) -> Vec<PathBuf> {
+    let open = std::iter::once(&policy.workspace)
+        .chain(&policy.read_roots)
+        .chain(&policy.write_roots)
+        .chain(&policy.scratch_root)
+        .chain(&policy.pkg_cache)
+        .chain(&rules.allow_read)
+        .chain(&rules.allow_write);
+    let mut above: Vec<PathBuf> = open
+        .flat_map(|root| fs_policy::canonical(root).ancestors().skip(1).map(Path::to_path_buf).collect::<Vec<_>>())
+        .filter(|folder| folder.parent().is_some())
+        .collect();
+    above.sort();
+    above.dedup();
+    above
+}
+
 /// Seatbelt parameter naming the `i`th hide root. The first keeps the plain
 /// `HIDE_ROOT` name from when there was only ever one.
 fn hide_param(i: usize) -> String {
@@ -1396,6 +1420,9 @@ pub fn seatbelt_args(policy: &Policy, cfg: &ShellConfig) -> Vec<String> {
             args.push(format!("-D{name}_{i}={}", path.to_string_lossy()));
         }
     }
+    for (i, path) in folders_above(policy, &rules).iter().enumerate() {
+        args.push(format!("-DABOVE_{i}={}", path.to_string_lossy()));
+    }
     let (guard_dirs, guard_files) = git_guard_targets(policy);
     for (i, path) in guard_dirs.iter().enumerate() {
         args.push(format!("-DGIT_GUARD_DIR_{i}={}", path.to_string_lossy()));
@@ -1403,26 +1430,39 @@ pub fn seatbelt_args(policy: &Policy, cfg: &ShellConfig) -> Vec<String> {
     for (i, path) in guard_files.iter().enumerate() {
         args.push(format!("-DGIT_GUARD_FILE_{i}={}", path.to_string_lossy()));
     }
-    args.push(format!(
-        "-DTMPDIR={}",
-        std::env::temp_dir().to_string_lossy()
-    ));
-    if let Some(scratch) = &policy.scratch_root {
+    // The system compares real paths, and macOS names its temp folder through a link:
+    // `/var/folders` is `/private/var/folders`. Named by the link, no rule applied, and
+    // whatever needs a temp file failed: `mktemp`, `go build`, `pip`, a compiler. Only the
+    // folder of the session is named so. The real path of the common one would open all
+    // temp files of the user to a caller that has no folder of its own.
+    let scratch = policy.scratch_root.as_deref().map(fs_policy::canonical);
+    let temp = scratch.clone().unwrap_or_else(std::env::temp_dir);
+    args.push(format!("-DTMPDIR={}", temp.to_string_lossy()));
+    if let Some(scratch) = scratch {
         args.push(format!("-DSCRATCH={}", scratch.to_string_lossy()));
     }
     if let Some(pkg) = &policy.pkg_cache {
-        args.push(format!("-DPKG_CACHE={}", pkg.to_string_lossy()));
+        args.push(format!("-DPKG_CACHE={}", fs_policy::canonical(pkg).to_string_lossy()));
     }
     if let Some(home) = home_dir() {
         args.push(format!("-DHOME_ROOT={}", home.to_string_lossy()));
     }
     args.push("--".to_string());
-    // sandbox-exec has no `--setenv`: the cache variables go through `env`,
+    // sandbox-exec has no `--setenv`: the variables go through `env`,
     // inside the sandbox, so only the confined command sees them.
-    let cache_env = pkg_cache_env(policy);
-    if !cache_env.is_empty() {
+    let mut env: Vec<String> = pkg_cache_env(policy)
+        .iter()
+        .map(|(name, dir)| format!("{name}={}", dir.to_string_lossy()))
+        .collect();
+    // Git gives up when it may not read the settings of the user, and goes on when there
+    // are none. The home is empty for the other backends; here it is closed.
+    let settings = home_dir().map(|home| fs_policy::canonical(&home).join(".gitconfig"));
+    if settings.is_some_and(|file| !visible_to_shell(policy, &rules, &file)) {
+        env.push("GIT_CONFIG_GLOBAL=/dev/null".to_string());
+    }
+    if !env.is_empty() {
         args.push("/usr/bin/env".to_string());
-        args.extend(cache_env.iter().map(|(name, dir)| format!("{name}={}", dir.to_string_lossy())));
+        args.extend(env);
     }
     args.push(cfg.program.to_string_lossy().to_string());
     args.extend(cfg.args.iter().cloned());
@@ -3036,13 +3076,75 @@ mod tests {
         assert!(profile.contains("(allow file-write* (subpath (param \"PKG_CACHE\")))"), "{profile}");
         assert!(!seatbelt_policy(&policy()).contains("PKG_CACHE"));
         let args = seatbelt_args(&with, &cfg());
-        assert!(args.iter().any(|a| a == &format!("-DPKG_CACHE={}", pkg.to_string_lossy())));
+        assert!(args.contains(&format!("-DPKG_CACHE={}", fs_policy::canonical(pkg).to_string_lossy())));
         let sep = args.iter().position(|a| a == "--").expect("separator");
         assert_eq!(args[sep + 1], "/usr/bin/env");
         let npm = format!("npm_config_cache={}", pkg.join("npm").to_string_lossy());
         assert!(args[sep + 1..].contains(&npm), "{args:?}");
         let plain = seatbelt_args(&policy(), &cfg());
-        assert!(!plain.iter().any(|a| a == "/usr/bin/env"), "{plain:?}");
+        assert!(!plain.iter().any(|a| a.starts_with("npm_config_cache=")), "{plain:?}");
+    }
+
+    /// `/var/folders`, where macOS keeps temp files, is a link, and the rules are held
+    /// against real paths: no program could write to its temp folder.
+    #[cfg(unix)]
+    #[test]
+    fn seatbelt_names_the_temp_folder_by_its_real_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().canonicalize().unwrap().join("real");
+        std::fs::create_dir_all(real.join("scratch")).unwrap();
+        std::os::unix::fs::symlink(&real, dir.path().join("link")).unwrap();
+        let named = policy().with_scratch_root(&dir.path().join("link").join("scratch"));
+        let args = seatbelt_args(&named, &cfg());
+        for name in ["SCRATCH", "TMPDIR"] {
+            let rule = format!("-D{name}={}", real.join("scratch").to_string_lossy());
+            assert!(args.contains(&rule), "{rule}: {args:?}");
+        }
+        // Without one the common temp folder is not opened by its real path.
+        let rule = format!("-DTMPDIR={}", std::env::temp_dir().to_string_lossy());
+        assert!(seatbelt_args(&policy(), &cfg()).contains(&rule), "{rule}");
+    }
+
+    /// Git and Node look at every folder above a project, and `/Users/me` was closed: no
+    /// Git command and no script of a project under the home worked.
+    #[test]
+    fn seatbelt_lets_the_shell_look_at_the_folders_above_a_project_and_no_more() {
+        let project = Path::new("/Users/me/work/app");
+        let with = policy().with_write_roots(vec![project.to_path_buf()]);
+        let args = seatbelt_args(&with, &cfg());
+        let profile = seatbelt_policy(&with);
+        let given: Vec<&str> = args.iter().filter_map(|a| a.strip_prefix("-DABOVE_")?.split_once('=')).map(|(_, path)| path).collect();
+        for folder in fs_policy::canonical(project).ancestors().skip(1).filter(|f| f.parent().is_some()) {
+            assert!(given.contains(&&*folder.to_string_lossy()), "{folder:?}: {given:?}");
+        }
+        assert!(!given.contains(&&*fs_policy::canonical(project).to_string_lossy()));
+        // One rule for each, for the folder alone and for no more than a look.
+        let rules: Vec<&str> = profile.lines().filter(|line| line.contains("ABOVE_")).collect();
+        assert_eq!(rules.len(), given.len());
+        assert!(rules.iter().all(|rule| rule.starts_with("(allow file-read-metadata (literal ")), "{rules:?}");
+        // Later rules win: after the home, before what is hidden.
+        let at = |text: &str| profile.find(text).unwrap_or_else(|| panic!("{text}: {profile}"));
+        if home_dir().is_some() {
+            assert!(at("HOME_ROOT") < at("ABOVE_0"));
+        }
+        let hidden = seatbelt_policy(&with.with_hide_root(Path::new("/Users/me/work/app/.jan")));
+        assert!(hidden.find("ABOVE_0") < hidden.find("HIDE_ROOT"));
+    }
+
+    /// The home is closed to the shell, and Git ends with an error when it may not read
+    /// `~/.gitconfig`: no Git command worked for anyone who has one.
+    #[test]
+    fn git_in_the_seatbelt_shell_does_without_the_settings_of_the_user() {
+        let Some(home) = home_dir() else { return };
+        let told = |policy: &Policy| {
+            let args = seatbelt_args(policy, &cfg());
+            let sep = args.iter().position(|a| a == "--").expect("separator");
+            args[sep + 1..].contains(&"GIT_CONFIG_GLOBAL=/dev/null".to_string())
+        };
+        assert!(told(&policy()));
+        // Whoever opened the file to the shell keeps it.
+        assert!(!told(&policy().with_home_readonly(true)));
+        assert!(!told(&policy().with_read_roots(vec![home.join(".gitconfig")])));
     }
 
     #[test]
@@ -3110,9 +3212,8 @@ mod tests {
         let p = seatbelt_policy(&policy().with_scratch_root(scratch));
         assert!(p.contains("(allow file-write* (subpath (param \"SCRATCH\")))"));
         let args = seatbelt_args(&policy().with_scratch_root(scratch), &cfg());
-        assert!(args
-            .iter()
-            .any(|a| a == "-DSCRATCH=/var/scratch/jan-agent-s1"));
+        let rule = format!("-DSCRATCH={}", fs_policy::canonical(scratch).to_string_lossy());
+        assert!(args.contains(&rule), "{rule}: {args:?}");
         assert!(
             !args[1].contains("/var/scratch"),
             "path must not be inlined"
@@ -3188,11 +3289,8 @@ mod tests {
     #[test]
     fn seatbelt_ends_with_the_shell_so_the_command_appends_last() {
         let args = seatbelt_args(&policy(), &cfg());
-        let sep = args.iter().position(|a| a == "--").expect("separator");
-        assert_eq!(
-            &args[sep + 1..],
-            &["/bin/bash".to_string(), "-c".to_string()]
-        );
+        assert!(args.contains(&"--".to_string()));
+        assert!(args.ends_with(&["/bin/bash".to_string(), "-c".to_string()]), "{args:?}");
     }
 
     #[test]
