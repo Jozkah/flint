@@ -540,6 +540,14 @@ pub fn asks_cim(name: &str) -> bool {
 pub const CIM_HINT: &str = "\n[sandbox: commands here cannot ask Windows through CIM or WMI, so nothing this one printed \
      about ports, processes, services, disks or tasks is an answer. Ask with the host_query tool instead.]";
 
+/// macOS lets nothing in a sandbox start `ps` and `top`, which run as root.
+pub fn is_process_list_refusal(out: &str) -> bool {
+    ["/bin/ps: Operation not permitted", "/usr/bin/top: Operation not permitted"].iter().any(|said| out.contains(said))
+}
+
+pub const PROCESS_LIST_HINT: &str = "\n[sandbox: macOS starts neither `ps` nor `top` for commands here, whatever the folder. \
+     Ask about programs with the host_query tool instead.]";
+
 /// The note for a model that typed the name of one of its tools as a command.
 pub fn tool_as_command_hint(name: &str) -> String {
     format!("\n[shell: `{name}` is not a program but one of your tools. Call that tool instead of `bash`.]")
@@ -1108,6 +1116,13 @@ mod grant_candidate_tests {
     /// still offered a grant (the sandbox PATH skips profile folders), a Store
     /// alias is named as such, and only a binary importing the MSYS runtime
     /// counts as MSYS2: not a CPython under a Git-looking path.
+    #[test]
+    fn macos_refuses_ps_and_top_by_name() {
+        assert!(is_process_list_refusal("/bin/bash: /bin/ps: Operation not permitted\n[exit 126]"));
+        assert!(is_process_list_refusal("/bin/bash: line 1: /usr/bin/top: Operation not permitted"));
+        assert!(!is_process_list_refusal("mktemp: mkstemp failed on /bin/ps.x: Operation not permitted"));
+    }
+
     #[test]
     fn profile_cpython_is_grantable_alias_and_msys_are_told_apart() {
         let root = std::env::temp_dir().join(format!("grant-py-{}", std::process::id()));
