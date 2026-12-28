@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { act, render } from '@testing-library/react'
+import { useLayoutEffect } from 'react'
 import { createSharedClock, secondClock, useSecondClock } from '@/lib/sharedClock'
 
 afterEach(() => vi.useRealTimers())
@@ -44,6 +45,24 @@ describe('shared second clock', () => {
     act(() => vi.advanceTimersByTime(5000))
     expect(renders).toBe(before)
     expect(secondClock.state().listeners).toBe(0)
+  })
+
+  it('a disabled counter is drawn once, also when a second ends meanwhile', () => {
+    vi.useFakeTimers()
+    const start = Date.now() + 10_000
+    vi.setSystemTime(start)
+    secondClock.now()
+    vi.setSystemTime(start + 900)
+    let renders = 0
+    function Counter() {
+      renders++
+      // The second ends after rendering, before React looks at the value again.
+      useLayoutEffect(() => void vi.setSystemTime(start + 1100), [])
+      return <span>{useSecondClock(false)}</span>
+    }
+    const { container } = render(<Counter />)
+    expect(renders).toBe(1)
+    expect(container.textContent).toBe(String(start))
   })
 
   it('does not tick while the window is hidden and catches up when shown', () => {

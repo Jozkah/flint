@@ -72,6 +72,7 @@ export function createSharedClock(periodMs: number): SharedClock {
 export const secondClock = createSharedClock(1000)
 
 const noopSubscribe = () => () => {}
+const standsStill = () => 0
 
 /**
  * The current time, re-rendering once a second while `enabled`, from the
@@ -80,8 +81,11 @@ const noopSubscribe = () => () => {}
  * re-renders on its own.
  */
 export function useSecondClock(enabled = true): number {
-  return useSyncExternalStore(
+  // React asks for the value once more after rendering, and renders again when it has
+  // changed. So a clock that is off must not hand it the time: a second may have ended.
+  const ticking = useSyncExternalStore(
     enabled ? secondClock.subscribe : noopSubscribe,
-    secondClock.now
+    enabled ? secondClock.now : standsStill
   )
+  return enabled ? ticking : secondClock.now()
 }
