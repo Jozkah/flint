@@ -978,6 +978,12 @@ async fn the_windows_shell_runs_the_scripts_of_the_agent_and_answers_its_questio
         let out = bash(command).await.unwrap();
         assert!(!out.is_error && out.content.contains("hello you from a script"), "{command}: {}", out.content);
     }
+    for (command, answer) in crate::tools::proc::PIPED_FILE_COMMANDS {
+        assert!(!bash("Remove-Item hello.ps1 -ErrorAction SilentlyContinue").await.unwrap().is_error);
+        let out = bash(command).await.unwrap();
+        assert!(!out.is_error && out.content.trim_start().starts_with(answer), "{command}: {}", out.content);
+    }
+    assert!(!call("write", json!({ "path": "hello.ps1", "content": script })).await.unwrap().is_error);
     // PowerShell starts nothing by its bare name; the note says what does.
     let out = bash("hello.ps1").await.unwrap().content;
     assert!(out.contains(r".\hello.ps1") && !out.contains("not available in this sandbox"), "{out}");
