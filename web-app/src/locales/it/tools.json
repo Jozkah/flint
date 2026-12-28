@@ -130,6 +130,8 @@
       "skillWrite": "Salva una skill",
       "memoryWrite": "Salva in memoria",
       "default": "Modifica questo computer",
+      "askHostQuery": "Chiesto ogni volta: questa chiamata legge soltanto, ma da parti di questo computer che possono essere private, come il registro, i titoli delle finestre o le connessioni di rete",
+      "askLocalHttp": "Chiesto ogni volta: questa chiamata invia una richiesta a un server su questo computer",
       "askEveryTime": "Chiesto ogni volta: questa chiamata elimina una cartella home o radice, scrive un file che esegue codice in seguito, o una regola del progetto lo richiede",
       "studioGenerate": "Crea un'immagine in Studio",
       "studioOpen": "Apri un'immagine nel tuo editor"

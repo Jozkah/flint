@@ -130,6 +130,8 @@
       "skillWrite": "Lưu kỹ năng",
       "memoryWrite": "Lưu vào bộ nhớ",
       "default": "Thay đổi máy tính này",
+      "askHostQuery": "Hỏi mỗi lần: lệnh gọi này chỉ đọc, nhưng từ những phần có thể riêng tư của máy tính này, như registry, tiêu đề cửa sổ hoặc kết nối mạng",
+      "askLocalHttp": "Hỏi mỗi lần: lệnh gọi này gửi yêu cầu đến một máy chủ trên máy tính này",
       "askEveryTime": "Hỏi mỗi lần: lệnh gọi này xóa thư mục home hoặc thư mục gốc, ghi một tệp sẽ chạy mã sau này, hoặc một quy tắc dự án yêu cầu hỏi",
       "studioGenerate": "Tạo ảnh trong Studio",
       "studioOpen": "Mở ảnh trong trình chỉnh sửa của bạn"

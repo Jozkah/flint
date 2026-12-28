@@ -139,6 +139,26 @@ describe('agentTools', () => {
       expect(executeTool.mock.calls[0].at(-1)).not.toBe('prompted')
     })
 
+    // The card spoke of deleting a home folder when a registry key was to be read.
+    it('says what the question is about', async () => {
+      const { executeAgentTool } = await import('../agentTools')
+      const { useToolApprovalRequests } = await import('@/hooks/useToolApprovalRequests')
+      const about = async (tool: string, input: unknown) => {
+        executeTool.mockRejectedValueOnce(ASK)
+        const run = executeAgentTool(tool, input, 'thread-1', { callId: `about-${tool}` })
+        await vi.waitFor(() =>
+          expect(useToolApprovalRequests.getState().pending[`about-${tool}`]).toBeDefined()
+        )
+        const asked = useToolApprovalRequests.getState().pending[`about-${tool}`]
+        asked.resolve(false)
+        await run
+        return asked.taskContext
+      }
+      expect(await about('host_query', { query: 'registry' })).toMatch(/only reads/)
+      expect(await about('local_http', { url: 'http://localhost:3000' })).toMatch(/server on this computer/)
+      expect(await about('bash', { command: 'rm -rf ~' })).toMatch(/home or root folder/)
+    })
+
     it('does not run it again when the user declines', async () => {
       executeTool.mockRejectedValueOnce(ASK)
       const { executeAgentTool } = await import('../agentTools')

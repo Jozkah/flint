@@ -130,6 +130,8 @@
       "skillWrite": "Enregistrer une compétence",
       "memoryWrite": "Enregistrer en mémoire",
       "default": "Modifier cet ordinateur",
+      "askHostQuery": "Demandé à chaque fois : cet appel ne fait que lire, mais des éléments de cet ordinateur qui peuvent être privés, comme le registre, les titres des fenêtres ou les connexions réseau",
+      "askLocalHttp": "Demandé à chaque fois : cet appel envoie une requête à un serveur de cet ordinateur",
       "askEveryTime": "Demandé à chaque fois : cet appel supprime un dossier personnel ou racine, écrit un fichier qui exécute du code plus tard, ou une règle du projet le demande",
       "studioGenerate": "Créer une image dans Studio",
       "studioOpen": "Ouvrir une image dans votre éditeur"
