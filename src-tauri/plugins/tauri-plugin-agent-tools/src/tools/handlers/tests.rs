@@ -3560,6 +3560,35 @@ async fn a_search_without_a_hit_has_not_failed() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Windows PowerShell takes the double quotes out of what a program gets. The model is
+/// told, also when the command went well: it looked for something else.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_program_that_did_not_get_its_quotes_is_told_about() {
+    let root = unique_root();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), "name=x\n").unwrap();
+    let run = |command: &'static str| {
+        let root = root.clone();
+        async move { execute_builtin(lookup("bash").unwrap(), &json!({ "command": command }), &root).await }
+    };
+    // PowerShell 7 and a POSIX shell hand them on, and either may be what runs here.
+    let keeps = !run("'major:' + $PSVersionTable.PSVersion.Major").await.contains("major:5");
+    for (command, shown) in [(r#"findstr 'name="x"' a.txt"#, "name=x"), (r#"findstr 'name="y"' a.txt"#, "nothing was found")] {
+        let out = run(command).await;
+        assert_eq!(out.contains("Windows PowerShell takes the double quotes"), !keeps, "{command}: {out}");
+        assert!(keeps || out.contains(shown), "{command}: {out}");
+    }
+    // The way out that the note gives.
+    std::fs::write(root.join("b.txt"), "name=\"x\"\n").unwrap();
+    for command in ["findstr name a.txt", r#"findstr 'name=\"x\"' b.txt"#] {
+        let out = run(command).await;
+        assert!(!out.contains("double quotes"), "{command}: {out}");
+        assert!(keeps || out.contains("name="), "{command}: {out}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn bash_nonzero_exit_is_not_error() {
     let root = unique_root();

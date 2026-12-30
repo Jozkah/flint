@@ -543,6 +543,13 @@ pub fn supports_and_or_chaining(cfg: &ShellConfig) -> bool {
     }
 }
 
+/// Whether `cfg` runs Windows PowerShell 5.1 and not PowerShell 7, also once the sandbox
+/// has wrapped it: its helper gets the shell as an argument.
+pub fn is_windows_powershell(cfg: &ShellConfig) -> bool {
+    let pwsh = |path: &Path| path.file_stem().is_some_and(|stem| stem.to_string_lossy().to_ascii_lowercase().starts_with("pwsh"));
+    cfg.flavor == ShellFlavor::PowerShell && !pwsh(&cfg.program) && !cfg.args.iter().any(|arg| pwsh(Path::new(arg)))
+}
+
 /// The chaining operator a command relies on at the top level (`&&` or `||`),
 /// or `None` when it uses neither there.
 ///
