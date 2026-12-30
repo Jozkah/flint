@@ -178,7 +178,9 @@ describe('Cowork run crossing the compaction threshold', () => {
       expect.any(Array),
       'context-error',
       expect.anything(),
-      expect.any(Error)
+      expect.any(Error),
+      undefined,
+      expect.any(Function)
     )
   })
 

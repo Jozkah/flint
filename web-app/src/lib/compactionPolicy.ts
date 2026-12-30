@@ -73,6 +73,19 @@ export function compactThresholdFor(
   return percent > 0 ? percent / 100 : fallback
 }
 
+/** The most a summary runs to unless the user says otherwise, however large the window. */
+const MOST_SUMMARY_TOKENS = 4096
+
+/**
+ * How long a summary may run to where its model has the whole conversation in
+ * front of it. A large window folds more than the usual 512 tokens can hold what
+ * was found in: a hundredth of the window then. What the user has set stays.
+ */
+export function summaryTokensIn(window: number, policy: CompactionPolicy): number {
+  if (policy.origins.summaryMaxTokens !== 'default') return policy.summaryMaxTokens
+  return Math.max(policy.summaryMaxTokens, Math.min(MOST_SUMMARY_TOKENS, Math.floor(window / 100)))
+}
+
 const inTauri = (): boolean =>
   typeof window !== 'undefined' &&
   !!(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__

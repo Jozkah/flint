@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cowork, net, offers, says, selects, subagent } from '@/test/surfaces'
 import {
   answers,
+  asksForSummary,
   calls,
-  completes,
   delta,
   fills,
   httpError,
   scripted,
   sends,
+  sumsUp,
   used,
   type Reply,
   type Sent,
@@ -29,9 +30,6 @@ const tools = () =>
   )
 
 const size = (sent: Sent) => Math.ceil(JSON.stringify([sent.messages, sent.tools]).length / 3.5)
-
-const forSummary = (sent: Sent) =>
-  JSON.stringify(sent.messages).includes('Summarize this earlier part')
 
 /** The calls a request tells the model it made. */
 const told = (sent: Sent) =>
@@ -122,7 +120,7 @@ async function run({
       ...Array.from({ length: steps }, (_, n) => step(n, many)),
       (prompt: number) => sends(delta({ content: 'all done' }), delta({}, 'stop'), used(20, prompt)),
     ].map((reply) => inRoomFor(window, counts, reply)),
-    (sent) => (forSummary(sent) ? completes('it went on') : undefined)
+    (sent) => (asksForSummary(sent) ? sumsUp('it went on') : undefined)
   )
   net.fetch = server.fetch
   const { outcome, ran } = await cowork([says('go')], {
@@ -133,7 +131,7 @@ async function run({
     fails,
     policy,
   })
-  const requests = server.sent.filter((sent) => !forSummary(sent))
+  const requests = server.sent.filter((sent) => !asksForSummary(sent))
   return {
     outcome,
     ran,
@@ -310,12 +308,12 @@ it.each([4, 8, 16])('goes on in a subagent as well when %i tools bring back a lo
     sends(delta({ content: 'all done' }), delta({}, 'stop'), used(20, prompt))
   const server = scripted(
     [...steps, last].map((reply) => inRoomFor(window, 1, reply)),
-    (sent) => (forSummary(sent) ? completes('it went on') : undefined)
+    (sent) => (asksForSummary(sent) ? sumsUp('it went on') : undefined)
   )
   net.fetch = server.fetch
   const { output, isError } = await subagent(SERVICE, { tools, window, result })
   expect([output, isError]).toEqual(['all done', undefined])
-  expect(server.sent.filter((sent) => !forSummary(sent))).toHaveLength(6)
+  expect(server.sent.filter((sent) => !asksForSummary(sent))).toHaveLength(6)
 })
 
 describe('a window nobody told of', () => {
@@ -332,7 +330,7 @@ describe('a window nobody told of', () => {
         const call = calls(`c${n}`, 'look', JSON.stringify({ q: `part ${n}` }))
         return fills(window, over ? 'all done' : words(n), over ? undefined : call)(sent)
       }),
-      (sent) => (forSummary(sent) ? completes('it went on') : undefined)
+      (sent) => (asksForSummary(sent) ? sumsUp('it went on') : undefined)
     )
     net.fetch = server.fetch
     return { server, refused }
@@ -380,16 +378,16 @@ describe('an answer longer than the room there is for it', () => {
     }
     const server = scripted(
       Array.from({ length: 20 }, () => writes),
-      (sent) => (forSummary(sent) ? completes('it went on') : undefined)
+      (sent) => (asksForSummary(sent) ? sumsUp('it went on') : undefined)
     )
     net.fetch = server.fetch
     const { outcome } = await cowork([says(TASK)], { tools, window })
-    const requests = server.sent.filter((sent) => !forSummary(sent))
+    const requests = server.sent.filter((sent) => !asksForSummary(sent))
     expect(server.sent.length - requests.length).toBeGreaterThan(0)
     expect(outcome).toMatchObject({ stoppedBy: 'done' })
     expect(outcome.unfinished).toBeUndefined()
     const written = server.sent
-      .filter((sent) => !forSummary(sent))
+      .filter((sent) => !asksForSummary(sent))
       .map((sent) => lastLine(JSON.stringify(sent.messages.at(-1))))
     // Each request goes on further down, and knows word for word what it is for.
     expect(written).toEqual([...new Set(written)].sort((a, b) => a - b))

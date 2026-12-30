@@ -43,6 +43,7 @@ import { repeatsItself } from '@/lib/rooms/repetition'
 import type { ToolImage } from '@/lib/toolOutputImages'
 import { refusalKindOf } from '@/lib/cowork/run/runnerToolArgs'
 import { handles, isAbortLike } from '@/lib/cowork/run/runHandles'
+import type { AskModel } from '@/lib/cowork/run/summaryInPlace'
 import { isUnfittableRequest } from '@/lib/cowork/run/unfittable'
 import {
   StreamSink,
@@ -105,18 +106,12 @@ async function compactOrNull(
   messages: UIMessage[],
   why: 'threshold' | 'context-error',
   signal: AbortSignal,
-  failure?: unknown,
-  headroom?: number
+  failure: unknown,
+  headroom: number | undefined,
+  ask: AskModel
 ): Promise<UIMessage[] | null> {
   try {
-    const args: [UIMessage[], typeof why, AbortSignal, unknown?, number?] = [
-      [...messages],
-      why,
-      signal,
-    ]
-    if (headroom !== undefined) args.push(failure, headroom)
-    else if (failure !== undefined) args.push(failure)
-    return (await deps.compact?.(...args)) ?? null
+    return (await deps.compact?.([...messages], why, signal, failure, headroom, ask)) ?? null
   } catch (error) {
     if (signal.aborted || isUnfittableRequest(error)) throw error
     console.warn('[cowork] compaction failed; continuing without it', error)
@@ -359,7 +354,9 @@ export type RunDeps = {
      * steps' prompts. Lets the caller compact before a large tool result
      * carries the request past the window rather than after.
      */
-    headroom?: number
+    headroom?: number,
+    /** Asks the run's model about a conversation, out of the user's sight. */
+    ask?: AskModel
   ) => Promise<UIMessage[] | null>
 }
 
@@ -640,11 +637,8 @@ async function deliverSteering(st: RunState, deps: RunDeps): Promise<void> {
  * window's threshold, so the run keeps going on a summary instead of
  * stopping at the window.
  */
-async function compactAtBoundary(
-  st: RunState,
-  deps: RunDeps,
-  signal: AbortSignal
-): Promise<void> {
+async function compactAtBoundary(st: RunState, opts: RunTurnOptions): Promise<void> {
+  const { deps, signal } = opts
   if (!deps.compact) return
   const headroom =
     st.recentGrowth.length > 0
@@ -656,9 +650,58 @@ async function compactAtBoundary(
     'threshold',
     signal,
     undefined,
-    headroom
+    headroom,
+    askAside(opts)
   )
   if (compacted) applyCompaction(st, compacted)
+}
+
+/** What a model is asked aside is shown to nobody. */
+const UNSEEN: StreamSink = {
+  onText: () => {},
+  onToolStart: () => {},
+  onToolArgsDelta: () => {},
+  onToolCall: () => {},
+}
+
+/**
+ * Puts a question to the run's model as one more step of the conversation, so
+ * that its server has read all but the question already. Calls stay allowed for
+ * that: many servers leave the tools out of the prompt when they are not, and
+ * read all of it again. A model that calls one all the same is asked once more
+ * without them; what it called is not carried out. What goes wrong here is no
+ * failure of the run.
+ */
+function askAside({ deps, signal, operationTimeoutMs }: RunTurnOptions): AskModel {
+  return async (messages, question) => {
+    const asked = withToolInputs([...messages, nudgeFor(deps, question)])
+    const operation = operationSignal(signal, operationTimeoutMs ?? configuredOperationTimeoutMs())
+    const reply = async (textOnly: boolean): Promise<StepResult> => {
+      const stream = await untilStopped(
+        // There is another way to a summary if the server refuses it.
+        deps.sendStep([...asked], operation.signal, { textOnly, lengthRecovery: true }),
+        operation.signal,
+        (late) => void late.cancel().catch(() => {})
+      )
+      operation.touch()
+      return consumeStep(stream, UNSEEN, operation.signal, operation.touch)
+    }
+    try {
+      let result = await reply(false)
+      if (result.toolCalls.length > 0) result = await reply(true)
+      const whole =
+        !result.errorText &&
+        !result.aborted &&
+        result.toolCalls.length === 0 &&
+        result.finishReason !== 'length'
+      return whole ? result.text : null
+    } catch (error) {
+      if (signal.aborted) throw error
+      return null
+    } finally {
+      operation.dispose()
+    }
+  }
 }
 
 /**
@@ -745,7 +788,9 @@ async function sendStepWithRetries(
             st.messages,
             'context-error',
             signal,
-            failure
+            failure,
+            undefined,
+            askAside(opts)
           )
           if (compacted) {
             if (compactionSaving(st.messages, compacted) === 0) shortenings = 0
@@ -1198,7 +1243,7 @@ export async function runTurn(opts: RunTurnOptions): Promise<RunOutcome> {
     const stopped = checkLimits(st, opts, maxSteps, now)
     if (stopped) return stopped
     await deliverSteering(st, deps)
-    await compactAtBoundary(st, deps, signal)
+    await compactAtBoundary(st, opts)
 
     const sent = await sendStepWithRetries(st, opts, now)
     if (!sent.ok) {

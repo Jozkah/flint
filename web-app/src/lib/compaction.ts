@@ -480,6 +480,11 @@ export async function compactHistory(
     /** A summary already being written for exactly these messages, if any. */
     reuse?: (summarize: UIMessage[]) => Promise<string | null> | null
     /**
+     * Has the summary written in the conversation itself, where all of it can be
+     * seen. Null when none came of it: then one is made from the transcript.
+     */
+    inPlace?: (plan: CompactionPlan) => Promise<string | null>
+    /**
      * A summary already written for the leading `count` of these messages. The
      * rest stay verbatim, so the compaction folds only what the summary covers.
      */
@@ -507,7 +512,7 @@ export async function compactHistory(
   try {
     const ready = prefix ? await prefix.summary : await opts.reuse?.(plan.summarize)
     summary = extractSummary(
-      ready ?? (await opts.summarize(transcript, opts.signal))
+      ready ?? (await opts.inPlace?.(plan)) ?? (await opts.summarize(transcript, opts.signal))
     )
   } catch (error) {
     if (opts.signal?.aborted) throw error

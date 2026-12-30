@@ -96,7 +96,7 @@ async function run(
     turns?: number
   } = {}
 ) {
-  const servers = replies.map(serverOf)
+  const servers = replies.map((list) => serverOf(list))
   h.models = servers.map((s) => s.model)
   const p = memoryPersistence()
   await seedRoom(

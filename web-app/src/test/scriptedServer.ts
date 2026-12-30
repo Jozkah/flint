@@ -197,6 +197,18 @@ export const readsPromptFor =
     )
   }
 
+/** A request for a summary: of a transcript, or in the conversation it is about. */
+export const asksForSummary = (sent: Sent): boolean =>
+  /Summarize this earlier part|is about to be replaced by what you write now/.test(
+    JSON.stringify(sent.messages.at(-1) ?? '')
+  )
+
+/** A summary, in the way in which it was asked for. */
+export const sumsUp =
+  (text: string): Reply =>
+  (sent) =>
+    (sent.stream ? answers(`<summary>${text.padEnd(100, '.')}</summary>`) : completes(text))(sent)
+
 /** What a request gives the model to read, as these servers count it. */
 export const sizeOf = (sent: Sent): number =>
   Math.ceil(JSON.stringify([sent.messages, sent.tools]).length / 3.5)
@@ -334,8 +346,11 @@ export function scripted(replies: Reply[], objection?: (sent: Sent) => Reply | u
 }
 
 /** A model over such a server. */
-export function serverOf(replies: Reply[]): { model: LanguageModel; sent: Sent[] } {
-  const { fetch, sent } = scripted(replies)
+export function serverOf(
+  replies: Reply[],
+  objection?: Parameters<typeof scripted>[1]
+): { model: LanguageModel; sent: Sent[] } {
+  const { fetch, sent } = scripted(replies, objection)
   const provider = createOpenAICompatible({
     name: 'test',
     baseURL: 'https://llm-host/v1',
