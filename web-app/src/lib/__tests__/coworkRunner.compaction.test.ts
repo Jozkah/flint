@@ -451,7 +451,7 @@ describe('Cowork allowance with auto-compact on', () => {
   })
 })
 
-describe('Cowork compaction headroom', () => {
+describe('what the server counted', () => {
   const usageStep = (
     chunks: UIMessageChunk[],
     inputTokens: number
@@ -465,24 +465,24 @@ describe('Cowork compaction headroom', () => {
     } as UIMessageChunk,
   ]
 
-  it('hands compact the recent per-step prompt growth, with a margin', async () => {
+  it('is handed to compact, for the last request only', async () => {
     const queue = [
       usageStep(toolStep('c0'), 1_000),
-      usageStep(toolStep('c1'), 1_400), // grew 400
-      usageStep(toolStep('c2'), 3_400), // grew 2,000
+      toolStep('c1'), // does not say
+      usageStep(toolStep('c2'), 3_400),
       usageStep(textStep('done'), 3_500),
     ]
     let i = 0
-    const headrooms: Array<number | undefined> = []
+    const counts: Array<number | undefined> = []
     const compact = vi.fn(
       async (
         _m: UIMessage[],
         why: string,
         _s: AbortSignal,
         _f?: unknown,
-        headroom?: number
+        counted?: number
       ) => {
-        if (why === 'threshold') headrooms.push(headroom)
+        if (why === 'threshold') counts.push(counted)
         return null
       }
     )
@@ -498,8 +498,7 @@ describe('Cowork compaction headroom', () => {
         compact,
       },
     })
-    // Asked before each of the four steps. No growth is known until two
-    // prompts have been seen; then 1.25 x the largest recent growth.
-    expect(headrooms).toEqual([undefined, undefined, 500, 2_500])
+    // Asked before each of the four steps.
+    expect(counts).toEqual([undefined, 1_000, undefined, 3_400])
   })
 })

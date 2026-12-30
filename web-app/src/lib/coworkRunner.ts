@@ -107,11 +107,11 @@ async function compactOrNull(
   why: 'threshold' | 'context-error',
   signal: AbortSignal,
   failure: unknown,
-  headroom: number | undefined,
+  counted: number | undefined,
   ask: AskModel
 ): Promise<UIMessage[] | null> {
   try {
-    return (await deps.compact?.([...messages], why, signal, failure, headroom, ask)) ?? null
+    return (await deps.compact?.([...messages], why, signal, failure, counted, ask)) ?? null
   } catch (error) {
     if (signal.aborted || isUnfittableRequest(error)) throw error
     console.warn('[cowork] compaction failed; continuing without it', error)
@@ -349,12 +349,8 @@ export type RunDeps = {
     signal: AbortSignal,
     /** The refusal that asked for this compaction, when it was one. */
     failure?: unknown,
-    /**
-     * Tokens the next step is expected to add, from the growth of recent
-     * steps' prompts. Lets the caller compact before a large tool result
-     * carries the request past the window rather than after.
-     */
-    headroom?: number,
+    /** What the server counted in the last request, when it said. */
+    counted?: number,
     /** Asks the run's model about a conversation, out of the user's sight. */
     ask?: AskModel
   ) => Promise<UIMessage[] | null>
@@ -454,10 +450,8 @@ type RunState = {
   // conversation, so summing totals charges the same context once per step.
   spend: ReturnType<typeof newSpend>
   usage: Usage | null
-  // Prompt growth of the last few steps, to tell compaction how much the next
-  // one will probably add. `lastPromptSeen` is shrunk by each compaction.
-  recentGrowth: number[]
-  lastPromptSeen: number | undefined
+  /** Tokens the server counted in the last step's prompt, when it said. */
+  counted?: number
   // One automatic recovery: a reply cut off by a dropped stream, or an empty
   // reply, is continued once without the user having to type "continue". Once,
   // so it can never loop.
@@ -600,11 +594,7 @@ function checkLimits(
 
 /** Swap the history for its compacted form and credit what it saved. */
 function applyCompaction(st: RunState, compacted: UIMessage[]): void {
-  const saving = compactionSaving(st.messages, compacted)
-  if (st.lastPromptSeen != null) {
-    st.lastPromptSeen = Math.max(0, st.lastPromptSeen - saving)
-  }
-  st.spend = creditCompaction(st.spend, saving)
+  st.spend = creditCompaction(st.spend, compactionSaving(st.messages, compacted))
   st.messages.splice(0, st.messages.length, ...compacted)
 }
 
@@ -640,17 +630,13 @@ async function deliverSteering(st: RunState, deps: RunDeps): Promise<void> {
 async function compactAtBoundary(st: RunState, opts: RunTurnOptions): Promise<void> {
   const { deps, signal } = opts
   if (!deps.compact) return
-  const headroom =
-    st.recentGrowth.length > 0
-      ? Math.ceil(Math.max(...st.recentGrowth) * 1.25)
-      : undefined
   const compacted = await compactOrNull(
     deps,
     st.messages,
     'threshold',
     signal,
     undefined,
-    headroom,
+    st.counted,
     askAside(opts)
   )
   if (compacted) applyCompaction(st, compacted)
@@ -858,19 +844,12 @@ function stepFailed(
   return finish(st, 'error', e instanceof Error ? e.message : String(e))
 }
 
-/** Count the step's usage, and note how much the prompt grew. */
+/** Count the step's usage. */
 function recordStepUsage(st: RunState, result: StepResult): void {
+  st.counted = result.usage?.prompt_tokens
   if (result.usage) {
     st.usage = result.usage
     st.spend = recordSpend(st.spend, result.usage)
-    const prompt = result.usage.prompt_tokens
-    if (prompt != null) {
-      if (st.lastPromptSeen != null) {
-        st.recentGrowth.push(Math.max(0, prompt - st.lastPromptSeen))
-        if (st.recentGrowth.length > 5) st.recentGrowth.shift()
-      }
-      st.lastPromptSeen = prompt
-    }
   }
 }
 
@@ -1232,8 +1211,6 @@ export async function runTurn(opts: RunTurnOptions): Promise<RunOutcome> {
     step: 0,
     spend: newSpend(opts.sessionTokens ?? 0),
     usage: null,
-    recentGrowth: [],
-    lastPromptSeen: undefined,
     autoContinued: false,
     timeoutResumed: false,
     skippedForSteering: [],

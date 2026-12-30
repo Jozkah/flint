@@ -254,6 +254,20 @@ describe('a Cowork run in a window its tools almost fill', () => {
     })
   })
 
+  // A quarter of its room was held back for a step as large as the last ones.
+  it('is not summed up while there is room for the step it has done', async () => {
+    const { outcome, ran, refused, summaries } = await run({
+      room: 40_000,
+      steps: 24,
+      result: 'a line of what it found. '.repeat(840),
+    })
+    expect(outcome.stoppedBy).toBe('done')
+    expect(ran).toHaveLength(24)
+    expect(refused).toBe(0)
+    expect(summaries).toBeGreaterThan(0)
+    expect(summaries).toBeLessThanOrEqual(6)
+  })
+
   it('goes by what the server counts, not only by its own estimate', async () => {
     const { outcome, ran, refused, forgetful, summaries } = await run({
       room: 14_000,
@@ -314,6 +328,32 @@ it.each([4, 8, 16])('goes on in a subagent as well when %i tools bring back a lo
   const { output, isError } = await subagent(SERVICE, { tools, window, result })
   expect([output, isError]).toEqual(['all done', undefined])
   expect(server.sent.filter((sent) => !asksForSummary(sent))).toHaveLength(6)
+})
+
+// Only the run that sends a subagent off compared its estimate with the server's
+// count. The subagent took dense output for less than it is, up to a refusal.
+it('goes by what the server counts in a subagent as well', async () => {
+  const counts = 1.45
+  const result = 'a line of what it found. '.repeat(60)
+  const first = scripted([answers('done')])
+  net.fetch = first.fetch
+  await subagent(SERVICE, { tools })
+  const window = Math.ceil(size(first.sent[0]) * counts) + 14_000
+
+  const refused: Sent[] = []
+  const last = (prompt: number) =>
+    sends(delta({ content: 'all done' }), delta({}, 'stop'), used(20, prompt))
+  const server = scripted(
+    [...Array.from({ length: 40 }, (_, n) => step(n)), last].map((reply) => (sent) => {
+      if (size(sent) * counts > window) refused.push(sent)
+      return inRoomFor(window, counts, reply)(sent)
+    }),
+    (sent) => (asksForSummary(sent) ? sumsUp('it went on') : undefined)
+  )
+  net.fetch = server.fetch
+  expect(await subagent(SERVICE, { tools, window, result })).toMatchObject({ output: 'all done' })
+  expect(server.sent.some(asksForSummary)).toBe(true)
+  expect(refused).toHaveLength(0)
 })
 
 describe('a window nobody told of', () => {

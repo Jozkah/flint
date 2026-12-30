@@ -25,7 +25,7 @@ import { parseServerContextLimit, serverReportedLimit } from '@/lib/contextLimit
 import { learnServerLimit } from '@/lib/runningWindow'
 import { accountedTotal, type ContextAccounting } from '@/lib/coworkReadiness'
 import { replyReserveFor } from '@/lib/coworkBudget'
-import { assertEstimatedContextFits } from '@/lib/contextEstimate'
+import { assertEstimatedContextFits, ContextEstimate } from '@/lib/contextEstimate'
 import { contextIsResizable, guessIsPlannedFor } from '@/lib/knownContextWindow'
 import { summaryInPlace, type AskModel } from './summaryInPlace'
 import { UnfittableRequestError } from './unfittable'
@@ -63,12 +63,15 @@ export function createCompactRun(ctx: CompactRunContext) {
   // that the server took.
   let reckoned = 0
   let taken = 0
+  // How many tokens the server counts for one of ours, for a subagent: its
+  // transport does not compare the two.
+  const counts = new ContextEstimate()
   return async (
     msgs: UIMessage[],
     why: 'threshold' | 'context-error',
     signal: AbortSignal,
     failure?: unknown,
-    headroom?: number,
+    counted?: number,
     ask?: AskModel
   ): Promise<UIMessage[] | null> => {
     const { runWindow, compactionPolicy } = ctx
@@ -113,19 +116,20 @@ export function createCompactRun(ctx: CompactRunContext) {
     }
     if (!ctx.autoCompact) return fewerTools ? msgs : null
     const refused = why === 'context-error'
-    if (!refused) taken = reckoned
+    if (!refused) {
+      taken = reckoned
+      counts.observe(ctx.selectedModelId, taken, counted)
+    }
     const known = effectiveWindow(runWindow, ctx.getLearnedWindow())
     const now = ctx.transport.measureContext(msgs, known)
     const { fixedTokens, size } = sizeOf(now, msgs)
     const window = compactionWindow(now.budget.known === false ? null : now.budget.tokens)
-    const { ceiling, trigger } = limitsFor(window, fixedTokens, ctx)
+    const ratio = ctx.transport.estimateRatio?.() ?? counts.ratio(ctx.selectedModelId)
+    const { ceiling, trigger } = limitsFor(window, fixedTokens, ratio, ctx)
     reckoned = size
-    // What the next step is expected to add, never more than a quarter of what
-    // the conversation may take, so one big result cannot make every step
-    // compact. Of a small window that is far less than of a large one.
-    const room = Math.max(0, trigger - fixedTokens)
-    const expected = Math.min(Math.max(0, headroom ?? 0), Math.floor(room / 4))
-    if (!refused && size + expected < trigger) return null
+    // Asked before every request, so nothing has to be held back for what the
+    // next step may bring: that is measured before it is sent.
+    if (!refused && size < trigger) return null
     // Where the fixed part alone passes the trigger of a small window, every
     // step would be folded.
     const least = refused ? 0 : leastToSumUp(compactionPolicy.summaryMaxTokens)
@@ -140,7 +144,7 @@ export function createCompactRun(ctx: CompactRunContext) {
     // step, or that one would call for another summary.
     const target = refused
       ? Math.min(trigger, Math.floor(size * 0.6))
-      : Math.min(trigger - expected, fixedTokens + Math.floor(room / 2))
+      : fixedTokens + Math.floor(Math.max(0, trigger - fixedTokens) / 2)
     // The model that is to go on writes the summary where it has everything in
     // front of it. Not an external agent, which works on whatever it is asked,
     // nor one that stands in, which may not have been given all of it.
@@ -245,10 +249,10 @@ function sizeOf(now: ContextAccounting, msgs: UIMessage[]) {
 
 /**
  * The most a request may weigh, and where compaction starts, in the tokens this
- * app counts: `actual` of the server's are fewer of them where it counts more.
+ * app counts: `actual` of the server's are fewer of them where it counts more,
+ * `ratio` for each.
  */
-function limitsFor(actual: number, fixedTokens: number, ctx: CompactRunContext) {
-  const ratio = ctx.transport.estimateRatio?.() ?? 1
+function limitsFor(actual: number, fixedTokens: number, ratio: number, ctx: CompactRunContext) {
   const window = Math.floor(actual / ratio)
   const cap = ctx.transport.replyCap?.()
   const left = actual - contextSafetyMargin(actual, ratio) - Math.ceil(fixedTokens * ratio)
