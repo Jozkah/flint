@@ -223,7 +223,7 @@ export function compactionOf(message: UIMessage): CompactionRecord | null {
 
 type ToolLikePart = { type: string; state?: string; toolCallId?: string }
 
-function isToolPart(part: { type: string }): part is ToolLikePart {
+export function isToolPart(part: { type: string }): part is ToolLikePart {
   return part.type === 'dynamic-tool' || part.type.startsWith('tool-')
 }
 

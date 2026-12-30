@@ -162,6 +162,20 @@ describe('the summary of a long run', () => {
     expect(text(asked)).toContain('and now name the keys')
   })
 
+  // A helper in the background is done, or mail came in: the note about it goes
+  // after what the last step came back with.
+  it('leaves what the model has not read yet as it is, also where a note follows it', async () => {
+    const server = serve(8, answers(BRIEF))
+    const { outcome } = await run({ news: 'The task "look around" has finished in the background.' })
+    expect(outcome).toMatchObject({ stoppedBy: 'done', answer: 'all done' })
+    expect(server.sent.some(inPlace)).toBe(true)
+    expect(server.sent.filter(ofTranscript)).toEqual([])
+    const steps = server.sent.filter((sent) => !asksForSummary(sent)).map(text)
+    const unread = Array.from({ length: 8 * FILES }, (_, at) => `f${1 + Math.floor(at / FILES)}${'abcd'[at % FILES]}`)
+      .filter((name) => !steps.some((step) => step.includes(`THE KEY OF ${name} IS`)))
+    expect(unread).toEqual([])
+  })
+
   it('is written in a subagent as well', async () => {
     const server = serve(6, answers(BRIEF))
     const { output } = await subagent(SERVICE, { tools, window: WINDOW, result: fileText('f1a') })
