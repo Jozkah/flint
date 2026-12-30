@@ -105,7 +105,10 @@ pub(crate) fn note_non_posix_shell(mut value: Value) -> Value {
         (cp/Copy-Item, mv/Move-Item, rm/Remove-Item, cat/Get-Content, \
         ls/Get-ChildItem, New-Item); and write Windows paths with backslashes. \
         Discard output with `2>$null` or `| Out-Null` -- cmd's `2>nul`/`>nul` is \
-        refused here, because in PowerShell `nul` is a file name. To read a file, \
+        refused here, because in PowerShell `nul` is a file name. A program does \
+        not get the double quotes inside an argument: `node -e 'require(\"fs\")'` runs \
+        `require(fs)`. Write `node -e \"require('fs')\"`, `'{\\\"a\\\":1}'` for JSON, or save the text to a \
+        file. To read a file, \
         prefer the `read` tool over `cat`. Do not repeat a command that timed out.";
     if let Some(function) = value.get_mut("function").and_then(|f| f.as_object_mut()) {
         if let Some(updated) = function
@@ -468,6 +471,7 @@ mod tests {
             assert!(!desc.contains("POSIX shell command"), "{desc}");
             assert!(desc.starts_with("Runs one Windows PowerShell 5.1") || desc.starts_with("Runs Windows PowerShell"), "{desc}");
             assert!(desc.contains("does not accept `&&`"), "{desc}");
+            assert!(desc.contains("does not get the double quotes inside an argument"), "{desc}");
         } else {
             assert_eq!(confined, open);
         }

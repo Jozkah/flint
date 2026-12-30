@@ -190,6 +190,42 @@ pub fn answered(command: &str, out: &str, flavor: ShellFlavor, own_programs: boo
     })
 }
 
+/// Programs that are given code, data or a pattern as an argument.
+const TAKES_TEXT: &[&str] = &[
+    "node", "deno", "bun", "python", "python3", "py", "ruby", "perl", "php", "git", "gh", "rg", "grep", "findstr", "sed",
+    "awk", "jq", "curl", "docker", "kubectl", "sqlite3", "psql", "ssh", "wsl", "npx",
+];
+
+/// What to say when `command` hands a program an argument with double quotes in it.
+/// Windows PowerShell takes them out: `node -e 'require("fs")'` runs `require(fs)`, and
+/// `rg 'name="x"'` looks for `name=x` without a word. With `\"` one gets through.
+/// PowerShell 7 hands them on.
+pub fn lost_quotes_note(command: &str) -> Option<String> {
+    for line in super::cmdscan::simple_commands(command) {
+        let Some(words) = crate::resource::split_words(&line) else { continue };
+        let Some((program, arguments)) = words.split_first() else { continue };
+        let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+        // `curl` alone is `Invoke-WebRequest` there, which keeps them.
+        let program = name.strip_suffix(".exe").unwrap_or(&name);
+        if !TAKES_TEXT.contains(&program) || name == "curl" {
+            continue;
+        }
+        for argument in arguments {
+            let Some(at) = argument.char_indices().find(|&(i, c)| c == '"' && !argument[..i].ends_with('\\')).map(|(i, _)| i) else {
+                continue;
+            };
+            let inside: String = argument[at + 1..].chars().take_while(|&c| c != '"' && c != '\n').take(40).collect();
+            let end = if argument[at + 1 + inside.len()..].starts_with('"') { "\"" } else { "" };
+            return Some(format!(
+                "\n[shell: Windows PowerShell takes the double quotes out of the arguments of a program: `\"{inside}{end}` reached \
+                 {program} as `{inside}`. Put a backslash before each, as in '{{\\\"a\\\":1}}', or use single quotes inside \
+                 double ones, as in node -e \"require('fs')\", or save the text to a file and pass that.]"
+            ));
+        }
+    }
+    None
+}
+
 const MISSING_COMMAND: &[&str] = &[
     "is not recognized as the name of a cmdlet",
     "is not recognized as a name of a cmdlet",
@@ -515,6 +551,34 @@ mod tests {
             assert!(text.contains("its own sandbox") && text.contains("host_query") && !text.contains("answer is no"), "{command}: {text}");
         }
         assert!(answered("grep zzz a.txt", "[exit 1]", ShellFlavor::Posix, true).unwrap().contains("the answer is no"));
+    }
+
+    /// `node -e 'require("fs")'` runs `require(fs)` in Windows PowerShell.
+    #[test]
+    fn double_quotes_that_a_program_does_not_get_are_named() {
+        for (command, lost, arrived) in [
+            (r#"node -e 'const fs=require("fs"); fs.statSync(".")'"#, r#"`"fs"`"#, "`fs`"),
+            (r#"cd app; python -c 'print("a b")'"#, r#"`"a b"`"#, "`a b`"),
+            (r#"curl.exe -d '{"a":1}' http://localhost:3000"#, r#"`"a"`"#, "`a`"),
+            (r#"git commit -m 'fix "x" and y' 2>&1 | Select-Object -First 3"#, r#"`"x"`"#, "`x`"),
+            (r#"Get-Content a.txt | rg.exe 'name="x"'"#, r#"`"x"`"#, "`x`"),
+            (r#"& 'C:\Program Files\nodejs\node.exe' -p '"one'"#, r#"`"one`"#, "`one`"),
+        ] {
+            let note = lost_quotes_note(command).unwrap_or_default();
+            assert!(note.contains(lost) && note.contains(arrived), "{command}: {note}");
+        }
+        for command in [
+            r#"node -e "console.log('a')""#,
+            r#"node -e '{\"a\":1}'"#,
+            r#"Write-Output 'say "hi"'; echo 'say "hi"'"#,
+            r#"'{"a":1}' | node read.js"#,
+            r#"curl -Uri 'http://localhost/?q="x"'"#,
+            r#"$node = 'say "hi"'"#,
+            "node build.js",
+            "",
+        ] {
+            assert_eq!(lost_quotes_note(command), None, "{command}");
+        }
     }
 
     #[test]

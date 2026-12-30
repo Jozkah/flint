@@ -9,6 +9,8 @@ pub(super) struct OutputNotes {
     pub sandboxed: bool,
     pub policy: jail::Policy,
     pub command_text: String,
+    /// See [`crate::tools::shell_diag::lost_quotes_note`].
+    pub lost_quotes: Option<String>,
     pub shell_flavor: proc::ShellFlavor,
     pub shell_description: &'static str,
     pub cwd_display: String,
@@ -26,6 +28,7 @@ impl OutputNotes {
             sandboxed,
             policy,
             command_text,
+            lost_quotes,
             shell_flavor,
             shell_description,
             cwd_display,
@@ -38,7 +41,7 @@ impl OutputNotes {
         // AppContainer shows the programs and ports of the computer.
         let own_programs = sandboxed && !cfg!(windows);
         if let Some(answer) = crate::tools::shell_diag::answered(command_text, &out, shell_flavor, own_programs) {
-            return answer;
+            return answer + lost_quotes.as_deref().unwrap_or_default();
         }
         // `Permission denied` on its own tells the model nothing about *why*;
         // without this it retries the same command until it gives up. Only when
@@ -200,6 +203,9 @@ impl OutputNotes {
                  (e.g. `dir`, `type`, `set`, `mkdir`, `%VAR%` for variables), not \
                  POSIX/bash. Alternatively install git-bash and this tool will use it.]\n",
             );
+        }
+        if let Some(note) = lost_quotes {
+            out.push_str(note);
         }
         out
     }

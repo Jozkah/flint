@@ -363,6 +363,7 @@ pub(super) async fn bash(args: &serde_json::Value, ctx: &ToolContext<'_>) -> Str
         sandboxed,
         policy,
         command_text: command.to_string(),
+        lost_quotes: proc::is_windows_powershell(&shell).then(|| crate::tools::shell_diag::lost_quotes_note(command)).flatten(),
         shell_flavor,
         shell_description,
         cwd_display: start.display().to_string(),
