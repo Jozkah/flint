@@ -39,7 +39,6 @@ import {
 import { measureContextPack } from '@/lib/coworkContext'
 import type { ContextAccounting } from '@/lib/coworkReadiness'
 import { useModelProvider } from '@/hooks/useModelProvider'
-import { lastUserText } from '@/lib/coworkTransportMessages'
 import type { CoworkRunConfig } from '@/lib/coworkRunConfig'
 import {
   advertisedGroupsOf,
@@ -55,7 +54,6 @@ import { coworkRunPrompt } from '@/lib/coworkRunPrompt'
 import { loadCoworkMcpOverlay } from '@/lib/coworkMcpOverlay'
 
 export type { CoworkRunConfig }
-export { lastUserText }
 
 /**
  * The chat transport, re-aimed at an agent run.
@@ -558,7 +556,6 @@ export class CoworkChatTransport extends CustomChatTransport {
 
   protected override buildSystemPrompt(messages: UIMessage[]): string {
     const base = coworkRunPrompt({
-      messages,
       threadId: this.threadId,
       config: this.config,
       availableTools: Object.keys(this.advertisedTools),
