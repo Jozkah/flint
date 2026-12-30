@@ -299,6 +299,7 @@ export function planCompaction(
   return { pinned, summarize, keep: rest.slice(cut) }
 }
 
+/** What a summarizer is shown of one message. All the calls of a step share it. */
 const PER_MESSAGE_CHARS = 4000
 
 /**
@@ -319,6 +320,33 @@ export function withoutMiddle(
     `[... ${left} characters left out ${where} ...]\n` +
     body.slice(head - chars)
   )
+}
+
+/** Room for the note about what was left out. */
+const LEFT_OUT_CHARS = 80
+
+/**
+ * `pieces` in about `chars` characters in all, each with its beginning and its
+ * end. One that is shorter than its share leaves the rest of it to the others;
+ * of very many there is only where each begins.
+ */
+function sharedOut(pieces: string[], chars: number): string[] {
+  let left = chars
+  let share = Infinity
+  const lengths = pieces.map((piece) => piece.length).sort((a, b) => a - b)
+  for (const [at, length] of lengths.entries()) {
+    const even = Math.floor(left / (lengths.length - at))
+    if (length > even) {
+      share = even
+      break
+    }
+    left -= length
+  }
+  return pieces.map((piece) => {
+    if (piece.length <= share) return piece
+    if (share < 3 * LEFT_OUT_CHARS) return `${piece.slice(0, share)} …`
+    return withoutMiddle(piece, share - LEFT_OUT_CHARS)
+  })
 }
 
 /** A tool call in one line: its name and what it was called with. */
@@ -348,10 +376,10 @@ export function transcriptForSummary(messages: UIMessage[]): string {
         lines.push(`${callLine(part)}\n-> ${output}`)
       }
     }
-    const body = lines.join('\n').trim()
+    const body = sharedOut(lines, PER_MESSAGE_CHARS).join('\n').trim()
     if (!body) continue
     const who = isSummaryMessage(message) ? 'earlier summary' : message.role
-    blocks.push(`${who}: ${withoutMiddle(body, PER_MESSAGE_CHARS)}`)
+    blocks.push(`${who}: ${body}`)
   }
   return blocks.join('\n\n')
 }

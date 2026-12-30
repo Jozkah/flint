@@ -354,6 +354,44 @@ describe('compactHistory', () => {
     expect(t).toMatch(/begin x+\n\[\.\.\. 5,0\d\d characters left out of this transcript, not of the message \.\.\.\]\nx+ end/)
   })
 
+  // The calls of a step are all in one message, those of a chat's reply as well.
+  // Of five files opened at once the summarizer saw where the first one began
+  // and the last one ended, and nothing of the others, not even their names.
+  it('shows every call of a step, however much they brought back', () => {
+    const files = ['one', 'two', 'three', 'four', 'five'].map((name) => ({
+      type: 'dynamic-tool',
+      toolName: 'read',
+      toolCallId: name,
+      state: 'output-available',
+      input: { path: `${name}.log` },
+      output: `${name} BEGINS ${'x'.repeat(20_000)} ${name} ENDS`,
+    }))
+    const short = { ...files[0], toolCallId: 'six', input: { path: 'six.log' }, output: 'six is empty' }
+    const step = { id: 's', role: 'assistant', parts: [...files, short] } as unknown as UIMessage
+    const seen = transcriptForSummary([step])
+    for (const name of ['one', 'two', 'three', 'four', 'five']) {
+      expect(seen).toContain(`[tool read] {"path":"${name}.log"}\n-> ${name} BEGINS`)
+      expect(seen).toContain(`${name} ENDS`)
+    }
+    expect(seen).toContain('[tool read] {"path":"six.log"}\n-> six is empty')
+    // No more of it than before.
+    expect(seen.length).toBeLessThan(4_700)
+  })
+
+  it('names every call where there are too many to show', () => {
+    const parts = Array.from({ length: 60 }, (_, n) => ({
+      type: 'dynamic-tool',
+      toolName: 'read',
+      toolCallId: `c${n}`,
+      state: 'output-available',
+      input: { path: `part${n}.log` },
+      output: 'x'.repeat(3_000),
+    }))
+    const seen = transcriptForSummary([{ id: 's', role: 'assistant', parts } as unknown as UIMessage])
+    for (let n = 0; n < 60; n++) expect(seen).toContain(`{"path":"part${n}.log"}`)
+    expect(seen.length).toBeLessThan(4_300)
+  })
+
   it('describes tool calls and results for the summarizer', () => {
     const t = transcriptForSummary([toolCall('s0', 'c0', true)])
     expect(t).toContain('[tool read]')
