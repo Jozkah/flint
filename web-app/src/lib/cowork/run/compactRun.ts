@@ -6,7 +6,6 @@ import {
   compactionWindow,
   compactToFit,
   estimateHistoryTokens,
-  isToolPart,
   DEFAULT_COMPACT_THRESHOLD,
   DEFAULT_KEEP_RECENT,
   TRIM_HEADROOM_SHARE,
@@ -166,19 +165,14 @@ export function createCompactRun(ctx: CompactRunContext) {
     let result: Awaited<ReturnType<typeof compactHistory>>
     try {
       const keepRecent = compactionPolicy.keepRecent || DEFAULT_KEEP_RECENT
-      const newest = unread(msgs)
-      const cut = (recent: number, splitTurn = true) => ({
-        keepRecent: Math.max(recent, newest),
-        splitTurn,
-      })
       result = await compactToFit(msgs, {
         // The current turn is kept whole when that is enough. A run is one
         // long turn, so more often the cut has to fall inside it.
         cuts: [
-          cut(keepRecent, false),
-          cut(keepRecent),
-          cut(Math.max(2, Math.floor(keepRecent / 2))),
-          cut(1),
+          { keepRecent, splitTurn: false },
+          { keepRecent, splitTurn: true },
+          { keepRecent: Math.max(2, Math.floor(keepRecent / 2)), splitTurn: true },
+          { keepRecent: 1, splitTurn: true },
         ],
         trigger: target,
         fixedTokens,
@@ -228,17 +222,6 @@ export function createCompactRun(ctx: CompactRunContext) {
     )
     return clipped.messages
   }
-}
-
-/**
- * How many of the newest messages the model has not read: what its last calls
- * came back with, and what the app or the user said after that. A summary knows
- * nothing of them, so they are not folded into one.
- */
-function unread(msgs: UIMessage[]): number {
-  const last = msgs.map((message) => message.role).lastIndexOf('assistant')
-  const part = msgs[last]?.parts.at(-1)
-  return part && isToolPart(part) ? msgs.length - last : 1
 }
 
 const baseUrlOf = (provider: string): string =>

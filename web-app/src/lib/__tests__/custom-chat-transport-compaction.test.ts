@@ -217,6 +217,20 @@ describe('Chat compaction on a tool loop', () => {
     expect(sizeOf(out)).toBeLessThan(4_096 - 1_000 - 1_024)
   })
 
+  // Typed while the tools were at work: it goes after what they came back with.
+  it('keeps what the tools just came back with when the user says something after it', async () => {
+    const history = [
+      text('u0', 'user', 'earlier '.repeat(2000)),
+      text('a0', 'assistant', 'answered '.repeat(4000)),
+      text('u1', 'user', 'read the log'),
+      toolResult('a1', 24_000),
+      text('u2', 'user', 'only the errors, please'),
+    ]
+    const out = await t.run(thread, history, {})
+    expect(isSummaryMessage(out[0])).toBe(true)
+    expect(out.slice(1)).toEqual(history.slice(-2))
+  })
+
   it('compacts a request the provider refused even though the estimate fits', async () => {
     const messages = Array.from({ length: 6 }, (_, i) =>
       text(`m${i}`, i % 2 === 0 ? 'user' : 'assistant', `message ${i}`)

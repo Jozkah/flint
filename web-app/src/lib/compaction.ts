@@ -223,7 +223,7 @@ export function compactionOf(message: UIMessage): CompactionRecord | null {
 
 type ToolLikePart = { type: string; state?: string; toolCallId?: string }
 
-export function isToolPart(part: { type: string }): part is ToolLikePart {
+function isToolPart(part: { type: string }): part is ToolLikePart {
   return part.type === 'dynamic-tool' || part.type.startsWith('tool-')
 }
 
@@ -569,10 +569,21 @@ export const leastToSumUp = (summaryMaxTokens: number): number =>
 export type CompactionCut = { keepRecent: number; splitTurn: boolean }
 
 /**
+ * How many of the newest messages the model has not read: what its last calls
+ * came back with, and what the app or the user said after that.
+ */
+function unread(messages: UIMessage[]): number {
+  const last = messages.map((message) => message.role).lastIndexOf('assistant')
+  const part = messages[last]?.parts.at(-1)
+  return part && isToolPart(part) ? messages.length - last : 1
+}
+
+/**
  * Compact until the request is under `trigger`, cutting harder each time it is
  * not. A cut whose kept part alone is over is skipped without a model call,
- * except the hardest: what that one keeps is for the caller to shorten. Null
- * when nothing could be folded.
+ * except the hardest: what that one keeps is for the caller to shorten. No cut
+ * folds what the model has not read, because a summary would know nothing of
+ * it. Null when nothing could be folded.
  */
 export async function compactToFit(
   history: UIMessage[],
@@ -592,9 +603,11 @@ export async function compactToFit(
     opts.fixedTokens + estimateHistoryTokens(messages)
   // What the summary itself will add to the request.
   const summaryAllowance = opts.summaryMaxTokens + 200
+  const newest = unread(history)
   let current = history
   let last: CompactResult | null = null
-  for (const [at, cut] of opts.cuts.entries()) {
+  for (const [at, { keepRecent, splitTurn }] of opts.cuts.entries()) {
+    const cut = { keepRecent: Math.max(keepRecent, newest), splitTurn }
     const plan = planCompaction(current, cut)
     if (!plan || estimateHistoryTokens(plan.summarize) <= (opts.least ?? 0)) continue
     // Summarizing everything older cannot make this cut fit when what it
