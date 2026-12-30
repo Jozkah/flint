@@ -31,8 +31,10 @@ pub(super) async fn read_or_list(
         out.0 = with_project_hint(out.0, ctx, args);
     }
     // A text file that opens with "ERROR" is still a successful read, but it is
-    // indistinguishable here; the model re-reads in that rare case.
-    if !out.0.starts_with("ERROR") {
+    // indistinguishable here; the model re-reads in that rare case. Bytes that were
+    // looked at are no text it has read, and may not be written over.
+    let bytes = arg_str(args, "path").is_some_and(|path| out.0.starts_with(&HexView::head(path)));
+    if !out.0.starts_with("ERROR") && !bytes {
         if let Some((path, _)) = record_seen(args, ctx).await {
             crate::shared_folder::tools::note_read(ctx, &path);
         }
@@ -289,11 +291,9 @@ pub(super) async fn read(
         }
     }
 
+    let hex = HexView::of(&bytes, offset, limit);
     let Some(Decoded { text: content, encoding }) = text_encoding::decode(bytes) else {
-        return (
-            format!("ERROR: Binary file ({total_bytes} bytes); read only returns text."),
-            None,
-        );
+        return (hex.shown(path), None);
     };
 
     let selected = if offset.is_some() || limit.is_some() {
@@ -334,6 +334,66 @@ pub(super) async fn read(
         let _ = READ_SUCCESS.try_with(|slot| *slot.borrow_mut() = Some(out.clone()));
     }
     (out, None)
+}
+
+/// How many bytes a line of a [`HexView`] shows, and how many lines there are when
+/// the call does not say.
+const HEX_ROW: usize = 16;
+const HEX_LINES: usize = 32;
+
+/// The part of a file that is shown when it turns out not to be text. `offset` and
+/// `limit` count lines here as they do in a text.
+struct HexView {
+    total: usize,
+    first: usize,
+    rows: Vec<u8>,
+}
+
+impl HexView {
+    fn of(bytes: &[u8], offset: Option<usize>, limit: Option<usize>) -> Self {
+        let first = offset.unwrap_or(1).max(1) - 1;
+        let start = first.saturating_mul(HEX_ROW).min(bytes.len());
+        let lines = limit.unwrap_or(HEX_LINES).min(MAX_LINES);
+        let end = start.saturating_add(lines * HEX_ROW).min(bytes.len());
+        Self { total: bytes.len(), first, rows: bytes[start..end].to_vec() }
+    }
+
+    fn head(path: &str) -> String {
+        format!("[{path} is not text: ")
+    }
+
+    fn shown(&self, path: &str) -> String {
+        let lines = self.total.div_ceil(HEX_ROW);
+        if self.first >= lines {
+            return format!(
+                "ERROR: offset {} is beyond end of file ({lines} lines of {HEX_ROW} bytes)",
+                self.first + 1
+            );
+        }
+        let mut out = format!(
+            "{}{} bytes, shown as hex, {HEX_ROW} to a line. `offset` and `limit` count these lines.]",
+            Self::head(path),
+            self.total
+        );
+        let mut done = self.first;
+        for row in self.rows.chunks(HEX_ROW) {
+            let hex: Vec<String> = row.iter().map(|b| format!("{b:02x}")).collect();
+            let text: String = row
+                .iter()
+                .map(|b| if (0x20..0x7f).contains(b) { char::from(*b) } else { '.' })
+                .collect();
+            let line = format!("\n{:08x}  {:<47}  {text}", done * HEX_ROW, hex.join(" "));
+            if out.len() + line.len() > MAX_BYTES {
+                break;
+            }
+            out.push_str(&line);
+            done += 1;
+        }
+        if done < lines {
+            out.push_str(&format!("\n[{} more lines: use offset/limit to read on]", lines - done));
+        }
+        out
+    }
 }
 
 tokio::task_local! {
