@@ -54,9 +54,17 @@ impl OutputNotes {
             let denied = denied.trim_end_matches(" (os error 5)");
             out = crate::tools::shell_diag::without_start_file_denials(command_text, &out, denied);
         }
+        // First of all a file that does not have the permissions of its folder: what is
+        // said about the folder is wrong for it.
+        let denied = sandboxed
+            && bash_result_failed(&out)
+            && crate::tools::shell_diag::classify(command_text, &out, shell_flavor)
+                == crate::tools::shell_diag::FailureClass::FileAccessDenied;
+        let own_permissions =
+            denied.then(|| jail::reopen_named(policy, Path::new(cwd_display), &out)).and_then(|done| own_permissions_note(&done));
         // Before the failure notes, and whatever the exit code: a command that
         // ends in a successful statement still hit the wall.
-        let unreachable = if sandboxed {
+        let unreachable = if sandboxed && own_permissions.is_none() {
             jail::unreachable_grant_note(policy, &out)
                 .or_else(|| jail::link_alias_note(policy, &out))
         } else {
@@ -73,6 +81,7 @@ impl OutputNotes {
                 out.insert_str(0, &cwd_note(cwd_display, in_worktree));
             }
             let hint = match class {
+                _ if own_permissions.is_some() => own_permissions,
                 // Asking for access helps neither where the shell did not start nor in a
                 // folder that the run has already, which is explained below.
                 crate::tools::shell_diag::FailureClass::FileAccessDenied
@@ -85,14 +94,6 @@ impl OutputNotes {
                     if !sandboxed =>
                 {
                     None
-                }
-                crate::tools::shell_diag::FailureClass::FileAccessDenied => {
-                    let opened = jail::reopen_named(policy, Path::new(cwd_display), &out);
-                    if opened.is_empty() {
-                        jail::failure_hint(policy, &class, &out)
-                    } else {
-                        Some(opened_note(&opened))
-                    }
                 }
                 ref c => jail::failure_hint(policy, c, &out),
             };
@@ -293,18 +294,33 @@ pub(crate) fn background_job_started_text(job_id: &str, timeout_secs: u64) -> St
     )
 }
 
-/// What to do after a file of the project was refused that keeps the permissions of
-/// another folder, once it is open.
-fn opened_note(opened: &[String]) -> String {
-    let more = match opened.len() {
-        1 => String::new(),
-        n => format!(" and {} more", n - 1),
+/// What to do after a file was refused that has other permissions than its folder: run
+/// the command again when it is open now, or go another way when it stays closed.
+fn own_permissions_note(done: &jail::Reopened) -> Option<String> {
+    if let Some(first) = done.opened.first() {
+        let more = match done.opened.len() {
+            1 => String::new(),
+            n => format!(" and {} more", n - 1),
+        };
+        return Some(format!(
+            "\n[sandbox: {first}{more} is open now. It had kept the permissions of the folder it was moved from, or of \
+             the package store it is linked from, so this command was refused. Run it again.]"
+        ));
+    }
+    // One whose permissions the user may change is closed for some other reason.
+    let locked = done.locked.as_ref().filter(|path| !crate::tools::appcontainer::may_share(path))?;
+    let shown = locked.to_string_lossy();
+    // Whether the user may open it; if not, nothing that runs as the user can.
+    let elsewhere = match locked.is_dir() || std::fs::File::open(locked).is_ok() {
+        true => " Until then host_powershell can open it, and the file tools as well if it is text.",
+        false => "",
     };
-    format!(
-        "\n[sandbox: {}{more} is open now. It had kept the permissions of the folder it was moved from, or of the \
-         package store it is linked from, so this command was refused. Run it again.]",
-        opened[0]
-    )
+    Some(format!(
+        "\n[sandbox: {} has permissions of its own, so the access to the folder it is in does not reach it and \
+         commands cannot open it. Do not ask for access again, it is given already. {}.{elsewhere}]",
+        shown.strip_prefix(r"\\?\").unwrap_or(&shown),
+        crate::tools::appcontainer::take_over_hint(locked),
+    ))
 }
 
 /// AH-020: a foreground command past its deadline is terminated, with
