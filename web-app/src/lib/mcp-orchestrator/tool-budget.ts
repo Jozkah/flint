@@ -24,6 +24,12 @@ export const MCP_FIND_TOOLS_NAME = 'mcp_find_tools'
 /** Share of the context window MCP tool definitions may take. */
 export const MCP_TOOL_BUDGET_SHARE = 0.25
 /**
+ * The most that share comes to, which a window of 128,000 reaches. A larger one
+ * makes no more of the tools relevant, and what they take is missing in every
+ * step of a long run. What the model asks for may take the whole share.
+ */
+export const MCP_TOOL_BUDGET_MOST = 32_000
+/**
  * The same with Smart Tool Routing off. The user asked for every tool, and gets
  * them up to where they would leave no room for a conversation.
  */
@@ -57,6 +63,12 @@ export type McpRankContext = {
   previous?: ReadonlySet<string>
 }
 
+const shareOf = (windowTokens: number, routed: boolean): number =>
+  Math.max(
+    MCP_TOOL_BUDGET_FLOOR,
+    Math.floor(windowTokens * (routed ? MCP_TOOL_BUDGET_SHARE : MCP_TOOL_CEILING_SHARE))
+  )
+
 /**
  * Tokens there are for MCP tools. With `beside`, what the instructions and the
  * app's own tools take, it is no more than half of what they and the reply leave
@@ -64,8 +76,8 @@ export type McpRankContext = {
  */
 export function mcpToolBudget(windowTokens: number, routed = true, beside?: number): number {
   if (!(windowTokens > 0)) return routed ? MCP_TOOL_BUDGET_UNKNOWN_WINDOW : Infinity
-  const share = routed ? MCP_TOOL_BUDGET_SHARE : MCP_TOOL_CEILING_SHARE
-  const most = Math.max(MCP_TOOL_BUDGET_FLOOR, Math.floor(windowTokens * share))
+  const share = shareOf(windowTokens, routed)
+  const most = routed ? Math.min(MCP_TOOL_BUDGET_MOST, share) : share
   if (beside === undefined) return most
   const left = windowTokens - beside - replyReserveFor(windowTokens)
   return Math.max(0, Math.min(most, Math.floor(left * (routed ? 1 / 2 : 3 / 4))))
@@ -430,7 +442,7 @@ export function budgetMcpTools<T>(
   const room =
     beside === undefined
       ? budget
-      : Math.max(budget, Math.min(mcpToolBudget(windowTokens, routed), upTo - beside))
+      : Math.max(budget, Math.min(shareOf(windowTokens, routed), upTo - beside))
   const { offered, held } = fitMcpTools(
     infos,
     budget,

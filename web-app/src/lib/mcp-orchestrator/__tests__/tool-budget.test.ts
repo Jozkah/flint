@@ -54,9 +54,17 @@ const userMsg = (text: string) => ({ role: 'user', parts: [{ type: 'text', text 
 
 describe('mcpToolBudget', () => {
   it('takes a quarter of a known window and a fixed budget otherwise', () => {
-    expect(mcpToolBudget(200_000)).toBe(50_000)
+    expect(mcpToolBudget(100_000)).toBe(25_000)
     expect(mcpToolBudget(0)).toBe(24_000)
     expect(mcpToolBudget(4_000)).toBe(2_000)
+  })
+
+  // One server brought 100,000 tokens of tools into every request of a run in a
+  // window of 400,000. None of them was ever called.
+  it('takes no more of a larger window than of one of 128,000', () => {
+    expect(mcpToolBudget(128_000)).toBe(32_000)
+    expect(mcpToolBudget(200_000)).toBe(32_000)
+    expect(mcpToolBudget(1_048_576)).toBe(32_000)
   })
 
   it('without routing holds nothing back but what would fill half the window', () => {
@@ -67,7 +75,7 @@ describe('mcpToolBudget', () => {
   // Of 4,096 tokens they got 2,000, and the instructions had taken 2,000 more:
   // nothing was left to say anything in.
   it('leaves room for the conversation beside all else a request holds', () => {
-    expect(mcpToolBudget(200_000, true, 20_000)).toBe(50_000)
+    expect(mcpToolBudget(100_000, true, 20_000)).toBe(25_000)
     expect(mcpToolBudget(4_096, true, 2_000)).toBeLessThan(800)
     expect(mcpToolBudget(4_096, false, 2_000)).toBeLessThan(1_200)
     expect(mcpToolBudget(4_096, true, 5_000)).toBe(0)
@@ -228,6 +236,27 @@ describe('budgetMcpTools + mcp_find_tools', () => {
       expect(fewer.length).toBeLessThan(next.length + 1)
       expect(fewer).toContain('list_issues')
     })
+  })
+
+  it('gives a tool the model asked for the room a large window has', () => {
+    const key = 'large-window'
+    resetMcpDeck(key)
+    const tools = {
+      compare_captures: { description: 'Compare two captures. '.repeat(7_000), inputSchema: {} },
+      list_captures: { description: 'List the captures.', inputSchema: {} },
+    }
+    const send = () =>
+      Object.keys(
+        budgetMcpTools(tools, () => 'rea', key, 400_000, [userMsg('compare the captures')], {
+          prompt: () => 3_000,
+          upTo: 390_000,
+        })
+      )
+    // 44,000 tokens, which nobody asked for: it waits.
+    expect(send()).toEqual(['list_captures', MCP_FIND_TOOLS_NAME])
+    expect(runMcpFindTools(key, { query: 'compare captures' }).isError).toBeFalsy()
+    expect(send()).toContain('compare_captures')
+    resetMcpDeck(key)
   })
 
   it('sends no meta-tool when everything fits', () => {
