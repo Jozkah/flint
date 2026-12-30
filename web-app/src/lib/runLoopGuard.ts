@@ -242,6 +242,42 @@ export type ObservedCall = {
    * attempt; a call without one stands alone.
    */
   step?: number
+  /** The call's id, by which a run finds it again when it folds its history. */
+  id?: string
+  /** It was folded into a summary: the model no longer sees that it made it. */
+  folded?: boolean
+}
+
+/** Marks what is no longer among `messages`, the history after it was folded. */
+export function markFolded(
+  calls: ObservedCall[],
+  messages: ReadonlyArray<{ parts: ReadonlyArray<object> }>
+): void {
+  const inView = new Set(
+    messages.flatMap((message) =>
+      message.parts.map((part) => (part as { toolCallId?: string }).toolCallId)
+    )
+  )
+  for (const call of calls) if (call.id && !inView.has(call.id)) call.folded = true
+}
+
+/**
+ * The calls that can show a run to be going in circles. One that was folded
+ * into a summary is made again because the model no longer knows of it, so it
+ * counts only while nothing new was done since: a loop can be longer than what
+ * a small window holds.
+ */
+function stillTelling(calls: ObservedCall[]): ObservedCall[] {
+  if (!calls.some((call) => call.folded)) return calls
+  const results = new Map<string, string | undefined>()
+  let lastNew = -1
+  calls.forEach((call, at) => {
+    if (call.failed !== false) return
+    const key = canonicalKey(call)
+    if (!results.has(key) || results.get(key) !== call.result) lastNew = at
+    results.set(key, call.result)
+  })
+  return calls.filter((call, at) => !call.folded || at > lastNew)
 }
 
 /**
@@ -569,10 +605,10 @@ export function detectLoop(calls: ObservedCall[]): LoopVerdict {
   return verdict
 }
 
-function detectLoopCore(calls: ObservedCall[]): LoopVerdict {
-  if (calls.length === 0) return { tripped: false }
+function detectLoopCore(all: ObservedCall[]): LoopVerdict {
+  if (all.length === 0) return { tripped: false }
 
-  const deepest = calls.reduce((max, call) => Math.max(max, call.depth ?? 0), 0)
+  const deepest = all.reduce((max, call) => Math.max(max, call.depth ?? 0), 0)
   if (deepest >= DELEGATION_DEPTH_LIMIT) {
     return {
       tripped: true,
@@ -581,6 +617,7 @@ function detectLoopCore(calls: ObservedCall[]): LoopVerdict {
     }
   }
 
+  const calls = stillTelling(all)
   const stable = stableFailureRepeat(calls)
   if (stable) return stable
 
@@ -663,10 +700,10 @@ function detectLoopCore(calls: ObservedCall[]): LoopVerdict {
   }
 
   return (
-    denialBudget(calls) ??
-    shellFailures(calls) ??
+    denialBudget(all) ??
+    shellFailures(all) ??
     toolFailureStreak(calls) ??
-    noProgressCycle(calls) ??
+    noProgressCycle(all) ??
     { tripped: false }
   )
 }

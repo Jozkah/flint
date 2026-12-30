@@ -8,6 +8,7 @@ import {
   loopStopMessage,
   loopStopNotice,
   MISSING_PATH_HINT,
+  SHELL_FAILURE_BUDGET,
   type ObservedCall,
 } from '../runLoopGuard'
 
@@ -581,5 +582,57 @@ describe('a run that keeps missing project paths', () => {
     expect(detectLoop([miss('lib/db.ts'), call({ failed: false, result: 'ok' })])).toEqual({
       tripped: false,
     })
+  })
+})
+
+// A run of 90 minutes was summed up 27 times. After each summary it looked at
+// its notes, as at the start, and the fifth time it was stopped for repeating
+// itself. Two of its subagents had ended the same way.
+describe('calls that were folded into a summary', () => {
+  const folded = (one: ObservedCall): ObservedCall => ({ ...one, folded: true })
+  const notes = (over: Partial<ObservedCall> = {}) =>
+    call({ tool: 'memory_list', input: {}, failed: false, result: 'none', ...over })
+  const read = (path: string, over: Partial<ObservedCall> = {}) =>
+    call({ tool: 'read', input: { path }, failed: false, result: `what ${path} says`, ...over })
+  const missing = (over: Partial<ObservedCall> = {}) =>
+    read('old.js', { failed: true, error: 'ERROR: File not found: old.js', result: undefined, ...over })
+
+  /** `one`, and after it something new, `times` over; all but the last round folded. */
+  const rounds = (times: number, one: () => ObservedCall, next: (n: number) => string) =>
+    Array.from({ length: times }, (_, n) => [one(), read(next(n))]).flatMap((round, n) =>
+      n < times - 1 ? round.map(folded) : round
+    )
+
+  it('are not repeated when the run makes them again after new work', () => {
+    expect(detectLoop(rounds(8, notes, (n) => `f${n}`))).toEqual({ tripped: false })
+    // Where the model still sees them, they are.
+    const inView = rounds(8, notes, (n) => `f${n}`).map((one) => ({ ...one, folded: false }))
+    expect(detectLoop(inView)).toMatchObject({ tripped: true, reason: 'repeated-call' })
+  })
+
+  it('nor is a failure the model no longer knows of', () => {
+    expect(detectLoop(rounds(6, missing, (n) => `f${n}`))).toEqual({ tripped: false })
+    const inView = rounds(6, missing, (n) => `f${n}`).map((one) => ({ ...one, folded: false }))
+    expect(detectLoop(inView)).toMatchObject({ tripped: true, reason: 'repeated-failure' })
+  })
+
+  // In a small window every few steps are folded, and a loop is longer than that.
+  it('still count in a run that does nothing new', () => {
+    expect(detectLoop(rounds(4, notes, () => 'same'))).toEqual({ tripped: false })
+    expect(detectLoop(rounds(6, notes, () => 'same'))).toMatchObject({
+      tripped: true,
+      reason: 'repeated-call',
+    })
+  })
+
+  it('still count toward what a whole run may fail at', () => {
+    const failing = (n: number) =>
+      call({ tool: 'bash', input: { command: `make part${n}` }, failed: true, error: `part${n} broke` })
+    const calls = Array.from({ length: SHELL_FAILURE_BUDGET }, (_, n) => [
+      folded(failing(n)),
+      folded(read(`f${n}`)),
+    ]).flat()
+    expect(detectLoop(calls.slice(0, -2))).toEqual({ tripped: false })
+    expect(detectLoop(calls)).toMatchObject({ tripped: true, reason: 'shell-failure-budget' })
   })
 })

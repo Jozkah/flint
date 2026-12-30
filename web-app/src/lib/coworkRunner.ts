@@ -14,6 +14,7 @@ import {
   loopFinalTurnNote,
   loopSteerNote,
   loopStopNotice,
+  markFolded,
   newLoopRecovery,
   takeLoopRecovery,
   type LoopRecovery,
@@ -609,6 +610,7 @@ function applyCompaction(st: RunState, compacted: UIMessage[]): void {
   }
   st.spend = creditCompaction(st.spend, saving)
   st.messages.splice(0, st.messages.length, ...compacted)
+  markFolded(st.observed, compacted)
 }
 
 /**
@@ -1011,6 +1013,7 @@ async function runToolCalls(
         path: pathOf(call.input),
         after: undefined,
         step: st.step,
+        id: call.toolCallId,
       })
       if (await yieldToSteering(index)) break
       continue
@@ -1033,6 +1036,7 @@ async function runToolCalls(
       result:
         typeof outcome.output === 'string' ? outcome.output : undefined,
       step: st.step,
+      id: call.toolCallId,
     })
     if (await yieldToSteering(index)) break
   }
