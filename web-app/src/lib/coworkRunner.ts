@@ -43,6 +43,7 @@ import { repeatsItself } from '@/lib/rooms/repetition'
 import type { ToolImage } from '@/lib/toolOutputImages'
 import { refusalKindOf } from '@/lib/cowork/run/runnerToolArgs'
 import { handles, isAbortLike } from '@/lib/cowork/run/runHandles'
+import type { AskModel } from '@/lib/cowork/run/summaryInPlace'
 import { isUnfittableRequest } from '@/lib/cowork/run/unfittable'
 import {
   StreamSink,
@@ -105,18 +106,12 @@ async function compactOrNull(
   messages: UIMessage[],
   why: 'threshold' | 'context-error',
   signal: AbortSignal,
-  failure?: unknown,
-  headroom?: number
+  failure: unknown,
+  counted: number | undefined,
+  ask: AskModel
 ): Promise<UIMessage[] | null> {
   try {
-    const args: [UIMessage[], typeof why, AbortSignal, unknown?, number?] = [
-      [...messages],
-      why,
-      signal,
-    ]
-    if (headroom !== undefined) args.push(failure, headroom)
-    else if (failure !== undefined) args.push(failure)
-    return (await deps.compact?.(...args)) ?? null
+    return (await deps.compact?.([...messages], why, signal, failure, counted, ask)) ?? null
   } catch (error) {
     if (signal.aborted || isUnfittableRequest(error)) throw error
     console.warn('[cowork] compaction failed; continuing without it', error)
@@ -354,12 +349,10 @@ export type RunDeps = {
     signal: AbortSignal,
     /** The refusal that asked for this compaction, when it was one. */
     failure?: unknown,
-    /**
-     * Tokens the next step is expected to add, from the growth of recent
-     * steps' prompts. Lets the caller compact before a large tool result
-     * carries the request past the window rather than after.
-     */
-    headroom?: number
+    /** What the server counted in the last request, when it said. */
+    counted?: number,
+    /** Asks the run's model about a conversation, out of the user's sight. */
+    ask?: AskModel
   ) => Promise<UIMessage[] | null>
 }
 
@@ -457,10 +450,8 @@ type RunState = {
   // conversation, so summing totals charges the same context once per step.
   spend: ReturnType<typeof newSpend>
   usage: Usage | null
-  // Prompt growth of the last few steps, to tell compaction how much the next
-  // one will probably add. `lastPromptSeen` is shrunk by each compaction.
-  recentGrowth: number[]
-  lastPromptSeen: number | undefined
+  /** Tokens the server counted in the last step's prompt, when it said. */
+  counted?: number
   // One automatic recovery: a reply cut off by a dropped stream, or an empty
   // reply, is continued once without the user having to type "continue". Once,
   // so it can never loop.
@@ -603,11 +594,7 @@ function checkLimits(
 
 /** Swap the history for its compacted form and credit what it saved. */
 function applyCompaction(st: RunState, compacted: UIMessage[]): void {
-  const saving = compactionSaving(st.messages, compacted)
-  if (st.lastPromptSeen != null) {
-    st.lastPromptSeen = Math.max(0, st.lastPromptSeen - saving)
-  }
-  st.spend = creditCompaction(st.spend, saving)
+  st.spend = creditCompaction(st.spend, compactionSaving(st.messages, compacted))
   st.messages.splice(0, st.messages.length, ...compacted)
 }
 
@@ -640,25 +627,67 @@ async function deliverSteering(st: RunState, deps: RunDeps): Promise<void> {
  * window's threshold, so the run keeps going on a summary instead of
  * stopping at the window.
  */
-async function compactAtBoundary(
-  st: RunState,
-  deps: RunDeps,
-  signal: AbortSignal
-): Promise<void> {
+async function compactAtBoundary(st: RunState, opts: RunTurnOptions): Promise<void> {
+  const { deps, signal } = opts
   if (!deps.compact) return
-  const headroom =
-    st.recentGrowth.length > 0
-      ? Math.ceil(Math.max(...st.recentGrowth) * 1.25)
-      : undefined
   const compacted = await compactOrNull(
     deps,
     st.messages,
     'threshold',
     signal,
     undefined,
-    headroom
+    st.counted,
+    askAside(opts)
   )
   if (compacted) applyCompaction(st, compacted)
+}
+
+/** What a model is asked aside is shown to nobody. */
+const UNSEEN: StreamSink = {
+  onText: () => {},
+  onToolStart: () => {},
+  onToolArgsDelta: () => {},
+  onToolCall: () => {},
+}
+
+/**
+ * Puts a question to the run's model as one more step of the conversation, so
+ * that its server has read all but the question already. Calls stay allowed for
+ * that: many servers leave the tools out of the prompt when they are not, and
+ * read all of it again. A model that calls one all the same is asked once more
+ * without them; what it called is not carried out. What goes wrong here is no
+ * failure of the run.
+ */
+function askAside({ deps, signal, operationTimeoutMs }: RunTurnOptions): AskModel {
+  return async (messages, question) => {
+    const asked = withToolInputs([...messages, nudgeFor(deps, question)])
+    const operation = operationSignal(signal, operationTimeoutMs ?? configuredOperationTimeoutMs())
+    const reply = async (textOnly: boolean): Promise<StepResult> => {
+      const stream = await untilStopped(
+        // There is another way to a summary if the server refuses it.
+        deps.sendStep([...asked], operation.signal, { textOnly, lengthRecovery: true }),
+        operation.signal,
+        (late) => void late.cancel().catch(() => {})
+      )
+      operation.touch()
+      return consumeStep(stream, UNSEEN, operation.signal, operation.touch)
+    }
+    try {
+      let result = await reply(false)
+      if (result.toolCalls.length > 0) result = await reply(true)
+      const whole =
+        !result.errorText &&
+        !result.aborted &&
+        result.toolCalls.length === 0 &&
+        result.finishReason !== 'length'
+      return whole ? result.text : null
+    } catch (error) {
+      if (signal.aborted) throw error
+      return null
+    } finally {
+      operation.dispose()
+    }
+  }
 }
 
 /**
@@ -745,7 +774,9 @@ async function sendStepWithRetries(
             st.messages,
             'context-error',
             signal,
-            failure
+            failure,
+            undefined,
+            askAside(opts)
           )
           if (compacted) {
             if (compactionSaving(st.messages, compacted) === 0) shortenings = 0
@@ -813,19 +844,12 @@ function stepFailed(
   return finish(st, 'error', e instanceof Error ? e.message : String(e))
 }
 
-/** Count the step's usage, and note how much the prompt grew. */
+/** Count the step's usage. */
 function recordStepUsage(st: RunState, result: StepResult): void {
+  st.counted = result.usage?.prompt_tokens
   if (result.usage) {
     st.usage = result.usage
     st.spend = recordSpend(st.spend, result.usage)
-    const prompt = result.usage.prompt_tokens
-    if (prompt != null) {
-      if (st.lastPromptSeen != null) {
-        st.recentGrowth.push(Math.max(0, prompt - st.lastPromptSeen))
-        if (st.recentGrowth.length > 5) st.recentGrowth.shift()
-      }
-      st.lastPromptSeen = prompt
-    }
   }
 }
 
@@ -1187,8 +1211,6 @@ export async function runTurn(opts: RunTurnOptions): Promise<RunOutcome> {
     step: 0,
     spend: newSpend(opts.sessionTokens ?? 0),
     usage: null,
-    recentGrowth: [],
-    lastPromptSeen: undefined,
     autoContinued: false,
     timeoutResumed: false,
     skippedForSteering: [],
@@ -1198,7 +1220,7 @@ export async function runTurn(opts: RunTurnOptions): Promise<RunOutcome> {
     const stopped = checkLimits(st, opts, maxSteps, now)
     if (stopped) return stopped
     await deliverSteering(st, deps)
-    await compactAtBoundary(st, deps, signal)
+    await compactAtBoundary(st, opts)
 
     const sent = await sendStepWithRetries(st, opts, now)
     if (!sent.ok) {

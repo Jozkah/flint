@@ -175,17 +175,18 @@ describe('a context-length refusal in a Cowork run', () => {
     expect(learn.mock.calls).toEqual([[200_000, msgs]])
   })
 
-  it('compacts early when the next step is expected to cross the trigger', async () => {
-    // 140,000 of 200,000: under the trigger, and 30,000 more would cross it.
-    const early = (headroom?: number) => {
-      const { run, summarize } = setup(10_000, 126_000, 20_000)
-      return run(msgs, 'threshold', new AbortController().signal, undefined, headroom).then(
-        () => summarize.mock.calls.length > 0
-      )
+  it('compacts at the trigger and not before, whatever the last steps brought', async () => {
+    // Measured before every request, so that none can go out too long. Room was
+    // held back for a step as large as the last ones, a quarter of all there is.
+    const compacts = async (conversation: number) => {
+      const { run, summarize } = setup(10_000, conversation, 20_000)
+      const boundary = () => run(msgs, 'threshold', new AbortController().signal)
+      await boundary()
+      return summarize.mock.calls.length > 0
     }
-    expect(await early()).toBe(false)
-    expect(await early(5_000)).toBe(false)
-    expect(await early(30_000)).toBe(true)
+    // The trigger is at 160,000 of 200,000; 14,000 are tools and instructions.
+    expect(await compacts(145_000)).toBe(false)
+    expect(await compacts(147_000)).toBe(true)
   })
 
   it('stops with the tool breakdown instead of summarizing when tools fill the window', async () => {
@@ -270,7 +271,7 @@ describe('a window that the fixed part nearly fills', () => {
   })
 
   // Instructions and tools of 9,490 tokens in a window of 16,384.
-  const boundary = (conversation: number, headroom?: number, replyCap?: number) => {
+  const boundary = (conversation: number, replyCap?: number) => {
     const { run, summarize } = setup(5_490, conversation, 500, 16_384, 'vllm', replyCap)
     const many = conversation > 3_000 ? 14 : 3
     const messages = Array.from({ length: many }, (_, i) => ({
@@ -278,14 +279,8 @@ describe('a window that the fixed part nearly fills', () => {
       role: i ? 'assistant' : 'user',
       parts: [{ type: 'text', text: `${i} said `.repeat(many === 3 ? conversation / 6 : 110) }],
     })) as UIMessage[]
-    return { summarize, out: run(messages, 'threshold', new AbortController().signal, undefined, headroom) }
+    return { summarize, out: run(messages, 'threshold', new AbortController().signal) }
   }
-
-  it('does not fold it for one step that brought back a lot', async () => {
-    const { out, summarize } = boundary(2_400, 1_500)
-    expect(await out).toBeNull()
-    expect(summarize).not.toHaveBeenCalled()
-  })
 
   it('folds it far enough for more than the step to come', async () => {
     const out = await boundary(3_700).out
@@ -300,7 +295,7 @@ describe('a window that the fixed part nearly fills', () => {
     ['may be this long', 2_500, true],
     ['would not have fit to its limit anyway', 4_000, false],
   ])('leaves it the room of a reply that %s', async (_reply, replyCap, folded) => {
-    const { out, summarize } = boundary(2_900, undefined, replyCap)
+    const { out, summarize } = boundary(2_900, replyCap)
     expect(!!(await out)).toBe(folded)
     expect(summarize.mock.calls.length > 0).toBe(folded)
   })

@@ -14,8 +14,6 @@ function state(over: Partial<State> = {}): State {
     step: 1,
     spend: { spent: 10 } as State['spend'],
     usage: null,
-    recentGrowth: [],
-    lastPromptSeen: undefined,
     autoContinued: false,
     timeoutResumed: false,
     skippedForSteering: [],

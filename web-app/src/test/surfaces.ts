@@ -57,6 +57,7 @@ vi.mock('@/lib/rooms/roomTools', async (orig) => ({
   buildRoomTools: vi.fn(async () => hoisted.roomTools()),
 }))
 
+import { APP_NOTE } from '@/lib/appNotes'
 import { CustomChatTransport } from '@/lib/custom-chat-transport'
 import { CoworkChatTransport } from '@/lib/coworkTransport'
 import { runTurn, type PendingToolCall } from '@/lib/coworkRunner'
@@ -354,6 +355,8 @@ export async function cowork(
     result?: (call: PendingToolCall) => string
     /** Whether it comes back as failed. */
     fails?: boolean
+    /** What the app tells the model after each step with calls. */
+    news?: string
   } = {}
 ) {
   const transport = new Cowork('s1', {
@@ -368,6 +371,7 @@ export async function cowork(
   const autoCompact = opts.autoCompact ?? true
   transport.sumsUpItself = !!opts.window && autoCompact
   const ran: PendingToolCall[] = []
+  let toldAt = 0
   let id = 0
   const outcome = await settled(
     runTurn({
@@ -393,6 +397,11 @@ export async function cowork(
         },
         sink: quiet,
         onStep: () => {},
+        takeSteering: async () => {
+          if (!opts.news || ran.length === toldAt) return []
+          toldAt = ran.length
+          return [{ ...says(opts.news), metadata: APP_NOTE }]
+        },
         ...(opts.window
           ? { compact: compactionIn(opts.window, transport, autoCompact, opts.policy ?? {}) }
           : {}),

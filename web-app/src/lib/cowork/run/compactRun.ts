@@ -10,20 +10,24 @@ import {
   DEFAULT_KEEP_RECENT,
   TRIM_HEADROOM_SHARE,
   leastToSumUp,
+  type CompactionPlan,
 } from '@/lib/compaction'
 import {
   compactThresholdFor,
   replyReserve,
+  summaryTokensIn,
   type CompactionPolicy,
 } from '@/lib/compactionPolicy'
+import { isAcpProvider } from '@/lib/acp/acpAgents'
 import { contextSafetyMargin } from '@/lib/context-manager'
 import { isLocalChatServer } from '@/lib/chat/transport/localServer'
 import { parseServerContextLimit, serverReportedLimit } from '@/lib/contextLimitRecovery'
 import { learnServerLimit } from '@/lib/runningWindow'
 import { accountedTotal, type ContextAccounting } from '@/lib/coworkReadiness'
 import { replyReserveFor } from '@/lib/coworkBudget'
-import { assertEstimatedContextFits } from '@/lib/contextEstimate'
+import { assertEstimatedContextFits, ContextEstimate } from '@/lib/contextEstimate'
 import { contextIsResizable, guessIsPlannedFor } from '@/lib/knownContextWindow'
+import { summaryInPlace, type AskModel } from './summaryInPlace'
 import { UnfittableRequestError } from './unfittable'
 import type { CoworkChatTransport } from '@/lib/coworkTransport'
 import { recordLifecycle } from '@/lib/toolActivity'
@@ -55,12 +59,20 @@ export type CompactRunContext = {
 
 /** The `compact` hook a run hands the runner: null keeps history as it is. */
 export function createCompactRun(ctx: CompactRunContext) {
+  // What the request now under way was reckoned at, and the last one before it
+  // that the server took.
+  let reckoned = 0
+  let taken = 0
+  // How many tokens the server counts for one of ours, for a subagent: its
+  // transport does not compare the two.
+  const counts = new ContextEstimate()
   return async (
     msgs: UIMessage[],
     why: 'threshold' | 'context-error',
     signal: AbortSignal,
     failure?: unknown,
-    headroom?: number
+    counted?: number,
+    ask?: AskModel
   ): Promise<UIMessage[] | null> => {
     const { runWindow, compactionPolicy } = ctx
     const planned = effectiveWindow(runWindow, ctx.getLearnedWindow())
@@ -104,20 +116,20 @@ export function createCompactRun(ctx: CompactRunContext) {
     }
     if (!ctx.autoCompact) return fewerTools ? msgs : null
     const refused = why === 'context-error'
+    if (!refused) {
+      taken = reckoned
+      counts.observe(ctx.selectedModelId, taken, counted)
+    }
     const known = effectiveWindow(runWindow, ctx.getLearnedWindow())
     const now = ctx.transport.measureContext(msgs, known)
     const { fixedTokens, size } = sizeOf(now, msgs)
-    const { ceiling, trigger } = limitsFor(
-      compactionWindow(now.budget.known === false ? null : now.budget.tokens),
-      fixedTokens,
-      ctx
-    )
-    // What the next step is expected to add, never more than a quarter of what
-    // the conversation may take, so one big result cannot make every step
-    // compact. Of a small window that is far less than of a large one.
-    const room = Math.max(0, trigger - fixedTokens)
-    const expected = Math.min(Math.max(0, headroom ?? 0), Math.floor(room / 4))
-    if (!refused && size + expected < trigger) return null
+    const window = compactionWindow(now.budget.known === false ? null : now.budget.tokens)
+    const ratio = ctx.transport.estimateRatio?.() ?? counts.ratio(ctx.selectedModelId)
+    const { ceiling, trigger } = limitsFor(window, fixedTokens, ratio, ctx)
+    reckoned = size
+    // Asked before every request, so nothing has to be held back for what the
+    // next step may bring: that is measured before it is sent.
+    if (!refused && size < trigger) return null
     // Where the fixed part alone passes the trigger of a small window, every
     // step would be folded.
     const least = refused ? 0 : leastToSumUp(compactionPolicy.summaryMaxTokens)
@@ -132,7 +144,23 @@ export function createCompactRun(ctx: CompactRunContext) {
     // step, or that one would call for another summary.
     const target = refused
       ? Math.min(trigger, Math.floor(size * 0.6))
-      : Math.min(trigger - expected, fixedTokens + Math.floor(room / 2))
+      : fixedTokens + Math.floor(Math.max(0, trigger - fixedTokens) / 2)
+    // The model that is to go on writes the summary where it has everything in
+    // front of it. Not an external agent, which works on whatever it is asked,
+    // nor one that stands in, which may not have been given all of it.
+    const asks = ask && !isAcpProvider(ctx.selectedProvider)
+    const summaryTokens = asks
+      ? summaryTokensIn(window, compactionPolicy)
+      : compactionPolicy.summaryMaxTokens
+    const inPlace = async (plan: CompactionPlan) => {
+      const reads = fixedTokens + estimateHistoryTokens(plan.summarize)
+      // What the server took before it takes again, whatever that comes to.
+      const fits = reads <= Math.max(taken, refused ? 0 : ceiling)
+      const standsIn = () => !!ctx.transport.askedOf?.standsIn
+      if (!asks || !fits || standsIn()) return null
+      const summary = await summaryInPlace(plan, ask, summaryTokens)
+      return standsIn() ? null : summary
+    }
     ctx.setCompacting(true)
     let result: Awaited<ReturnType<typeof compactHistory>>
     try {
@@ -148,10 +176,11 @@ export function createCompactRun(ctx: CompactRunContext) {
         ],
         trigger: target,
         fixedTokens,
-        summaryMaxTokens: compactionPolicy.summaryMaxTokens,
+        summaryMaxTokens: summaryTokens,
         least,
         compact: (history, cut) =>
           compactHistory(history, {
+            inPlace,
             summarize: ctx.summarize,
             ...cut,
             reason: why,
@@ -168,6 +197,7 @@ export function createCompactRun(ctx: CompactRunContext) {
       Math.max(1000, (refused ? Math.min(ceiling, target) : ceiling) - fixedTokens)
     )
     if (!result && clipped.clippedCount === 0) return fewerTools ? msgs : null
+    reckoned = fixedTokens + estimateHistoryTokens(clipped.messages)
     // A compacted request still over the window would only be refused again:
     // end the run with the breakdown rather than resend it.
     if (refused && known != null) assertFits(ctx, clipped.messages, known)
@@ -219,10 +249,10 @@ function sizeOf(now: ContextAccounting, msgs: UIMessage[]) {
 
 /**
  * The most a request may weigh, and where compaction starts, in the tokens this
- * app counts: `actual` of the server's are fewer of them where it counts more.
+ * app counts: `actual` of the server's are fewer of them where it counts more,
+ * `ratio` for each.
  */
-function limitsFor(actual: number, fixedTokens: number, ctx: CompactRunContext) {
-  const ratio = ctx.transport.estimateRatio?.() ?? 1
+function limitsFor(actual: number, fixedTokens: number, ratio: number, ctx: CompactRunContext) {
   const window = Math.floor(actual / ratio)
   const cap = ctx.transport.replyCap?.()
   const left = actual - contextSafetyMargin(actual, ratio) - Math.ceil(fixedTokens * ratio)

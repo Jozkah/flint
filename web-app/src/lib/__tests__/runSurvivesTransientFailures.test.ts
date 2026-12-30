@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { jsonSchema, tool, type LanguageModel, type UIMessage } from 'ai'
 import {
   answers,
+  asksForSummary,
   calls,
   delta,
   drops,
@@ -20,6 +21,7 @@ import {
   sends,
   serverOf,
   settled,
+  sumsUp,
   thinks,
   unreachable,
   within,
@@ -199,7 +201,8 @@ async function run(
   }
 }
 
-const server = (...replies: Reply[]) => serverOf(replies)
+const server = (...replies: Reply[]) =>
+  serverOf(replies, (sent) => (asksForSummary(sent) ? sumsUp('what happened so far') : undefined))
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -376,7 +379,7 @@ describe('a Cowork run over a server that falters', () => {
         undefined,
       ])
       // Made to fit before it is sent: none of them had to be refused first.
-      expect(s.sent).toHaveLength(7)
+      expect(s.sent.filter((sent) => !asksForSummary(sent))).toHaveLength(7)
     })
   })
 
