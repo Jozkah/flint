@@ -43,6 +43,14 @@ export const DELEGATION_DEPTH_LIMIT = 3
 /** Times a run is steered away from a loop before the next one stops it. */
 export const MAX_LOOP_RECOVERIES = 2
 /**
+ * After so many new things done a run has got on, and what went wrong before
+ * no longer counts. A new thing is a call that worked and was not made before.
+ *
+ * One shell command in five fails where something is explored or built. Counted
+ * over a whole run, that ended every one of some hundred commands.
+ */
+export const PROGRESS = 10
+/**
  * Four adjacent tiny reads, or four reads that keep the same start and reveal
  * only a few more lines each time, is not useful pagination. Both patterns were
  * observed in real transcripts and can consume dozens of turns while rereading
@@ -278,6 +286,17 @@ function stillTelling(calls: ObservedCall[]): ObservedCall[] {
     results.set(key, call.result)
   })
   return calls.filter((call, at) => !call.folded || at > lastNew)
+}
+
+/** The calls from the last `PROGRESS` new things on, or all of them. */
+function sinceProgress(calls: ObservedCall[]): ObservedCall[] {
+  const done = new Set<string>()
+  const newAt = calls.flatMap((call, at) => {
+    if (call.failed !== false) return []
+    const before = done.size
+    return done.add(canonicalKey(call)).size > before ? [at] : []
+  })
+  return calls.slice(newAt.at(-PROGRESS) ?? 0)
 }
 
 /**
@@ -617,7 +636,9 @@ function detectLoopCore(all: ObservedCall[]): LoopVerdict {
     }
   }
 
-  const calls = stillTelling(all)
+  const recent = sinceProgress(all)
+  const telling = new Set(stillTelling(all))
+  const calls = recent.filter((call) => telling.has(call))
   const stable = stableFailureRepeat(calls)
   if (stable) return stable
 
@@ -700,10 +721,10 @@ function detectLoopCore(all: ObservedCall[]): LoopVerdict {
   }
 
   return (
-    denialBudget(all) ??
-    shellFailures(all) ??
+    denialBudget(recent) ??
+    shellFailures(recent) ??
     toolFailureStreak(calls) ??
-    noProgressCycle(all) ??
+    noProgressCycle(recent) ??
     { tripped: false }
   )
 }
@@ -723,7 +744,7 @@ function denialBudget(calls: ObservedCall[]): LoopVerdict | null {
       return {
         tripped: true,
         reason: 'denial-budget',
-        detail: `${denied} tool calls were refused in this run`,
+        detail: `${denied} tool calls were refused and little else was done`,
       }
     }
   }
@@ -768,7 +789,7 @@ function shellFailures(calls: ObservedCall[]): LoopVerdict | null {
       return {
         tripped: true,
         reason: 'shell-failure-budget',
-        detail: `${total} shell commands failed in this run`,
+        detail: `${total} shell commands failed and little else was done`,
       }
     }
 
@@ -842,10 +863,10 @@ function noProgressCycle(calls: ObservedCall[]): LoopVerdict | null {
   return null
 }
 
-/** How often a run was steered away from a loop. */
-export type LoopRecovery = { used: number }
+/** How often a run was steered away from a loop, and what it had done by then. */
+export type LoopRecovery = { used: number; done: Set<string> }
 
-export const newLoopRecovery = (): LoopRecovery => ({ used: 0 })
+export const newLoopRecovery = (): LoopRecovery => ({ used: 0, done: new Set() })
 
 /** A call the user was asked about and refused (`approvalGate.ts`). */
 const REFUSED_BY_USER = /^The user did not allow /
@@ -855,9 +876,10 @@ const REFUSED_BY_USER = /^The user did not allow /
  * being stopped. The caller starts the guard's history afresh when it does.
  *
  * Not for runaway delegation, and not when what failed last is the user saying
- * no: carrying on there only asks them again. Recoveries are not given back
- * after a quiet stretch: a loop over several calls takes many steps to be seen,
- * and would be steered for ever.
+ * no: carrying on there only asks them again. A run that got on since the last
+ * time (`PROGRESS`) has all its recoveries again. A quiet stretch is not enough:
+ * a loop over several calls takes many steps to be seen, and would be steered
+ * for ever.
  */
 export function takeLoopRecovery(
   recovery: LoopRecovery,
@@ -867,6 +889,9 @@ export function takeLoopRecovery(
   if (verdict.reason === 'recursive-delegation') return false
   const lastFailure = calls.filter((call) => call.failed).at(-1)
   if (REFUSED_BY_USER.test(lastFailure?.error ?? '')) return false
+  const before = recovery.done.size
+  for (const call of calls) if (call.failed === false) recovery.done.add(canonicalKey(call))
+  if (recovery.done.size - before >= PROGRESS) recovery.used = 0
   if (recovery.used >= MAX_LOOP_RECOVERIES) return false
   recovery.used += 1
   return true
