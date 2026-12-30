@@ -1220,6 +1220,110 @@ async fn a_folder_that_cannot_be_shared_does_not_stop_the_shell() {
     }
 }
 
+/// Seen in a real run: a dump that a program had written as administrator, in an attached
+/// folder. The access to the folder does not reach such a file. The advice was to ask for
+/// what had been given already, or that a write fails there, to a command that only read.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_file_with_permissions_of_its_own_is_explained() {
+    if jail::backend() != jail::Backend::AppContainer {
+        eprintln!("skipping: AppContainer is not available here");
+        return;
+    }
+    let sid: &str = &unique_thread("windows_own_permissions");
+    let data = unique_data_folder();
+    let df = data.to_string_lossy().to_string();
+    let repo = repo_outside_tmp("ac-own-permissions");
+    let file = repo.join("deep").join("dump one.bin");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "in the dump").unwrap();
+    std::fs::write(repo.join("beside.txt"), "beside it").unwrap();
+    let user = format!("{}\\{}", std::env::var("USERDOMAIN").unwrap(), std::env::var("USERNAME").unwrap());
+    let made = std::process::Command::new("icacls")
+        .arg(&file)
+        .args(["/inheritance:r", "/grant", "*S-1-3-4:(M)", &format!("{user}:(M)")])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    if crate::tools::appcontainer::may_share(&file) {
+        eprintln!("skipping: no file is locked for an administrator");
+        return;
+    }
+    let shown = repo.to_string_lossy().to_string();
+    let name = file.to_string_lossy().to_string();
+    std::fs::write(repo.join("read.ps1"), format!("[IO.File]::OpenRead('{name}').Length")).unwrap();
+    std::fs::write(repo.join("read.js"), format!("require('fs').readFileSync({name:?})")).unwrap();
+    let grant = direct_edit_authorize(df.clone(), sid.into(), shown.clone(), None, None).await.unwrap();
+    for grant in [None, Some(grant)] {
+        let bash = |command: String| {
+            execute_tool(
+                df.clone(), sid.into(), None, "bash".into(), json!({ "command": command }), None, None, Some(shown.clone()),
+                grant.clone(), Some(WorkspaceScope::Session), None, None, None, None, None, None,
+            )
+        };
+        for command in [
+            format!("Get-Content '{name}'"),
+            format!("& '{shown}\\read.ps1'"),
+            format!("node '{shown}\\read.js'"),
+        ] {
+            let out = bash(command.clone()).await.unwrap();
+            if out.content.contains("not recognized") {
+                eprintln!("skipping: no node here");
+                continue;
+            }
+            assert!(out.is_error && !out.content.contains("in the dump"), "{command}: {}", out.content);
+            for says in [&format!("{name} has permissions of its own"), "administrator: icacls", "host_powershell"] {
+                assert!(out.content.contains(says), "{command}: {says}: {}", out.content);
+            }
+            for wrong in ["Call request_access", "access_mode", "a write fails"] {
+                assert!(!out.content.contains(wrong), "{command}: {wrong}: {}", out.content);
+            }
+        }
+        let out = bash(format!("Get-Content '{shown}\\beside.txt'")).await.unwrap();
+        assert!(!out.is_error && out.content.contains("beside it"), "{}", out.content);
+    }
+    for dir in [&repo, &data] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// A file that was moved into a folder keeps the permissions it had. In a folder that is
+/// attached for reading, and met by a script, it stayed closed: what was said was that
+/// commands cannot write there.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_file_moved_into_a_folder_attached_for_reading_is_opened() {
+    if jail::backend() != jail::Backend::AppContainer {
+        eprintln!("skipping: AppContainer is not available here");
+        return;
+    }
+    let sid: &str = &unique_thread("windows_moved_into_read");
+    let data = unique_data_folder();
+    let df = data.to_string_lossy().to_string();
+    let repo = repo_outside_tmp("ac-moved-into-read");
+    let file = repo.join("moved one.txt");
+    std::fs::write(&file, "in the moved file").unwrap();
+    // As a file is after it was moved here from another folder.
+    let kept = std::process::Command::new("icacls").arg(&file).arg("/inheritance:d").output().unwrap();
+    assert!(kept.status.success(), "{}", String::from_utf8_lossy(&kept.stderr));
+    let shown = repo.to_string_lossy().to_string();
+    std::fs::write(repo.join("read.ps1"), format!("[IO.File]::ReadAllText('{}')", file.display())).unwrap();
+    let run = || {
+        let command = json!({ "command": format!("& '{shown}\\read.ps1'") });
+        execute_tool(
+            df.clone(), sid.into(), None, "bash".into(), command, None, None, Some(shown.clone()), None,
+            Some(WorkspaceScope::Session), None, None, None, None, None, None,
+        )
+    };
+    let out = run().await.unwrap();
+    assert!(out.is_error && out.content.contains("moved one.txt is open now"), "{}", out.content);
+    let out = run().await.unwrap();
+    assert!(!out.is_error && out.content.contains("in the moved file"), "{}", out.content);
+    for dir in [&repo, &data] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// The network flag has to survive the whole IPC -> ToolContext -> jail path.
 /// Only the closed direction is asserted: opening it would make the test
 /// depend on the host actually having connectivity.

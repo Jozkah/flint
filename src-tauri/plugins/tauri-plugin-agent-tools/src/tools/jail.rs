@@ -1666,34 +1666,61 @@ fn shell_writable(policy: &Policy, path: &Path) -> bool {
     })
 }
 
-/// Open what `text` names, a command or what one said, where the sandbox may use
-/// it and yet cannot open it ([`super::appcontainer::reopen`]). Returns the names
-/// of the files that this was needed for.
-pub(crate) fn reopen_named(policy: &Policy, start: &Path, text: &str) -> Vec<String> {
-    if backend() != Backend::AppContainer {
-        return Vec::new();
-    }
-    // An error names a path in quotes, and a console breaks it at its width.
-    let quoted = ['\'', '"', '`'].into_iter().flat_map(|quote| text.split(quote));
-    let quoted = quoted.map(|part| part.replace(['\r', '\n'], ""));
+/// What [`reopen_named`] could do.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Reopened {
+    /// The names of what was closed and is open to the shell now.
+    pub opened: Vec<String>,
+    /// What stays closed, as only an administrator may change its permissions.
+    pub locked: Option<PathBuf>,
+}
+
+/// What `text` may name, a command or what one said: its words, and what it has in
+/// quotes. An error names a path in quotes, and a console breaks it at its width:
+/// Windows PowerShell anywhere, PowerShell 7 at a blank, with a bar before what follows.
+fn names_in(text: &str) -> impl Iterator<Item = String> + '_ {
+    let quoted = ['\'', '"', '`'].into_iter().flat_map(move |quote| text.split(quote));
+    let quoted = quoted.map(|part| {
+        let mut more = part.lines().skip(1).peekable();
+        if more.peek().is_none() || !more.all(|line| line.trim_start().starts_with('|')) {
+            return part.replace(['\r', '\n'], "");
+        }
+        let lines = part.lines().map(|line| line.trim_start().trim_start_matches('|').trim());
+        lines.collect::<Vec<_>>().join(" ")
+    });
     let words = text.split_whitespace().map(|w| w.trim_matches(|c| "'\"`:,;()[]{}".contains(c)).to_string());
     let mut seen = std::collections::BTreeSet::new();
-    let mut opened = Vec::new();
-    let names = quoted
+    quoted
         .chain(words)
         .filter(|name| !name.is_empty() && name.len() < 1024 && !name.contains(['*', '?', '<', '>', '|']))
-        .filter(|name| seen.insert(name.clone()));
-    for name in names.take(300) {
+        .filter(move |name| seen.insert(name.clone()))
+}
+
+/// Open what `text` names, a command or what one said, where the sandbox may use
+/// it and yet cannot open it ([`super::appcontainer::reopen`]).
+pub(crate) fn reopen_named(policy: &Policy, start: &Path, text: &str) -> Reopened {
+    let mut done = Reopened::default();
+    if backend() != Backend::AppContainer {
+        return done;
+    }
+    for name in names_in(text).take(300) {
         let path = start.join(&name);
         if path.symlink_metadata().is_err() {
             continue;
         }
-        let roots = std::iter::once(&policy.workspace).chain(&policy.write_roots).chain(&policy.read_roots);
-        if roots.into_iter().any(|r| super::appcontainer::reopen(&policy.workspace, r, &path) == Ok(true)) {
-            opened.push(name);
+        // Not in a folder that is closed as a whole: there it would change nothing.
+        let shared = |r: &&PathBuf| !policy.unreachable_grants.contains(r) && !policy.unreachable_read_grants.contains(r);
+        let roots = std::iter::once(&policy.workspace).chain(&policy.write_roots).chain(&policy.read_roots).filter(shared);
+        for root in roots {
+            match super::appcontainer::reopen(&policy.workspace, root, &path) {
+                Ok(false) => continue,
+                Ok(true) => done.opened.push(name),
+                Err(locked) => done.locked = done.locked.or(Some(locked)),
+            }
+            break;
         }
     }
-    opened
+    done
 }
 
 /// Absolute paths a failure message names, best effort: quoted or bare tokens
@@ -3667,6 +3694,17 @@ mod tests {
         assert!(hint.ends_with(']'), "{hint}");
         let plain = failure_hint(&policy(), &FailureClass::FileAccessDenied, "").unwrap();
         assert!(!plain.contains("cache"), "{plain}");
+    }
+
+    /// Both PowerShells break a long path in an error, each in its own way.
+    #[test]
+    fn a_path_that_an_error_breaks_in_two_is_found() {
+        let five = "Exception calling \"ReadAllText\": \"Access to the path 'C:\\work\\attach-te\r\nsts\\moved one.txt' \r\nis denied.\"";
+        let seven = "     | Exception calling \"ReadAllText\": \"Access to the path\n     | 'C:\\work\\attach-tests\\moved\n     | one.txt' is denied.\"";
+        for said in [five, seven] {
+            assert!(names_in(said).any(|name| name == "C:\\work\\attach-tests\\moved one.txt"), "{:?}", names_in(said).collect::<Vec<_>>());
+        }
+        assert!(names_in("Get-Content 'a b.txt' | rg x").any(|name| name == "a b.txt"));
     }
 
     #[test]

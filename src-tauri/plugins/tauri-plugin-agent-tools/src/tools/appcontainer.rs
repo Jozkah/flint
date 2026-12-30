@@ -703,13 +703,15 @@ pub fn sddl_admits_app_packages(sddl: &str) -> bool {
 
 /// Open `path` to the container of `workspace` where it lies in `root`, one of the
 /// folders that container was given, and yet does not have the folder's
-/// permissions. `true` when that changed something.
+/// permissions. `true` when that changed something, and the file or folder in the way
+/// as the error when this user may not change it.
 ///
 /// The entry for the container reaches what is made in the folder. A file moved
 /// there from the same drive keeps the permissions of where it came from, and one
-/// linked there, as pnpm links its packages, those of its store.
+/// linked there, as pnpm links its packages, those of its store. What a program
+/// started as administrator writes there can have permissions of its own.
 #[cfg(windows)]
-pub fn reopen(workspace: &Path, root: &Path, path: &Path) -> Result<bool, String> {
+pub fn reopen(workspace: &Path, root: &Path, path: &Path) -> Result<bool, PathBuf> {
     let (Ok(root), Ok(path)) = (root.canonicalize(), path.canonicalize()) else { return Ok(false) };
     let Ok(inside) = path.strip_prefix(&root) else { return Ok(false) };
     // Closed on purpose: Git's own files and the project's agent settings.
@@ -720,12 +722,12 @@ pub fn reopen(workspace: &Path, root: &Path, path: &Path) -> Result<bool, String
     if inside.as_os_str().is_empty() || inside.components().any(closed) {
         return Ok(false);
     }
-    let sid = win::derive_sid(&moniker(workspace))?;
+    let Ok(sid) = win::derive_sid(&moniker(workspace)) else { return Ok(false) };
     win::reopen(&root, inside, &sid)
 }
 
 #[cfg(not(windows))]
-pub fn reopen(_workspace: &Path, _root: &Path, _path: &Path) -> Result<bool, String> {
+pub fn reopen(_workspace: &Path, _root: &Path, _path: &Path) -> Result<bool, PathBuf> {
     Ok(false)
 }
 
@@ -2077,20 +2079,21 @@ mod win {
 
     /// See [`super::reopen`]. From the root down, as a folder on the way may have
     /// been moved as well.
-    pub(super) fn reopen(root: &Path, inside: &Path, sid: &ContainerSid) -> Result<bool, String> {
+    pub(super) fn reopen(root: &Path, inside: &Path, sid: &ContainerSid) -> Result<bool, PathBuf> {
         let mut changed = false;
         let mut path = root.to_path_buf();
         for part in inside {
             path.push(part);
-            if names_sid(&path, sid.0)? {
+            let closed = |_| path.clone();
+            if names_sid(&path, sid.0).map_err(closed)? {
                 continue;
             }
             if link_count(&path) > 1 {
                 let packages = path.ancestors().take_while(|a| *a != root).find(|a| a.ends_with(r"node_modules\.pnpm"));
-                return open_linked(packages.unwrap_or(&path)).map(|opened| changed || opened > 0);
+                return open_linked(packages.unwrap_or(&path)).map(|opened| changed || opened > 0).map_err(closed);
             }
-            inherit_again(&path)?;
-            changed |= names_sid(&path, sid.0)?;
+            inherit_again(&path).map_err(closed)?;
+            changed |= names_sid(&path, sid.0).map_err(closed)?;
         }
         Ok(changed)
     }
