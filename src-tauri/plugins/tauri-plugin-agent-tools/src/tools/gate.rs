@@ -1887,6 +1887,25 @@ mod tests {
         }
         assert_eq!(simple("local_http", json!({"url": "http://localhost:5173/"})), ask);
         assert_eq!(simple("local_http", json!({})), Decision::Allow);
+        // What a run that nobody watches is not offered (NEEDS_A_PERSON) can
+        // indeed do nothing without an answer.
+        for (tool, args) in [
+            ("browser", json!({"action": "open", "url": "http://localhost:5173/"})),
+            ("clipboard", json!({"action": "read"})),
+            ("computer", json!({"action": "screenshot"})),
+            ("host_action", json!({"action": "kill_process", "pid": 4321})),
+            ("host_build", json!({"program": "npm", "args": ["install"]})),
+            ("host_powershell", json!({"script": "Get-Date"})),
+            ("host_ssh", json!({"host": "box", "command": "uptime"})),
+            ("host_wsl", json!({"command": "uname"})),
+            ("local_http", json!({"url": "http://localhost:5173/"})),
+            ("memory_write", json!({"name": "a", "content": "b"})),
+            ("open_path", json!({"path": "docs/a.pdf"})),
+            ("skill_write", json!({"name": "a", "content": "b"})),
+        ] {
+            assert!(crate::tools::NEEDS_A_PERSON.contains(&tool), "{tool}");
+            assert_eq!(simple(tool, args), ask, "{tool}");
+        }
         // An allow rule shipped in a repository settings file does not switch
         // the prompt off (they are in always_asks).
         let allow_all = ToolPermissions::new(

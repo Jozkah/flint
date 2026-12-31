@@ -1112,6 +1112,27 @@ pub fn is_desktop_only_tool(name: &str) -> bool {
     matches!(name, "open_in_browser" | "list_plugins") || is_image_tool(name) || is_studio_tool(name) || is_browser_tool(name)
 }
 
+/// Tools the gate asks a person about on every call that does something, whatever
+/// the mode and the rules say. Where nobody can answer they only cost a refused
+/// call. `browser` is one because a page has to be opened first.
+pub const NEEDS_A_PERSON: &[&str] = &[
+    "browser",
+    "clipboard",
+    "computer",
+    "host_action",
+    "host_build",
+    "host_powershell",
+    "host_ssh",
+    "host_wsl",
+    "local_http",
+    "memory_write",
+    "open_path",
+    "skill_write",
+];
+
+/// Tools that start a Chromium-based browser from this computer.
+pub const NEEDS_A_BROWSER: &[&str] = &["browser", "screenshot"];
+
 /// Tools the desktop answers itself (a prompt, or a store only the app can
 /// read). Auto-allowed by the gate like the workspace tools.
 pub fn is_host_tool(name: &str) -> bool {
