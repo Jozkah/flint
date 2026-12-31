@@ -3874,13 +3874,9 @@ fn a_window_derived_budget_follows_the_model_and_a_pinned_one_does_not() {
     let mut t = test_app();
     let app = &mut t.app;
     app.max_session_tokens_pinned = false;
-    app.model = "claude-sonnet-4-6".into();
+    app.model = "gemini-4-carbon".into();
     app.refresh_context_window();
-    if app.context_window_source
-        != crate::core::cli::model_capabilities::ContextWindowSource::Fallback
-    {
-        assert_eq!(app.max_session_tokens, app.context_window);
-    }
+    assert_eq!((app.context_window, app.max_session_tokens), (1_000_000, 1_000_000));
     app.model = "no-such-model-anywhere".into();
     app.refresh_context_window();
     assert_eq!(app.max_session_tokens, crate::core::cli::DEFAULT_MAX_SESSION_TOKENS);
