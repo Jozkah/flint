@@ -3717,6 +3717,23 @@ async fn bash_cr_progress_is_collapsed_not_truncated() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// One line longer than the window loses its front, and no newline goes with
+/// it. The model was handed the end of it as if it were everything.
+#[cfg(unix)]
+#[tokio::test]
+async fn bash_a_cut_in_one_long_line_is_said() {
+    let root = unique_root();
+    let run = |command: &'static str| {
+        let root = root.clone();
+        async move { execute_builtin(lookup("bash").unwrap(), &json!({ "command": command }), &root).await }
+    };
+    let out = run("head -c 300000 /dev/zero | tr '\\0' x").await;
+    assert!(out.contains("output truncated at") && out.contains("of 300000 bytes"), "{}", &out[out.len() - 200..]);
+    let whole = run("head -c 3000 /dev/zero | tr '\\0' x").await;
+    assert!(!whole.contains("truncated"), "{whole}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn bash_output_overflow_spills_to_readable_temp_file() {
     let root = unique_root();
