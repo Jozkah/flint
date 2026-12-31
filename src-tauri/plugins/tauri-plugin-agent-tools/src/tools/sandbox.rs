@@ -668,7 +668,7 @@ fn scan_hidden(project_root: &Path, command: &str, kept_shell: bool, deadline: O
         return Some(true);
     }
     let glob_names_jan = |root: &Path, token: &str| expanded.is_none() && glob_names_jan(root, token);
-    let command = &without_patterns(command);
+    let command = &without_patterns(&if kept_shell { command.into() } else { without_script_signs(command) });
     let checked = std::cell::Cell::new(0usize);
     let late = || {
         checked.set(checked.get() + 1);
@@ -736,6 +736,38 @@ fn without_patterns(command: &str) -> String {
         }
     }
     out
+}
+
+/// `command` with the signs of a wildcard in a script blanked out, where the line
+/// is `python3 - <<'PY'` or the like. No shell expands anything in there, and
+/// `"([^"]*)".*?(\d+)ms` in a script that reads a log was refused as if it meant
+/// the agent's folder. A name that is written out in the script still counts.
+///
+/// Only where nothing before the script could make it anything else: plain words,
+/// no quotes, no other here-document, and the interpreter by its bare name.
+fn without_script_signs(command: &str) -> std::borrow::Cow<'_, str> {
+    static SCRIPT: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"\A(?:[\w./-]+(?: +[\w./-]+)*(?: *&& *| *; *| *\n))*",
+            r"(?:python3?|node)(?: +-[uIBE])*(?: +-)? *<<(?:'(\w+)'|\x22(\w+)\x22)[\w ./|&>-]*\n",
+        ))
+        .ok()
+    });
+    let whole = std::borrow::Cow::Borrowed(command);
+    let Some(opening) = SCRIPT.as_ref().and_then(|script| script.captures(command)) else { return whole };
+    let (Some(line), Some(tag)) = (opening.get(0), opening.get(1).or(opening.get(2))) else { return whole };
+    if line.as_str().split(|c: char| !c.is_alphanumeric()).any(|word| matches!(word, "alias" | "source" | "eval" | "function")) {
+        return whole;
+    }
+    let mut end = line.end();
+    for text in command[line.end()..].split_inclusive('\n') {
+        if text.trim_end_matches('\n') == tag.as_str() {
+            let script = command[line.end()..end].replace(['*', '?', '['], "x");
+            return format!("{}{script}{}", line.as_str(), &command[end..]).into();
+        }
+        end += text.len();
+    }
+    whole
 }
 
 /// True iff a shell command references a hidden path.
@@ -1559,6 +1591,38 @@ mod tests {
     }
 
     /// A scan that runs out of time answers "cannot say", never "clean".
+    #[test]
+    fn a_pattern_in_a_script_is_no_wildcard() {
+        let root = unique_root();
+        let touches = |command: &str| command_touches_hidden_jan_path(&root, command);
+        // The user asked which path in a log is slowest.
+        let script = "import re\np = re.compile(r'\"\\S+ (\\S+) [^\"]*\".*?(\\d+)ms$')\nprint(p)";
+        for opening in ["python3 - <<'PY'", "python3 <<'PY'", "cd src && python3 -u - <<\"PY\" | head -5", "ls; node - <<'PY'"] {
+            assert!(!touches(&format!("{opening}\n{script}\nPY")), "{opening}");
+            // What is written out in the script counts, and so does what follows it.
+            assert!(touches(&format!("{opening}\nopen('.jan/agent/agent.toml')\nPY")), "{opening}");
+            assert!(touches(&format!("{opening}\n{script}\nPY\ncat .j*")), "{opening}");
+        }
+        // The shell reads these itself, or something else may.
+        for command in [
+            "python3 - <<PY\nx .j*\nPY",
+            "bash <<'PY'\ncat .j*\nPY",
+            "cat <<'A'\npython3 - <<'PY'\nA\ncat .j*\nPY",
+            "python3() { sh; }; python3 - <<'PY'\ncat .j*\nPY",
+            "alias python3 sh; python3 - <<'PY'\ncat .j*\nPY",
+            "./python3 - <<'PY'\ncat .j*\nPY",
+            "PATH=. python3 - <<'PY'\ncat .j*\nPY",
+            "python3 run.py <<'PY'\ncat .j*\nPY",
+            "echo 'x' ; python3 - <<'PY'\ncat .j*\nPY",
+            "python3 - <<'PY'\ncat .j*",
+        ] {
+            assert!(touches(command), "{command}");
+        }
+        // Nor in a shell that is kept: what `python3` is there, an earlier line may have changed.
+        assert_eq!(scan_hidden(&root, &format!("python3 - <<'PY'\n{script}\nPY"), true, None), Some(true));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_scan_past_its_deadline_cannot_say() {
         let root = unique_root();
