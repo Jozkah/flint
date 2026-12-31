@@ -2473,6 +2473,14 @@ mod tests {
             )
         };
         assert_eq!(judge(json!({"command": "{}", "job_id": "bash-0", "action": "cancel"})), Decision::Allow);
+        // Sent empty it was refused as unreadable, and the model could not look
+        // at the server it had started.
+        for empty in ["", "  "] {
+            assert_eq!(judge(json!({"command": empty, "job_id": "bash-0", "action": "status"})), Decision::Allow);
+            assert_eq!(judge(json!({"command": empty, "action": "list"})), Decision::Allow);
+            let nothing = judge(json!({"command": empty}));
+            assert!(matches!(nothing, Decision::HardDeny(DenyReason::Resource)), "{nothing:?}");
+        }
         for asked in [
             json!({"command": "{}"}),
             json!({"command": "{}", "job_id": " "}),

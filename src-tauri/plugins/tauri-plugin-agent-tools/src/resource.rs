@@ -424,7 +424,14 @@ impl Resource {
         // turned legitimate calls (a `bash` job poll, a `web_search` query)
         // into denials.
         if tool_name == "bash" {
-            match args.get("command") {
+            // A model that asks about a job often sends `"command": ""` with it.
+            // That names no command, just as leaving it out does; refused, the
+            // model had no way left to see what the server it started was doing.
+            let given = args.get("command").filter(|command| {
+                let empty = command.as_str().is_some_and(|line| line.trim().is_empty());
+                !(empty && crate::tools::handlers::manages_a_job(args))
+            });
+            match given {
                 Some(serde_json::Value::String(line)) if !line.trim().is_empty() => {
                     // One resource per command the line runs, not one for the
                     // line (Jozkah/jan#227): deny, ask and the destructive-git
