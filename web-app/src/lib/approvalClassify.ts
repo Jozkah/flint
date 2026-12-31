@@ -3,6 +3,7 @@
 
 import { destructiveCommandReason } from '@/lib/destructiveCommand'
 import { GIT_TOOL_NAME, planGitTool } from '@/lib/gitTool'
+import { shellTexts } from '@/lib/shellTexts'
 
 export function bashDestructiveReason(
   toolName: string,
@@ -10,8 +11,6 @@ export function bashDestructiveReason(
   context: { workspaceLabel?: string; workspaceRoots?: readonly string[] } | undefined
 ): string | null {
   if (toolName !== 'bash') return null
-  const command = (input as { command?: unknown } | undefined)?.command
-  if (typeof command !== 'string') return null
   const label = context?.workspaceLabel
   const roots =
     context?.workspaceRoots ??
@@ -19,7 +18,11 @@ export function bashDestructiveReason(
       ? [label]
       : [])
   // The shell runs in the sandbox or not at all.
-  return destructiveCommandReason(command, roots, { confined: true })
+  for (const text of shellTexts(input)) {
+    const reason = destructiveCommandReason(text, roots, { confined: true })
+    if (reason) return reason
+  }
+  return null
 }
 
 /** Calls that cannot safely be inferred from a generic tool approval. */

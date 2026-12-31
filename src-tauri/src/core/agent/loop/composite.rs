@@ -3019,7 +3019,7 @@ impl CompositeToolInvoker {
     ) -> Gated {
         use tauri_plugin_agent_tools::tools::{
             gate::{resolve_decision, with_secret_flag, Decision, PromptKind},
-            handlers::secret_findings,
+            handlers::{secret_findings, shell_texts, written_input},
             Capability,
         };
         // Plan mode: mutation-capable builtins (Write/Exec) are hard-denied
@@ -3075,9 +3075,13 @@ impl CompositeToolInvoker {
         // blocked class of action (force push, `curl | bash`, editing the
         // agent's own config, ...) is refused before the auto-approval turns
         // the prompt into a silent yes. Off by default -> `block_reason` is
-        // `None` and nothing here changes.
+        // `None` and nothing here changes. Text for a running job raises no
+        // prompt of its own, so it is looked at here all the same.
+        let sends_text = name == "bash" && written_input(args).is_some();
         if self.auto_approve {
-            if let Decision::Prompt(PromptKind::Write | PromptKind::Exec) = decision {
+            if matches!(decision, Decision::Prompt(PromptKind::Write | PromptKind::Exec))
+                || (sends_text && decision == Decision::Allow)
+            {
                 if let Some(block) =
                     self.auto_mode.block_reason(name, tool.capability, args)
                 {
@@ -3106,9 +3110,10 @@ impl CompositeToolInvoker {
         // is the same access by another route: always put to the person, and
         // refused where nobody can be asked, auto-approval or not.
         let names_denied_path = (name == "bash" && !self.bypass)
-            .then(|| args.get("command").and_then(|v| v.as_str()))
+            .then(|| shell_texts(args))
+            .into_iter()
             .flatten()
-            .and_then(|c| {
+            .find_map(|c| {
                 tauri_plugin_agent_tools::tools::command_guards::denied_path_named(
                     &self.permissions,
                     c,
@@ -3117,24 +3122,23 @@ impl CompositeToolInvoker {
                 )
             });
         let git_destructive = git_destructive.or(names_denied_path);
-        let destructive = git_destructive.filter(|_| !self.bypass).or_else(|| (name == "bash" && !self.bypass)
-            .then(|| args.get("command").and_then(|v| v.as_str()))
-            .flatten()
-            .and_then(|c| {
-                // Inside the project or the run's own scratch directory is
-                // ordinary work; both are resolved and canonicalised, so an
-                // absolute path into either is not asked about.
-                crate::core::agent::destructive::forced_prompt_reason(
-                    c,
-                    &crate::core::agent::destructive::Scope::new([
-                        &self.project_root,
-                        &self.scratch_root,
-                    ])
-                    .confined(
-                        self.sandbox && tauri_plugin_agent_tools::tools::jail::backend().enforces(),
-                    ),
-                )
-            }));
+        let destructive = git_destructive.filter(|_| !self.bypass).or_else(|| {
+            use crate::core::agent::destructive::{destructive_reason_in, forced_prompt_reason, Scope};
+            if name != "bash" || self.bypass {
+                return None;
+            }
+            // Inside the project or the run's own scratch directory is
+            // ordinary work; both are resolved and canonicalised, so an
+            // absolute path into either is not asked about.
+            let scope = Scope::new([&self.project_root, &self.scratch_root])
+                .confined(self.sandbox && tauri_plugin_agent_tools::tools::jail::backend().enforces());
+            args.get("command")
+                .and_then(|v| v.as_str())
+                .and_then(|c| forced_prompt_reason(c, &scope))
+                // Text for a running job is asked about for what it destroys, not
+                // for hiding what it runs: `2 * 3` does in a shell, not in a REPL.
+                .or_else(|| written_input(args).and_then(|text| destructive_reason_in(text, &scope)))
+        });
         // `[auto_mode] judge`: a second model looks at a call that is about
         // to be put to the person or waved through by auto-approval. It can
         // refuse the call; "ask", an error, a timeout or no judge at all
@@ -3142,7 +3146,7 @@ impl CompositeToolInvoker {
         // (reads, explicit allows) or denies never reach it.
         if self.judge.is_some()
             && (matches!(decision, Decision::Prompt(_))
-                || (matches!(decision, Decision::Allow) && destructive.is_some()))
+                || (matches!(decision, Decision::Allow) && (destructive.is_some() || sends_text)))
         {
             if let crate::core::agent::auto_mode::GateOutcome::Deny(block) =
                 self.consult_judge(name, args).await
@@ -3650,9 +3654,8 @@ impl CompositeToolInvoker {
             }
         } else {
             matches!(tool.capability, Capability::Exec)
-                .then(|| args.get("command").and_then(|v| v.as_str()))
+                .then(|| crate::core::agent::approval_flow::shown_command(args))
                 .flatten()
-                .map(String::from)
         }
     }
 

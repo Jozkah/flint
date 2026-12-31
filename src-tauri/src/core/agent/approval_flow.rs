@@ -157,12 +157,26 @@ pub(crate) enum Settled {
     Refuse(String),
 }
 
+/// What an exec call runs, as the person who is asked sees it: its command, and
+/// the text it sends to a running job. Both where both are there, since which of
+/// them is used depends on whether the job is still known.
+pub(crate) fn shown_command(args: &Value) -> Option<String> {
+    let command = args.get("command").and_then(|v| v.as_str());
+    let Some(text) = tauri_plugin_agent_tools::tools::handlers::written_input(args) else {
+        return command.map(String::from);
+    };
+    let job = args.get("job_id").and_then(|v| v.as_str()).unwrap_or("?");
+    let sent = format!("Text for job {job}: {text}");
+    Some(match command.filter(|c| !c.trim().is_empty()) {
+        Some(command) => format!("{command}\n{sent}"),
+        None => sent,
+    })
+}
+
 /// A line naming what a call does, for the deferred-approvals listing.
 pub(crate) fn call_summary(tool: &str, path_args: &[&str], args: &Value) -> String {
-    let named = args
-        .get("command")
-        .and_then(|v| v.as_str())
-        .or_else(|| path_args.iter().find_map(|k| args.get(*k).and_then(|v| v.as_str())));
+    let named = shown_command(args)
+        .or_else(|| path_args.iter().find_map(|k| args.get(*k).and_then(|v| v.as_str()).map(String::from)));
     match named {
         Some(text) => format!("{tool}: {text}"),
         None => tool.to_string(),

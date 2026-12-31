@@ -468,6 +468,17 @@ describe('dispatchCoworkTool', () => {
     expect(executeAgentTool).toHaveBeenCalled()
   })
 
+  it('asks about text for a job though a read-only line stands beside it', async () => {
+    const onApprove = vi.fn(async () => false)
+    const out = await dispatchCoworkTool(
+      call('bash', { action: 'write', job_id: 'bash-0', command: 'ls', input: 'npm install\n' }),
+      ctx({ mode: 'ask', onApprove })
+    )
+    expect(onApprove).toHaveBeenCalled()
+    expect(out.isError).toBe(true)
+    expect(executeAgentTool).not.toHaveBeenCalled()
+  })
+
   it('still asks about a shell line that is not plainly read-only', async () => {
     const onApprove = vi.fn(async () => false)
     const out = await dispatchCoworkTool(
@@ -1467,6 +1478,27 @@ describe('dispatchCoworkTool: destructive commands and auto-approve limit', () =
     expect(forced.reason).toMatch(/rm -rf/)
     expect(out.isError).toBe(true)
     expect(executeAgentTool).not.toHaveBeenCalled()
+  })
+
+  it('asks before destructive text is sent to a running job, and not before an answer', async () => {
+    const onApprove = vi.fn(async () => false)
+    const send = (input: string) =>
+      dispatchCoworkTool(
+        call('bash', { action: 'write', job_id: 'bash-0', command: 'ls', input }),
+        ctx({ sessionId: 'typed', mode: 'auto', onApprove })
+      )
+    expect((await send('y\n')).isError).not.toBe(true)
+    expect(onApprove).not.toHaveBeenCalled()
+    expect(executeAgentTool).toHaveBeenCalledTimes(1)
+
+    expect((await send('rm -rf ~/\n')).isError).toBe(true)
+    const forced = (onApprove.mock.calls[0] as unknown[])[5] as {
+      alwaysAsk: boolean
+      reason: string
+    }
+    expect(forced.alwaysAsk).toBe(true)
+    expect(forced.reason).toMatch(/rm -rf/)
+    expect(executeAgentTool).toHaveBeenCalledTimes(1)
   })
 
   it('runs a destructive command without an approval prompt in bypass mode', async () => {

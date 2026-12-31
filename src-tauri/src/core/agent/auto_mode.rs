@@ -143,8 +143,8 @@ impl AutoModePolicy {
         }
         let block = match capability {
             Capability::Exec => {
-                let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
-                return self.exec_block(command);
+                return tauri_plugin_agent_tools::tools::handlers::shell_texts(args)
+                    .find_map(|text| self.exec_block(text));
             }
             Capability::Write => {
                 classify_write(write_path(args))

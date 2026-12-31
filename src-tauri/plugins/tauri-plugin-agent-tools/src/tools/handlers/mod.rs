@@ -61,6 +61,7 @@ pub use bash::working_folder;
 pub use bash::rebase_relative_paths;
 pub use bash::bash_result_failed;
 pub use bash::strip_ansi;
+pub use bash::{shell_texts, written_input};
 
 const MAX_BYTES: usize = 64 * 1024;
 const MAX_LINES: usize = 2000;
@@ -547,7 +548,7 @@ pub(crate) async fn execute_text(
         "bash" => {
             // A tree-changing git command while another live session shares
             // this folder is held, same as the `git` tool.
-            if let Some(command) = arg_str(args, "command") {
+            for command in shell_texts(args) {
                 if let Some(held) =
                     crate::shared_folder::tools::guard_command(ctx, command, ctx.project_root)
                 {
