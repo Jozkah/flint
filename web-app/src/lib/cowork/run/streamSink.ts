@@ -48,7 +48,7 @@ export function createStreamSink(ctx: StreamSinkContext) {
   }
   const sink: StreamSink = {
     onOutput: (chars) => ctx.decodeClock.tick(chars),
-    onThinking: () => ctx.setThinking(true),
+    onThinking: ctx.setThinking,
     onText: (delta) => {
       ctx.setThinking(false)
       const last = rs.runTurns[rs.runTurns.length - 1]

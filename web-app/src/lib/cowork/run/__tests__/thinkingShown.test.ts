@@ -73,9 +73,18 @@ describe('a model that thinks before it answers', () => {
     expect(lines).toEqual(['Thinking hard…', 'Writing…'])
   })
 
-  it('is not said to think any more when its run has ended', async () => {
-    await linesOf([{ type: 'reasoning-delta', id: 'r1', delta: 'Hm.' }])
-    expect(shown()).toBe(true)
+  // While its calls run nothing more comes from the model.
+  it('is not said to think any more when its reply has ended with a thought', async () => {
+    const lines = await linesOf([
+      { type: 'tool-input-start', toolCallId: 'c1', toolName: 'bash' },
+      { type: 'reasoning-delta', id: 'r1', delta: 'That may take a while.' },
+    ])
+    expect(lines).toEqual(['Still running bash…', 'Still running bash…'])
+    expect(shown()).toBe(false)
+  })
+
+  it('is not said to think any more when its run has ended', () => {
+    useCoworkRun.getState().setThinking('s', true)
     useCoworkRun.getState().finishRun('s', 'r')
     expect(shown()).toBe(false)
   })

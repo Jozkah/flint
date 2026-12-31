@@ -116,10 +116,10 @@ export function runStatus(
   thinking = false
 ): RunStatus | null {
   if (!running) return null
-  if (thinking) return thinkingStatus()
   const say = (key: string, tool: string) =>
     t ? t(key, { tool }) : ENGLISH[key](tool)
   const last = turns.at(-1)
+  if (thinking && !(last?.role === 'tool' && last.status !== 'done')) return thinkingStatus()
   if (!last || last.role === 'user') return modelWaitStatus()
   if (last.role === 'tool') {
     if (last.status !== 'done') {

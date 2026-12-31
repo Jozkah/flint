@@ -50,6 +50,12 @@ describe('runStatus', () => {
     expect(at([user, a], 600_000)).toBe('Thinking hard…')
   })
 
+  it('names the tool that runs, whatever the model thought last', () => {
+    const tool: CoworkTurn = { role: 'tool', content: '', name: 'bash', status: 'running', callId: 'c9' }
+    expect(runStatus(true, [user, tool], undefined, true)).toMatchObject({ phase: 'tool', callId: 'c9' })
+    expect(runStatus(true, [user, { ...tool, status: 'done' }], undefined, true)?.phase).toBe('thinking')
+  })
+
   it('writes once the answer text streams', () => {
     const a: CoworkTurn = { role: 'assistant', content: '<think>x</think>Here is' }
     expect(at([user, a])).toBe('Writing…')
