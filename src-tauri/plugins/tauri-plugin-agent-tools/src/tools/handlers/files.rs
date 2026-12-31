@@ -582,7 +582,34 @@ pub(super) async fn ls(
     if entry_limited {
         joined.push_str(&format!("\n[truncated: {limit} entry limit]"));
     }
-    cap_output(&joined, usize::MAX, MAX_BYTES, "\n[truncated: 64KB limit]")
+    let total = if entry_limited { String::new() } else { how_many(names.len(), "entries") };
+    cap_output(&joined, usize::MAX, MAX_BYTES, "\n[truncated: 64KB limit]") + &total
+}
+
+/// The line under a long list that says how many it holds. Asked how many
+/// requests failed, a model counted 16 lines by eye and said 17. A few are
+/// counted at a glance.
+fn how_many(count: usize, what: &str) -> String {
+    if count > 10 {
+        format!("\n\n[{count} {what}]")
+    } else {
+        String::new()
+    }
+}
+
+/// `listing` without the line of [`how_many`], for a script that takes every
+/// line of it for a name.
+pub fn without_count(listing: &str) -> &str {
+    match listing.rsplit_once("\n\n[") {
+        Some((list, note))
+            if note.starts_with(|c: char| c.is_ascii_digit())
+                && note.ends_with(']')
+                && [" files]", " entries]", " matching lines"].iter().any(|what| note.contains(what)) =>
+        {
+            list
+        }
+        _ => listing,
+    }
 }
 
 pub(super) async fn write(
@@ -863,6 +890,7 @@ pub(super) async fn find(
         };
         let mut matches: Vec<String> = Vec::new();
         let mut stopped = false;
+        let mut more = false;
         for entry in WalkBuilder::new(&base)
             .hidden(false)
             .require_git(false)
@@ -887,10 +915,12 @@ pub(super) async fn find(
             }
             let rel = rel_to(&base, entry.path());
             if pat.matches_with(&rel, opts) {
-                matches.push(rel);
+                // One past the limit is enough to say that there are more.
                 if matches.len() >= limit {
+                    more = true;
                     break;
                 }
+                matches.push(rel);
             }
         }
         let out = if matches.is_empty() {
@@ -900,10 +930,14 @@ pub(super) async fn find(
             // match limit can still be megabytes of tool result.
             cap_output(&matches.join("\n"), usize::MAX, MAX_BYTES, "\n[truncated: 64KB limit]")
         };
-        if stopped {
+        if more && out.ends_with("[truncated: 64KB limit]") {
+            format!("{out}\n\n[More than {limit} files match. Narrow the pattern or path]")
+        } else if more {
+            format!("{out}\n\n[Showing the first {limit} files; there are more. Narrow the pattern or path, or raise `limit`]")
+        } else if stopped {
             format!("{out}\n\n[search stopped early (time budget or cancelled); narrow the path or pattern to search the rest]")
         } else {
-            out
+            out + &how_many(matches.len(), "files")
         }
     })
     .await;
@@ -1143,7 +1177,12 @@ pub(super) async fn grep(
                 ));
             }
             body.push_str(&skipped_note);
-            cap_output(&body, usize::MAX, MAX_BYTES, "\n[truncated: 64KB limit]")
+            let total = match groups.len() {
+                _ if truncated || stopped => String::new(),
+                1 => how_many(count, "matching lines"),
+                files => how_many(count, &format!("matching lines in {files} files")),
+            };
+            cap_output(&body, usize::MAX, MAX_BYTES, "\n[truncated: 64KB limit]") + &total
         }
     })
     .await;

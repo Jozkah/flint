@@ -9528,6 +9528,28 @@ async fn a_script_reads_and_lists_in_one_call() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A script takes every line of a list for a name.
+#[tokio::test]
+async fn a_script_goes_through_a_long_list() {
+    let root = code_root("long");
+    for i in 0..12 {
+        std::fs::write(root.join(format!("{i}.rs")), "x").unwrap();
+    }
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut invoker = build_invoker_for(
+        root.clone(),
+        tx,
+        PermissionRegistry::default(),
+        ToolPermissions::allow_all(),
+        tauri_plugin_agent_tools::subject::Subject::MainAgent,
+    );
+    invoker.code_mode = true;
+    let script = "let n = 0; for f in find(\"*.rs\").split(\"\\n\") { read(f); n += 1; } `read ${n} files`";
+    let out = invoker.invoke(&[code_call("c1", script)]).await.expect("dispatch");
+    assert!(out[0].content.contains("read 12 files"), "{}", out[0].content);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn a_script_cannot_write_or_run_commands_even_with_everything_allowed() {
     let root = code_root("nowrite");
