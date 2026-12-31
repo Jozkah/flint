@@ -121,14 +121,18 @@ pub(super) use outcome::*;
 pub(crate) use policy::{build_bash_policy, AnchoredRoots, BashPolicy};
 use shell::*;
 
+/// Whether a `bash` call names a job, or wants the list of them.
+pub(crate) fn manages_a_job(args: &serde_json::Value) -> bool {
+    arg_str(args, "job_id").is_some_and(|id| !id.trim().is_empty())
+        || arg_str(args, "action").map(str::trim) == Some("list")
+}
+
 /// The command of a `bash` call, empty when it has none. Models that manage a
 /// job write `{}` into the field all the same; beside a job_id, or the wish for
 /// a list, such a filler is no command and is never run as one.
 pub(crate) fn command_of(args: &serde_json::Value) -> &str {
     let command = arg_str(args, "command").unwrap_or("");
-    let manages = arg_str(args, "job_id").is_some_and(|id| !id.trim().is_empty())
-        || arg_str(args, "action").map(str::trim) == Some("list");
-    if manages && matches!(command.trim(), "{}" | "[]" | "()" | "null" | "none" | "None" | "\"\"" | "''" | "-") {
+    if manages_a_job(args) && matches!(command.trim(), "{}" | "[]" | "()" | "null" | "none" | "None" | "\"\"" | "''" | "-") {
         return "";
     }
     command
