@@ -302,6 +302,8 @@ export function runChatToolLoop(
   // since streaming has already ended and isSessionBusy's tools-array read isn't reactive.
   useAppState.getState().setThreadBusy(threadId, true)
 
+  const chosenAt = chatRunOf(threadId)?.askedAt
+
   // Tools run one at a time below, so the rest are genuinely queued.
   useToolCallRuntime
     .getState()
@@ -569,7 +571,7 @@ export function runChatToolLoop(
               signal,
               // The browser tools ask the user themselves, and the question
               // has to sit under this call's card to be answerable there.
-              ...browserCallOptions(toolName, toolCall.toolCallId),
+              ...browserCallOptions(toolName, toolCall.toolCallId, chosenAt),
               // The host tools ask too, and their question has to carry
               // this call's id to appear under its card.
               ...hostCallOptions(toolName, toolCall.toolCallId),

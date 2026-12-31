@@ -127,8 +127,7 @@
     "blockedBanner": "Ce site peut bloquer l'intégration. Ouvrez-le dans votre navigateur ou détachez-le.",
     "interceptSetting": "Ouvrir les liens dans un aperçu intégré",
     "interceptSettingDesc": "Lorsque cette option est activée, un clic sur un lien web l'ouvre dans un panneau d'aperçu plutôt que dans votre navigateur.",
-    "pipDrag": "Déplacer la fenêtre d'aperçu",
-    "pipResize": "Redimensionner la fenêtre d'aperçu"
+    "pipDrag": "Déplacer la fenêtre d'aperçu"
   },
   "assistants": "Assistants",
   "hardware": "Matériel",
@@ -2425,13 +2424,11 @@
   },
   "browserToolMirror": {
     "title": "Navigateur de l’agent",
-    "note": "Vue en lecture seule du navigateur temporaire propre à l’agent. L’aperçu de Flint n’est pas utilisé.",
     "lastAction": "Dernière action : {{action}}",
     "screenshotAlt": "La page dans le navigateur de l’agent",
     "live": "Live",
     "idle": "Idle",
     "hide": "Masquer le navigateur de l’agent",
-    "tabs": "Onglets du navigateur de l’agent",
     "waiting": "En attente de la première image de la page…"
   },
   "browserVerify": {

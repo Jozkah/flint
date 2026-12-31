@@ -25,6 +25,11 @@ export type ChatRunIdentity = {
   /** Steps taken so far, which is what numbers the invocations. */
   steps: number
   /**
+   * When the turn's latest request went out. What the model chose in its reply
+   * was for the world as it was told of it then.
+   */
+  askedAt: number
+  /**
    * The last request asked for tools, so the turn is not over: the tools run
    * here and their results go back in another request. Chat's tool calls
    * happen between requests, so without this a turn with one tool call would
@@ -58,7 +63,13 @@ export function beginChatRun(
   details: { model?: string } = {}
 ): ChatRunIdentity {
   const run = unique(`chat:${threadId}`)
-  const identity: ChatRunIdentity = { run, invocation: '', steps: 0, awaitingTools: false }
+  const identity: ChatRunIdentity = {
+    run,
+    invocation: '',
+    steps: 0,
+    askedAt: Date.now(),
+    awaitingTools: false,
+  }
   runs.set(threadId, identity)
   void recordEvents([
     {
@@ -86,6 +97,7 @@ export function continueOrBeginChatRun(
   const open = runs.get(threadId)
   if (open?.awaitingTools) {
     open.awaitingTools = false
+    open.askedAt = Date.now()
     return open
   }
   if (open) endChatRun(threadId, 'done')

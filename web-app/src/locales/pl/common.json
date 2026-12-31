@@ -128,8 +128,7 @@
     "blockedBanner": "Ta witryna może blokować osadzanie. Otwórz ją w przeglądarce lub wysuń do okna.",
     "interceptSetting": "Otwieraj linki w podglądzie w aplikacji",
     "interceptSettingDesc": "Gdy włączone, kliknięcie linku internetowego otwiera go w panelu podglądu zamiast w przeglądarce.",
-    "pipDrag": "Przesuń okno podglądu",
-    "pipResize": "Zmień rozmiar okna podglądu"
+    "pipDrag": "Przesuń okno podglądu"
   },
   "assistants": "Asystenci",
   "hardware": "Sprzęt",
@@ -2482,13 +2481,11 @@
   },
   "browserToolMirror": {
     "title": "Przeglądarka agenta",
-    "note": "Widok tylko do odczytu tymczasowej przeglądarki agenta. Podgląd Flint nie jest używany.",
     "lastAction": "Ostatnia czynność: {{action}}",
     "screenshotAlt": "Strona w przeglądarce agenta",
     "live": "Live",
     "idle": "Idle",
     "hide": "Ukryj przeglądarkę agenta",
-    "tabs": "Karty przeglądarki agenta",
     "waiting": "Oczekiwanie na pierwszy obraz strony…"
   },
   "browserVerify": {

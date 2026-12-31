@@ -76,6 +76,7 @@ export function hasBlockingOverlay(
 
 export class NativeWebPreviewController {
   private created = false
+  private creating: Promise<void> | null = null
   private shown = false
   private lastBounds: PhysicalBounds | null = null
   private pendingBounds: PhysicalBounds | null = null
@@ -102,8 +103,22 @@ export class NativeWebPreviewController {
     return this.created
   }
 
-  /** Create (or reuse) the native view. Rejects if the platform cannot. */
-  async create(url: string, bounds: PhysicalBounds): Promise<void> {
+  get isCreating() {
+    return this.creating !== null
+  }
+
+  /**
+   * Create (or reuse) the native view. Rejects if the platform cannot. Asked
+   * again meanwhile, it is the one view that is waited for.
+   */
+  create(url: string, bounds: PhysicalBounds): Promise<void> {
+    this.creating ??= this.build(url, bounds).finally(() => {
+      this.creating = null
+    })
+    return this.creating
+  }
+
+  private async build(url: string, bounds: PhysicalBounds): Promise<void> {
     await this.invoke('web_preview_create', { id: this.id, url, bounds })
     if (this.disposed) {
       this.fire('web_preview_close', { id: this.id })

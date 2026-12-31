@@ -1051,6 +1051,11 @@ pub const BUILTIN_TOOLS: &[BuiltinTool] = &[
         capability: Capability::Read,
         path_args: &[],
     },
+    BuiltinTool {
+        name: "browser_tabs",
+        capability: Capability::Read,
+        path_args: &[],
+    },
 ];
 
 /// The browser-pane tools (`core/browser_agent` on the desktop).
@@ -1064,6 +1069,7 @@ pub const BROWSER_TOOL_NAMES: &[&str] = &[
     "browser_type",
     "browser_press",
     "browser_select",
+    "browser_tabs",
 ];
 
 pub fn is_browser_tool(name: &str) -> bool {
@@ -1229,13 +1235,13 @@ mod tests {
         // + host_powershell, a script outside the sandbox, asked every time.
         // + host_package, host_wsl, host_ssh and notify_user.
         // + git, the host's git and gh with per-call classification.
-        // + the 9 browser-pane tools, which only the desktop can run.
+        // + the 10 browser-pane tools, which only the desktop can run.
         // + browser, the interactive confined browser.
         // + ocr, text out of an image or PDF with the OS engine.
         // + apply_patch, a multi-file patch gated path by path.
         // + studio_list_generations, studio_generate_image and studio_open_in_editor, which the desktop answers itself.
         // + git_read, the local reads of `git` for roles that may change nothing.
-        assert_eq!(BUILTIN_TOOLS.len(), 63);
+        assert_eq!(BUILTIN_TOOLS.len(), 64);
     }
 
     /// `Read` is what lets a read-only role hold it, so the handler has to
@@ -1269,7 +1275,7 @@ mod tests {
 
     #[test]
     fn browser_tools_are_registered_read_only_host_tools() {
-        assert_eq!(BROWSER_TOOL_NAMES.len(), 9);
+        assert_eq!(BROWSER_TOOL_NAMES.len(), 10);
         for name in BROWSER_TOOL_NAMES {
             let t = lookup(name).expect("registered");
             assert_eq!(t.capability, Capability::Read, "{name}");

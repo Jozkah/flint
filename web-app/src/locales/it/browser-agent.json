@@ -73,10 +73,35 @@
     "screenshot": "Screenshot del pannello browser"
   },
   "pane": {
-    "driving": "L'assistente sta usando questo browser",
     "takeOver": "Prendi il controllo",
-    "paused": "Assistente in pausa",
     "handBack": "Restituisci",
     "blocked": "Una pagina è stata bloccata: {{reason}}"
+  },
+  "window": {
+    "tabs": "Schede",
+    "newTab": "Nuova scheda",
+    "closeTab": "Chiudi {{title}}",
+    "address": "Indirizzo",
+    "addressHint": "Inserisci un indirizzo",
+    "more": "Altro",
+    "control": "Chi ha il controllo",
+    "flintHas": "Flint ha il controllo",
+    "youHave": "Hai il controllo",
+    "waiting": "Flint è in attesa",
+    "takeOverFirst": "Prendi il controllo per usare il browser",
+    "enlarge": "Ingrandisci",
+    "shrink": "Torna alle dimensioni normali",
+    "keysHint": "I tasti vanno alla pagina. Premi F6 per uscirne.",
+    "pageSays": "La pagina dice",
+    "answer": "La tua risposta",
+    "ok": "OK",
+    "choose": "Scegli un'opzione",
+    "notAddress": "Questo non è un indirizzo web.",
+    "outside": "Questo browser apre solo pagine di {{allowed}}.",
+    "unreachable": "A quell'indirizzo non risponde nulla.",
+    "tooManyTabs": "Possono essere aperte al massimo {{most}} schede. Prima chiudine una.",
+    "download": "I download sono disattivati in questo browser.",
+    "ended": "Questo browser è chiuso.",
+    "failed": "Il browser non l'ha fatto. Riprova."
   }
 }

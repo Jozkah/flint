@@ -2,17 +2,18 @@ import { useEffect } from 'react'
 import { invokeCommand } from '@/lib/backend'
 import { create } from 'zustand'
 import { BROWSER_TOOL_EVENT } from '@/lib/browserTool'
+import type { BrowserPrompt, BrowserRefusal } from '@/lib/browserTakeover'
 import { useWebPreviewSettings } from '@/hooks/useWebPreviewSettings'
 
 /**
- * A read-only mirror of what the agent's `browser` tool is doing.
+ * A mirror of what the agent's `browser` tool is doing.
  *
  * The agent drives a separate, throwaway, confined browser. This store only
- * ever holds what the backend *reports* about it -- address, title, the last
- * action, and a small picture -- and the panel that shows it renders that
- * picture. Nothing here loads the page, scripts any webview, or reaches the
- * agent's browser, so the user can watch without the page getting anywhere
- * near Flint's own preview or profile.
+ * ever holds what the backend *reports* about it -- address, title, tabs, who
+ * has control, the last action, and a picture -- and the panel that shows it
+ * renders that picture. Nothing here loads the page or scripts any webview, so
+ * the page gets nowhere near Flint's own preview or profile. What a user who
+ * took over does in the panel goes the other way (lib/browserTakeover.ts).
  */
 
 export type BrowserToolTab = { id: string; title: string; active: boolean }
@@ -25,15 +26,33 @@ export type BrowserToolTab = { id: string; title: string; active: boolean }
 export type BrowserToolActivity = {
   sessionId: string
   runId: string
-  kind: 'open' | 'action' | 'screenshot' | 'frame' | 'closed'
+  kind: 'open' | 'action' | 'screenshot' | 'frame' | 'state' | 'closed'
   action: string
   url: string
   title: string
   screenshot: string | null
   tabs?: BrowserToolTab[]
+  state?: BrowserToolWindow
+}
+
+/** The window around the page (`browser::session::WindowState`). */
+export type BrowserToolWindow = {
+  control: 'flint' | 'user'
+  /** Flint waits for the user to hand the browser back. */
+  waiting: boolean
+  tabs: BrowserToolTab[]
+  /** Where the tab in front is; empty for a blank one. */
+  address: string
+  canBack: boolean
+  canForward: boolean
+  loading: boolean
+  prompt: BrowserPrompt | null
+  refused: { seq: number; why: BrowserRefusal } | null
 }
 
 export type BrowserToolView = {
+  /** The run whose browser it is: what the backend knows it by. */
+  runId: string
   url: string
   title: string
   action: string
@@ -42,6 +61,8 @@ export type BrowserToolView = {
   updatedAt: number
   /** When the live view last delivered a frame; 0 before the first. */
   frameAt: number
+  /** Missing until the backend has said it. */
+  window?: BrowserToolWindow
 }
 
 /** How long after its last frame or action the view still reads as live. */
@@ -61,6 +82,25 @@ function cleanTabs(raw: unknown): BrowserToolTab[] {
       return { id: clip(o.id, 12), title: clip(o.title, 80), active: o.active === true }
     })
     .filter((t) => t.id)
+}
+
+/** The longest address the backend sends. */
+const MAX_ADDRESS = 2048
+
+function cleanWindow(raw: unknown): BrowserToolWindow | null {
+  if (!raw || typeof raw !== 'object') return null
+  const w = raw as Partial<BrowserToolWindow>
+  return {
+    control: w.control === 'user' ? 'user' : 'flint',
+    waiting: w.waiting === true,
+    tabs: cleanTabs(w.tabs),
+    address: clip(w.address, MAX_ADDRESS),
+    canBack: w.canBack === true,
+    canForward: w.canForward === true,
+    loading: w.loading === true,
+    prompt: w.prompt ?? null,
+    refused: w.refused ?? null,
+  }
 }
 
 /** The backend caps the picture at about 300 KiB of JPEG; refuse more here too. */
@@ -90,7 +130,11 @@ const defaultListen: ListenFn = async (event, handler) => {
 
 type Deps = {
   listen?: ListenFn
-  watch?: (watching: boolean) => Promise<unknown>
+  /**
+   * Told the conversations whose browser this window shows; answers with those
+   * that have one open.
+   */
+  watch?: (sessions: string[]) => Promise<string[]>
   /** Whether the user has the in-app preview on. */
   enabled?: () => boolean
   now?: () => number
@@ -108,19 +152,19 @@ type MirrorState = {
    */
   attach: (deps?: Deps) => Promise<() => void>
   /**
-   * Tell the backend a panel is showing the agent's browser, so it takes the
-   * small pictures the panel displays. Counted: several panels may ask, and
-   * the backend is told to stop only when the last one lets go. Returns the
-   * release function. A no-op when the in-app preview is off.
+   * Tell the backend a panel is showing the agent's browser of a conversation, so
+   * it takes the pictures the panel displays, and does not remind the user of a
+   * browser they are looking at. Counted: several panels may show the same one.
+   * Returns the release function. A no-op when the in-app preview is off.
    */
-  watch: (deps?: Pick<Deps, 'watch' | 'enabled'>) => () => void
+  watch: (sessionId: string, deps?: Pick<Deps, 'watch' | 'enabled'>) => () => void
 }
 
-const defaultWatch = (watching: boolean) =>
-  invokeCommand('browser_tool_watch', { watching })
+const defaultWatch = (sessions: string[]) =>
+  invokeCommand<string[]>('browser_tool_watch', { sessions })
 
-/** Panels currently showing the agent's browser. */
-let watchers = 0
+/** The conversations whose browser a panel shows now, once for each panel. */
+let shown: string[] = []
 
 export const useBrowserToolMirror = create<MirrorState>()((set, get) => ({
   byId: {},
@@ -144,6 +188,35 @@ export const useBrowserToolMirror = create<MirrorState>()((set, get) => ({
       })
       return
     }
+    const runId = clip(a.runId, 200)
+    if (a.kind === 'state') {
+      // Can come before the first action is done: the browser is there, and blank.
+      const window = cleanWindow(a.state)
+      if (!window) return
+      set((s) => {
+        const prev = s.byId[id]
+        // Another run's browser of the same conversation: its picture is not this one's.
+        const same = prev?.runId === runId
+        return {
+          byId: {
+            ...s.byId,
+            [id]: {
+              url: '',
+              title: '',
+              action: '',
+              screenshot: null,
+              tabs: [],
+              updatedAt: now,
+              frameAt: 0,
+              ...(same ? prev : {}),
+              runId,
+              window,
+            },
+          },
+        }
+      })
+      return
+    }
     set((s) => {
       const prev = s.byId[id]
       const shot = safeShot(a.screenshot)
@@ -151,6 +224,7 @@ export const useBrowserToolMirror = create<MirrorState>()((set, get) => ({
         byId: {
           ...s.byId,
           [id]: {
+            runId,
             url: clip(a.url, 300) || prev?.url || '',
             title: clip(a.title, 200) || prev?.title || '',
             action: clip(a.action, 200),
@@ -159,6 +233,7 @@ export const useBrowserToolMirror = create<MirrorState>()((set, get) => ({
             tabs: Array.isArray(a.tabs) ? cleanTabs(a.tabs) : (prev?.tabs ?? []).length > 1 && a.kind !== 'open' ? prev.tabs : [],
             updatedAt: now,
             frameAt: prev?.frameAt ?? 0,
+            window: prev?.runId === runId ? prev.window : undefined,
           },
         },
       }
@@ -185,20 +260,33 @@ export const useBrowserToolMirror = create<MirrorState>()((set, get) => ({
     }
     return () => unlisten?.()
   },
-  watch: (deps = {}) => {
+  watch: (sessionId, deps = {}) => {
     const enabled = deps.enabled ?? (() => useWebPreviewSettings.getState().interceptLinks)
     if (!enabled()) return () => undefined
     const tell = deps.watch ?? defaultWatch
-    const send = (on: boolean) =>
+    const change = (next: string[]) => {
+      const [before, now] = [new Set(shown), new Set(next)]
+      shown = next
+      if (before.size === now.size && [...now].every((id) => before.has(id))) return
+      const asked = Date.now()
       void Promise.resolve()
-        .then(() => tell(on))
+        .then(() => tell([...now]))
+        .then((open) => {
+          // A browser that was closed while no panel was there to hear of it.
+          if (now.size === 0 || !Array.isArray(open)) return
+          for (const [id, view] of Object.entries(get().byId)) {
+            if (!open.includes(id) && view.updatedAt < asked) get().clear(id)
+          }
+        })
         .catch(() => undefined)
-    if (watchers++ === 0) send(true)
+    }
+    change([...shown, sessionId])
     let released = false
     return () => {
       if (released) return
       released = true
-      if (--watchers === 0) send(false)
+      const at = shown.indexOf(sessionId)
+      change(shown.filter((_, i) => i !== at))
     }
   },
 }))
@@ -223,9 +311,9 @@ export function useBrowserToolMirrorListening(): void {
 }
 
 /**
- * While `showing`, ask the backend for the pictures and the live view a panel
- * shows. Counted across panels (see `watch`); nothing runs when nothing shows.
+ * Ask the backend for the pictures and the live view of a conversation's browser
+ * while a panel shows it (see `watch`); nothing runs when nothing shows.
  */
-export function useBrowserToolWatching(showing: boolean): void {
-  useEffect(() => (showing ? useBrowserToolMirror.getState().watch() : undefined), [showing])
+export function useBrowserToolWatching(sessionId: string | null | undefined): void {
+  useEffect(() => (sessionId ? useBrowserToolMirror.getState().watch(sessionId) : undefined), [sessionId])
 }

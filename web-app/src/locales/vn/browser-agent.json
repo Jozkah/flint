@@ -73,10 +73,35 @@
     "screenshot": "Ảnh chụp màn hình của khung trình duyệt"
   },
   "pane": {
-    "driving": "Trợ lý đang dùng trình duyệt này",
     "takeOver": "Tiếp quản",
-    "paused": "Trợ lý đã tạm dừng",
     "handBack": "Trả lại",
     "blocked": "Một trang đã bị chặn: {{reason}}"
+  },
+  "window": {
+    "tabs": "Các tab",
+    "newTab": "Tab mới",
+    "closeTab": "Đóng {{title}}",
+    "address": "Địa chỉ",
+    "addressHint": "Nhập địa chỉ",
+    "more": "Thêm",
+    "control": "Ai đang điều khiển",
+    "flintHas": "Flint đang điều khiển",
+    "youHave": "Bạn đang điều khiển",
+    "waiting": "Flint đang chờ",
+    "takeOverFirst": "Hãy tiếp quản để dùng trình duyệt",
+    "enlarge": "Phóng to",
+    "shrink": "Trở lại kích thước thường",
+    "keysHint": "Phím bấm được gửi đến trang. Nhấn F6 để rời khỏi trang.",
+    "pageSays": "Thông báo của trang",
+    "answer": "Câu trả lời của bạn",
+    "ok": "OK",
+    "choose": "Chọn một mục",
+    "notAddress": "Đó không phải là địa chỉ web.",
+    "outside": "Trình duyệt này chỉ mở các trang từ {{allowed}}.",
+    "unreachable": "Không có phản hồi từ địa chỉ đó.",
+    "tooManyTabs": "Chỉ mở được tối đa {{most}} tab. Hãy đóng bớt một tab trước.",
+    "download": "Trình duyệt này không cho tải xuống.",
+    "ended": "Trình duyệt này đã đóng.",
+    "failed": "Trình duyệt chưa làm được việc đó. Hãy thử lại."
   }
 }

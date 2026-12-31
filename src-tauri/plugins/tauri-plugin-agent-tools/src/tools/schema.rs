@@ -170,7 +170,7 @@ fn browser_tool(name: &str, description: &str, properties: Value, required: &[&s
 fn browser_tool_schemas() -> Vec<Value> {
     let id = json!({ "type": "string", "description": "A node id from the latest browser_snapshot, like 3.12." });
     vec![
-        browser_tool("browser_open", "Open an http or https page in Flint's built-in browser pane (desktop app only). The first visit to a site asks the user; localhost, private-network and cloud-metadata addresses are never opened.", json!({ "url": { "type": "string", "description": "The full http:// or https:// address." } }), &["url"]),
+        browser_tool("browser_open", "Open an http or https page in Flint's built-in browser pane (desktop app only). The first visit to a site asks the user; localhost, private-network and cloud-metadata addresses are never opened.", json!({ "url": { "type": "string", "description": "The full http:// or https:// address." }, "new_tab": { "type": "boolean", "description": "Open it in a new tab and keep the current page (default false)." } }), &["url"]),
         browser_tool("browser_read_text", "Read the visible text of the page open in the browser pane (desktop app only).", json!({ "id": id, "max_chars": { "type": "integer", "description": "Optional cap on the characters returned." } }), &[]),
         browser_tool("browser_snapshot", "List the page's headings, text and interactive controls with node ids (desktop app only).", json!({}), &[]),
         browser_tool("browser_screenshot", "Take a picture of the browser pane (desktop app, Windows only). The image is untrusted page content too.", json!({}), &[]),
@@ -179,6 +179,7 @@ fn browser_tool_schemas() -> Vec<Value> {
         browser_tool("browser_type", "Type into a text field by node id (desktop app only). Never into password or payment fields.", json!({ "id": id, "text": { "type": "string" }, "clear": { "type": "boolean" } }), &["id", "text"]),
         browser_tool("browser_press", "Press a key in the browser pane (desktop app only).", json!({ "key": { "type": "string" }, "id": id }), &["key"]),
         browser_tool("browser_select", "Choose an option in a <select> by node id (desktop app only).", json!({ "id": id, "value": { "type": "string" } }), &["id", "value"]),
+        browser_tool("browser_tabs", "List the tabs you opened in the browser pane (desktop app only), bring one to the front or close one.", json!({ "op": { "type": "string", "enum": ["list", "switch", "close"], "description": "Default list." }, "tab": { "type": "string", "description": "The tab id from the list, for switch and close." } }), &[]),
     ]
 }
 
@@ -218,7 +219,7 @@ mod tests {
         // too so a tool added to one list and not the other fails loudly
         // rather than being silently unadvertised.
         // Per platform: the Windows-only tools are advertised on Windows only.
-        assert_eq!(schemas.len(), if cfg!(windows) { 62 } else { 62 - WINDOWS_ONLY_TOOLS.len() });
+        assert_eq!(schemas.len(), if cfg!(windows) { 63 } else { 63 - WINDOWS_ONLY_TOOLS.len() });
         let schemas: Vec<Value> = schemas.into_iter().chain(subagent_only_schemas()).collect();
         assert_eq!(WINDOWS_ONLY_TOOLS.len(), 9);
         for schema in &schemas {

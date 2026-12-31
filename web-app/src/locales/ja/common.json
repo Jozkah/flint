@@ -126,8 +126,7 @@
     "blockedBanner": "このサイトは埋め込みをブロックしている可能性があります。ブラウザーで開くか、ウィンドウに切り離してください。",
     "interceptSetting": "リンクをアプリ内プレビューで開く",
     "interceptSettingDesc": "オンにすると、Web リンクをクリックしたときにブラウザーではなくプレビューパネルで開きます。",
-    "pipDrag": "プレビューウィンドウを移動",
-    "pipResize": "プレビューウィンドウのサイズを変更"
+    "pipDrag": "プレビューウィンドウを移動"
   },
   "assistants": "アシスタント",
   "hardware": "ハードウェア",
@@ -2386,13 +2385,11 @@
   },
   "browserToolMirror": {
     "title": "エージェントブラウザー",
-    "note": "エージェント専用の一時的なブラウザーの読み取り専用ビューです。Flint のプレビューは使用されません。",
     "lastAction": "最後の操作:{{action}}",
     "screenshotAlt": "エージェントのブラウザー内のページ",
     "live": "Live",
     "idle": "Idle",
     "hide": "エージェントブラウザーを非表示",
-    "tabs": "エージェントブラウザーのタブ",
     "waiting": "ページの最初の画像を待機中…"
   },
   "browserVerify": {

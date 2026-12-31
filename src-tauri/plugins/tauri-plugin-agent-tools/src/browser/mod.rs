@@ -15,6 +15,7 @@
 //! - `outline`: the model-facing page snapshot (refs, caps).
 //! - `download`: the opt-in, confined saving of one download.
 //! - `session`: the long-lived per-run session the `browser` tool drives.
+//! - `takeover`: the user driving that session by hand while the agent waits.
 
 pub mod cdp;
 pub mod confine;
@@ -25,6 +26,10 @@ pub mod keys;
 pub mod launch;
 pub mod outline;
 pub mod session;
+pub mod takeover;
+pub mod typed;
 
 #[cfg(test)]
 mod session_tests;
+#[cfg(test)]
+mod takeover_tests;

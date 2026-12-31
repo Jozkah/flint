@@ -73,10 +73,35 @@
     "screenshot": "浏览器窗格的截图"
   },
   "pane": {
-    "driving": "助手正在使用此浏览器",
     "takeOver": "接管",
-    "paused": "助手已暂停",
     "handBack": "交还",
     "blocked": "页面已被阻止：{{reason}}"
+  },
+  "window": {
+    "tabs": "标签页",
+    "newTab": "新标签页",
+    "closeTab": "关闭 {{title}}",
+    "address": "地址",
+    "addressHint": "输入地址",
+    "more": "更多",
+    "control": "控制权",
+    "flintHas": "Flint 正在控制",
+    "youHave": "你正在控制",
+    "waiting": "Flint 正在等待",
+    "takeOverFirst": "接管后即可使用浏览器",
+    "enlarge": "放大",
+    "shrink": "恢复正常大小",
+    "keysHint": "按键会传给页面。按 F6 离开页面。",
+    "pageSays": "页面提示",
+    "answer": "你的回答",
+    "ok": "确定",
+    "choose": "选择一个选项",
+    "notAddress": "这不是网址。",
+    "outside": "此浏览器只能打开 {{allowed}} 的页面。",
+    "unreachable": "该地址没有响应。",
+    "tooManyTabs": "最多可打开 {{most}} 个标签页。请先关闭一个。",
+    "download": "此浏览器不能下载文件。",
+    "ended": "此浏览器已关闭。",
+    "failed": "浏览器没有完成此操作。请重试。"
   }
 }

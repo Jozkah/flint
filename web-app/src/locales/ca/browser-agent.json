@@ -73,10 +73,35 @@
     "screenshot": "Captura del tauler del navegador"
   },
   "pane": {
-    "driving": "L'assistent està usant aquest navegador",
     "takeOver": "Pren el control",
-    "paused": "Assistent en pausa",
     "handBack": "Retorna el control",
     "blocked": "S'ha bloquejat una pàgina: {{reason}}"
+  },
+  "window": {
+    "tabs": "Pestanyes",
+    "newTab": "Pestanya nova",
+    "closeTab": "Tanca {{title}}",
+    "address": "Adreça",
+    "addressHint": "Introdueix una adreça",
+    "more": "Més",
+    "control": "Qui té el control",
+    "flintHas": "Flint té el control",
+    "youHave": "Tens el control",
+    "waiting": "Flint espera",
+    "takeOverFirst": "Pren el control per usar el navegador",
+    "enlarge": "Amplia",
+    "shrink": "Torna a la mida normal",
+    "keysHint": "Les tecles van a la pàgina. Prem F6 per sortir-ne.",
+    "pageSays": "La pàgina diu",
+    "answer": "La teva resposta",
+    "ok": "D'acord",
+    "choose": "Tria una opció",
+    "notAddress": "Això no és una adreça web.",
+    "outside": "Aquest navegador només obre pàgines de {{allowed}}.",
+    "unreachable": "En aquesta adreça no respon res.",
+    "tooManyTabs": "Hi pot haver com a màxim {{most}} pestanyes obertes. Tanca'n una primer.",
+    "download": "Les baixades estan desactivades en aquest navegador.",
+    "ended": "Aquest navegador està tancat.",
+    "failed": "El navegador no ho ha fet. Torna-ho a provar."
   }
 }

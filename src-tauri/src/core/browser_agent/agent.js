@@ -63,6 +63,76 @@
       );
     }
 
+    // What the user typed while they had control is not part of anything this
+    // script reports: such a field is only said to be filled in. The host says
+    // when that was (`hands`); the watch that every document and frame here
+    // starts with knows what was typed when (`typed_watch.js` of the plugin).
+    var FILLED = '(filled in by the user)';
+    var HANDS = ARGS.hands || [];
+
+    function watchOf(el) {
+      var view = (el.ownerDocument || document).defaultView;
+      return view && view[KEY + '_typed'];
+    }
+
+    function theirs(el) {
+      var watch = watchOf(el);
+      return !!watch && watch.theirs(el, HANDS);
+    }
+
+    /**
+     * What the user typed is not to be read on a picture: dots over it. A frame of
+     * another site cannot be asked whether they typed there, so it is not seen.
+     */
+    function conceal(root) {
+      root.querySelectorAll('*').forEach(function (el) {
+        if (el.shadowRoot) conceal(el.shadowRoot);
+        if (['IFRAME', 'FRAME', 'OBJECT', 'EMBED'].indexOf(el.tagName) === -1) return;
+        var doc = null;
+        try {
+          doc = el.contentDocument;
+        } catch (e) {}
+        if (doc) {
+          conceal(doc);
+          return;
+        }
+        var was = el.style.getPropertyValue('visibility');
+        var how = el.style.getPropertyPriority('visibility');
+        el.style.setProperty('visibility', 'hidden', 'important');
+        S.undo.push(function () {
+          if (was) el.style.setProperty('visibility', was, how);
+          else el.style.removeProperty('visibility');
+        });
+      });
+      var watch = root.defaultView && root.defaultView[KEY + '_typed'];
+      if (watch && watch.dots(true, HANDS)) S.undo.push(function () { watch.dots(false, []); });
+    }
+
+    /** For the time of a picture (`on`), and as it was afterwards. */
+    function dots() {
+      (S.undo || []).forEach(function (undo) {
+        undo();
+      });
+      S.undo = [];
+      if (ARGS.on) conceal(document);
+      // `drawn` says when the page shows it.
+      S.drawn = S.undo.length === 0;
+      if (!S.drawn) {
+        window.requestAnimationFrame(function () {
+          window.requestAnimationFrame(function () {
+            S.drawn = true;
+          });
+        });
+      }
+      return { ok: true, drawn: S.drawn };
+    }
+
+    /** `text`, the text of `el`, without what the user wrote into an editor. */
+    function textOf(el, text) {
+      var watch = watchOf(el);
+      return watch ? watch.textOf(el, HANDS, FILLED, text) : text;
+    }
+
     function labelOf(el) {
       var v = el.getAttribute && el.getAttribute('aria-label');
       if (v) return clip(v, 100);
@@ -72,7 +142,7 @@
           .split(/\s+/)
           .map(function (id) {
             var n = document.getElementById(id);
-            return n ? n.textContent : '';
+            return n ? textOf(n, n.textContent) : '';
           })
           .join(' ');
         if (t.trim()) return clip(t, 100);
@@ -81,7 +151,7 @@
         return clip(
           Array.prototype.map
             .call(el.labels, function (l) {
-              return l.textContent;
+              return textOf(l, l.textContent);
             })
             .join(' '),
           100
@@ -99,7 +169,7 @@
         var nm = el.getAttribute('name');
         if (nm) return clip(nm, 100);
       }
-      var text = clip(el.textContent, 100);
+      var text = theirs(el) ? '' : clip(textOf(el, el.textContent), 100);
       if (text) return text;
       var title = el.getAttribute && el.getAttribute('title');
       if (title) return clip(title, 100);
@@ -591,7 +661,8 @@
     }
 
     function snapshot() {
-      S.gen += 1;
+      // The host counts, so an id from one tab never fits an element of another.
+      S.gen = ARGS.gen || S.gen + 1;
       S.map = new Map();
       var lines = [];
       var chars = 0;
@@ -609,6 +680,11 @@
         return true;
       }
 
+      /** Something the user wrote in place. It can be plain text again by now. */
+      function wroteIn(el) {
+        return !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && theirs(el) && !!(el.textContent || '').trim();
+      }
+
       function describe(el, role) {
         var parts = [];
         var name = labelOf(el);
@@ -618,7 +694,14 @@
         if (tag === 'A') {
           var href = el.getAttribute('href') || '';
           try {
-            href = new URL(href, document.baseURI).href;
+            var to = new URL(href, document.baseURI);
+            // The user was here: a link within the page repeats its address,
+            // and what they typed can be in that.
+            if (ARGS.short) {
+              to.search = '';
+              if (/[?=&]/.test(to.hash)) to.hash = '';
+            }
+            href = to.href;
           } catch (e) {}
           parts.push('href=' + clip(href, 200));
         }
@@ -631,6 +714,8 @@
             if (sensitiveField(el)) {
               if (el.value) parts.push('value=••• (hidden)');
               parts.push('(sensitive field: the agent cannot type here)');
+            } else if (el.value && theirs(el)) {
+              parts.push('value=' + FILLED);
             } else if (el.value) {
               parts.push('value="' + clip(el.value, 80).replace(/"/g, "'") + '"');
             }
@@ -638,8 +723,10 @@
         }
         if (tag === 'TEXTAREA') {
           if (sensitiveField(el)) parts.push('(sensitive field: the agent cannot type here)');
+          else if (el.value && theirs(el)) parts.push('value=' + FILLED);
           else if (el.value) parts.push('value="' + clip(el.value, 80).replace(/"/g, "'") + '"');
         }
+        if (wroteIn(el)) parts.push('value=' + FILLED);
         if (tag === 'SELECT') {
           var opts = [];
           for (var i = 0; i < el.options.length && i < 20; i++) {
@@ -664,12 +751,13 @@
         if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'HEAD' || tag === 'SVG' || tag === 'svg') return;
         if (!visible(node)) return;
 
-        var role = roleOf(node);
+        var wrote = wroteIn(node);
+        var role = wrote && node.isContentEditable ? 'textbox' : roleOf(node);
         var childDepth = depth;
         var heading = false;
 
-        if (/^H[1-6]$/.test(tag) || role === 'heading') {
-          var ht = clip(node.textContent, 160);
+        if (role !== 'textbox' && (/^H[1-6]$/.test(tag) || role === 'heading')) {
+          var ht = clip(textOf(node, node.textContent), 160);
           heading = true;
           if (ht) push(depth, 'heading level ' + (tag.charAt(1) || '2') + ' "' + ht.replace(/"/g, "'") + '"');
           // Links inside headings are still reachable.
@@ -684,6 +772,9 @@
             return;
           }
           // A control's text is its name; do not repeat it as children.
+          return;
+        } else if (wrote) {
+          push(depth, 'text "' + FILLED + '"');
           return;
         } else if (STRUCTURE[tag]) {
           var sr = STRUCTURE[tag];
@@ -795,6 +886,7 @@
       pointerSequence(el, 'rest', pointerOpts());
       el.focus();
       var append = ARGS.clear === false;
+      var old = watchOf(el) ? watchOf(el).before(el, HANDS) : '';
       if (tag === 'INPUT' || tag === 'TEXTAREA') {
         var proto = tag === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
         var setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
@@ -808,6 +900,7 @@
           el.dispatchEvent(new Event('input', { bubbles: true }));
         }
       }
+      if (!append && watchOf(el)) watchOf(el).wroteOver(el, old, text);
       return { ok: true, typed: text.length, field: labelOf(el), url: location.href };
     }
 
@@ -893,7 +986,7 @@
         if (r.err) return r.err;
         root = r.el;
       }
-      var text = root ? root.innerText || root.textContent || '' : '';
+      var text = root ? textOf(root, root.innerText || root.textContent || '') : '';
       var max = ARGS.max || 40000;
       return {
         ok: true,
@@ -927,6 +1020,10 @@
         return scrollInfo();
       case 'pointer':
         return pointerControl();
+      case 'dots':
+        return dots();
+      case 'drawn':
+        return { ok: true, drawn: S.drawn !== false };
       default:
         return fail('bad_op', 'Unknown operation ' + OP);
     }

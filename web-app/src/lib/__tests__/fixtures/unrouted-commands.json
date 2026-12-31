@@ -907,6 +907,19 @@
     "web-app/src/containers/WebPreviewHost.tsx (via stopBrowserAgent)",
     "web-app/src/hooks/useBrowserAgentPane.ts"
   ],
+  "browser_agent_tabs": [
+    "web-app/src/hooks/useBrowserAgentPane.ts"
+  ],
+  "browser_agent_wait": [
+    "web-app/src/containers/WebPreviewHost.tsx (via applyAnswer)",
+    "web-app/src/lib/browserAgent.ts"
+  ],
+  "browser_tool_act": [
+    "web-app/src/containers/AgentBrowserWindow.tsx (via actInAgentBrowser)",
+    "web-app/src/containers/browser/AgentPagePicture.tsx (via actInAgentBrowser)",
+    "web-app/src/containers/browser/AgentPagePrompt.tsx (via actInAgentBrowser)",
+    "web-app/src/lib/browserTakeover.ts"
+  ],
   "browser_tool_close": [
     "web-app/src/containers/ThreadConversation.tsx (via closeBrowserSession)",
     "web-app/src/lib/agentTools.ts (via closeBrowserSession)",
@@ -916,8 +929,20 @@
     "web-app/src/lib/cowork/run/runRequest.ts (via closeBrowserSession)",
     "web-app/src/lib/cowork/run/settleRun.ts (via closeBrowserSession)"
   ],
+  "browser_tool_control": [
+    "web-app/src/containers/AgentBrowserWindow.tsx (via controlAgentBrowser)",
+    "web-app/src/lib/browserTakeover.ts"
+  ],
   "browser_tool_describe": [
     "web-app/src/lib/agentTools.ts (via describeBrowserCall)",
+    "web-app/src/lib/browserTool.ts"
+  ],
+  "browser_tool_input": [
+    "web-app/src/containers/browser/AgentPagePicture.tsx (via sendAgentBrowserInput)",
+    "web-app/src/lib/browserTakeover.ts"
+  ],
+  "browser_tool_turn": [
+    "web-app/src/lib/agentTools.ts (via awaitBrowserTurn)",
     "web-app/src/lib/browserTool.ts"
   ],
   "browser_tool_watch": [

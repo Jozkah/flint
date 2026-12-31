@@ -73,10 +73,35 @@
     "screenshot": "Tarayıcı panelinin ekran görüntüsü"
   },
   "pane": {
-    "driving": "Asistan bu tarayıcıyı kullanıyor",
     "takeOver": "Devral",
-    "paused": "Asistan duraklatıldı",
     "handBack": "Geri ver",
     "blocked": "Bir sayfa engellendi: {{reason}}"
+  },
+  "window": {
+    "tabs": "Sekmeler",
+    "newTab": "Yeni sekme",
+    "closeTab": "{{title}} sekmesini kapat",
+    "address": "Adres",
+    "addressHint": "Bir adres girin",
+    "more": "Daha fazla",
+    "control": "Kontrol kimde",
+    "flintHas": "Kontrol Flint'te",
+    "youHave": "Kontrol sizde",
+    "waiting": "Flint bekliyor",
+    "takeOverFirst": "Tarayıcıyı kullanmak için devralın",
+    "enlarge": "Büyüt",
+    "shrink": "Normal boyuta dön",
+    "keysHint": "Tuşlar sayfaya gider. Çıkmak için F6'ya basın.",
+    "pageSays": "Sayfanın mesajı",
+    "answer": "Yanıtınız",
+    "ok": "Tamam",
+    "choose": "Bir seçenek seçin",
+    "notAddress": "Bu bir web adresi değil.",
+    "outside": "Bu tarayıcı yalnızca {{allowed}} sayfalarını açar.",
+    "unreachable": "Bu adreste yanıt veren yok.",
+    "tooManyTabs": "En fazla {{most}} sekme açık olabilir. Önce birini kapatın.",
+    "download": "Bu tarayıcıda indirmeler kapalı.",
+    "ended": "Bu tarayıcı kapatıldı.",
+    "failed": "Tarayıcı bunu yapmadı. Yeniden deneyin."
   }
 }

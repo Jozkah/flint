@@ -126,8 +126,7 @@
     "blockedBanner": "Bu site gömülmeyi engelliyor olabilir. Tarayıcınızda açın veya pencereye çıkarın.",
     "interceptSetting": "Bağlantıları uygulama içi önizlemede aç",
     "interceptSettingDesc": "Açıkken, bir web bağlantısına tıklamak onu tarayıcınız yerine bir önizleme panelinde açar.",
-    "pipDrag": "Önizleme penceresini taşı",
-    "pipResize": "Önizleme penceresini yeniden boyutlandır"
+    "pipDrag": "Önizleme penceresini taşı"
   },
   "assistants": "Asistanlar",
   "hardware": "Donanım",
@@ -2386,13 +2385,11 @@
   },
   "browserToolMirror": {
     "title": "Ajan tarayıcısı",
-    "note": "Ajanın kendi geçici tarayıcısının salt okunur görünümü. Flint'in önizlemesi kullanılmaz.",
     "lastAction": "Son eylem: {{action}}",
     "screenshotAlt": "Ajanın tarayıcısındaki sayfa",
     "live": "Live",
     "idle": "Idle",
     "hide": "Ajan tarayıcısını gizle",
-    "tabs": "Ajan tarayıcısı sekmeleri",
     "waiting": "Sayfanın ilk görüntüsü bekleniyor…"
   },
   "browserVerify": {

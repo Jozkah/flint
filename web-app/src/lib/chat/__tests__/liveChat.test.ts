@@ -42,7 +42,7 @@ it('works while its reply comes in and while a tool runs', () => {
 describe('leaving a chat', () => {
   it('clears up after an idle one at once, and after no other', () => {
     chatShown('a')()
-    expect(closeBrowserSession).toHaveBeenCalledExactlyOnceWith('a')
+    expect(closeBrowserSession).toHaveBeenCalledExactlyOnceWith('a', true)
     expect(ownersKept()).toEqual(['b'])
   })
 
@@ -62,7 +62,7 @@ describe('leaving a chat', () => {
 
     reply(false)
     vi.advanceTimersByTime(BROWSER_IDLE_CLOSE_MS)
-    expect(closeBrowserSession).toHaveBeenCalledExactlyOnceWith('a')
+    expect(closeBrowserSession).toHaveBeenCalledExactlyOnceWith('a', true)
   })
 
   it('is taken back when the chat is opened again', () => {
