@@ -337,9 +337,10 @@ pub(super) async fn read(
 }
 
 /// How many bytes a line of a [`HexView`] shows, and how many lines there are when
-/// the call does not say.
+/// the call does not say. A model pages on in steps of what it was shown first, and
+/// in small ones a file of 10 KB takes twenty calls.
 const HEX_ROW: usize = 16;
-const HEX_LINES: usize = 32;
+const HEX_LINES: usize = 128;
 
 /// The part of a file that is shown when it turns out not to be text. `offset` and
 /// `limit` count lines here as they do in a text.
