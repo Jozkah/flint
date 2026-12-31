@@ -508,11 +508,18 @@ function readWindow(call: ObservedCall): ReadWindow | null {
 /** Detect tiny adjacent pages and same-start windows that expand a few lines at a time. */
 function progressiveReadLoop(calls: ObservedCall[]): LoopVerdict | null {
   let previous: ReadWindow | null = null
+  let step: number | undefined
   let adjacentStreak = 0
   let expandingStreak = 0
 
   for (const call of calls) {
     const current = readWindow(call)
+    // Pages asked for at once are one attempt.
+    if (current && previous && call.step !== undefined && call.step === step) {
+      previous = current
+      continue
+    }
+    step = call.step
     if (!current) {
       previous = null
       adjacentStreak = 0
@@ -889,6 +896,8 @@ export function takeLoopRecovery(
   if (verdict.reason === 'recursive-delegation') return false
   const lastFailure = calls.filter((call) => call.failed).at(-1)
   if (REFUSED_BY_USER.test(lastFailure?.error ?? '')) return false
+  // Wasteful, but it gets on: each of these reads shows something new.
+  if (verdict.reason === 'progressive-read') return true
   const before = recovery.done.size
   for (const call of calls) if (call.failed === false) recovery.done.add(canonicalKey(call))
   if (recovery.done.size - before >= PROGRESS) recovery.used = 0

@@ -80,6 +80,15 @@ describe('what went wrong before the run got on', () => {
     expect(detectLoop(calls)).toMatchObject({ reason: 'shell-failure-budget' })
   })
 
+  // Where the line is: a run that fails as often as it gets something new done is
+  // warned, one that gets twice as much done is not.
+  it('counts with one new thing for each failure, and not with two', () => {
+    const rounds = (news: number) =>
+      some(40, (i) => [shell(`try ${i}`, `error ${i}`), ...some(news, (n) => read(`${i}-${n}.ts`))])
+    expect(detectLoop(rounds(1))).toMatchObject({ reason: 'shell-failure-budget' })
+    expect(detectLoop(rounds(2))).toEqual({ tripped: false })
+  })
+
   it('counts where a round through many files begins again and again', () => {
     const calls = some(REPEAT_LIMIT + 1, () => some(PROGRESS * 2, (n) => read(`src/${n}.ts`)))
     expect(detectLoop(calls)).toMatchObject({ reason: 'repeated-call' })
@@ -108,6 +117,28 @@ describe('the warnings of a run', () => {
   })
 })
 
+describe('a file read page by page', () => {
+  const page = (n: number, at = step++): ObservedCall => ({
+    tool: 'read',
+    input: { path: 'dump.bin', offset: 1 + n * 32, limit: 32 },
+    step: at,
+    failed: false,
+    result: `page ${n}`,
+  })
+
+  it('is one attempt when the pages were asked for at once', () => {
+    expect(detectLoop(some(8, (n) => page(n, 1)))).toEqual({ tripped: false })
+    expect(detectLoop(some(8, (n) => page(n)))).toMatchObject({ reason: 'progressive-read' })
+  })
+
+  it('gets a hint, but never ends a run: each page is something new', () => {
+    const state = newLoopRecovery()
+    const verdict = { tripped: true, reason: 'progressive-read', detail: 'x' } as const
+    for (let i = 0; i < 10; i++) expect(takeLoopRecovery(state, verdict, [page(i)])).toBe(true)
+    expect(state.used).toBe(0)
+  })
+})
+
 describe('a long Cowork run', () => {
   const streamOf = (chunks: UIMessageChunk[]): ReadableStream<UIMessageChunk> =>
     new ReadableStream({
@@ -121,11 +152,15 @@ describe('a long Cowork run', () => {
       { type: 'tool-input-start', toolCallId: `c${n}`, toolName: 'bash' },
       { type: 'tool-input-available', toolCallId: `c${n}`, toolName: 'bash', input },
     ] as UIMessageChunk[]
-  const run = async (steps: number, commandOf: (n: number) => string) => {
+  const run = async (
+    steps: number,
+    commandOf: (n: number) => string,
+    chunksOf = (n: number) => call(n, { command: commandOf(n) })
+  ) => {
     let n = 0
     let id = 0
     const dispatch = vi.fn(async (one: PendingToolCall) => {
-      const { command } = one.input as { command: string }
+      const { command = 'read' } = one.input as { command?: string }
       return command.startsWith('bad')
         ? { output: `ERROR: ${command} went wrong`, isError: true }
         : { output: `output of ${command}` }
@@ -138,7 +173,7 @@ describe('a long Cowork run', () => {
         sendStep: async () =>
           streamOf(
             n < steps
-              ? call(n, { command: commandOf(n++) })
+              ? chunksOf(n++)
               : ([{ type: 'text-delta', id: 't', delta: 'All done.' }] as UIMessageChunk[])
           ),
         dispatch,
@@ -154,6 +189,22 @@ describe('a long Cowork run', () => {
     const { outcome, ran } = await run(400, (n) => `${n % 4 ? 'good' : 'bad'} ${n}`)
     expect(outcome).toMatchObject({ stoppedBy: 'done', answer: 'All done.' })
     expect(ran).toBe(400)
+  })
+
+  it('comes to its end though it reads a file in forty small pages', async () => {
+    const pageOf = (n: number) =>
+      [
+        { type: 'tool-input-start', toolCallId: `c${n}`, toolName: 'read' },
+        {
+          type: 'tool-input-available',
+          toolCallId: `c${n}`,
+          toolName: 'read',
+          input: { path: 'dump.bin', offset: 1 + n * 32, limit: 32 },
+        },
+      ] as UIMessageChunk[]
+    const { outcome, ran } = await run(40, String, pageOf)
+    expect(outcome).toMatchObject({ stoppedBy: 'done', answer: 'All done.' })
+    expect(ran).toBe(40)
   })
 
   it('is stopped when it only goes through the same commands', async () => {
