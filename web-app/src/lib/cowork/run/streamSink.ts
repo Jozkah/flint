@@ -18,6 +18,8 @@ export type StreamSinkContext = {
   pushLive: (turns: CoworkTurn[]) => void
   saveInFlight: (step?: boolean) => void
   anchorMessageId: () => string | undefined
+  /** Tells the screen whether the model is thinking. */
+  setThinking: (on: boolean) => void
 }
 
 /**
@@ -34,6 +36,7 @@ export function createStreamSink(ctx: StreamSinkContext) {
   /** The row the current step took the words of a cut-off answer from. */
   let emptied: { row: CoworkTurn; words: string } | undefined
   const clearStreamedTurns = () => {
+    ctx.setThinking(false)
     const before = emptied
     emptied = undefined
     if (streamed.size === 0) return
@@ -45,7 +48,9 @@ export function createStreamSink(ctx: StreamSinkContext) {
   }
   const sink: StreamSink = {
     onOutput: (chars) => ctx.decodeClock.tick(chars),
+    onThinking: () => ctx.setThinking(true),
     onText: (delta) => {
+      ctx.setThinking(false)
       const last = rs.runTurns[rs.runTurns.length - 1]
       if (last && last.role === 'assistant' && streamed.has(last)) {
         last.content += delta
@@ -71,10 +76,12 @@ export function createStreamSink(ctx: StreamSinkContext) {
       ctx.pushLive([{ role: 'assistant', content: before }])
       streamed.add(rs.runTurns[rs.runTurns.length - 1])
     },
-    onToolStart: (callId, name) =>
+    onToolStart: (callId, name) => {
+      ctx.setThinking(false)
       ctx.pushLive([
         { role: 'tool', content: '', callId, name, status: 'running' },
-      ]),
+      ])
+    },
     onToolDropped: (callId) => {
       rs.runTurns = rs.runTurns.filter(
         (turn) => turn.callId !== callId || turn.status !== 'running'

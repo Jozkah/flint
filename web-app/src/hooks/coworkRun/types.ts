@@ -57,6 +57,8 @@ export type StreamEvent =
 // targets the session id captured at submit, and rendering reads the viewed id.
 export type CoworkRunState = {
   liveTurns: Record<string, CoworkTurn[]>
+  /** Sessions whose model is thinking right now, which no turn shows. */
+  thinking: Record<string, boolean>
   subagents: Record<string, SubagentRun[]>
   // In-flight `ask` tool questions per session. A subagent's wrapped ask is
   // attributed to the parent session the same way.
@@ -140,6 +142,7 @@ export type CoworkRunState = {
   routeIntoSubagent: (sid: string, runId: string, inner: StreamEvent) => void
   attachSubagentOutput: (sid: string, runId: string, content: string) => void
   setUsage: (sid: string, usage: Usage | null) => void
+  setThinking: (sid: string, on: boolean) => void
   requestPreview: (sessionId: string, path: string) => void
   requestCodeOpen: (
     sessionId: string,

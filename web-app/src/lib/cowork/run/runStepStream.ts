@@ -106,6 +106,8 @@ export type StreamSink = {
    * span between the first and last is what a generation speed divides by.
    */
   onOutput?: (chars: number) => void
+  /** The model is thinking: output arrives, but nothing of the answer yet. */
+  onThinking?: () => void
 }
 
 export function stopReason(signal: AbortSignal): unknown {
@@ -201,8 +203,10 @@ export async function consumeStep(
           thought.text += chunk.delta ?? ''
           const { [GOES_BACK]: goesBack, ...metadata } = chunk.providerMetadata ?? {}
           if (Object.keys(metadata).length > 0) thought.providerMetadata = metadata
-          if (chunk.type === 'reasoning-delta') sink.onOutput?.(chunk.delta?.length ?? 0)
-          else if (goesBack) (result.thinking ??= []).push(thought)
+          if (chunk.type === 'reasoning-delta') {
+            sink.onOutput?.(chunk.delta?.length ?? 0)
+            if (chunk.delta) sink.onThinking?.()
+          } else if (goesBack) (result.thinking ??= []).push(thought)
           break
         }
         case 'tool-input-start':

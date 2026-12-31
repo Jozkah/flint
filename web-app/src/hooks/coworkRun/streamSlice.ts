@@ -14,6 +14,7 @@ export const runStreamSlice = (
   | 'announceToolCall'
   | 'appendToolArgs'
   | 'setUsage'
+  | 'setThinking'
 > => ({
   appendToken: (sid, text) =>
     set((s) => ({
@@ -66,4 +67,8 @@ export const runStreamSlice = (
 
   setUsage: (sid, usage) =>
     set((s) => (usage ? { usage: { ...s.usage, [sid]: usage } } : {})),
+
+  // Asked for every piece of a thought, so it changes nothing when it is so already.
+  setThinking: (sid, on) =>
+    set((s) => (!!s.thinking[sid] === on ? {} : { thinking: { ...s.thinking, [sid]: on } })),
 })

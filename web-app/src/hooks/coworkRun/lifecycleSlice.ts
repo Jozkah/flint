@@ -24,6 +24,7 @@ export const runLifecycleSlice = (
       outcomes: omitKey(s.outcomes, sid),
       usage: omitKey(s.usage, sid),
       liveTurns: { ...s.liveTurns, [sid]: [] },
+      thinking: omitKey(s.thinking, sid),
       subagents: { ...s.subagents, [sid]: [] },
     })),
 
@@ -43,6 +44,7 @@ export const runLifecycleSlice = (
           ? { ...s.outcomes, [sid]: ending }
           : omitKey(s.outcomes, sid),
         liveTurns: omitKey(s.liveTurns, sid),
+        thinking: omitKey(s.thinking, sid),
       }
     }),
 
@@ -51,6 +53,7 @@ export const runLifecycleSlice = (
       runs: omitKey(s.runs, sid),
       outcomes: omitKey(s.outcomes, sid),
       liveTurns: omitKey(s.liveTurns, sid),
+      thinking: omitKey(s.thinking, sid),
       usage: omitKey(s.usage, sid),
       subagents: omitKey(s.subagents, sid),
       pendingAsks: omitKey(s.pendingAsks, sid),

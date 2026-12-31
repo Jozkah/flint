@@ -46,7 +46,8 @@ describe('runStatus', () => {
   it('thinks inside an open think block, and escalates', () => {
     const a: CoworkTurn = { role: 'assistant', content: '<think>hmm' }
     expect(at([user, a])).toBe('Thinking…')
-    expect(at([user, a], 130_000)).toBe('Almost done thinking…')
+    // Nobody knows when it is done.
+    expect(at([user, a], 600_000)).toBe('Thinking hard…')
   })
 
   it('writes once the answer text streams', () => {
