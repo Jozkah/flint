@@ -895,6 +895,7 @@ fn stage_hidden_paths(c: &GateCtx) -> Option<Decision> {
                     project_root,
                     write_roots,
                     c,
+                    kept_shell(args),
                     deadline,
                 ) {
                     Some(hit) => hit,
@@ -910,6 +911,18 @@ fn stage_hidden_paths(c: &GateCtx) -> Option<Decision> {
         return Some(Decision::HardDeny(DenyReason::Hidden));
     }
     None
+}
+
+/// Whether nothing in the line can change a file, so that naming one that must
+/// not be changed (`--exclude-dir=.git`, `cat .envrc`) is no reason to stop it.
+fn only_looks(args: &serde_json::Value, command: &str) -> bool {
+    !kept_shell(args) && crate::tools::look_only::look_only(command).is_some()
+}
+
+/// Whether the line goes to a shell that earlier calls have used (`session`).
+/// One of them may have made `grep` a function that does something else.
+fn kept_shell(args: &serde_json::Value) -> bool {
+    args.get("session").and_then(|v| v.as_str()).is_some_and(|name| !name.trim().is_empty())
 }
 
 #[allow(unused_variables)]
@@ -945,7 +958,9 @@ fn stage_git_internals(c: &GateCtx) -> Option<Decision> {
             && args
                 .get("command")
                 .and_then(|v| v.as_str())
-                .is_some_and(crate::tools::sandbox::command_names_git_internals);
+                .is_some_and(|command| {
+                    crate::tools::sandbox::command_names_git_internals(command) && !only_looks(args, command)
+                });
         if path_hits || command_hits {
             return Some(Decision::HardDeny(DenyReason::GitInternals));
         }
@@ -1026,7 +1041,9 @@ fn stage_persistence(c: &GateCtx) -> Option<Decision> {
             && args
                 .get("command")
                 .and_then(|v| v.as_str())
-                .is_some_and(crate::tools::sandbox::command_names_protected_persistence);
+                .is_some_and(|command| {
+                    crate::tools::sandbox::command_names_protected_persistence(command) && !only_looks(args, command)
+                });
         if path_hits || command_hits {
             return Some(Decision::Prompt(PromptKind::Ask));
         }
@@ -1658,6 +1675,16 @@ mod tests {
         ] {
             assert_eq!(decide("bash", json!({"command": command})), ask, "{command}");
         }
+        // Looking at one changes nothing.
+        #[cfg(unix)]
+        for command in [
+            "grep -rn ruff .pre-commit-config.yaml | head",
+            "sed -n 1,20p .github/workflows/ci.yml; git log -1",
+            "git grep -n x -- docs .vscode",
+        ] {
+            assert_ne!(decide("bash", json!({"command": command})), ask, "{command}");
+        }
+        assert_eq!(decide("bash", json!({"command": "cat .bashrc > .profile"})), ask);
         // `.npmrc` can carry registry tokens, so the secret-file guard refuses
         // it outright, which is stronger than the prompt.
         assert!(matches!(
@@ -1729,6 +1756,32 @@ mod tests {
         }
         // Reading is not a change.
         assert_ne!(decide("read", json!({"path": ".git/config"})), git);
+        // Nor is a line in the shell that can only look.
+        #[cfg(unix)]
+        for command in [
+            "grep -rn x --exclude-dir=.git --exclude-dir=target . | head -5",
+            "grep -rn x . | grep -v '\\.git/'",
+            "git log -1 --oneline; cat .git/HEAD",
+        ] {
+            assert_ne!(decide("bash", json!({ "command": command })), git, "{command}");
+        }
+        // PowerShell ends the string at the first `\"` and runs what follows.
+        #[cfg(not(unix))]
+        assert_eq!(
+            decide("bash", json!({ "command": r#"echo "a\"; Remove-Item -Recurse .git/refs; echo \"b""# })),
+            git
+        );
+        assert_eq!(decide("bash", json!({ "command": "grep x .git/config", "session": "s" })), git);
+        for command in [
+            "grep -rl x . --exclude-dir=.git | xargs sed -i s/x/y/",
+            "cat a | tee .git/hooks/pre-commit",
+            "grep x a > .git/config",
+            "sort -o .git/config a",
+            "sed -n 's/a/b/w .git/config' a",
+            "cd .git && rm config",
+        ] {
+            assert_eq!(decide("bash", json!({ "command": command })), git, "{command}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -4553,7 +4606,7 @@ fn resolve_decision_frozen(
             && args
                 .get("command")
                 .and_then(|v| v.as_str())
-                .is_some_and(crate::tools::sandbox::command_names_git_internals);
+                .is_some_and(|c| crate::tools::sandbox::command_names_git_internals(c) && !only_looks(args, c));
         if path_hits || command_hits {
             return Decision::HardDeny(DenyReason::GitInternals);
         }
@@ -4590,7 +4643,7 @@ fn resolve_decision_frozen(
             && args
                 .get("command")
                 .and_then(|v| v.as_str())
-                .is_some_and(crate::tools::sandbox::command_names_protected_persistence);
+                .is_some_and(|c| crate::tools::sandbox::command_names_protected_persistence(c) && !only_looks(args, c));
         if path_hits || command_hits {
             return Decision::Prompt(PromptKind::Ask);
         }
