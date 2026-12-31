@@ -703,7 +703,7 @@ fn write_durably(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut f = std::fs::File::create(path)?;
     f.write_all(bytes)?;
-    f.sync_all()
+    crate::atomic_file::flush(&f)
 }
 
 fn write_jsonl_atomically<T: Serialize>(path: &Path, values: &[T]) -> Result<()> {

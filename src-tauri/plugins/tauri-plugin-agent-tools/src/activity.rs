@@ -594,7 +594,7 @@ fn store_diff(data_folder: &Path, event: &mut ToolActivityEvent) -> Result<(), S
             // like `call_0`, and a shared temp name collides on rename.
             let mut stored = true;
             for target in targets {
-                stored &= crate::atomic_file::write_atomic(&target, diff.as_bytes()).is_ok();
+                stored &= crate::atomic_file::write_atomic_record(&target, diff.as_bytes()).is_ok();
             }
             // A diff that could not be kept loses only the diff, never the
             // event that says the file changed.
