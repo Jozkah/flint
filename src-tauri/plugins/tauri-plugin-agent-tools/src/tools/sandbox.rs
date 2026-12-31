@@ -573,6 +573,11 @@ pub fn command_touches_hidden_jan_path_in(
 /// complex to check, rather than let a scan cut short read as clean.
 pub const COMMAND_SCAN_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Words of a command that are looked at whatever the clock says. On a computer
+/// busy with something else three seconds can pass over six words, and `git
+/// status && git log` was refused for naming too many paths.
+const TOKENS_BEFORE_DEADLINE: usize = 200;
+
 /// [`command_touches_hidden_jan_path_in`] within `deadline`: `None` when the
 /// scan ran out of time before it could say, which callers must not read as
 /// "no". `kept_shell`: the line goes to a shell that earlier calls have used.
@@ -664,7 +669,11 @@ fn scan_hidden(project_root: &Path, command: &str, kept_shell: bool, deadline: O
     }
     let glob_names_jan = |root: &Path, token: &str| expanded.is_none() && glob_names_jan(root, token);
     let command = &without_patterns(command);
-    let late = || deadline.is_some_and(|d| std::time::Instant::now() >= d);
+    let checked = std::cell::Cell::new(0usize);
+    let late = || {
+        checked.set(checked.get() + 1);
+        checked.get() > TOKENS_BEFORE_DEADLINE && deadline.is_some_and(|d| std::time::Instant::now() >= d)
+    };
     let names = |t: &str| {
         is_hidden_jan_path(project_root, t)
             || glob_names_jan(project_root, t)
@@ -1537,9 +1546,13 @@ mod tests {
     #[test]
     fn a_scan_past_its_deadline_cannot_say() {
         let root = unique_root();
-        let command = "cat a b c d";
+        let command = &format!("cat{}", " a".repeat(2 * TOKENS_BEFORE_DEADLINE));
         let past = std::time::Instant::now() - std::time::Duration::from_millis(1);
         assert_eq!(command_touches_hidden_jan_path_within(&root, &[], command, false, past), None);
+        // A few words are read to the end, however slow the computer is just now.
+        let short = "git status --short && git log -5 --oneline";
+        assert_eq!(command_touches_hidden_jan_path_within(&root, &[], short, false, past), Some(false));
+        assert_eq!(command_touches_hidden_jan_path_within(&root, &[], "cat .jan/x", false, past), Some(true));
         let later = std::time::Instant::now() + COMMAND_SCAN_BUDGET;
         assert_eq!(command_touches_hidden_jan_path_within(&root, &[], command, false, later), Some(false));
         assert_eq!(
