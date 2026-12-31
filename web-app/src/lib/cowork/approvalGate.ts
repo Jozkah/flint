@@ -3,6 +3,7 @@ import { executeAgentTool, previewAgentChange } from '@/lib/agentTools'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { destructiveCommandReason } from '@/lib/destructiveCommand'
 import { isReadOnlyCommand } from '@/lib/readOnlyCommand'
+import { shellTexts, writtenInput } from '@/lib/shellTexts'
 import {
   noteAutoApproved,
   resetAutoApproveStreak,
@@ -239,25 +240,28 @@ export async function gateMutation(
       // Asked regardless of mode or grants: a command that matches a destructive
       // pattern, and -- in a mode that does not ask -- the call after a long
       // streak of unasked ones, so an unattended run checks in now and then.
-      const command =
-        toolName === 'bash' &&
-        typeof (call.input as { command?: unknown } | undefined)?.command ===
-          'string'
-          ? (call.input as { command: string }).command
-          : undefined
-      const destructive = command
-        ? destructiveCommandReason(
-            command,
-            ctx.worktreePath ?? ctx.readOnlyFolder ?? '',
-            // The shell runs in the sandbox or not at all.
-            { confined: true }
+      const texts = toolName === 'bash' ? shellTexts(call.input) : []
+      const destructive =
+        texts
+          .filter(Boolean)
+          .map((text) =>
+            destructiveCommandReason(
+              text,
+              ctx.worktreePath ?? ctx.readOnlyFolder ?? '',
+              // The shell runs in the sandbox or not at all.
+              { confined: true }
+            )
           )
-        : null
+          .find((reason) => reason !== null) ?? null
       // A shell line that only reads (listing, reading, `git status`, a tool's
       // `--version`) is not a change, so "Ask before changes" does not ask for
-      // it, and it does not count toward the unasked streak either.
+      // it, and it does not count toward the unasked streak either. Text for a
+      // running job never counts as one: what reads it is not known here.
       const readOnlyShell =
-        command !== undefined && !destructive && isReadOnlyCommand(command)
+        texts.length > 0 &&
+        writtenInput(call.input) === undefined &&
+        !destructive &&
+        isReadOnlyCommand(texts[0])
       // A local git change inside the session's own worktree or sandbox is the
       // run's ordinary work in Auto mode; anywhere else it is asked about. A
       // push, a pull request or a destructive command is asked about always.

@@ -101,6 +101,40 @@ fn written_lines_are_gated_like_commands() {
     assert_eq!(commands, 2, "{res:?}");
 }
 
+/// The log of decisions and the rules read the same resources.
+#[test]
+fn written_lines_are_listed_beside_a_command_too() {
+    use crate::resource::Resource;
+    let res = Resource::for_builtin(
+        "bash",
+        &[],
+        false,
+        &json!({"command": "ls", "job_id": "bash-0", "action": " write ", "input": "npm publish\n"}),
+        None,
+    );
+    assert!(res.iter().any(|r| r.match_text() == "npm publish"), "{res:?}");
+}
+
+/// What `bash` refuses to run it does not send to a shell either.
+#[tokio::test]
+async fn text_for_a_job_meets_the_checks_a_command_meets() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = unconfined(dir.path()).with_job_owner("stdin-f");
+    let tool = crate::tools::lookup("bash").unwrap();
+    let start = json!({"command": "cat", "background": true, "interactive": true});
+    let id = job_id_of(&execute_text(tool, &start, &ctx).await);
+    let refused = execute_text(tool, &json!({"command": "git add .env"}), &ctx).await;
+    assert!(refused.starts_with("ERROR"), "{refused}");
+    let write = |input: &str| json!({"job_id": id, "action": "write", "input": input});
+    let out = execute_text(tool, &write("git add .env\n"), &ctx).await;
+    assert_eq!(out, refused);
+    let out = execute_text(tool, &write("y\n"), &ctx).await;
+    assert!(out.starts_with("Wrote 2 bytes"), "{out}");
+    let _ = execute_text(tool, &json!({"job_id": id, "action": "write", "close": true}), &ctx).await;
+    let got = execute_text(tool, &json!({"job_id": id}), &ctx).await;
+    assert!(got.contains('y') && !got.contains(".env"), "{got}");
+}
+
 /// A model that manages a job fills the field for a command with `{}`, or with
 /// the command it means to run next. `{}` was run, the job was not cancelled,
 /// and `[exit 0]` read as if it had been.

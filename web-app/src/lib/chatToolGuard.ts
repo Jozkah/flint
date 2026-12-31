@@ -16,6 +16,7 @@ import { invokeCommand as invoke } from '@/lib/backend'
 import { threadWorkspacePath } from '@janhq/tauri-plugin-agent-tools-api'
 import { getServiceHub } from '@/hooks/useServiceHub'
 import { destructiveCommandReason } from '@/lib/destructiveCommand'
+import { shellTexts } from '@/lib/shellTexts'
 import {
   autoApprovePauseReason,
   noteAutoApproved,
@@ -74,12 +75,7 @@ export async function chatForcedPrompt(
   input: unknown,
   threadId: string
 ): Promise<ChatForcedPrompt | null> {
-  const command =
-    toolName === 'bash' &&
-    typeof (input as { command?: unknown } | undefined)?.command === 'string'
-      ? (input as { command: string }).command
-      : undefined
-  if (command !== undefined) {
+  for (const command of toolName === 'bash' ? shellTexts(input) : []) {
     const destructive = await chatDestructiveReason(
       command,
       await chatWorkspaceRoots(threadId)

@@ -627,6 +627,8 @@ fn covers_keyed(
         ApprovalScope::Folder { dir } => folder_covers(dir, tool, args, project_root),
         ApprovalScope::CommandPrefix { prefix } => {
             tool.capability == Capability::Exec
+                // What the call sends to a running job is not the command.
+                && crate::tools::handlers::written_input(args).is_none()
                 && args
                     .get("command")
                     .and_then(|v| v.as_str())
@@ -1289,6 +1291,11 @@ mod tests {
         assert!(!covers(&rule, bash(), PromptKind::Ask, &args, &f.project));
         assert!(!covers(&rule, bash(), PromptKind::Exec, &json!({ "command": "git push" }), &f.project));
         assert!(!covers(&rule, bash(), PromptKind::Exec, &json!({}), &f.project));
+        // The text sent to a job is what runs then, not the command.
+        let mut typed = args.clone();
+        typed["action"] = json!("write");
+        typed["input"] = json!("npm publish\n");
+        assert!(!covers(&rule, bash(), PromptKind::Exec, &typed, &f.project));
         // A prefix rule cannot be pointed at a file tool.
         let mut on_write = rule.clone();
         on_write.tool = "write".into();

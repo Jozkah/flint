@@ -99,6 +99,20 @@ describe('chatToolGuard', () => {
     expect(await chatForcedPrompt('read', {}, 't1')).not.toBeNull()
   })
 
+  it('asks about destructive text sent to a running job, whatever `command` says', async () => {
+    invoke.mockImplementation(async (_name: string, args: { command: string }) =>
+      args.command.includes('rm -rf ~') ? 'deletes `~`' : null
+    )
+    const typed = { action: 'write', job_id: 'bash-0', input: 'rm -rf ~\n' }
+    for (const input of [typed, { ...typed, command: 'ls' }, { ...typed, action: ' write ' }]) {
+      const forced = await chatForcedPrompt('bash', input, 't1')
+      expect(forced?.reason).toMatch(/^Destructive command: /)
+    }
+    expect(await chatForcedPrompt('bash', { ...typed, input: 'y\n' }, 't1')).toBeNull()
+    // Nothing is sent, so nothing is judged.
+    expect(await chatForcedPrompt('bash', { ...typed, action: 'status' }, 't1')).toBeNull()
+  })
+
   it('pauses after the default limit of 50', async () => {
     for (let i = 0; i < DEFAULT_AUTO_APPROVE_LIMIT; i++) {
       expect(await chatForcedPrompt('read', {}, 't1')).toBeNull()

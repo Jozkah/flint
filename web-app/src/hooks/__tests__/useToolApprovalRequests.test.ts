@@ -310,6 +310,27 @@ describe('useToolApprovalRequests', () => {
     )
   })
 
+  it('a standing bash grant does not cover destructive text sent to a running job', async () => {
+    act(() => {
+      useToolApproval.getState().approveToolEverywhere('bash')
+    })
+    const { result } = renderHook(() => useToolApprovalRequests())
+    const send = (id: string, input: string) =>
+      result.current.requestApproval(id, 'bash', 'thread-1', undefined, {
+        input: { action: 'write', job_id: 'bash-0', command: 'ls', input },
+        workspaceLabel: '/home/me/project',
+      })
+    let answer: Promise<boolean>
+    act(() => {
+      answer = send('tc-y', 'y\n')
+      void send('tc-typed', 'rm -rf ~\n')
+    })
+    await expect(answer!).resolves.toBe(true)
+    expect(result.current.pending['tc-typed']?.taskContext).toMatch(
+      /Destructive command/
+    )
+  })
+
   it('a standing bash grant covers code on the command line that deletes nothing', async () => {
     act(() => {
       useToolApproval.getState().approveToolEverywhere('bash')

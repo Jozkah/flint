@@ -134,6 +134,26 @@ pub(crate) fn command_of(args: &serde_json::Value) -> &str {
     command
 }
 
+/// The text a `bash` call sends to a running job (`action: "write"`), if any,
+/// whatever stands in `command`. What waits for it may be a shell, which runs
+/// it, so every check that reads `command` has to read this too.
+///
+/// A check sees one call at a time. A line sent in halves by two writes, or one
+/// that needs an earlier write to mean what it does (a variable, a `cd`), is
+/// judged by what its own text says; the sandbox is what holds there.
+pub fn written_input(args: &serde_json::Value) -> Option<&str> {
+    if arg_str(args, "action").map(str::trim) != Some("write") {
+        return None;
+    }
+    arg_str(args, "input").filter(|text| !text.trim().is_empty())
+}
+
+/// Every text a `bash` call hands to a shell: its command, and what it sends to
+/// a running job.
+pub fn shell_texts(args: &serde_json::Value) -> impl Iterator<Item = &str> {
+    arg_str(args, "command").into_iter().chain(written_input(args))
+}
+
 /// Whether the call names something to do with a job of this conversation. It
 /// is done then, also with a command beside it: that ran instead, its exit 0
 /// read as if the job had been cancelled.
