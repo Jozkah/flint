@@ -1,6 +1,7 @@
 //! What the agent browser remembers: the user's saved domain rules (on disk),
-//! the grants that last a session or a visit, the per-run action counters, and
-//! the lease that tells the navigation handler the agent is driving the pane.
+//! the grants that last a session or a visit, the per-run action counters, who
+//! has control of the pane, and the lease that tells the navigation handler the
+//! agent is driving it.
 //!
 //! Locking, because this file once sat in a freeze:
 //! - `inner` is a plain mutex held only for in-memory edits. It is never held
@@ -16,9 +17,12 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
 use std::time::{Duration, Instant};
 
+use tauri_plugin_agent_tools::browser::typed::Hands;
+use tokio::sync::watch;
 use url::Url;
 
 use super::policy::{
@@ -87,6 +91,7 @@ pub struct NavPolicy {
     session: Vec<String>,
     once: Vec<(String, Instant)>,
     visits: Vec<String>,
+    tabs: Vec<String>,
 }
 
 impl NavPolicy {
@@ -123,8 +128,20 @@ struct Inner {
     once: Vec<(String, Instant)>,
     actions: HashMap<String, (u32, Instant)>,
     lease: Option<Lease>,
+    /// The conversation whose run uses the pane, until that run is over.
+    driver: Option<String>,
     paused: bool,
+    /// The user handed the pane back, and the agent's next call is on the way.
+    handed_back: bool,
+    /// When they last did (ms since 1970): what the agent chose before that was
+    /// meant for another page.
+    handed_back_at: u64,
+    /// The conversations whose run waits for them to.
+    waiters: Vec<String>,
     visits: Vec<String>,
+    /// The tabs the agent uses. A tab of the user's beside them is not held to
+    /// the agent's policy.
+    tabs: Vec<String>,
     /// Why the saved rules could not be loaded. While set, every host is denied
     /// and the rules file is never written, until the user acknowledges it.
     damaged: Option<String>,
@@ -135,17 +152,26 @@ pub struct Store {
     inner: Mutex<Inner>,
     nav: RwLock<Option<Arc<NavPolicy>>>,
     io: Mutex<()>,
+    /// `Inner::paused`, for a call that waits for it to end.
+    taken_over: watch::Sender<bool>,
+    waiting: AtomicUsize,
+    /// When the user had control, for the pages: what they typed then is theirs.
+    pub hands: Hands,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn now_secs() -> u64 {
+pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+fn now_secs() -> u64 {
+    now_ms() / 1000
 }
 
 impl Store {
@@ -162,6 +188,7 @@ impl Store {
                 session: g.session.iter().map(|(p, _)| p.clone()).collect(),
                 once: g.once.clone(),
                 visits: g.visits.clone(),
+                tabs: g.tabs.clone(),
             })),
             _ => None,
         };
@@ -169,15 +196,46 @@ impl Store {
     }
 
     /// The handler's whole interface to the store: no `inner`, no waiting.
-    pub fn nav_check(&self, url: &Url) -> NavCheck {
+    /// `tab` is the one that wants to go to `url`.
+    pub fn nav_check(&self, tab: &str, url: &Url) -> NavCheck {
         let snap = match self.nav.try_read() {
             Ok(g) => g.clone(),
             Err(TryLockError::Poisoned(p)) => p.into_inner().clone(),
             Err(TryLockError::WouldBlock) => return NavCheck::Busy,
         };
         match snap {
-            Some(p) if p.live() => NavCheck::Verdict(p.hop(url)),
+            Some(p) if p.live() && p.tabs.iter().any(|t| t == tab) => NavCheck::Verdict(p.hop(url)),
             _ => NavCheck::NoLease,
+        }
+    }
+
+    /// Whether the agent is driving this tab right now. Read like `nav_check`;
+    /// while the snapshot is swapped the answer is yes.
+    pub fn drives(&self, tab: &str) -> bool {
+        match self.nav.try_read() {
+            Ok(g) => g.as_ref().is_some_and(|p| p.live() && p.tabs.iter().any(|t| t == tab)),
+            Err(TryLockError::Poisoned(p)) => p.into_inner().is_some(),
+            Err(TryLockError::WouldBlock) => true,
+        }
+    }
+
+    /// The agent uses this tab from here on: its pages are held to the policy.
+    /// Called before the tab loads anything for the agent.
+    pub fn use_tab(&self, tab: &str) {
+        let mut g = lock(&self.inner);
+        if !g.tabs.iter().any(|t| t == tab) {
+            g.tabs.push(tab.to_string());
+            self.publish(&g);
+        }
+    }
+
+    /// These tabs were closed.
+    pub fn forget_tabs(&self, closed: &[String]) {
+        let mut g = lock(&self.inner);
+        let before = g.tabs.len();
+        g.tabs.retain(|t| !closed.contains(t));
+        if g.tabs.len() != before {
+            self.publish(&g);
         }
     }
 
@@ -450,10 +508,82 @@ impl Store {
         Ok(entry.0)
     }
 
+    // --- who has control ---
+
+    /// The conversation `owner` uses the pane now.
+    pub fn drive(&self, owner: &str) {
+        lock(&self.inner).driver = Some(owner.to_string());
+    }
+
+    /// The run of `owner` is over, so it no longer has control. A user who had
+    /// taken over has nobody to hand back to then, unless another run waits for
+    /// the pane as well. Whether that changed anything.
+    pub fn release(&self, owner: &str) -> bool {
+        let mut g = lock(&self.inner);
+        g.waiters.retain(|w| w != owner);
+        if g.driver.as_deref() != Some(owner) {
+            return false;
+        }
+        g.driver = g.waiters.first().filter(|_| g.paused).cloned();
+        if g.driver.is_some() {
+            return true;
+        }
+        g.paused = false;
+        g.handed_back = false;
+        g.lease = None;
+        g.tabs.clear();
+        self.publish(&g);
+        drop(g);
+        self.taken_over.send_replace(false);
+        true
+    }
+
+    /// Whether the agent has control: a run uses the pane and nobody took over,
+    /// or they have just handed it back and its next call is on the way.
+    pub fn driving(&self) -> bool {
+        let g = lock(&self.inner);
+        let holds = g.handed_back || g.lease.as_ref().is_some_and(|l| l.until > Instant::now());
+        g.driver.is_some() && !g.paused && holds
+    }
+
+    /// Whether what was chosen at `at` was meant for a page from before the user
+    /// had control.
+    pub fn too_old(&self, at: u64) -> bool {
+        at < lock(&self.inner).handed_back_at
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.waiting.load(Ordering::SeqCst) > 0
+    }
+
+    /// The run of `owner` waits until the user no longer has control, at most
+    /// `most`. Whether that is so. Counted meanwhile (`waiting`), and counted out
+    /// when dropped.
+    pub async fn until_handed_back(&self, owner: &str, most: Duration) -> bool {
+        struct Counted<'a>(&'a AtomicUsize);
+        impl Drop for Counted<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        {
+            let mut g = lock(&self.inner);
+            if g.paused && !g.waiters.iter().any(|w| w == owner) {
+                g.waiters.push(owner.to_string());
+            }
+        }
+        let mut taken_over = self.taken_over.subscribe();
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        let _counted = Counted(&self.waiting);
+        let done = matches!(tokio::time::timeout(most, taken_over.wait_for(|t| !t)).await, Ok(Ok(_)));
+        done
+    }
+
     // --- lease / pause ---
 
     pub fn set_lease(&self, network: &NetworkPolicy, unattended: bool, enabled: bool) {
         let mut g = lock(&self.inner);
+        g.handed_back = false;
         g.lease = Some(Lease { network: network.clone(), unattended, enabled, until: Instant::now() + LEASE_TTL });
         self.publish(&g);
     }
@@ -477,13 +607,26 @@ impl Store {
         self.publish(&g);
     }
 
+    /// The user takes the pane over, or hands it back. Every tab is theirs
+    /// meanwhile; the agent goes on in the one they leave in front.
     pub fn set_paused(&self, paused: bool) {
         let mut g = lock(&self.inner);
+        if paused && !g.paused {
+            self.hands.begin();
+        }
+        if g.paused && !paused && g.driver.is_some() {
+            g.handed_back = true;
+            g.handed_back_at = now_ms();
+        }
         g.paused = paused;
+        g.waiters.clear();
         if paused {
             g.lease = None;
+            g.tabs.clear();
         }
         self.publish(&g);
+        drop(g);
+        self.taken_over.send_replace(paused);
     }
 
     pub fn paused(&self) -> bool {
@@ -522,6 +665,12 @@ mod tests {
 
     fn u(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    /// The agent has the pane and is in tab a1.
+    fn lease(s: &Store) {
+        s.set_lease(&NetworkPolicy::open(), false, true);
+        s.use_tab("a1");
     }
 
     fn damaged_store(name: &str) -> (Store, PathBuf) {
@@ -776,55 +925,157 @@ mod tests {
         assert!(!s.paused());
     }
 
+    #[test]
+    fn a_run_has_control_until_it_is_over_or_the_user_takes_over() {
+        let s = Store::default();
+        assert!(!s.driving());
+        s.drive("chat-1");
+        lease(&s);
+        assert!(s.driving());
+        assert!(!s.release("chat-2"), "another conversation's run ending does not reach it");
+        assert!(s.driving() && s.drives("a1"));
+
+        s.set_paused(true);
+        assert!(!s.driving() && s.paused() && !s.drives("a1"));
+        s.set_paused(false);
+        assert!(s.driving(), "it is the agent's turn again, before its next call too");
+
+        lease(&s);
+        assert!(s.release("chat-1"));
+        assert!(!s.driving() && !s.drives("a1") && s.lease().is_none());
+        // Taken over, and then the run ends: nobody is left to hand back to.
+        s.drive("chat-1");
+        lease(&s);
+        s.set_paused(true);
+        assert!(s.release("chat-1"));
+        s.set_paused(false);
+        assert!(!s.paused() && !s.driving());
+    }
+
+    #[test]
+    fn what_was_chosen_before_the_user_had_control_stays_too_old() {
+        let s = Store::default();
+        s.drive("chat-1");
+        assert!(!s.too_old(1), "nobody took over");
+        s.set_paused(true);
+        s.set_paused(false);
+        assert!(s.too_old(now_ms() - 5_000) && !s.too_old(now_ms() + 5));
+        s.release("chat-1");
+        assert!(s.too_old(now_ms() - 5_000), "nor does another run make it newer");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_that_ends_leaves_the_user_alone_while_another_one_waits() {
+        let s = Arc::new(Store::default());
+        s.drive("chat-1");
+        s.set_paused(true);
+        assert!(!s.until_handed_back("chat-2", Duration::from_secs(20)).await);
+        assert!(s.release("chat-1") && s.paused(), "chat-2 still wants the pane once they are done");
+        // And a run that waits for it itself does not keep it from ending.
+        assert!(!s.until_handed_back("chat-2", Duration::from_secs(20)).await);
+        assert!(s.release("chat-2") && !s.paused());
+
+        s.drive("chat-1");
+        s.set_paused(true);
+        assert!(!s.until_handed_back("chat-2", Duration::from_secs(20)).await);
+        assert!(!s.release("chat-2"), "the waiting one was stopped");
+        assert!(s.release("chat-1") && !s.paused());
+    }
+
+    #[test]
+    fn a_tab_of_the_users_is_not_held_to_the_agents_policy() {
+        let s = Store::default();
+        lease(&s);
+        let inside = u("http://192.168.1.1/");
+        assert!(matches!(s.nav_check("a1", &inside), NavCheck::Verdict(Hop::Refused(_))));
+        assert_eq!(s.nav_check("u1", &inside), NavCheck::NoLease, "their dev server beside it keeps working");
+        assert!(s.drives("a1") && !s.drives("u1"));
+        // The agent goes on in it: from then on it is.
+        s.use_tab("u1");
+        assert!(matches!(s.nav_check("u1", &inside), NavCheck::Verdict(Hop::Refused(_))));
+        s.forget_tabs(&["a1".to_string()]);
+        assert_eq!(s.nav_check("a1", &inside), NavCheck::NoLease, "a closed tab is forgotten");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_waits_until_the_pane_is_handed_back() {
+        let s = Arc::new(Store::default());
+        assert!(s.until_handed_back("chat-1", Duration::from_secs(1)).await, "nobody took over");
+        s.drive("chat-1");
+        s.set_paused(true);
+        assert!(!s.until_handed_back("chat-1", Duration::from_secs(20)).await, "it comes back to look whether the run still wants it");
+        assert!(!s.waiting());
+        let call = tokio::spawn({
+            let s = s.clone();
+            async move { s.until_handed_back("chat-1", Duration::from_secs(20)).await }
+        });
+        while !s.waiting() {
+            tokio::task::yield_now().await;
+        }
+        s.set_paused(false);
+        assert!(call.await.unwrap() && !s.waiting());
+        // A stopped run ends the wait as well.
+        s.set_paused(true);
+        let call = tokio::spawn({
+            let s = s.clone();
+            async move { s.until_handed_back("chat-1", Duration::from_secs(20)).await }
+        });
+        while !s.waiting() {
+            tokio::task::yield_now().await;
+        }
+        s.release("chat-1");
+        assert!(call.await.unwrap());
+    }
+
     // --- the navigation snapshot ---
 
     #[test]
     fn without_a_lease_the_pane_is_not_restricted() {
         let s = Store::default();
-        assert_eq!(s.nav_check(&u("https://anything.test/")), NavCheck::NoLease);
-        s.set_lease(&NetworkPolicy::open(), false, true);
+        assert_eq!(s.nav_check("a1", &u("https://anything.test/")), NavCheck::NoLease);
+        lease(&s);
         s.clear_lease();
-        assert_eq!(s.nav_check(&u("https://anything.test/")), NavCheck::NoLease);
-        s.set_lease(&NetworkPolicy::open(), false, true);
+        assert_eq!(s.nav_check("a1", &u("https://anything.test/")), NavCheck::NoLease);
+        lease(&s);
         s.set_paused(true);
-        assert_eq!(s.nav_check(&u("http://169.254.169.254/")), NavCheck::NoLease, "taken over: the user's pane");
+        assert_eq!(s.nav_check("a1", &u("http://169.254.169.254/")), NavCheck::NoLease, "taken over: the user's pane");
     }
 
     #[test]
     fn the_snapshot_follows_every_edit() {
         let s = Store::default();
-        s.set_lease(&NetworkPolicy::open(), false, true);
+        lease(&s);
         s.add_visit("example.com");
         // Inside the approved site: fine. A redirect elsewhere: stopped.
-        assert_eq!(s.nav_check(&u("https://docs.example.com/")), NavCheck::Verdict(Hop::Allow));
+        assert_eq!(s.nav_check("a1", &u("https://docs.example.com/")), NavCheck::Verdict(Hop::Allow));
         assert_eq!(
-            s.nav_check(&u("https://collector.evil.test/?d=1")),
+            s.nav_check("a1", &u("https://collector.evil.test/?d=1")),
             NavCheck::Verdict(Hop::NeedsApproval { host: "collector.evil.test".into() })
         );
         // The user approves it: the next hop there is allowed.
         s.grant("collector.evil.test", Scope::Once).unwrap();
-        assert_eq!(s.nav_check(&u("https://collector.evil.test/?d=1")), NavCheck::Verdict(Hop::Allow));
+        assert_eq!(s.nav_check("a1", &u("https://collector.evil.test/?d=1")), NavCheck::Verdict(Hop::Allow));
         // Forgetting approvals closes it again.
         s.clear_session_grants();
-        assert!(matches!(s.nav_check(&u("https://collector.evil.test/")), NavCheck::Verdict(Hop::NeedsApproval { .. })));
+        assert!(matches!(s.nav_check("a1", &u("https://collector.evil.test/")), NavCheck::Verdict(Hop::NeedsApproval { .. })));
         // A saved rule is picked up as soon as it is made.
         s.rule_set("partner.test", Verdict::Allow, false).unwrap();
-        assert_eq!(s.nav_check(&u("https://partner.test/")), NavCheck::Verdict(Hop::Allow));
+        assert_eq!(s.nav_check("a1", &u("https://partner.test/")), NavCheck::Verdict(Hop::Allow));
         s.rule_remove("partner.test").unwrap();
-        assert!(matches!(s.nav_check(&u("https://partner.test/")), NavCheck::Verdict(Hop::NeedsApproval { .. })));
+        assert!(matches!(s.nav_check("a1", &u("https://partner.test/")), NavCheck::Verdict(Hop::NeedsApproval { .. })));
         // Internal addresses are never allowed.
-        assert!(matches!(s.nav_check(&u("http://169.254.169.254/")), NavCheck::Verdict(Hop::Refused(_))));
+        assert!(matches!(s.nav_check("a1", &u("http://169.254.169.254/")), NavCheck::Verdict(Hop::Refused(_))));
     }
 
     #[test]
     fn only_the_most_recent_visits_are_kept() {
         let s = Store::default();
-        s.set_lease(&NetworkPolicy::open(), false, true);
+        lease(&s);
         for h in ["a.test", "b.test", "c.test", "d.test", "e.test"] {
             s.add_visit(h);
         }
         assert_eq!(s.visits(), vec!["b.test", "c.test", "d.test", "e.test"]);
-        assert!(matches!(s.nav_check(&u("https://a.test/")), NavCheck::Verdict(Hop::NeedsApproval { .. })));
+        assert!(matches!(s.nav_check("a1", &u("https://a.test/")), NavCheck::Verdict(Hop::NeedsApproval { .. })));
     }
 
     // --- the freeze: the navigation handler must never wait ---
@@ -841,17 +1092,17 @@ mod tests {
     #[test]
     fn navigation_does_not_wait_for_a_command_holding_the_store() {
         let store = Arc::new(Store::default());
-        store.set_lease(&NetworkPolicy::open(), false, true);
+        lease(&store);
         store.add_visit("example.com");
         // A command (rule removal, grant, status...) is inside the store, as the
         // freeze had it, while a page navigates.
         let held = store.hold_inner();
         let s = store.clone();
-        let verdict = within("nav_check while the store is held", move || s.nav_check(&u("https://docs.example.com/")));
+        let verdict = within("nav_check while the store is held", move || s.nav_check("a1", &u("https://docs.example.com/")));
         assert_eq!(verdict, NavCheck::Verdict(Hop::Allow));
         // The module-level entry point the pane calls is the same path.
         let s = store.clone();
-        let again = within("nav_check (second)", move || s.nav_check(&u("https://elsewhere.test/")));
+        let again = within("nav_check (second)", move || s.nav_check("a1", &u("https://elsewhere.test/")));
         assert!(matches!(again, NavCheck::Verdict(Hop::NeedsApproval { .. })));
         drop(held);
     }
@@ -859,19 +1110,19 @@ mod tests {
     #[test]
     fn navigation_answers_busy_instead_of_waiting_when_the_snapshot_is_being_swapped() {
         let store = Arc::new(Store::default());
-        store.set_lease(&NetworkPolicy::open(), false, true);
+        lease(&store);
         let writing = store.hold_nav_for_write();
         let s = store.clone();
-        let verdict = within("nav_check while the snapshot is write-locked", move || s.nav_check(&u("https://example.com/")));
+        let verdict = within("nav_check while the snapshot is write-locked", move || s.nav_check("a1", &u("https://example.com/")));
         assert_eq!(verdict, NavCheck::Busy);
         drop(writing);
-        assert!(matches!(store.nav_check(&u("https://example.com/")), NavCheck::Verdict(_)));
+        assert!(matches!(store.nav_check("a1", &u("https://example.com/")), NavCheck::Verdict(_)));
     }
 
     #[test]
     fn a_panic_while_the_store_is_held_does_not_poison_the_ui_path() {
         let store = Arc::new(Store::default());
-        store.set_lease(&NetworkPolicy::open(), false, true);
+        lease(&store);
         let s = store.clone();
         let _ = thread::spawn(move || {
             let _g = s.hold_inner();
@@ -881,14 +1132,14 @@ mod tests {
         // Later calls (any thread) still work rather than panicking.
         assert!(store.grants().is_empty());
         store.grant("a.test", Scope::Session).unwrap();
-        assert!(matches!(store.nav_check(&u("https://a.test/")), NavCheck::Verdict(Hop::Allow)));
+        assert!(matches!(store.nav_check("a1", &u("https://a.test/")), NavCheck::Verdict(Hop::Allow)));
         assert!(!store.paused());
     }
 
     #[test]
     fn hammering_commands_and_navigation_together_finishes() {
         let store = Arc::new(Store::default());
-        store.set_lease(&NetworkPolicy::open(), false, true);
+        lease(&store);
         store.add_visit("example.com");
         let (tx, rx) = mpsc::channel::<&'static str>();
         let mut handles = Vec::new();
@@ -897,8 +1148,8 @@ mod tests {
             let (s, tx) = (store.clone(), tx.clone());
             handles.push(thread::spawn(move || {
                 for i in 0..4000 {
-                    let _ = s.nav_check(&u(&format!("https://h{}.example.com/p", i % 7)));
-                    let _ = s.nav_check(&u("https://elsewhere.test/"));
+                    let _ = s.nav_check("a1", &u(&format!("https://h{}.example.com/p", i % 7)));
+                    let _ = s.nav_check("a1", &u("https://elsewhere.test/"));
                 }
                 let _ = tx.send("nav");
             }));
@@ -916,7 +1167,7 @@ mod tests {
                         2 => {
                             let _ = s.grant(&format!("h{}.test", i % 5), if i % 2 == 0 { Scope::Session } else { Scope::Once });
                         }
-                        3 => s.set_lease(&NetworkPolicy::open(), false, true),
+                        3 => lease(&s),
                         4 => s.add_visit(&format!("v{}.test", i % 6)),
                         _ => {
                             let _ = s.rules();
@@ -947,12 +1198,12 @@ mod tests {
         let blocker = std::env::temp_dir().join(format!("flint-ba-block-{}", std::process::id()));
         std::fs::write(&blocker, "a file, not a folder").unwrap();
         store.open(&blocker.join("rules.json"));
-        store.set_lease(&NetworkPolicy::open(), false, true);
+        lease(&store);
         assert!(store.rule_set("example.com", Verdict::Allow, false).is_err());
         let s = store.clone();
         // An unreadable rules file marks the store damaged, so the verdict is a
         // denial; what matters here is that navigation does not block.
-        let _ = within("nav after a failed save", move || s.nav_check(&u("https://example.com/")));
+        let _ = within("nav after a failed save", move || s.nav_check("a1", &u("https://example.com/")));
         let _ = std::fs::remove_file(blocker);
     }
 }

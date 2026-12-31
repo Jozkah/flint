@@ -7,7 +7,7 @@
 //! consumer's: the loop only decides what is allowed to load.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -15,6 +15,7 @@ use url::Url;
 
 use super::cdp::{Cdp, Event};
 use super::confine::{display_url, OriginPolicy};
+use super::typed::Hands;
 
 /// Longest text kept from one console message or error.
 pub const MAX_TEXT: usize = 500;
@@ -38,6 +39,12 @@ pub struct Mains {
     /// Tabs this session is about to create itself: their `targetCreated`
     /// is not a window the page opened.
     own: Arc<AtomicUsize>,
+    /// When a user had control of the browser. What a page asked for then and
+    /// did not get is not said later: an address can carry what they typed.
+    pub hands: Arc<Hands>,
+    /// For the start of every document in a frame of another site: such a frame
+    /// has a session of its own, which the tab's scripts do not reach.
+    at_start: Arc<OnceLock<Value>>,
 }
 
 impl Mains {
@@ -86,6 +93,11 @@ impl Mains {
         self.popups.load(Ordering::SeqCst)
     }
 
+    /// The script `launch::enable_tab` gives the tabs, for frames of other sites.
+    pub fn set_at_start(&self, script: Value) {
+        let _ = self.at_start.set(script);
+    }
+
     /// A tab this session creates is on its way; its `targetCreated` is ours.
     pub fn expect_own(&self) {
         self.own.fetch_add(1, Ordering::SeqCst);
@@ -122,9 +134,18 @@ pub enum Observed {
     Navigated { url: String },
     /// An alert, confirm, prompt or beforeunload dialog is open and waiting.
     Dialog { session: Option<String>, kind: String, message: String, default_prompt: String },
+    /// The dialog is gone: answered, or its page went away.
+    DialogClosed { session: Option<String> },
+    /// A tab has another title or address.
+    TabChanged,
+    /// A tab began (or finished) loading a page.
+    Loading { session: String, on: bool },
     /// One frame of the live view, when a screencast is running. `ack` is the
-    /// number the browser wants echoed back before it sends the next one.
-    Frame { session: String, ack: i64, data: String },
+    /// number the browser wants echoed back before it sends the next one, and
+    /// `size` what the picture shows, in the page's own pixels.
+    Frame { session: String, ack: i64, data: String, size: (f64, f64) },
+    /// A frame of another site, which has a session of its own, came or went.
+    Subframe { session: String, on: bool },
     /// A download started (refused unless the `download` action is waiting for one).
     Download { guid: String, url: String, filename: String },
     /// How far a download got.
@@ -163,8 +184,9 @@ pub fn spawn(
     mut sink: impl FnMut(Observed) + Send + 'static,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        // Requests we let through, to say what failed later: id -> (method, url).
-        let mut inflight: std::collections::HashMap<String, (String, String)> = Default::default();
+        // Requests we let through, to say what failed later: id -> (method, url),
+        // or nothing for one made while a user had control.
+        let mut inflight: std::collections::HashMap<String, Option<(String, String)>> = Default::default();
         while let Some(ev) = events.recv().await {
             let session = ev.session_id.as_deref();
             let p = &ev.params;
@@ -204,6 +226,12 @@ pub fn spawn(
                             json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true }),
                             Some(child),
                         );
+                        if p["targetInfo"]["type"] == "iframe" {
+                            if let Some(script) = mains.at_start.get() {
+                                cdp.fire("Page.addScriptToEvaluateOnNewDocument", script.clone(), Some(child));
+                            }
+                            sink(Observed::Subframe { session: child.to_string(), on: true });
+                        }
                         cdp.fire("Runtime.runIfWaitingForDebugger", json!({}), Some(child));
                     }
                 }
@@ -231,7 +259,8 @@ pub fn spawn(
                         .as_str()
                         .and_then(|u| Url::parse(u).ok())
                         .is_some_and(|u| u.path() == "/favicon.ico");
-                    if !text.contains("ERR_BLOCKED_BY_CLIENT") && !favicon {
+                    let quiet = e["networkRequestId"].as_str().is_some_and(|id| matches!(inflight.get(id), Some(None)));
+                    if !text.contains("ERR_BLOCKED_BY_CLIENT") && !favicon && !quiet {
                         sink(Observed::Log {
                             level: e["level"].as_str().unwrap_or_default().to_string(),
                             text: clip(text),
@@ -244,10 +273,8 @@ pub fn spawn(
                         if inflight.len() > 512 {
                             inflight.clear();
                         }
-                        inflight.insert(
-                            id.to_string(),
-                            (p["request"]["method"].as_str().unwrap_or("GET").to_string(), url.to_string()),
-                        );
+                        let request = || (p["request"]["method"].as_str().unwrap_or("GET").to_string(), url.to_string());
+                        inflight.insert(id.to_string(), mains.hands.under_way().is_none().then(request));
                     }
                 }
                 "Network.responseReceived" => {
@@ -258,16 +285,18 @@ pub fn spawn(
                             url: p["response"]["url"].as_str().map(display_url).unwrap_or_default(),
                         });
                     } else if let Some(s) = status.filter(|s| *s >= 400) {
-                        let (method, url) = p["requestId"]
+                        let request = p["requestId"]
                             .as_str()
                             .and_then(|id| inflight.get(id).cloned())
-                            .unwrap_or_else(|| ("GET".into(), p["response"]["url"].as_str().unwrap_or("").into()));
-                        sink(Observed::RequestFailed {
-                            method,
-                            url: display_url(&url),
-                            status: Some(s),
-                            reason: format!("HTTP {s}"),
-                        });
+                            .unwrap_or_else(|| Some(("GET".into(), p["response"]["url"].as_str().unwrap_or("").into())));
+                        if let Some((method, url)) = request {
+                            sink(Observed::RequestFailed {
+                                method,
+                                url: display_url(&url),
+                                status: Some(s),
+                                reason: format!("HTTP {s}"),
+                            });
+                        }
                     }
                 }
                 "Network.loadingFailed" => {
@@ -279,7 +308,7 @@ pub fn spawn(
                         && !reason.contains("ERR_BLOCKED_BY_CLIENT")
                         && !reason.contains("ERR_ABORTED")
                     {
-                        if let Some((method, url)) = p["requestId"].as_str().and_then(|id| inflight.get(id).cloned()) {
+                        if let Some((method, url)) = p["requestId"].as_str().and_then(|id| inflight.get(id).cloned().flatten()) {
                             if !url.ends_with("/favicon.ico") {
                                 sink(Observed::RequestFailed {
                                     method,
@@ -304,11 +333,25 @@ pub fn spawn(
                     }
                 }
                 "Page.screencastFrame" if mains.has_session(session) => {
+                    let shown = |side: &str| p["metadata"][side].as_f64().unwrap_or(0.0);
                     sink(Observed::Frame {
                         session: session.unwrap_or_default().to_string(),
                         ack: p["sessionId"].as_i64().unwrap_or(0),
                         data: p["data"].as_str().unwrap_or_default().to_string(),
+                        size: (shown("deviceWidth"), shown("deviceHeight")),
                     });
+                }
+                "Page.frameStartedLoading" | "Page.frameStoppedLoading" if mains.contains(session, p["frameId"].as_str()) => {
+                    sink(Observed::Loading {
+                        session: session.unwrap_or_default().to_string(),
+                        on: ev.method == "Page.frameStartedLoading",
+                    });
+                }
+                "Target.targetInfoChanged" if mains.has_frame(p["targetInfo"]["targetId"].as_str()) => {
+                    sink(Observed::TabChanged);
+                }
+                "Page.javascriptDialogClosed" => {
+                    sink(Observed::DialogClosed { session: ev.session_id.clone() });
                 }
                 "Page.javascriptDialogOpening" => {
                     sink(Observed::Dialog {
@@ -361,6 +404,9 @@ pub fn spawn(
                         session: p["sessionId"].as_str().unwrap_or_default().to_string(),
                         why: "The page was closed.".to_string(),
                     });
+                }
+                "Target.detachedFromTarget" => {
+                    sink(Observed::Subframe { session: p["sessionId"].as_str().unwrap_or_default().to_string(), on: false });
                 }
                 _ => {}
             }

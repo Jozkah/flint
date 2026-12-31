@@ -15,6 +15,11 @@ pub fn state_key() -> &'static str {
     KEY.get_or_init(|| format!("__flint_{}", &super::fence::new_nonce()[..12]))
 }
 
+/// The name the watch over typing is kept under, beside that state.
+pub fn watch_key() -> String {
+    format!("{}_typed", state_key())
+}
+
 /// The JavaScript to evaluate for one operation. Every value is passed as a JSON
 /// literal, never spliced as text, so page-derived or model-supplied strings
 /// cannot break out of their argument.

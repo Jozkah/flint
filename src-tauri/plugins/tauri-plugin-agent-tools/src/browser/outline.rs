@@ -8,6 +8,8 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::typed;
+
 /// Hard cap on the outline's characters (before the untrusted-content fence).
 pub const MAX_OUTLINE_CHARS: usize = 6_000;
 /// Longest URL or title echoed back.
@@ -20,14 +22,22 @@ pub const HELPER_JS: &str = include_str!("page_helper.js");
 /// A JS expression that calls `method` on the page helper with JSON `args`.
 /// `prefix` is the tab's ref prefix (`""` for the first tab): it is used when the
 /// helper is first installed in a document and part of every ref it hands out.
-pub fn call_expression(prefix: &str, method: &str, args: &[Value]) -> String {
+/// `hands`: when the user had control (`typed::Hands`).
+pub fn call_expression(prefix: &str, hands: &Value, method: &str, args: &[Value]) -> String {
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     format!(
-        "({HELPER_JS})({}, {}).{method}({})",
+        "({HELPER_JS})({}, {}, {hands}, {}).{method}({})",
         Value::String(prefix.to_string()),
         Value::String(helper_token().to_string()),
+        typed::watch_expression(),
         args.join(",")
     )
+}
+
+/// The script for the start of every document: the watch the helper asks who
+/// typed into what.
+pub fn document_script() -> String {
+    typed::install_script(&format!("flint.typed.{}", helper_token()))
 }
 
 /// The key the helper installs itself under, random per process: a page that
@@ -324,8 +334,10 @@ mod tests {
 
     #[test]
     fn a_call_expression_embeds_the_helper_and_json_args() {
-        let e = call_expression("t2", "locate", &[json!("t2e3")]);
-        assert!(e.starts_with("(") && e.contains(&format!(")(\"t2\", \"{}\").locate(\"t2e3\")", helper_token())), "{}", &e[e.len() - 40..]);
+        let e = call_expression("t2", &json!([[5, null]]), "locate", &[json!("t2e3")]);
+        assert!(e.starts_with("(") && e.contains(&format!(")(\"t2\", \"{}\", [[5,null]], ", helper_token())), "{e}");
+        assert!(e.ends_with(&format!("{}).locate(\"t2e3\")", typed::watch_expression())), "{}", &e[e.len() - 40..]);
+        assert!(document_script().ends_with(&format!("(\"flint.typed.{}\")", helper_token())));
         assert!(HELPER_JS.contains("Symbol.for('flint.browser.v1.' + token)"));
         assert!(e.contains(helper_token()));
         assert_eq!(helper_token().len(), 32);

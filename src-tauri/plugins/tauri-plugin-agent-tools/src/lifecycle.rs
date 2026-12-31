@@ -416,8 +416,10 @@ impl Timeouts {
             "web_search" | "web_fetch" => self.net_secs,
             "read" | "ls" | "find" | "grep" | "write" | "edit" => self.filesystem_secs,
             name if name.starts_with("mcp") || name.contains('.') => self.mcp_secs,
-            // It waits this long for a download; a page is there sooner.
-            "browser" => after(crate::browser::download::MAX_DOWNLOAD_WAIT_MS / 1000),
+            // It waits for a user who has taken the browser over, and closes it
+            // when they do nothing for so long. What it does itself is bounded
+            // there (`browser::session`).
+            "browser" => after(crate::browser::takeover::USER_IDLE_SECS + crate::browser::download::MAX_DOWNLOAD_WAIT_MS / 1000),
             "host_build" => after(host_build::MAX_TIMEOUT_SECS),
             "host_powershell" => after(host_powershell::Plan::LONGEST_SECS),
             "host_wsl" => after(host_wsl::MAX_TIMEOUT_SECS),
@@ -790,7 +792,7 @@ mod tests {
             ("host_query", 90),
             ("host_action", 60),
             ("ocr", 120),
-            ("browser", 120),
+            ("browser", 3600 + 120),
         ] {
             assert_eq!(t.for_tool(tool), Duration::from_secs(own + 30), "{tool}");
         }

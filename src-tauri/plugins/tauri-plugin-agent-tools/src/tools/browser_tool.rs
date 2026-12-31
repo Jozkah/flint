@@ -62,7 +62,9 @@ pub fn open_is_loadable(args: &Value) -> bool {
     session::parse_origins(args).is_ok()
 }
 
-/// The registry key and lifecycle scope for a call: one session per run.
+/// The registry key and lifecycle scope for a call: one session per run. On the
+/// desktop the conversation is the key: its panel and its next run have to find
+/// the browser a user took over in this one.
 pub fn caller_of(ctx: &ToolContext<'_>) -> Caller {
     let scope = ctx.cancel.as_ref().map(|t| t.scope().clone());
     let pick = |a: Option<&str>, b: Option<&str>, c: Option<&str>| -> String {
@@ -73,7 +75,8 @@ pub fn caller_of(ctx: &ToolContext<'_>) -> Caller {
             .unwrap_or("")
             .to_string()
     };
-    let run = pick(scope.as_ref().map(|s| s.run.as_str()), ctx.run_id, None);
+    let measured = ctx.run_id.filter(|_| ctx.job_owner.is_none());
+    let run = pick(scope.as_ref().map(|s| s.run.as_str()), measured, None);
     let session = pick(scope.as_ref().map(|s| s.session.as_str()), ctx.session_id, ctx.job_owner);
     let key = if !run.is_empty() {
         run.clone()
@@ -291,6 +294,10 @@ mod tests {
         let ctx = ToolContext::new(root, store, &enabled).with_job_owner("thread-1");
         let c = caller_of(&ctx);
         assert_eq!((c.key.as_str(), c.session.as_str()), ("thread-1", "thread-1"));
+        let ctx = ToolContext::new(root, store, &enabled).with_job_owner("thread-1").with_measured_run("run-9");
+        assert_eq!(caller_of(&ctx).key, "thread-1", "the next run of the conversation finds it");
+        let ctx = ToolContext::new(root, store, &enabled).with_measured_run("run-9");
+        assert_eq!(caller_of(&ctx).key, "run-9");
         let token = crate::lifecycle::Token::new(crate::lifecycle::Scope::new("s", "r", "call-1"));
         let ctx = ToolContext::new(root, store, &enabled).with_job_owner("thread-1").with_cancel(token);
         let c = caller_of(&ctx);
