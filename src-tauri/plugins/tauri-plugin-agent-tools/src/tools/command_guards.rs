@@ -233,10 +233,7 @@ pub fn is_secret_looking(path: &str) -> bool {
         return false;
     }
     if name == ".env" || name.starts_with(".env.") {
-        return !matches!(
-            name.as_str(),
-            ".env.example" | ".env.sample" | ".env.template" | ".env.dist" | ".env.defaults"
-        );
+        return !crate::project_browse::is_env_template(&name);
     }
     if let Some(ext) = name.rsplit_once('.').map(|(_, e)| e) {
         if matches!(ext, "pem" | "key" | "p12" | "pfx") {

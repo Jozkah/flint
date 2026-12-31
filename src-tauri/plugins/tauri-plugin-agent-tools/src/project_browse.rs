@@ -90,11 +90,18 @@ pub struct ProjectFile {
     pub preview: Option<String>,
 }
 
+/// The files that say which settings a project's `.env` needs. They are there to
+/// be read and committed, and hold no real values.
+pub fn is_env_template(lower_name: &str) -> bool {
+    matches!(lower_name, ".env.example" | ".env.sample" | ".env.template" | ".env.dist" | ".env.defaults")
+}
+
 /// Does this file name look like credentials or another secret-bearing file the
 /// UI should not open without an explicit override?
 ///
-/// Name-based, deliberately conservative: `.env` and variants, private keys,
-/// keystores, and the classic credential files.
+/// Name-based, deliberately conservative: `.env` and variants (not the templates
+/// that are committed, see [`is_env_template`]), private keys, keystores, and the
+/// classic credential files.
 pub fn is_sensitive_name(name: &str) -> bool {
     let mut lower = name.to_lowercase();
     // Windows alternate data streams and trailing dots/spaces name the same file.
@@ -103,7 +110,7 @@ pub fn is_sensitive_name(name: &str) -> bool {
     }
     let lower = lower.trim_end_matches(['.', ' ']).to_string();
     if lower == ".env" || lower.starts_with(".env.") {
-        return true;
+        return !is_env_template(&lower);
     }
     if lower == ".npmrc" || lower == ".netrc"
         || lower == ".pgpass"
@@ -777,7 +784,7 @@ mod tests {
         ] {
             assert!(is_sensitive_name(name), "{name} should be sensitive");
         }
-        for name in ["main.rs", "env.ts", "keyboard.tsx", "monkey.md"] {
+        for name in ["main.rs", "env.ts", "keyboard.tsx", "monkey.md", ".env.example", ".env.Sample"] {
             assert!(!is_sensitive_name(name), "{name} should not be sensitive");
         }
     }
