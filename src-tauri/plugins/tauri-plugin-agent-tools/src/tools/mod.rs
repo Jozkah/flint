@@ -1130,6 +1130,11 @@ pub const NEEDS_A_PERSON: &[&str] = &[
     "skill_write",
 ];
 
+/// Tools that do for a confined `bash` what it cannot: run a build with the
+/// host's own tools, reach a server on this computer. A `bash` that is not
+/// confined does both, and beside it these only add a question for every call.
+pub const ROUND_THE_SANDBOX: &[&str] = &["host_build", "local_http"];
+
 /// Tools that start a Chromium-based browser from this computer.
 pub const NEEDS_A_BROWSER: &[&str] = &["browser", "screenshot"];
 

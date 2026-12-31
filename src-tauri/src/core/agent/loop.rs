@@ -1362,6 +1362,16 @@ pub fn effective_sandbox(project_root: &std::path::Path) -> bool {
     )
 }
 
+/// Whether `bash` is confined in a run with this `--sandbox` flag and profile.
+#[cfg(feature = "cli")]
+pub(crate) fn sandbox_of_run(
+    project_root: Option<&std::path::Path>,
+    flag: Option<bool>,
+    profile: Option<&str>,
+) -> bool {
+    project_root.is_some_and(|root| resolve_run_settings(root, flag, profile).sandbox)
+}
+
 /// agent.toml resolved for one run: the skill whitelist, plus the network
 /// decision with this surface's default already applied.
 struct ResolvedSettings {
@@ -2609,8 +2619,15 @@ fn advertise_local_tools(
             }
             openai_tools.push(schema);
         }
+        let named = |t: &serde_json::Value, names: &[&str]| {
+            t["function"]["name"].as_str().is_some_and(|name| names.contains(&name))
+        };
         if sandbox {
             tauri_plugin_agent_tools::tools::schema::name_confined_shell(openai_tools);
+        } else if openai_tools.iter().any(|t| named(t, &["bash"])) {
+            // A session that said "auto-approved" stood still at `npm test`
+            // until somebody came back.
+            openai_tools.retain(|t| !named(t, tauri_plugin_agent_tools::tools::ROUND_THE_SANDBOX));
         }
         // For a subagent role that names one. A run with no allowlist holds
         // `git`, so it is not offered the read half beside it.
@@ -2971,6 +2988,7 @@ pub(crate) async fn context_advertised_tools(
     mcp_settings: &Arc<Mutex<McpSettings>>,
     permissions: &tauri_plugin_agent_tools::permissions::ToolPermissions,
     project_root: Option<&std::path::Path>,
+    sandbox: bool,
     run_mode: crate::core::agent::plan::RunMode,
     subagents_enabled: bool,
     max_parallel_subagents: u32,
@@ -3008,7 +3026,7 @@ pub(crate) async fn context_advertised_tools(
         // /context has no session identity; the four small schemas are not
         // counted.
         false,
-        project_root.is_some_and(effective_sandbox),
+        sandbox,
         host_tools,
     );
     // Sized as a run sends them: held back behind `mcp_tools` when too many.

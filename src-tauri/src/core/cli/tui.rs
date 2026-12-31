@@ -583,6 +583,7 @@ async fn compute_context_report(snapshot: ContextSnapshot) -> ContextReport {
             &args.mcp_settings,
             &args.permissions,
             root.as_deref(),
+            crate::core::agent::r#loop::sandbox_of_run(root.as_deref(), args.sandbox, args.profile.as_deref()),
             snapshot.run_mode,
             args.subagents_enabled,
             args.max_parallel_subagents,
