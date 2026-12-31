@@ -3686,6 +3686,19 @@ async fn bash_output_past_the_byte_cap_is_truncated() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Errors stand where the command wrote them, not in the middle of a line of
+/// its other output or after all of it.
+#[cfg(unix)]
+#[tokio::test]
+async fn bash_keeps_stderr_in_its_place() {
+    let root = unique_root();
+    let command = "for i in 1 2 3 4 5 6 7 8; do echo out$i; echo err$i >&2; printf half; printf 'E\\n' >&2; done";
+    let out = execute_builtin(lookup("bash").unwrap(), &json!({ "command": command }), &root).await;
+    let want: String = (1..=8).map(|i| format!("out{i}\nerr{i}\nhalfE\n")).collect();
+    assert!(out.starts_with(&want), "{out}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn bash_cr_progress_is_collapsed_not_truncated() {
     let root = unique_root();
