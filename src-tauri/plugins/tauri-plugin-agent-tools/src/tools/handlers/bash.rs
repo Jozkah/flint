@@ -850,7 +850,11 @@ impl BashCapture {
         // Truncated when the model-facing output lost real lines (front dropped)
         // or bytes (tail cap). CR-only progress redraws collapse to a single
         // line, so they read as complete rather than truncated.
-        let truncated = self.total_newlines > shown_lines || capped.len() < collapsed.len();
+        // A single line longer than the window loses its front with no newline
+        // going missing; only a redraw (`\r`) would have overwritten it anyway.
+        let first_line = retained.split('\n').next().unwrap_or("");
+        let front_lost = self.total_bytes > self.tail.len() && !first_line.trim_end_matches('\r').contains('\r');
+        let truncated = front_lost || self.total_newlines > shown_lines || capped.len() < collapsed.len();
 
         // Always emit an explicit exit marker on its own line. A bare exit code
         // (including 0) is the only reliable success signal: commands like
