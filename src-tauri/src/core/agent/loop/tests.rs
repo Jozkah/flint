@@ -8948,11 +8948,11 @@ fn stuck_detector_flags_identical_calls_and_error_streaks() {
     );
 
     let mut d = StuckDetector::default();
-    assert_eq!(d.observe("a".into(), true, "ERROR: x"), None);
-    assert_eq!(d.observe("b".into(), true, "ERROR: y"), None);
+    assert_eq!(d.observe("c".into(), true, "ERROR: x"), None);
+    assert_eq!(d.observe("c".into(), true, "ERROR: y"), None);
     let reason = d
         .observe("c".into(), true, "ERROR: z")
-        .expect("three failing turns");
+        .expect("the same calls failed three times");
     assert!(
         reason.summary().contains("ERROR: z"),
         "{}",
@@ -8964,6 +8964,57 @@ fn stuck_detector_flags_identical_calls_and_error_streaks() {
         None,
         "reset forgets history"
     );
+}
+
+/// Working on something until a check passes fails several times in a row, each
+/// time with another attempt. That is no circle; going through the same few
+/// failing calls is one, and so is failing without end.
+#[test]
+fn stuck_detector_gives_different_failing_attempts_room() {
+    use super::stuck::VARIED_ERROR_LIMIT;
+    let mut d = StuckDetector::default();
+    for n in 1..VARIED_ERROR_LIMIT {
+        assert_eq!(d.observe(format!("try {n}"), true, "ERROR: x"), None, "attempt {n}");
+    }
+    assert!(matches!(
+        d.observe("one more".into(), true, "ERROR: x"),
+        Some(StuckReason::RepeatedErrors { count: VARIED_ERROR_LIMIT, .. })
+    ));
+
+    let mut d = StuckDetector::default();
+    assert_eq!(d.observe("a".into(), true, "ERROR: x"), None);
+    assert_eq!(d.observe("b".into(), true, "ERROR: x"), None);
+    assert_eq!(d.observe("a".into(), true, "ERROR: x"), None);
+    assert!(d.observe("b".into(), true, "ERROR: x").is_some(), "round and round");
+
+    // Something that works in between ends the row.
+    let mut d = StuckDetector::default();
+    for _ in 0..6 {
+        assert_eq!(d.observe("test".into(), true, "ERROR: x"), None);
+        assert_eq!(d.observe("test".into(), true, "ERROR: x"), None);
+        assert_eq!(d.observe("edit".into(), false, ""), None);
+    }
+}
+
+/// A run that was stuck once and then got ten new things done is told again
+/// when it is stuck again; one that only does what it did before is not.
+#[test]
+fn stuck_detector_knows_when_a_run_has_moved_on() {
+    let mut d = StuckDetector::default();
+    d.observe("old".into(), false, "");
+    d.reset();
+    for _ in 0..3 {
+        d.observe("old".into(), false, "");
+        d.observe("failing".into(), true, "ERROR: x");
+    }
+    assert!(!d.moved_on());
+    for n in 0..10 {
+        assert!(!d.moved_on(), "after {n}");
+        d.observe(format!("new {n}"), false, "");
+    }
+    assert!(d.moved_on());
+    d.reset();
+    assert!(!d.moved_on());
 }
 
 /// A final refusal (unsupported, not available, denied) cannot be retried, so a
