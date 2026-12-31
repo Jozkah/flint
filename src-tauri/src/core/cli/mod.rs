@@ -26,6 +26,7 @@ pub mod memory_cmd;
 pub mod migrate_cmd;
 /// `jan mcp serve`: the other direction, Jan's toolset served over MCP.
 pub mod mcp_serve;
+pub(crate) mod listed_window;
 pub(crate) mod model_capabilities;
 mod path_refs;
 pub(crate) mod pathnorm;

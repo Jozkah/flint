@@ -706,11 +706,26 @@ pub(super) async fn run_agent_loop(
     // raises no `permission_request` for a host tool of any class.
     args.host_owns_gate = host_gate;
 
-    await_mcp_connect(mcp_task).await;
+    use crate::core::cli::model_capabilities::{resolve_context_window, ContextWindowSource};
+    let model = body.get("model").and_then(|m| m.as_str()).unwrap_or_default().to_string();
+    let mut window = limits.context_window;
+    let mut body = body;
+    if limits.context_window_source == ContextWindowSource::Fallback {
+        // Beside the servers' start, which has to be waited for anyway.
+        let learn = crate::core::cli::listed_window::learn(&model, args.provider_configs.clone());
+        tokio::join!(await_mcp_connect(mcp_task), learn);
+        let resolved = resolve_context_window(&model, None);
+        window = resolved.tokens;
+        if !limits.max_session_tokens_pinned {
+            body["max_session_tokens"] = serde_json::json!(resolve_session_budget(None, None, known_window(resolved)));
+        }
+    } else {
+        await_mcp_connect(mcp_task).await;
+    }
 
     // AH-077: the headless run warns as the window fills, once per approach,
     // with the same words the TUI uses.
-    let pressure_window = limits.context_window;
+    let pressure_window = window;
     let pressure_reserve = limits.reserve_tokens;
     // AH-185/AH-184: who to tell, checked before the run rather than when it
     // ends and nobody is told. A project that declares nothing costs nothing.

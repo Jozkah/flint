@@ -1598,6 +1598,10 @@ pub(super) struct App {
     /// dump it at most once per `MID_TURN_JOURNAL_INTERVAL`, so a fast model
     /// does not deep-copy the whole transcript on the render loop every step.
     pub(super) journal_dumped_at: Option<std::time::Instant>,
+    /// Asks the model's server for its window, see [`Self::ask_for_window`].
+    pub(super) window_task: Option<tokio::task::JoinHandle<()>>,
+    /// The answer decides whether what was said before `/model` is summed up.
+    pub(super) compact_on_answer: bool,
     /// Background thread saver for mid-turn `MessagesUpdated` snapshots, so a
     /// model step does not stall the render loop on a full-history rewrite
     /// and fsync (#63). Flushed before every synchronous save and on exit.
@@ -2181,6 +2185,8 @@ impl App {
             display_log: Vec::new(),
             journal_writer: None,
             journal_dumped_at: None,
+            window_task: None,
+            compact_on_answer: false,
             thread_saver: None,
             assistant_buf: String::new(),
             think_scan: Default::default(),
@@ -4589,6 +4595,38 @@ impl App {
     pub(super) fn adopt_model(&mut self, model: String) {
         self.model = model;
         self.refresh_context_window();
+        self.ask_for_window();
+    }
+
+    /// Ask the server for the window of a model whose window is only guessed.
+    /// The main loop takes the answer up with [`Self::take_window_answer`].
+    pub(super) fn ask_for_window(&mut self) {
+        self.window_task = None;
+        self.compact_on_answer = false;
+        let guessed = self.context_window_source
+            == crate::core::cli::model_capabilities::ContextWindowSource::Fallback;
+        if let (true, Some(args), Ok(runtime)) =
+            (guessed, self.args.as_ref(), tokio::runtime::Handle::try_current())
+        {
+            let (model, providers) = (self.model.clone(), args.provider_configs.clone());
+            self.window_task = Some(runtime.spawn(async move {
+                crate::core::cli::listed_window::learn(&model, providers).await;
+            }));
+        }
+    }
+
+    /// Once the server has answered or not. A conversation is only summed up
+    /// here where `/model` waited for it: one that was just opened stays as it
+    /// is until the next message, and a run under way sees to itself.
+    pub(super) fn take_window_answer(&mut self) {
+        if self.window_task.take_if(|task| task.is_finished()).is_none() {
+            return;
+        }
+        self.refresh_context_window();
+        let asked_for = std::mem::take(&mut self.compact_on_answer);
+        if asked_for && self.status == Status::Idle && !self.want_start && self.compacting.is_none() {
+            self.compact_for_model();
+        }
     }
 
     /// Switch the active model and remember it in the project's agent.toml so it
@@ -4609,9 +4647,17 @@ impl App {
             self.context_window_source.label(),
             persistence,
         ));
-        // A smaller-window target must be compacted onto before the next request:
-        // run the bounded summary through the *target* model (see the chat loop,
-        // which uses `app.model` for `CompactKind::Auto`).
+        // Not by a guess, while the server is being asked.
+        self.compact_on_answer = self.window_task.is_some();
+        if !self.compact_on_answer {
+            self.compact_for_model();
+        }
+    }
+
+    /// A smaller-window target must be compacted onto before the next request:
+    /// run the bounded summary through the *target* model (see the chat loop,
+    /// which uses `app.model` for `CompactKind::Auto`).
+    fn compact_for_model(&mut self) {
         if self.should_auto_compact() {
             self.compact_request = Some(CompactKind::Auto);
             self.detail = format!("compacting for {}", self.model);
