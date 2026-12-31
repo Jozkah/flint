@@ -28,6 +28,13 @@ pub(crate) struct StuckDetector {
     pub(super) last_signature: Option<String>,
     pub(super) repeats: usize,
     pub(super) error_turns: usize,
+    /// The calls of those turns, and how many of them had already failed.
+    failed: std::collections::HashSet<u64>,
+    failed_again: usize,
+    /// Every turn's calls so far, and how many turns since the last reset did
+    /// something new that worked.
+    seen: std::collections::HashSet<u64>,
+    new_things: usize,
     /// Advisory text for the turn just observed, taken by the loop.
     reminder: Option<String>,
 }
@@ -41,6 +48,16 @@ const BOOKKEEPING_TOOLS: &[&str] = &["todo"];
 /// stopped, that it is repeating itself. The first is brief, the second names
 /// the repeated calls.
 const REPEAT_REMINDER_AT: [usize; 2] = [3, 5];
+
+/// Turns in a row that all failed, each with other calls than the ones before,
+/// at which the run counts as stuck after all. Work that goes on until a check
+/// passes fails several times in a row, and each attempt is a different one;
+/// the same failing calls again are caught at [`STUCK_TURN_LIMIT`].
+pub(super) const VARIED_ERROR_LIMIT: usize = 15;
+
+/// New things that worked after which an earlier time of being stuck no longer
+/// counts against the run (the desktop's guard uses the same number).
+const MOVED_ON_AFTER: usize = 10;
 
 impl StuckDetector {
     /// Canonical identity of a turn's calls: name plus parsed arguments, sorted
@@ -90,13 +107,23 @@ impl StuckDetector {
         } else {
             self.repeats = 1;
         }
-        self.error_turns = if all_failed { self.error_turns + 1 } else { 0 };
+        let key = hash_of(&signature);
+        let is_new = self.seen.insert(key);
+        if all_failed {
+            self.error_turns += 1;
+            self.failed_again += usize::from(!self.failed.insert(key));
+        } else {
+            self.error_turns = 0;
+            self.failed.clear();
+            self.failed_again = 0;
+            self.new_things += usize::from(is_new);
+        }
         let reason = if self.repeats >= REPEATED_CALLS_LIMIT {
             Some(StuckReason::RepeatedCalls {
                 count: self.repeats,
                 calls: truncate_chars(&signature, 300),
             })
-        } else if self.error_turns >= STUCK_TURN_LIMIT {
+        } else if self.failed_again + 1 >= STUCK_TURN_LIMIT || self.error_turns >= VARIED_ERROR_LIMIT {
             Some(StuckReason::RepeatedErrors {
                 count: self.error_turns,
                 last_error: truncate_chars(last_error, 300),
@@ -126,10 +153,24 @@ impl StuckDetector {
         self.reminder.take()
     }
 
-    /// Forget history, e.g. after the user has given guidance.
+    /// Forget history, e.g. after the user has given guidance. What was called
+    /// before stays known, so doing it again is nothing new.
     pub(crate) fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self { seen: std::mem::take(&mut self.seen), ..Self::default() };
     }
+
+    /// Whether the run has got enough done since the last reset for it to be
+    /// told once more, rather than stopped, when it is stuck again.
+    pub(crate) fn moved_on(&self) -> bool {
+        self.new_things >= MOVED_ON_AFTER
+    }
+}
+
+fn hash_of(signature: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    signature.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Whether a tool result is a failure that counts toward the "every call failed

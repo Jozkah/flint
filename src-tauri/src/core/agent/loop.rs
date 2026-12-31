@@ -41,8 +41,9 @@ const MAX_REPEATED_BROKEN_TOOL_TURNS: usize = 5;
 /// Hard ceiling on consecutive turns with nothing executable, however the
 /// broken calls vary, so a run can never loop forever on malformed calls.
 const MAX_CONSECUTIVE_BROKEN_TOOL_TURNS: usize = 15;
-/// Consecutive turns whose every tool call failed, after which the run is
-/// considered stuck and the user is asked for guidance.
+/// Consecutive turns whose every tool call failed, and failed with the same
+/// calls, after which the run is considered stuck and the user is asked for
+/// guidance. Different failing calls have more room (`VARIED_ERROR_LIMIT`).
 pub(crate) const STUCK_TURN_LIMIT: usize = 3;
 /// Consecutive turns issuing the identical set of tool calls (same names and
 /// arguments), after which the run is considered stuck. The model is reminded
@@ -6458,7 +6459,7 @@ Address it and continue."
                     )
                     .at(Stage::Stream));
                 }
-                UserGuidance::Unavailable if !wrap_up_offered => {
+                UserGuidance::Unavailable if !wrap_up_offered || stuck.moved_on() => {
                     wrap_up_offered = true;
                     stuck.reset();
                     conversation_messages.push(serde_json::json!({
