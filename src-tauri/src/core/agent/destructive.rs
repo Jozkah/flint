@@ -43,6 +43,8 @@ struct Rules {
     /// What deletes files in code given on the command line.
     inline_deletes: Vec<String>,
     delete_commands: Vec<String>,
+    /// Folders that programs fill by themselves and fill again when they are gone.
+    cache_folders: Vec<String>,
     sql_phrases: Vec<String>,
 }
 
@@ -67,6 +69,7 @@ pub fn destructive_reason(command: &str, workspace: &Path) -> Option<String> {
 /// [`destructive_reason`] against every root of an approved scope (a project
 /// and its scratch directory, a chat's workspace, ...).
 pub fn destructive_reason_in(command: &str, scope: &Scope) -> Option<String> {
+    let scope = &Scope { unsure: leads_elsewhere(command), ..scope.clone() };
     reason_at_depth(command, scope, 0).unwrap_or_else(|why| {
         Some(format!(
             "could not be parsed ({why}), so it cannot be checked; resend it in plain shell syntax (balanced quotes, no inline code or eval)"
@@ -155,6 +158,13 @@ pub struct Scope {
     confined: bool,
     /// Ask about a line that does not say what it runs, too, in this shell.
     hidden: Option<ShellFlavor>,
+    /// The run's own folder for temporary work, resolved like the roots.
+    scratch: Option<String>,
+    /// Variables this line has set to something that may go (see [`may_go`]).
+    temporary: Vec<String>,
+    /// The line makes links or sources a file, so a path or a variable in it may
+    /// lead elsewhere by the time it is used (see [`leads_elsewhere`]).
+    unsure: bool,
 }
 
 impl Scope {
@@ -183,7 +193,16 @@ impl Scope {
             cwd_unknown: false,
             confined: false,
             hidden: None,
+            scratch: None,
+            temporary: Vec::new(),
+            unsure: false,
         }
+    }
+
+    /// Name the root that is the run's own folder for temporary work.
+    pub fn scratch<P: AsRef<Path>>(mut self, scratch: P) -> Self {
+        self.scratch = Self::new([scratch]).roots.pop();
+        self
     }
 
     /// Whether a sandbox keeps the shell inside the roots. What the text of a
@@ -273,6 +292,9 @@ fn reason_for_reading(
         }
         let words = strip_prefixes(&segment.words);
         if words.is_empty() {
+            for word in &segment.words {
+                remember_temporary(word, command, &mut scope);
+            }
             continue;
         }
         if let Some(reason) = check_segment(&words, &scope, depth, segment.piped)? {
@@ -423,7 +445,7 @@ fn check_command(
                     // worth one look: shredding, or recursive and forced.
                     if cmd == "shred" {
                         Some("`shred` destroys file contents beyond recovery".into())
-                    } else if recursive && forced(lower_args) {
+                    } else if recursive && forced(lower_args) && !all_may_go(args, &targets, workspace) {
                         Some(format!("`{}` deletes recursively and forcibly", words.join(" ")))
                     } else {
                         None
@@ -838,6 +860,98 @@ fn resolve_absolute(path: &str) -> Option<String> {
         join_rest(parts[0].to_string(), &parts[1..])
     } else {
         join_rest(String::new(), &parts)
+    }
+}
+
+/// Whether `command` has an `ln` or sources a file, at whatever depth. A link
+/// made in the scratch folder leads out of it, and a sourced file may set any
+/// variable anew.
+fn leads_elsewhere(command: &str) -> bool {
+    let mut words = command.split(|c: char| c.is_whitespace() || ";&|(){}<>\"'`$=".contains(c));
+    let sources = |(at, _): (usize, &str)| {
+        let before = command[..at].trim_end_matches([' ', '\t']);
+        let starts = before.is_empty() || before.ends_with(['\n', ';', '&', '|', '(', '{', '"', '\'', '`']);
+        let keyword = before.rsplit(|c: char| !c.is_alphanumeric()).next().unwrap_or_default();
+        command[at + 1..].starts_with(char::is_whitespace) && (starts || RULES.keywords.iter().any(|k| k == keyword))
+    };
+    words.any(|word| matches!(command_name(word).as_str(), "ln" | "source" | "mklink"))
+        || command.match_indices('.').any(sources)
+}
+
+/// Whether a sandboxed line may delete all of `targets`, recursively and by
+/// force, without a question. A line that shows no target gets it from elsewhere
+/// (`Get-ChildItem src | Remove-Item -Recurse -Force`) and is asked about.
+fn all_may_go(args: &[String], targets: &[String], scope: &Scope) -> bool {
+    // The last is what is left of `2>&1`, which is taken apart at its `&`.
+    const QUIET: &[&str] = &["2>/dev/null", ">/dev/null", "2>"];
+    let named: Vec<_> = targets.iter().filter(|t| !QUIET.contains(&t.as_str())).collect();
+    // Behind `--` a name may begin with a dash, and was taken for an option.
+    let dashed = args.iter().skip_while(|a| *a != "--").skip(1).any(|a| a.starts_with('-'));
+    !dashed && !named.is_empty() && named.iter().all(|t| may_go(t, scope))
+}
+
+/// Whether `target` is a cache, something in the run's own folder for temporary
+/// work, or a variable the line itself has set to such a thing. A run that nobody
+/// watches was refused `rm -rf "$scratch"` for the scratch folder it had been
+/// told to use, and one that is watched stopped to ask.
+///
+/// Only what is spelled plainly: a space or a comma may make two targets of one,
+/// and a backslash hides what stands behind it.
+fn may_go(target: &str, scope: &Scope) -> bool {
+    if !scope.confined || scope.unsure {
+        return false;
+    }
+    if let Some(rest) = target.strip_prefix('$') {
+        let name = rest.strip_prefix('{').and_then(|r| r.strip_suffix('}')).unwrap_or(rest);
+        return scope.temporary.iter().any(|known| known == name);
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._+=@-".contains(c);
+    let parts: Vec<&str> = target.trim_end_matches('/').split('/').collect();
+    if !target.chars().all(plain) || parts.contains(&"..") {
+        return false;
+    }
+    if target.starts_with('/') {
+        let below = |scratch: &String| {
+            resolve_absolute(target).is_some_and(|path| path.starts_with(&format!("{scratch}/")))
+        };
+        return scope.scratch.as_ref().is_some_and(below);
+    }
+    !scope.cwd_unknown && parts.last().is_some_and(|last| RULES.cache_folders.iter().any(|name| name == last))
+}
+
+/// Names that the shell gives a value itself.
+const SHELLS_OWN: &[&str] = &["PWD", "OLDPWD", "REPLY", "_"];
+
+/// Note `NAME=value` when the value is a new folder of `mktemp -d` or may go
+/// itself. `command` must set the variable once, here, and after that only read
+/// it: `read NAME`, `for NAME in`, `${NAME:=x}` and a second `NAME=` all give it
+/// another value, and one that was read before may have had a value already.
+fn remember_temporary(word: &str, command: &str, scope: &mut Scope) {
+    let Some((name, value)) = word.split_once('=') else { return };
+    let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    if name.is_empty() || !name.chars().all(is_part) || SHELLS_OWN.contains(&name) {
+        return;
+    }
+    let new = matches!(value, "$(mktemp -d)" | "`mktemp -d`");
+    if !new && (value.starts_with('$') || !may_go(value, scope)) {
+        return;
+    }
+    let mut set = 0;
+    for (at, _) in command.match_indices(name) {
+        let (before, after) = (&command[..at], &command[at + name.len()..]);
+        if before.ends_with(is_part) || after.starts_with(is_part) {
+            continue;
+        }
+        if after.starts_with('=') {
+            set += 1;
+        } else if before.ends_with('/') {
+            // Part of a path: `/tmp` beside a variable `tmp`.
+        } else if set == 0 || after.starts_with(':') || !(before.ends_with('$') || before.ends_with("${")) {
+            return;
+        }
+    }
+    if set == 1 {
+        scope.temporary.push(name.to_string());
     }
 }
 
@@ -1303,6 +1417,9 @@ mod tests {
         /// The shell is kept inside the workspace by a sandbox.
         #[serde(default)]
         confined: bool,
+        /// The run's own folder for temporary work, a root as well.
+        #[serde(default)]
+        scratch: Option<String>,
     }
 
     #[derive(serde::Deserialize)]
@@ -1319,7 +1436,10 @@ mod tests {
         assert!(vectors.cases.len() > 40, "the shared vectors went missing");
         let mut wrong = Vec::new();
         for case in &vectors.cases {
-            let scope = Scope::new([Path::new(&case.workspace)]).confined(case.confined);
+            let mut scope = Scope::new([&case.workspace].into_iter().chain(&case.scratch)).confined(case.confined);
+            if let Some(scratch) = &case.scratch {
+                scope = scope.scratch(scratch);
+            }
             let got = destructive_reason_in(&case.command, &scope);
             let asked = if got.is_some() { "ask" } else { "allow" };
             if asked != case.expect {
