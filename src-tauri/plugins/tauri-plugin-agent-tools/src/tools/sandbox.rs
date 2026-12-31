@@ -575,15 +575,16 @@ pub const COMMAND_SCAN_BUDGET: std::time::Duration = std::time::Duration::from_s
 
 /// [`command_touches_hidden_jan_path_in`] within `deadline`: `None` when the
 /// scan ran out of time before it could say, which callers must not read as
-/// "no".
+/// "no". `kept_shell`: the line goes to a shell that earlier calls have used.
 pub fn command_touches_hidden_jan_path_within(
     project_root: &Path,
     write_roots: &[PathBuf],
     command: &str,
+    kept_shell: bool,
     deadline: std::time::Instant,
 ) -> Option<bool> {
     for root in std::iter::once(project_root).chain(write_roots.iter().map(PathBuf::as_path)) {
-        if scan_hidden(root, command, Some(deadline))? {
+        if scan_hidden(root, command, kept_shell, Some(deadline))? {
             return Some(true);
         }
     }
@@ -651,7 +652,17 @@ fn shell_cwd_alias_rest(token: &str) -> Option<String> {
 
 /// The token scan behind [`command_touches_hidden_jan_path`]; `None` when
 /// `deadline` passed before it finished.
-fn scan_hidden(project_root: &Path, command: &str, deadline: Option<std::time::Instant>) -> Option<bool> {
+fn scan_hidden(project_root: &Path, command: &str, kept_shell: bool, deadline: Option<std::time::Instant>) -> Option<bool> {
+    // In a line that can only look, nothing reads its quotes a second time: a
+    // wildcard in them (`grep '.*' a.txt`) is text, and only those outside count.
+    let expanded = if kept_shell { None } else { super::look_only::look_only(command) };
+    // Each part of the path is asked, since what stands before it may be another
+    // way to say "here" (`/proc/self/cwd/.j*`, `src/../.j*`).
+    let finds_jan = |glob: &String| glob.split('/').any(|part| glob_names_jan(project_root, part));
+    if expanded.as_ref().is_some_and(|globs| globs.iter().any(finds_jan)) {
+        return Some(true);
+    }
+    let glob_names_jan = |root: &Path, token: &str| expanded.is_none() && glob_names_jan(root, token);
     let command = &without_patterns(command);
     let late = || deadline.is_some_and(|d| std::time::Instant::now() >= d);
     let names = |t: &str| {
@@ -731,7 +742,7 @@ fn without_patterns(command: &str) -> String {
 /// refusing: a false positive costs a rephrased command, a miss costs hooks.
 pub fn command_touches_hidden_jan_path(project_root: &Path, command: &str) -> bool {
     // No deadline here, so the scan always finishes.
-    scan_hidden(project_root, command, None).unwrap_or(true)
+    scan_hidden(project_root, command, false, None).unwrap_or(true)
 }
 
 /// Whether the text holds a `.j` or `.ja` that a substitution could finish
@@ -1335,7 +1346,35 @@ mod tests {
         ] {
             assert!(!command_touches_hidden_jan_path(&root, harmless), "{harmless}");
         }
+        // In a POSIX shell the quotes of a line that only looks are read once.
+        #[cfg(unix)]
+        for harmless in [
+            "grep -n '.*' a.txt | head",
+            "grep -n 'for .* in ' a.py",
+            r#"git log --format='%h %s' | grep -iE "drop |keep .* opt-in" | cut -c1-80"#,
+        ] {
+            assert!(!command_touches_hidden_jan_path(&root, harmless), "{harmless}");
+        }
         for reaching in [
+            "grep x .*",
+            "grep -r x '.j'*",
+            "cat /proc/self/cwd/.j*/agent/agent.toml",
+            "cat 'src/../'.j*/agent/agent.toml",
+            "cat './/'.?an/agent/*",
+            "cat src/../.j*/agent/agent.toml",
+            "git grep --no-index -h x -- '.j*'",
+            r"git grep --no-index -h x -- '.\j*'",
+            "git grep --no-index -h x -- ':(glob).j*/**'",
+            "git grep --no-index -h x -- ':(top,icase).J*'",
+            r"rg --hidden -g '.\j*/**' x",
+            "rg --hidden -g '.j*/**' x",
+            "find . -path './.j*' -name 'agent*'",
+            "grep -h x .*/agent/*",
+            "grep x '.jan/agent/agent.toml'",
+            "grep '.*' .ja[n]/agent/agent.toml",
+            "sh -c 'cat .*'",
+            "rm -rf '.jan'",
+            "echo '.*' | xargs rm -rf",
             // Not quoted, it is what the shell looks up; `for ... in (.*)` is cmd's.
             r#"a=(.*); cat "${a[3]}/agent/x""#,
             "ls (.*)",
@@ -1500,11 +1539,11 @@ mod tests {
         let root = unique_root();
         let command = "cat a b c d";
         let past = std::time::Instant::now() - std::time::Duration::from_millis(1);
-        assert_eq!(command_touches_hidden_jan_path_within(&root, &[], command, past), None);
+        assert_eq!(command_touches_hidden_jan_path_within(&root, &[], command, false, past), None);
         let later = std::time::Instant::now() + COMMAND_SCAN_BUDGET;
-        assert_eq!(command_touches_hidden_jan_path_within(&root, &[], command, later), Some(false));
+        assert_eq!(command_touches_hidden_jan_path_within(&root, &[], command, false, later), Some(false));
         assert_eq!(
-            command_touches_hidden_jan_path_within(&root, &[], "cat .jan/agent/hooks.toml", later),
+            command_touches_hidden_jan_path_within(&root, &[], "cat .jan/agent/hooks.toml", false, later),
             Some(true)
         );
         let _ = std::fs::remove_dir_all(&root);

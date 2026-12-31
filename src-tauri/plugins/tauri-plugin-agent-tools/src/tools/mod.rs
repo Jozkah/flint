@@ -33,6 +33,7 @@ pub mod open_path;
 pub mod docker_tool;
 pub mod host_read;
 pub mod local_http;
+pub(crate) mod look_only;
 pub mod handlers;
 pub mod patch_format;
 pub(crate) mod nofollow;
