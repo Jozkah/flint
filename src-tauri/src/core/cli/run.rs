@@ -69,6 +69,31 @@ pub(super) fn step_outcome(
     }
 }
 
+/// `permissions` without the tools that can only fail in a run: those a person
+/// has to approve each time, where nobody can, and those that need a browser,
+/// where there is none. In two of five first prompts a model tried one, and each
+/// try cost a request and a thought about the refusal.
+fn without_what_cannot_work(
+    permissions: tauri_plugin_agent_tools::permissions::ToolPermissions,
+    answered: bool,
+    browser: bool,
+) -> tauri_plugin_agent_tools::permissions::ToolPermissions {
+    use tauri_plugin_agent_tools::tools::{NEEDS_A_BROWSER, NEEDS_A_PERSON};
+    let unanswered = NEEDS_A_PERSON.iter().filter(|_| !answered);
+    let blind = NEEDS_A_BROWSER.iter().filter(|_| !browser);
+    unanswered.chain(blind).fold(permissions, |rules, tool| rules.with_denied(tool))
+}
+
+/// `[approvals] defer`: what would be asked is written down to be answered later.
+fn puts_questions_off(args: &OrchestrationArgs) -> bool {
+    args.project_root
+        .as_deref()
+        .and_then(|root| {
+            crate::core::agent::project::load_agent_config_with_profile(root, args.profile.as_deref()).ok()
+        })
+        .is_some_and(|cfg| cfg.approvals.defer)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_cli_orchestration_args(
     project_root: PathBuf,
@@ -751,6 +776,12 @@ pub(super) async fn run_agent_loop(
     // `mcp trust` grant applies here as it does at a terminal.
     // Per run: only this run's own reader counts, and only while attached.
     args.host_answers_prompts = input.as_ref().map(|i| i.answering_flag());
+    let answered = input.is_some()
+        || args.bypass
+        || crate::core::agent::r#loop::stdin_is_terminal()
+        || puts_questions_off(&args);
+    let browser = tauri_plugin_agent_tools::browser_discovery::find_browser_path().is_some();
+    args.permissions = without_what_cannot_work(args.permissions, answered, browser);
     let client = input.clone();
     let host_tool_requests = Arc::clone(&args.host_tool_requests);
 
@@ -1236,5 +1267,26 @@ mod step_tests {
         let tokens = HarnessError::new(ErrorKind::BudgetExhausted, "session token budget spent");
         assert_eq!(step_outcome(Err(tokens)).unwrap_err().kind(), ErrorKind::BudgetExhausted);
         assert!(step_outcome(Ok(())).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod tools_that_cannot_work_tests {
+    use super::without_what_cannot_work;
+    use tauri_plugin_agent_tools::{permissions::ToolPermissions, subject::Subject};
+
+    #[test]
+    fn a_run_is_not_offered_what_nobody_can_approve_or_show() {
+        let withheld = |answered, browser| {
+            let rules = without_what_cannot_work(ToolPermissions::allow_all(), answered, browser);
+            ["local_http", "host_build", "browser", "screenshot", "bash", "write"]
+                .into_iter()
+                .filter(|tool| rules.is_denied(tool, &Subject::MainAgent))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(withheld(true, true), Vec::<&str>::new());
+        assert_eq!(withheld(true, false), ["browser", "screenshot"]);
+        assert_eq!(withheld(false, true), ["local_http", "host_build", "browser"]);
+        assert_eq!(withheld(false, false), ["local_http", "host_build", "browser", "screenshot"]);
     }
 }
