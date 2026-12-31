@@ -493,6 +493,11 @@ fn runtime_environment_block(project_root: &Path, scratch: Option<&Path>) -> Str
         shell_notes.push_str(&toolchain_line(&report.runnable, &report.unavailable));
     }
 
+    // Known before the first command fails for it.
+    if let Some(python) = tauri_plugin_agent_tools::tools::host_tools::python_here() {
+        shell_notes.push_str(&format!("\nPython: run it as `{python}`; there is no `python` here"));
+    }
+
     let user_line = live_user_line(toolchains.is_some());
     let git_branch = git::current_branch(project_root);
     let git_line = match &git_branch {
