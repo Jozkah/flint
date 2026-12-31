@@ -4634,12 +4634,8 @@ impl App {
         // (flag or `[budget].max_tokens`) stays put. An unknown model's guess
         // is not a window, so it falls back to the default.
         if !self.max_session_tokens_pinned {
-            self.max_session_tokens = match resolved.source {
-                crate::core::cli::model_capabilities::ContextWindowSource::Fallback => {
-                    super::super::DEFAULT_MAX_SESSION_TOKENS
-                }
-                _ => resolved.tokens,
-            };
+            self.max_session_tokens =
+                super::super::resolve_session_budget(None, None, super::super::known_window(resolved));
         }
         changed
     }

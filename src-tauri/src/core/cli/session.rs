@@ -12,7 +12,10 @@ use super::*;
 ///
 /// Spending it stops the run (see `body_session_budget`); `--max-turns` adds a
 /// turn cap on top.
-pub(super) const DEFAULT_MAX_SESSION_TOKENS: u64 = 128_000;
+///
+/// Four times what the longest of 947 real runs used. It was 128K, which a run
+/// that thinks a lot in a larger project spends on its first prompt.
+pub(super) const DEFAULT_MAX_SESSION_TOKENS: u64 = 500_000;
 
 /// Where the session token ceiling in effect came from, so `agent status` can
 /// say which source won.
@@ -30,8 +33,8 @@ pub(super) fn session_budget_source(
     match (flag, configured, window) {
         (Some(_), _, _) => "flag",
         (None, Some(_), _) => "agent.toml",
-        (None, None, Some(_)) => "context_window",
-        (None, None, None) => "default",
+        (None, None, Some(window)) if window > DEFAULT_MAX_SESSION_TOKENS => "context_window",
+        (None, None, _) => "default",
     }
 }
 
@@ -97,12 +100,12 @@ pub(super) fn resolve_cost_ceiling(
 ///
 /// `window` is the model's context window, passed only when it is actually
 /// known (configured or in the catalog, not the 128K fallback guess). With
-/// neither flag nor config, it sets the ceiling: a fixed 128K made a run on a
-/// 1M-context model hit its budget and compact long before the window did.
+/// neither flag nor config, a window larger than the default raises the ceiling.
+/// A smaller one does not lower it: it says how much fits at once, not how long a
+/// run may work, and a model with 32K was cut off after 32K tokens of work.
 pub(super) fn resolve_session_budget(flag: Option<u64>, configured: Option<u64>, window: Option<u64>) -> u64 {
     flag.or(configured)
-        .or(window)
-        .unwrap_or(DEFAULT_MAX_SESSION_TOKENS)
+        .unwrap_or_else(|| window.unwrap_or_default().max(DEFAULT_MAX_SESSION_TOKENS))
 }
 
 /// The context window to derive the session budget from: `Some` only when it

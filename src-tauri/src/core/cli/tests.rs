@@ -2129,6 +2129,10 @@ fn a_known_context_window_sets_the_session_budget_by_default() {
     assert_eq!(resolve_session_budget(None, Some(50_000), window), 50_000);
     assert_eq!(resolve_session_budget(Some(20_000), None, window), 20_000);
     assert_eq!(resolve_session_budget(None, Some(0), window), 0, "0 still disables");
+    // A small window does not cut the work short.
+    let small = Some(32_768);
+    assert_eq!(resolve_session_budget(None, None, small), DEFAULT_MAX_SESSION_TOKENS);
+    assert_eq!(session_budget_source(None, None, small), "default");
 
     let guess = ResolvedContextWindow {
         tokens: 128_000,
