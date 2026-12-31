@@ -792,8 +792,20 @@ fn glob_names_jan(project_root: &Path, token: &str) -> bool {
     let relative = token
         .strip_prefix(&format!("{}/", root.trim_end_matches('/')))
         .unwrap_or(&token);
-    let relative = relative.trim_start_matches("./");
-    let first = relative.split('/').next().unwrap_or("");
+    // Elsewhere, or no path at all: `awk '/.*/ { print }'`.
+    if relative.starts_with('/') {
+        return false;
+    }
+    // `src/../.j*` and `.//.j*` are other ways to write `.j*`.
+    let mut parts: Vec<&str> = Vec::new();
+    for part in relative.split('/').filter(|part| !matches!(*part, "" | ".")) {
+        if part == ".." && parts.last().is_some_and(|last| *last != "..") {
+            parts.pop();
+        } else {
+            parts.push(part);
+        }
+    }
+    let first = parts.first().copied().unwrap_or("");
     if !first.contains(['*', '?', '[']) {
         return false;
     }
@@ -1343,6 +1355,8 @@ mod tests {
             r#"node -e "/<title>.*<\/title>/.test(s)""#,
             "sed -n 's/^version: (.*)$/x/p' a.txt",
             "$c -match 'name: (.*?)'",
+            "awk '/.*/ { print }' a.txt > b.txt",
+            "sed -i '/.*/d' a.txt",
         ] {
             assert!(!command_touches_hidden_jan_path(&root, harmless), "{harmless}");
         }
@@ -1388,6 +1402,8 @@ mod tests {
             "ls .ja?",
         ] {
             assert!(command_touches_hidden_jan_path(&root, reaching), "{reaching}");
+            // As on Windows, and in a shell that is kept: without `look_only`.
+            assert_eq!(scan_hidden(&root, reaching, true, None), Some(true), "{reaching}");
         }
     }
 
