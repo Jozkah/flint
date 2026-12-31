@@ -86,8 +86,7 @@ fn without_what_cannot_work(
 
 /// `[approvals] defer`: what would be asked is written down to be answered later.
 fn puts_questions_off(args: &OrchestrationArgs) -> bool {
-    args.project_root
-        .as_deref()
+    args.settings_root()
         .and_then(|root| {
             crate::core::agent::project::load_agent_config_with_profile(root, args.profile.as_deref()).ok()
         })
@@ -129,6 +128,7 @@ pub(super) fn build_cli_orchestration_args(
         jan_data_folder: resolve_jan_data_folder().to_string_lossy().into_owned(),
         permissions,
         project_root: Some(project_root),
+        settings_from: None,
         permission_requests,
         host_tools,
         host_tool_requests,
@@ -1139,11 +1139,14 @@ pub async fn run_durable_subagent(
         }
     }
     let session = prepare_agent_session(
-        &spec.project,
+        spec.settings_from.as_ref().unwrap_or(&spec.project),
         Some(spec.model.clone()),
         ProviderOverrides::default(),
         SessionFlags {
             require_model: true,
+            checkout: Some(resolve_project_root(&spec.project)),
+            sandbox: spec.sandbox,
+            profile: spec.profile.clone(),
             ..Default::default()
         },
         None,
@@ -1163,7 +1166,7 @@ pub async fn run_durable_subagent(
         .ok_or_else(|| HarnessError::new(ErrorKind::InvalidInput, "no project").at(Stage::Startup))?;
     // The parent checked the project's spawn allowlist; a spec written by
     // anything else is held to it here too.
-    sub::check_project_spawn_allowed(&project_root, &spec.subagent_name)
+    sub::check_project_spawn_allowed(args.settings_root().unwrap_or(&project_root), &spec.subagent_name)
         .map_err(|e| HarnessError::new(ErrorKind::PolicyViolation, e.to_string()).at(Stage::Child))?;
     let registry = SubagentRegistry::load(&project_root);
     let request = SubagentRequest {

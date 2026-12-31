@@ -42,6 +42,15 @@ pub struct ChildSpec {
     pub allowed_tools: Option<Vec<String>>,
     pub model: String,
     pub project: String,
+    /// The project whose settings hold, where the child works in a checkout.
+    #[serde(default)]
+    pub settings_from: Option<String>,
+    /// `--sandbox` and `--profile` of the run that dispatched it, so that the
+    /// child may do no more than its parent.
+    #[serde(default)]
+    pub sandbox: Option<bool>,
+    #[serde(default)]
+    pub profile: Option<String>,
     /// The conversation it belongs to, which owns the job.
     pub session: String,
     /// The run that dispatched it, and the dispatch id it answers.
@@ -89,7 +98,7 @@ impl ChildSpec {
         if self.session.trim().is_empty() {
             return Err(refusal("a durable subagent needs the conversation it belongs to"));
         }
-        if !Path::new(&self.project).is_absolute() {
+        if !Path::new(&self.project).is_absolute() || self.settings_from.as_ref().is_some_and(|p| !Path::new(p).is_absolute()) {
             return Err(refusal("a durable subagent's project must be an absolute path"));
         }
         Ok(())
@@ -182,7 +191,7 @@ pub(crate) fn dispatch(
         .project_root
         .as_ref()
         .ok_or_else(|| SubagentError::Upstream("subagents require an active project".to_string()))?;
-    sub::check_project_spawn_allowed(project_root, &req.subagent_name)?;
+    sub::check_project_spawn_allowed(parent_args.settings_root().unwrap_or(project_root), &req.subagent_name)?;
     let session = admissible(&req, project_root, parent_args.session_id.as_deref())?;
     let registry = sub::SubagentRegistry::load(project_root);
     let resolved = sub::resolve_dispatch(&registry, &req, &parent_args.permissions)?;
@@ -198,6 +207,9 @@ pub(crate) fn dispatch(
         allowed_tools: resolved.allowed_tools.clone(),
         model: body["model"].as_str().unwrap_or_default().to_string(),
         project: project_root.to_string_lossy().to_string(),
+        settings_from: parent_args.settings_from.as_ref().map(|root| root.to_string_lossy().to_string()),
+        sandbox: parent_args.sandbox,
+        profile: parent_args.profile.clone(),
         session: session.clone(),
         parent_run: parent_args.parent_run.clone().unwrap_or_default(),
         dispatch_id: dispatch_id.clone(),
@@ -365,6 +377,9 @@ mod tests {
             allowed_tools: Some(vec!["read".into()]),
             model: "mock/m".into(),
             project: dir.to_string_lossy().to_string(),
+            settings_from: None,
+            sandbox: Some(true),
+            profile: Some("locked".into()),
             session: "s-durable".into(),
             parent_run: "run-parent".into(),
             dispatch_id: "sub-reviewer-1".into(),
@@ -437,6 +452,7 @@ mod tests {
             ChildSpec { subagent_name: String::new(), ..spec(dir.path()) },
             ChildSpec { model: String::new(), ..spec(dir.path()) },
             ChildSpec { project: "relative/path".into(), ..spec(dir.path()) },
+            ChildSpec { settings_from: Some("relative/path".into()), ..spec(dir.path()) },
             ChildSpec { v: 99, ..spec(dir.path()) },
         ] {
             let e = write_spec(dir.path(), &broken).unwrap_err();

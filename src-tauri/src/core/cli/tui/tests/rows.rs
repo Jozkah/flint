@@ -2232,6 +2232,7 @@ fn reload_provider_configs_picks_up_login_credentials() {
             jan_data_folder: String::new(),
             permissions: tauri_plugin_agent_tools::permissions::ToolPermissions::default(),
             project_root: Some(app.project_root.clone()),
+            settings_from: None,
             permission_requests: std::sync::Arc::new(tokio::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )),

@@ -505,7 +505,7 @@ impl CompositeToolInvoker {
             return plan_mode_read_only_msg("schedule_task");
         }
         if self.permissions.is_denied("schedule_task", &self.subject) {
-            return denied_by_policy_msg("schedule_task", &self.project_root);
+            return denied_by_policy_msg("schedule_task", &self.settings_root);
         }
         let creator = tool::Creator {
             project_root: self.project_root.clone(),
@@ -2337,7 +2337,7 @@ impl CompositeToolInvoker {
             // project denies them, but a model can call a tool it was not
             // shown. The deny is enforced here too, as it is for MCP tools.
             if self.permissions.is_denied(name, &self.subject) {
-                out.push(ToolOutcome::plain(id, denied_by_policy_msg(name, &self.project_root)));
+                out.push(ToolOutcome::plain(id, denied_by_policy_msg(name, &self.settings_root)));
                 return true;
             }
             // Commits, rebases and branch switches rewrite the checkout
@@ -2385,7 +2385,7 @@ impl CompositeToolInvoker {
                 return;
             }
             if self.permissions.is_denied(name, &self.subject) {
-                out.push(ToolOutcome::plain(id, denied_by_policy_msg(name, &self.project_root)));
+                out.push(ToolOutcome::plain(id, denied_by_policy_msg(name, &self.settings_root)));
                 return;
             }
             let args: serde_json::Value = tc
@@ -2451,7 +2451,7 @@ impl CompositeToolInvoker {
         if self.permissions.is_denied(name, &self.subject) {
             out.push(ToolOutcome::plain(
                 id,
-                denied_by_policy_msg(name, &self.project_root),
+                denied_by_policy_msg(name, &self.settings_root),
             ));
             return;
         }
@@ -2615,7 +2615,7 @@ impl CompositeToolInvoker {
         // every result with its note.
         let silent = |_: &ToolOutcome| {};
         let on_complete: &OnComplete<'_> =
-            if crate::core::agent::diagnostics::enabled(&self.project_root) {
+            if crate::core::agent::diagnostics::enabled(&self.settings_root) {
                 &silent
             } else {
                 on_complete
@@ -2643,7 +2643,7 @@ impl CompositeToolInvoker {
         // `[screening]`, loaded on the first web/browser result.
         let mut screening_cfg = None;
         for tc in tool_calls {
-            announce_screened(&self.project_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
+            announce_screened(&self.settings_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
             let name = tc
                 .get("function")
                 .and_then(|f| f.get("name"))
@@ -2750,7 +2750,7 @@ impl CompositeToolInvoker {
                     std::mem::take(&mut read_futures).into_iter().collect();
                 while let Some(outcome) = reads.next().await {
                     out.push(outcome);
-                    announce_screened(&self.project_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
+                    announce_screened(&self.settings_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
                 }
             }
             // The harness's own word that this call ended in the null-device
@@ -2776,7 +2776,7 @@ impl CompositeToolInvoker {
                     execute_builtin_with_diff(tool, &args, &ctx).await
                 }
                 Decision::HardDeny(reason) => {
-                    (hard_deny_msg(name, reason, &self.project_root), None, None)
+                    (hard_deny_msg(name, reason, &self.settings_root), None, None)
                 }
                 Decision::Prompt(kind) => {
                     match self
@@ -2834,7 +2834,7 @@ impl CompositeToolInvoker {
                 ..ToolOutcome::plain(id, text)
             });
         }
-        announce_screened(&self.project_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
+        announce_screened(&self.settings_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
         // Driven together but announced one by one as each resolves: a fast
         // read should not wait on a slow one batched beside it. `out` is put in
         // call order below, so the completion order here costs nothing.
@@ -2844,7 +2844,7 @@ impl CompositeToolInvoker {
                 read_futures.into_iter().collect();
             while let Some(outcome) = reads.next().await {
                 out.push(outcome);
-                announce_screened(&self.project_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
+                announce_screened(&self.settings_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
             }
         }
         #[cfg(feature = "cli")]
@@ -2863,7 +2863,7 @@ impl CompositeToolInvoker {
                 .collect();
             while let Some(outcome) = calls.next().await {
                 out.push(outcome);
-                announce_screened(&self.project_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
+                announce_screened(&self.settings_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
             }
         }
         if !mcp_calls.is_empty() {
@@ -2912,9 +2912,9 @@ impl CompositeToolInvoker {
         // `[screening]`: what MCP tools returned is scanned for control text
         // and secrets before the model reads it. Web/browser results were
         // screened as they were announced (`announce_screened`).
-        crate::core::agent::screening::screen_batch(&self.project_root, &mcp_calls, &mcp_calls, &mut out);
+        crate::core::agent::screening::screen_batch(&self.settings_root, &mcp_calls, &mcp_calls, &mut out);
         // The MCP batch answers as one, so this is the earliest it is announceable.
-        announce_screened(&self.project_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
+        announce_screened(&self.settings_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
         let order: HashMap<&str, usize> = tool_calls
             .iter()
             .enumerate()
@@ -2968,7 +2968,7 @@ impl CompositeToolInvoker {
         };
         let mut strictest = tool_level;
         if let Decision::HardDeny(reason) = strictest {
-            return Err(hard_deny_msg("apply_patch", reason, &self.project_root));
+            return Err(hard_deny_msg("apply_patch", reason, &self.settings_root));
         }
         for (path, touch) in patch_format::touched(&hunks) {
             let (tool_name, label) = match touch {
@@ -2993,7 +2993,7 @@ impl CompositeToolInvoker {
             if let Decision::HardDeny(reason) = decision {
                 return Err(format!(
                     "ERROR: apply_patch refused: it would {label} {path}. {} Nothing was changed; fix or drop that file and send the patch again.",
-                    hard_deny_msg(tool_name, reason, &self.project_root)
+                    hard_deny_msg(tool_name, reason, &self.settings_root)
                         .trim_start_matches("ERROR: ")
                 ));
             }
@@ -3669,7 +3669,7 @@ impl CompositeToolInvoker {
     /// where the model is already looking and costs no extra turn.
     pub(super) async fn note_diagnostics(&self, tool_calls: &[serde_json::Value], out: &mut [ToolOutcome]) {
         use crate::core::agent::diagnostics;
-        if !diagnostics::enabled(&self.project_root) {
+        if !diagnostics::enabled(&self.settings_root) {
             return;
         }
         // Which files this turn actually changed, from the calls that were

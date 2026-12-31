@@ -422,6 +422,9 @@ pub struct SessionFlags {
     /// defers to `[agent].worktree`, then the global `worktree`, then the CLI
     /// default of off.
     pub worktree: Option<bool>,
+    /// Work in this checkout, which the caller made or found. The settings stay
+    /// those of the project the session is prepared for.
+    pub checkout: Option<PathBuf>,
     /// `--max-turns`: hard cap on agentic turns. `None` (not passed) leaves the run unbounded by turns; `0`
     /// is unbounded as well.
     pub max_turns: Option<u64>,
@@ -818,7 +821,7 @@ pub(crate) fn prepare_agent_session(
     validate_tool_flags(&flags.allow_tools, &flags.deny_tools)?;
     // `--deny-tool` only adds to the project's denies; it can never lift one.
     cfg.tools.deny.extend(flags.deny_tools.iter().cloned());
-    let permissions = permissions_from(&cfg).with_root(&project_root);
+    let permissions = permissions_from(&cfg);
 
     let model = resolve_model(model_override, &cfg, &overrides, &flags, &project_root)?;
     // AH-194: the project's own rules about which model answers what. Read
@@ -866,11 +869,18 @@ pub(crate) fn prepare_agent_session(
     // The tools work in the worktree when there is one; everything else about
     // the session (agent.toml, credentials, the thread store) stays keyed to the
     // project, which is where the user configured it.
-    let (workspace, workspace_note) = resolve_workspace(&project_root, flags.worktree, resume);
-    let tool_root = workspace
-        .as_ref()
-        .map(|w| w.path.clone())
+    let (workspace, workspace_note) = match &flags.checkout {
+        Some(_) => (None, None),
+        None => resolve_workspace(&project_root, flags.worktree, resume),
+    };
+    let tool_root = flags
+        .checkout
+        .clone()
+        .or_else(|| workspace.as_ref().map(|w| w.path.clone()))
         .unwrap_or_else(|| project_root.clone());
+    let settings_from = (tool_root != project_root).then(|| project_root.clone());
+    // `write(src/**)` means the `src` the tools work in.
+    let permissions = permissions.with_root(&tool_root);
     let mut args = build_cli_orchestration_args(
         tool_root,
         permissions,
@@ -893,6 +903,7 @@ pub(crate) fn prepare_agent_session(
         cfg.agent.fallback.clone(),
         flags.profile.clone(),
     );
+    args.settings_from = settings_from;
     args.max_subagent_depth = cfg
         .agent
         .max_subagent_depth

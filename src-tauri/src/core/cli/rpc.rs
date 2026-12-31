@@ -299,12 +299,32 @@ fn start_turn(
 /// `session/model/set` would rename something the client is still holding.
 /// `session/fork` names its new session itself, after this returns.
 async fn rebuild_agent(source: &Session, model: Option<String>) -> Result<AgentSession, String> {
-    rebuild_from(RebuildSource::of(source), model)
+    use crate::core::agent::{git, worktree};
+    let mut source = RebuildSource::of(source);
+    let checkout = source.project_root.take();
+    let (Some(project), Some(checkout)) = (source.settings_root.clone(), checkout) else {
+        return rebuild_from(source, model);
+    };
+    // Without a checkout the project's settings decide, as for a new session.
+    if project == checkout {
+        return rebuild_from(source, model);
+    }
+    // Two conversations editing one checkout is what a worktree is there to
+    // prevent, so the fork gets its own, from the last commit in the source's.
+    let own = super::worktree::for_session(&project, None, git::head_sha(&checkout).as_deref())
+        .map_err(|e| format!("no worktree for this fork: {e}"))?;
+    source.project_root = Some(own.path.clone());
+    rebuild_from(source, model).inspect_err(|_| {
+        // Nothing was done in it yet.
+        let _ = worktree::remove_checkout(&project, &own.path);
+        let _ = worktree::run(&project, &["branch", "-D", &own.branch]);
+    })
 }
 
 /// What `rebuild_agent` reads from a session, owned so a rebuild can run off
 /// the dispatch loop.
 struct RebuildSource {
+    settings_root: Option<std::path::PathBuf>,
     project_root: Option<std::path::PathBuf>,
     id: String,
     model: String,
@@ -317,6 +337,7 @@ struct RebuildSource {
 impl RebuildSource {
     fn of(source: &Session) -> Self {
         RebuildSource {
+            settings_root: source.agent.args.settings_root().map(std::path::Path::to_path_buf),
             project_root: source.agent.args.project_root.clone(),
             id: source.id.clone(),
             model: source.agent.model.clone(),
@@ -338,14 +359,15 @@ struct ModelSwitched {
 }
 
 fn rebuild_from(source: RebuildSource, model: Option<String>) -> Result<AgentSession, String> {
-    let project = source.project_root.as_deref().ok_or_else(|| "session has no project root".to_owned())?;
+    let project = source.settings_root.ok_or_else(|| "session has no project root".to_owned())?;
     let mut agent = prepare_agent_session(
         &project.to_string_lossy(),
         Some(model.unwrap_or(source.model)),
         ProviderOverrides::default(),
         // The source's MCP servers are already connected: reuse them instead
         // of spawning a second copy of every stdio server.
-        SessionFlags { require_model: true, skip_mcp: true, ..Default::default() },
+        // It goes on in the folder it works in, and starts no second worktree.
+        SessionFlags { require_model: true, skip_mcp: true, checkout: source.project_root, ..Default::default() },
         None,
     )?;
     agent.args.session_id = Some(source.id);

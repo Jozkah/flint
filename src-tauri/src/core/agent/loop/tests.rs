@@ -4595,6 +4595,7 @@ pub(super) fn build_invoker_for(
         sandbox_fs: Default::default(),
         scratch_root: tauri_plugin_agent_tools::workspace::scratch_dir("test-session"),
         user_skills: None,
+        settings_root: root.clone(),
         project_root: root,
         permissions,
         events,
