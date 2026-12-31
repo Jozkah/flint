@@ -15,7 +15,18 @@ const SRC = readFileSync(
   'utf8'
 ).trim()
 
-const KEY = '__flint_test'
+/** The watch over typing, which is the same in the confined browser. */
+const WATCH = readFileSync(
+  resolve(
+    __dirname,
+    '../../../../src-tauri/plugins/tauri-plugin-agent-tools/src/browser/typed_watch.js'
+  ),
+  'utf8'
+).trim()
+
+/** A new one for every page: the watch cannot be taken out of a window. */
+let KEY = '__flint_test'
+let pages = 0
 
 type R = Record<string, unknown> & { ok: boolean; code?: string }
 
@@ -26,7 +37,7 @@ function run(op: string, args: Record<string, unknown> = {}): R {
 
 const page = (html: string) => {
   document.body.innerHTML = html
-  delete (window as unknown as Record<string, unknown>)[KEY]
+  KEY = `__flint_test${++pages}`
 }
 
 const idOf = (snapshot: string, needle: string): string => {
@@ -133,6 +144,16 @@ describe('stable ids', () => {
     page('<button id="b">A</button>')
     const id = idOf(run('snapshot').snapshot as string, 'button "A"')
     document.getElementById('b')!.remove()
+    expect(run('click', { id })).toMatchObject({ ok: false, code: 'stale' })
+  })
+
+  it('counts as the host does, so an id of one tab never fits the page of another', () => {
+    page('<button>A</button>')
+    const id = idOf(run('snapshot', { gen: 7 }).snapshot as string, 'button "A"')
+    expect(id).toBe('7.1')
+    // Another tab: its own document, the next number.
+    page('<button>Delete</button>')
+    run('snapshot', { gen: 8 })
     expect(run('click', { id })).toMatchObject({ ok: false, code: 'stale' })
   })
 
@@ -293,6 +314,184 @@ describe('text', () => {
     page('<div id="d">Inner</div><button>X</button>')
     const id = idOf(run('snapshot').snapshot as string, 'button "X"')
     expect(run('text', { id })).toMatchObject({ ok: true, text: 'X' })
+  })
+})
+
+describe('what the user typed while they had control', () => {
+  /** jsdom knows no editors. */
+  const editor = (id: string) => {
+    const el = document.getElementById(id)!
+    Object.defineProperty(el, 'isContentEditable', { value: true })
+    return el
+  }
+
+  /**
+   * The watch every document in the pane starts with, the real one. Returns what
+   * a person's typing does to it, which no script can do.
+   */
+  const watched = () => {
+    const add = vi.spyOn(window, 'addEventListener')
+    ;(0, eval)(`${WATCH}(${JSON.stringify(`${KEY}_typed`)})`)
+    const onInput = add.mock.calls.find(([type]) => type === 'input')![1] as (e: unknown) => void
+    add.mockRestore()
+    return (id: string) =>
+      onInput({ isTrusted: true, composedPath: () => [document.getElementById(id)] })
+  }
+  /** They have had control since the beginning, and still do. */
+  const hands = [[0, null]]
+
+  it('is not in a snapshot; the field is only said to be filled in', () => {
+    page(`
+      <input id="who" aria-label="Name">
+      <textarea id="note" aria-label="Note">my note</textarea>
+      <input id="pass" type="password" aria-label="Pass" value="hunter2">
+      <input aria-label="City" value="Oslo">
+      <button>Go</button>
+    `)
+    const types = watched()
+    ;(document.getElementById('who') as HTMLInputElement).value = 'Ada'
+    for (const id of ['who', 'note', 'pass']) types(id)
+    const text = run('snapshot', { hands }).snapshot as string
+    expect(text).toContain('textbox "Name" value=(filled in by the user)')
+    expect(text).toContain('textbox "Note" value=(filled in by the user)')
+    expect(text).toContain('textbox "City" value="Oslo"')
+    for (const own of ['Ada', 'my note', 'hunter2']) expect(text).not.toContain(own)
+    // Added to, it still holds what they typed; written over, it is the agent's own.
+    const name = (text: string) => idOf(text, 'textbox "Name"')
+    expect(run('type', { hands, id: name(text), text: ' L.', clear: false })).toMatchObject({ ok: true })
+    const added = run('snapshot', { hands }).snapshot as string
+    expect(added).toContain('textbox "Name" value=(filled in by the user)')
+    expect(run('type', { hands, id: name(added), text: 'Grace' })).toMatchObject({ ok: true })
+    expect(run('snapshot', { hands }).snapshot).toContain('textbox "Name" value="Grace"')
+  })
+
+  it('stays theirs in a field that did not take what the agent wrote', () => {
+    page('<input id="n" aria-label="Number" value="8675309">')
+    watched()('n')
+    const field = document.getElementById('n') as HTMLInputElement
+    const only = () => {
+      if (/\D/.test(field.value)) field.value = '8675309'
+    }
+    field.addEventListener('input', only)
+    const id = idOf(run('snapshot', { hands }).snapshot as string, 'textbox "Number"')
+    run('type', { hands, id, text: 'none' })
+    expect(field.value).toBe('8675309')
+    expect(run('snapshot', { hands }).snapshot).toContain('textbox "Number" value=(filled in by the user)')
+  })
+
+  it('stays theirs where it was edited in place and is plain text again', () => {
+    page('<h2 id="t1">Rome</h2><div id="t2">Rome</div><button aria-labelledby="del t1">x</button><span id="del">Delete</span><label>About <b id="t3">Rome</b><input></label>')
+    const types = watched()
+    for (const id of ['t1', 't2', 't3']) types(id)
+    const text = run('snapshot', { hands }).snapshot as string
+    expect(text).not.toContain('Rome')
+    expect(text).toContain('heading level 2 "(filled in by the user)"')
+    expect(text).toContain('button "Delete (filled in by the user)"')
+    expect(text).toContain('textbox "About (filled in by the user)"')
+  })
+
+  it('is theirs only for the time they had control', () => {
+    page('<input id="who" aria-label="Name" value="Ada">')
+    watched()('who')
+    const later = Date.now() + 60_000
+    expect(run('snapshot', { hands: [[1, 2], [later, null]] }).snapshot).toContain('value="Ada"')
+    expect(run('snapshot', { hands: [[1, later]] }).snapshot).toContain('(filled in by the user)')
+  })
+
+  it('is not in the text of the page either, which stays readable', () => {
+    page(`
+      <h1>A title</h1>
+      <div id="note" role="textbox" aria-label="Note">a</div>
+      <p>said by a page</p>
+    `)
+    const note = editor('note')
+    note.innerText = 'a'
+    document.body.innerText = 'A title\na\nsaid by a page'
+    expect(run('text', { hands }).text).toBe('A title\na\nsaid by a page')
+    watched()('note')
+    expect(run('text', { hands }).text).toBe('A title\n(filled in by the user)\nsaid by a page')
+    // In the middle of a line it is taken out wherever it is.
+    note.innerText = 'by a'
+    document.body.innerText = 'A title: by a. said by a page'
+    expect(run('text', { hands }).text).toBe('A title: (filled in by the user). said (filled in by the user) page')
+    expect(run('snapshot', { hands }).snapshot).toContain('textbox "Note" value=(filled in by the user)')
+  })
+
+  it('is not in the name of something either: a heading that can be edited, a link around it', () => {
+    page('<h2 id="title">Plans for Rome</h2><a id="card" href="/item">Card: <span id="own">secret words</span> done</a>')
+    const types = watched()
+    for (const [id, text] of [['title', 'Plans for Rome'], ['own', 'secret words']]) {
+      editor(id).innerText = text
+      types(id)
+    }
+    document.getElementById('card')!.innerText = 'Card: secret words done'
+    const text = run('snapshot', { hands }).snapshot as string
+    expect(text).toMatch(/textbox .*value=\(filled in by the user\)$/m)
+    expect(text).toContain('link "Card: (filled in by the user) done"')
+    expect(text).not.toContain('Rome')
+    expect(text).not.toContain('secret')
+  })
+
+  it('has dots over it for the time of a picture', () => {
+    page('<input id="who" aria-label="Name" style="color: red" value="Ada"><input id="city" value="Oslo">')
+    watched()('who')
+    const who = document.getElementById('who')!
+    const set = vi.spyOn(who.style, 'setProperty')
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame'] })
+    try {
+      expect(run('dots', { hands, on: true })).toEqual({ ok: true, drawn: false })
+      expect(set).toHaveBeenCalledWith('-webkit-text-security', 'disc', 'important')
+      // A picture before the page has drawn that would still show the text.
+      expect(run('drawn')).toEqual({ ok: true, drawn: false })
+      vi.advanceTimersByTime(100)
+      expect(run('drawn')).toEqual({ ok: true, drawn: true })
+      expect(run('dots', { hands, on: false })).toEqual({ ok: true, drawn: true })
+      expect(who.getAttribute('style')).toBe('color: red;')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('may be in a frame of another site, which is left out of a picture', () => {
+    page('<p>Pay</p><iframe id="card" style="visibility: visible"></iframe><iframe id="own"></iframe>')
+    watched()
+    const card = document.getElementById('card') as HTMLIFrameElement
+    Object.defineProperty(card, 'contentDocument', { value: null })
+    run('dots', { hands, on: true })
+    expect(card.style.visibility).toBe('hidden')
+    expect(document.getElementById('own')!.style.visibility).toBe('')
+    run('dots', { hands, on: false })
+    expect(card.style.visibility).toBe('visible')
+  })
+
+  it('is not in a link either: one within the page repeats its address', () => {
+    history.replaceState(null, '', '/find?q=my+words')
+    page('<a href="#part">Part</a><a href="?q=my+words&page=2">More</a><a href="/item?id=7#/list?q=my+words">Item</a>')
+    expect(run('snapshot').snapshot).toContain('/find?q=my+words#part')
+    const text = run('snapshot', { short: true }).snapshot as string
+    expect(text).toMatch(/link "Part" href=http:[^ ]*\/find#part$/m)
+    expect(text).toMatch(/link "More" href=http:[^ ]*\/find$/m)
+    expect(text).toMatch(/link "Item" href=http:[^ ]*\/item$/m)
+    history.replaceState(null, '', '/')
+  })
+
+  it('is noticed only when a person typed it, not when the page changed a field', () => {
+    page('<input id="i" aria-label="Name">')
+    watched()
+    const el = document.getElementById('i') as HTMLInputElement
+    el.value = 'by the page'
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(run('snapshot', { hands }).snapshot).toContain('value="by the page"')
+  })
+
+  it('is still noticed after a page has written itself anew', () => {
+    page('<input id="i" aria-label="Name">')
+    watched()
+    const add = vi.spyOn(window, 'addEventListener')
+    // As it runs again for a document that goes on in the same window.
+    ;(0, eval)(`${WATCH}(${JSON.stringify(`${KEY}_typed`)})`)
+    expect(add).toHaveBeenCalledWith('input', expect.any(Function), true)
+    add.mockRestore()
   })
 })
 

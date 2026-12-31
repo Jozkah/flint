@@ -157,6 +157,11 @@ export type PendingToolCall = {
   invalid?: string
   /** What the model signed the call with, when it wants that back with the result. */
   thoughtSignature?: string
+  /**
+   * When the model was asked for the step the call is from (ms). It chose the
+   * call for the world as it was told of it then.
+   */
+  chosenAt?: number
 }
 
 /**
@@ -930,7 +935,8 @@ async function runToolCalls(
   st: RunState,
   deps: RunDeps,
   signal: AbortSignal,
-  result: StepResult
+  result: StepResult,
+  chosenAt: number
 ): Promise<{ outcomes: Map<string, ToolOutcome>; steeringPending: boolean }> {
   const outcomes = new Map<string, ToolOutcome>()
   let steeringPending = false
@@ -1042,7 +1048,7 @@ async function runToolCalls(
       if (await yieldToSteering(index)) break
       continue
     }
-    const outcome = await deps.dispatch(call, signal)
+    const outcome = await deps.dispatch({ ...call, chosenAt }, signal)
     outcomes.set(call.toolCallId, outcome)
     st.observed.push({
       tool: call.toolName,
@@ -1226,6 +1232,7 @@ export async function runTurn(opts: RunTurnOptions): Promise<RunOutcome> {
     await deliverSteering(st, deps)
     await compactAtBoundary(st, opts)
 
+    const chosenAt = Date.now()
     const sent = await sendStepWithRetries(st, opts, now)
     if (!sent.ok) {
       const t = stepFailed(st, deps, signal, sent.error, sent.timedOut)
@@ -1257,7 +1264,8 @@ export async function runTurn(opts: RunTurnOptions): Promise<RunOutcome> {
       st,
       deps,
       signal,
-      result
+      result,
+      chosenAt
     ).finally(() => release?.())
     withAgentOutcomes(result, outcomes)
     if (result.toolCalls.length > 0 && !signal.aborted) {

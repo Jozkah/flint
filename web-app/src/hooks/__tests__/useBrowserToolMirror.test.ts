@@ -21,6 +21,7 @@ describe('useBrowserToolMirror', () => {
   it('shows the address, title, last action and picture the backend reports', () => {
     useBrowserToolMirror.getState().apply(note(), 100)
     expect(useBrowserToolMirror.getState().byId.s1).toEqual({
+      runId: 'r1',
       url: 'http://127.0.0.1:5173/',
       title: 'Demo',
       action: 'click e12 button "Save"',
@@ -64,6 +65,80 @@ describe('useBrowserToolMirror', () => {
     expect(useBrowserToolMirror.getState().byId.s1.tabs).toHaveLength(2)
     s.apply(note({ kind: 'open', tabs: [] }), 300)
     expect(useBrowserToolMirror.getState().byId.s1.tabs).toEqual([])
+  })
+
+  it('shows the window around the page, before the first action is done too', () => {
+    const s = useBrowserToolMirror.getState()
+    const state = {
+      control: 'user',
+      waiting: true,
+      tabs: [{ id: 't1', title: 'A', active: true }],
+      address: 'http://127.0.0.1:5173/cart?id=7',
+      canBack: true,
+      canForward: false,
+      loading: true,
+      prompt: null,
+      refused: { seq: 3, why: { code: 'download' } },
+    }
+    s.apply({ sessionId: 's1', runId: 'r1', kind: 'state', state }, 100)
+    expect(useBrowserToolMirror.getState().byId.s1).toMatchObject({
+      runId: 'r1',
+      url: '',
+      screenshot: null,
+      updatedAt: 100,
+      window: state,
+    })
+    // An action says nothing about the window, so it stays as it was.
+    s.apply(note(), 200)
+    expect(useBrowserToolMirror.getState().byId.s1).toMatchObject({ title: 'Demo', window: state })
+    // The state says nothing about the picture and the last action.
+    s.apply({ sessionId: 's1', runId: 'r1', kind: 'state', state: { ...state, control: 'flint' } }, 300)
+    expect(useBrowserToolMirror.getState().byId.s1).toMatchObject({
+      screenshot: shot,
+      action: 'click e12 button "Save"',
+      updatedAt: 200,
+      window: { control: 'flint' },
+    })
+  })
+
+  it('never mixes the browser of one run with that of the next', () => {
+    const s = useBrowserToolMirror.getState()
+    s.apply(note({ tabs: [{ id: 't1', title: 'A', active: true }] }), 100)
+    s.apply({ sessionId: 's1', runId: 'r1', kind: 'state', state: { control: 'user' } }, 100)
+    s.apply({ sessionId: 's1', runId: 'r2', kind: 'state', state: { control: 'flint' } }, 200)
+    expect(useBrowserToolMirror.getState().byId.s1).toMatchObject({
+      runId: 'r2',
+      url: '',
+      screenshot: null,
+      tabs: [],
+      window: { control: 'flint' },
+    })
+    s.apply(note({ runId: 'r3' }), 300)
+    expect(useBrowserToolMirror.getState().byId.s1.window).toBeUndefined()
+  })
+
+  it('takes only what a window has from a state, and nothing from a broken one', () => {
+    const s = useBrowserToolMirror.getState()
+    s.apply({ sessionId: 's1', runId: 'r1', kind: 'state' })
+    s.apply({ sessionId: 's1', runId: 'r1', kind: 'state', state: 'user' })
+    expect(useBrowserToolMirror.getState().byId).toEqual({})
+    s.apply({
+      sessionId: 's1',
+      runId: 'r1',
+      kind: 'state',
+      state: { control: 'everybody', waiting: 1, tabs: [{ id: 5 }, null], address: 'a'.repeat(9000) },
+    })
+    expect(useBrowserToolMirror.getState().byId.s1.window).toEqual({
+      control: 'flint',
+      waiting: false,
+      tabs: [],
+      address: 'a'.repeat(2048),
+      canBack: false,
+      canForward: false,
+      loading: false,
+      prompt: null,
+      refused: null,
+    })
   })
 
   it('reads as live shortly after a frame or an action and idle after', () => {
@@ -131,20 +206,39 @@ describe('useBrowserToolMirror', () => {
     expect(unlisten).toHaveBeenCalled()
   })
 
-  it('tells the backend a panel is showing the browser, counted across panels', async () => {
-    const watch = vi.fn(async () => undefined)
+  it('tells the backend whose browser the panels show, once for each conversation', async () => {
+    const watch = vi.fn(async () => [])
     const flush = () => new Promise((r) => setTimeout(r, 0))
-    const a = useBrowserToolMirror.getState().watch({ watch, enabled: () => true })
-    const b = useBrowserToolMirror.getState().watch({ watch, enabled: () => true })
+    const show = (id: string) => useBrowserToolMirror.getState().watch(id, { watch, enabled: () => true })
+    const a = show('s1')
+    const b = show('s1')
     await flush()
-    expect(watch.mock.calls).toEqual([[true]])
+    expect(watch.mock.calls).toEqual([[['s1']]])
     a()
     a() // letting go twice counts once
     await flush()
-    expect(watch.mock.calls).toEqual([[true]])
+    expect(watch.mock.calls).toEqual([[['s1']]])
+    const other = show('s2')
     b()
+    other()
     await flush()
-    expect(watch.mock.calls).toEqual([[true], [false]])
+    expect(watch.mock.calls.slice(1)).toEqual([[['s1', 's2']], [['s2']], [[]]])
+  })
+
+  it('forgets a browser that was closed while no panel was there to hear of it', async () => {
+    const s = useBrowserToolMirror.getState()
+    s.apply(note({ sessionId: 'open' }), Date.now() - 5000)
+    s.apply(note({ sessionId: 'closed' }), Date.now() - 5000)
+    const release = s.watch('open', {
+      enabled: () => true,
+      watch: async (sessions) => {
+        // One that begins while the backend is asked is not among its answer.
+        if (sessions.length) s.apply(note({ sessionId: 'new' }), Date.now() + 1)
+        return ['open']
+      },
+    })
+    await vi.waitFor(() => expect(Object.keys(useBrowserToolMirror.getState().byId)).toEqual(['open', 'new']))
+    release()
   })
 
   it('asks nothing of the backend when the preview is off or the backend is absent', async () => {
@@ -152,10 +246,10 @@ describe('useBrowserToolMirror', () => {
       throw new Error('no tauri')
     })
     const flush = () => new Promise((r) => setTimeout(r, 0))
-    useBrowserToolMirror.getState().watch({ watch, enabled: () => false })()
+    useBrowserToolMirror.getState().watch('s1', { watch, enabled: () => false })()
     await flush()
     expect(watch).not.toHaveBeenCalled()
-    const release = useBrowserToolMirror.getState().watch({ watch, enabled: () => true })
+    const release = useBrowserToolMirror.getState().watch('s1', { watch, enabled: () => true })
     await flush()
     expect(() => release()).not.toThrow()
   })

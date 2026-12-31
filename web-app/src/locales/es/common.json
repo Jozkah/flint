@@ -127,8 +127,7 @@
     "blockedBanner": "Es posible que este sitio bloquee la inserción. Ábrelo en tu navegador o en una ventana aparte.",
     "interceptSetting": "Abrir enlaces en una vista previa integrada",
     "interceptSettingDesc": "Si está activado, al hacer clic en un enlace web se abre en un panel de vista previa en lugar de en tu navegador.",
-    "pipDrag": "Mover ventana de vista previa",
-    "pipResize": "Cambiar tamaño de la ventana de vista previa"
+    "pipDrag": "Mover ventana de vista previa"
   },
   "assistants": "Asistentes",
   "hardware": "Hardware",
@@ -2428,13 +2427,11 @@
   },
   "browserToolMirror": {
     "title": "Navegador del agente",
-    "note": "Vista de solo lectura del navegador temporal del propio agente. No se usa la vista previa de Flint.",
     "lastAction": "Última acción: {{action}}",
     "screenshotAlt": "La página en el navegador del agente",
     "live": "Live",
     "idle": "Idle",
     "hide": "Ocultar navegador del agente",
-    "tabs": "Pestañas del navegador del agente",
     "waiting": "Esperando la primera imagen de la página…"
   },
   "browserVerify": {

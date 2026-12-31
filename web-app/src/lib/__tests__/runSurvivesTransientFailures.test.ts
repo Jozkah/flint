@@ -256,7 +256,7 @@ describe('a Cowork run over a server that falters', () => {
     )
     const out = await run(s.model)
     expect(out.outcome.stoppedBy).toBe('done')
-    expect(out.dispatched).toEqual([
+    expect(out.dispatched).toMatchObject([
       { toolCallId: 'call_2', toolName: 'write', input: { path: 'a.txt' } },
     ])
     expect(out.rows).toEqual(['call_2'])

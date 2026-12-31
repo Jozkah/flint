@@ -450,8 +450,8 @@ describe('WhatJanIsUsing', () => {
     // After the other cards, taking the rest of the column.
     const cards = [...panel.children]
     expect(cards[cards.length - 1]).toBe(window)
-    expect(window.className).toMatch(/flex-1/)
-    expect(within(window).getByTestId('abw-url').textContent).toBe('http://127.0.0.1:5173/')
+    expect(within(window).getByTestId('browser-frame').className).toMatch(/flex-1/)
+    expect(within(window).getByTestId('browser-address')).toHaveValue('http://127.0.0.1:5173/')
     // Hiding it leaves the rest of the panel alone.
     fireEvent.click(within(window).getByTestId('abw-hide'))
     expect(within(panel).queryByTestId('agent-browser-window')).toBeNull()

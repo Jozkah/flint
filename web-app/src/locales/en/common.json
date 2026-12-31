@@ -165,8 +165,7 @@
     "blockedBanner": "This site may block embedding. Open it in your browser or pop it out.",
     "interceptSetting": "Open links in an in-app preview",
     "interceptSettingDesc": "When on, clicking a web link opens it in a preview panel instead of your browser.",
-    "pipDrag": "Move preview window",
-    "pipResize": "Resize preview window"
+    "pipDrag": "Move preview window"
   },
   "assistants": "Assistants",
   "hardware": "Hardware",
@@ -2528,13 +2527,11 @@
   },
   "browserToolMirror": {
     "title": "Agent browser",
-    "note": "A read-only view of the agent's own temporary browser. Flint's preview is not used.",
     "lastAction": "Last action: {{action}}",
     "screenshotAlt": "The page in the agent's browser",
     "live": "Live",
     "idle": "Idle",
     "hide": "Hide agent browser",
-    "tabs": "Agent browser tabs",
     "waiting": "Waiting for the first picture of the page…"
   },
   "browserVerify": {

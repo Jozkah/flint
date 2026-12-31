@@ -32,6 +32,8 @@ type CoworkSidePanelProps = {
   aside?: ReactNode
   children: ReactNode
   onClose: () => void
+  /** For content that has a title bar of its own: none is drawn here. */
+  untitled?: boolean
   /** Lets a panel identify itself to the smoke harness. */
   'data-testid'?: string
 }
@@ -107,7 +109,7 @@ export function CoworkInspectorProvider({
 }
 
 /** Pointer and keyboard resizing for the panel's left edge. */
-function useResizeHandle(state: {
+export function useResizeHandle(state: {
   width: number
   setWidth: (width: number) => void
   expanded: boolean
@@ -169,7 +171,7 @@ function useResizeHandle(state: {
   return { onPointerDown, onKeyDown, onDoubleClick }
 }
 
-function ResizeHandle({
+export function ResizeHandle({
   width,
   max,
   onPointerDown,
@@ -444,6 +446,7 @@ export function CoworkSidePanel({
   aside,
   children,
   onClose,
+  untitled = false,
   'data-testid': testId,
 }: CoworkSidePanelProps): React.ReactElement {
   const { t } = useTranslation()
@@ -492,7 +495,7 @@ export function CoworkSidePanel({
           onDoubleClick={resize.onDoubleClick}
         />
       )}
-      {framed ? (
+      {untitled ? null : framed ? (
         // Inside the output frame the panel's own row is a quiet sub-header:
         // what is shown, its totals, and one fact on the right. Expand and
         // close are on the frame.

@@ -72,8 +72,9 @@ export function settleRun({
     )
     if (!othersRunning) useAppState.getState().updateLoadingModel(false)
     endRun(sid, runId)
-    // The run's agent browser (the `browser` tool) ends with it.
-    void closeBrowserSession(sid)
+    // The run's agent browser (the `browser` tool) ends with it, unless the
+    // user is using it: then it goes once they hand it back.
+    void closeBrowserSession(sid, true)
     // The run is over, so its budget is not outstanding any more. Left
     // behind, it would tell the next run it was resuming this one.
     useCoworkSessions.getState().setRunBudget(sid, null)

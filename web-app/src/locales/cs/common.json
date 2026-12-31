@@ -128,8 +128,7 @@
     "blockedBanner": "Tento web může blokovat vkládání. Otevřete ho v prohlížeči nebo ho vyjměte do okna.",
     "interceptSetting": "Otevírat odkazy v náhledu v aplikaci",
     "interceptSettingDesc": "Když je zapnuto, kliknutí na webový odkaz ho otevře v panelu náhledu místo v prohlížeči.",
-    "pipDrag": "Přesunout okno náhledu",
-    "pipResize": "Změnit velikost okna náhledu"
+    "pipDrag": "Přesunout okno náhledu"
   },
   "assistants": "Asistenti",
   "hardware": "Hardware",
@@ -2476,13 +2475,11 @@
   },
   "browserToolMirror": {
     "title": "Prohlížeč agenta",
-    "note": "Pohled jen pro čtení na dočasný prohlížeč samotného agenta. Náhled Flintu se nepoužívá.",
     "lastAction": "Poslední akce: {{action}}",
     "screenshotAlt": "Stránka v prohlížeči agenta",
     "live": "Live",
     "idle": "Idle",
     "hide": "Skrýt prohlížeč agenta",
-    "tabs": "Karty prohlížeče agenta",
     "waiting": "Čeká se na první snímek stránky…"
   },
   "browserVerify": {

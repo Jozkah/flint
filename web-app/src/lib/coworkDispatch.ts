@@ -1177,6 +1177,7 @@ function backendOptionsFor(
     ...(isBrowserTool(toolName) || toolName === BROWSER_TOOL_NAME
       ? {
           signal,
+          chosenAt: call.chosenAt,
           unattended: ctx.mode === 'auto',
           // Through Cowork's own prompt, as for an edit: the session's
           // grants apply, a subagent is named, and stopping the run

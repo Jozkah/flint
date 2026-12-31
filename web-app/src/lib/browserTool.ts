@@ -4,8 +4,9 @@
  * The browser itself is a separate, throwaway, confined Chromium started by
  * the backend (`browser/session.rs` in the agent-tools crate): Flint's own
  * webview and profile are never involved. This module is the part that needs
- * the user -- the approval for acting on a page -- and the read-only mirror
- * that lets the user watch what the agent is doing (`useBrowserToolMirror`).
+ * the user -- the approval for acting on a page -- and the mirror that lets the
+ * user watch what the agent is doing (`useBrowserToolMirror`) and take over
+ * (`browserTakeover.ts`).
  *
  * The backend classifies every call too and refuses what the renderer did not
  * vouch for, so nothing here is trusted to have asked.
@@ -123,20 +124,47 @@ export async function describeBrowserCall(
 }
 
 /**
- * End the agent browser of a conversation or Cowork session: its run ended,
- * the user switched away, or the thread was deleted. Best effort and quiet --
- * there is usually nothing to close, and this must never fail a run's ending.
+ * End the agent browser of a conversation or Cowork session, and Flint's control
+ * of the shared pane with it: its run was stopped, or the thread was deleted.
+ * Best effort and quiet -- there is usually nothing to close, and this must
+ * never fail a run's ending.
+ *
+ * `spareUser`: the run is over by itself, or the user looked at something else.
+ * A browser they had taken over then stays until they hand it back.
  */
 export async function closeBrowserSession(
   id: string | null | undefined,
-  close: (id: string) => Promise<unknown> = (i) =>
-    invoke('browser_tool_close', { id: i })
+  spareUser = false,
+  close: (id: string, spareUser: boolean) => Promise<unknown> = (i, spare) =>
+    invoke('browser_tool_close', { id: i, spareUser: spare })
 ): Promise<void> {
   if (!id) return
   try {
-    await close(id)
+    await close(id, spareUser)
   } catch {
     // Not in the desktop app, or already gone.
+  }
+}
+
+/**
+ * Before a call is put to the user: waits while they have control of that
+ * browser, so nobody is asked about a page they are in the middle of using.
+ * What to tell the model when the call is not to run any more, because the page
+ * was changed since the model chose it (`chosenAt`); `null` when it may be asked
+ * about.
+ */
+export async function awaitBrowserTurn(
+  input: unknown,
+  threadId: string,
+  chosenAt?: number,
+  ask: (threadId: string, input: unknown, chosenAt?: number) => Promise<string | null> = (id, i, at) =>
+    invoke<string | null>('browser_tool_turn', { threadId: id, input: i, chosenAt: at })
+): Promise<string | null> {
+  try {
+    return (await ask(threadId, input, chosenAt)) || null
+  } catch {
+    // The backend waits by itself as well; this only spares a question.
+    return null
   }
 }
 

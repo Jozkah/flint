@@ -125,8 +125,7 @@
     "blockedBanner": "Situs ini mungkin memblokir penyematan. Buka di browser Anda atau keluarkan ke jendela.",
     "interceptSetting": "Buka tautan di pratinjau dalam aplikasi",
     "interceptSettingDesc": "Saat aktif, mengklik tautan web membukanya di panel pratinjau, bukan di browser Anda.",
-    "pipDrag": "Pindahkan jendela pratinjau",
-    "pipResize": "Ubah ukuran jendela pratinjau"
+    "pipDrag": "Pindahkan jendela pratinjau"
   },
   "assistants": "Asisten",
   "hardware": "Perangkat Keras",
@@ -2344,13 +2343,11 @@
   },
   "browserToolMirror": {
     "title": "Browser agen",
-    "note": "Tampilan hanya-baca dari browser sementara milik agen. Pratinjau Flint tidak digunakan.",
     "lastAction": "Tindakan terakhir: {{action}}",
     "screenshotAlt": "Halaman di browser agen",
     "live": "Live",
     "idle": "Idle",
     "hide": "Sembunyikan browser agen",
-    "tabs": "Tab browser agen",
     "waiting": "Menunggu gambar pertama halaman…"
   },
   "browserVerify": {

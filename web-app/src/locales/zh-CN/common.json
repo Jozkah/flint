@@ -126,8 +126,7 @@
     "blockedBanner": "此网站可能阻止嵌入。请在浏览器中打开或弹出到窗口。",
     "interceptSetting": "在应用内预览中打开链接",
     "interceptSettingDesc": "开启后，点击网页链接会在预览面板中打开，而不是在你的浏览器中打开。",
-    "pipDrag": "移动预览窗口",
-    "pipResize": "调整预览窗口大小"
+    "pipDrag": "移动预览窗口"
   },
   "assistants": "助手",
   "hardware": "硬件",
@@ -2388,13 +2387,11 @@
   },
   "browserToolMirror": {
     "title": "智能体浏览器",
-    "note": "智能体自带临时浏览器的只读视图。不使用 Flint 的预览。",
     "lastAction": "最后操作：{{action}}",
     "screenshotAlt": "智能体浏览器中的页面",
     "live": "Live",
     "idle": "Idle",
     "hide": "隐藏智能体浏览器",
-    "tabs": "智能体浏览器标签页",
     "waiting": "正在等待页面的第一张图片…"
   },
   "browserVerify": {

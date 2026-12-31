@@ -73,10 +73,35 @@
     "screenshot": "Captura del panel del navegador"
   },
   "pane": {
-    "driving": "El asistente está usando este navegador",
     "takeOver": "Tomar el control",
-    "paused": "Asistente en pausa",
     "handBack": "Devolver el control",
     "blocked": "Se bloqueó una página: {{reason}}"
+  },
+  "window": {
+    "tabs": "Pestañas",
+    "newTab": "Pestaña nueva",
+    "closeTab": "Cerrar {{title}}",
+    "address": "Dirección",
+    "addressHint": "Escribe una dirección",
+    "more": "Más",
+    "control": "Quién tiene el control",
+    "flintHas": "Flint tiene el control",
+    "youHave": "Tienes el control",
+    "waiting": "Flint está esperando",
+    "takeOverFirst": "Toma el control para usar el navegador",
+    "enlarge": "Ampliar",
+    "shrink": "Volver al tamaño normal",
+    "keysHint": "Las teclas van a la página. Pulsa F6 para salir de ella.",
+    "pageSays": "La página dice",
+    "answer": "Tu respuesta",
+    "ok": "Aceptar",
+    "choose": "Elige una opción",
+    "notAddress": "Eso no es una dirección web.",
+    "outside": "Este navegador solo abre páginas de {{allowed}}.",
+    "unreachable": "Nada responde en esa dirección.",
+    "tooManyTabs": "Puede haber como máximo {{most}} pestañas abiertas. Cierra una primero.",
+    "download": "Las descargas están desactivadas en este navegador.",
+    "ended": "Este navegador está cerrado.",
+    "failed": "El navegador no lo hizo. Inténtalo de nuevo."
   }
 }

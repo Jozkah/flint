@@ -70,10 +70,35 @@
     "screenshot": "Screenshot of the browser pane"
   },
   "pane": {
-    "driving": "Assistant is using this browser",
     "takeOver": "Take over",
-    "paused": "Assistant paused",
     "handBack": "Hand back",
     "blocked": "A page was blocked: {{reason}}"
+  },
+  "window": {
+    "tabs": "Tabs",
+    "newTab": "New tab",
+    "closeTab": "Close {{title}}",
+    "address": "Address",
+    "addressHint": "Enter an address",
+    "more": "More",
+    "control": "Who has control",
+    "flintHas": "Flint has control",
+    "youHave": "You have control",
+    "waiting": "Flint is waiting",
+    "takeOverFirst": "Take over to use the browser",
+    "enlarge": "Enlarge",
+    "shrink": "Back to normal size",
+    "keysHint": "Keys go to the page. Press F6 to leave it.",
+    "pageSays": "The page says",
+    "answer": "Your answer",
+    "ok": "OK",
+    "choose": "Choose an option",
+    "notAddress": "That is not a web address.",
+    "outside": "This browser only opens pages from {{allowed}}.",
+    "unreachable": "Nothing answers at that address.",
+    "tooManyTabs": "At most {{most}} tabs can be open. Close one first.",
+    "download": "Downloads are off in this browser.",
+    "ended": "This browser is closed.",
+    "failed": "The browser did not do that. Try again."
   }
 }

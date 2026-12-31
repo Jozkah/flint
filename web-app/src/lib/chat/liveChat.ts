@@ -39,7 +39,7 @@ function closeBrowserWhenDone(threadId: string): void {
     if (!idle) return
     timer = setTimeout(() => {
       stopWatching()
-      void closeBrowserSession(threadId)
+      void closeBrowserSession(threadId, true)
     }, BROWSER_IDLE_CLOSE_MS)
   }
   const unsubscribe = [
@@ -69,7 +69,7 @@ export function chatShown(threadId: string): () => void {
       closeBrowserWhenDone(threadId)
       return
     }
-    void closeBrowserSession(threadId)
+    void closeBrowserSession(threadId, true)
     const { owners, forget } = useToolCallRuntime.getState()
     forget(Object.keys(owners).filter((id) => owners[id] === threadId))
   }

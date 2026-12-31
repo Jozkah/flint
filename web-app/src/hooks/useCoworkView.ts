@@ -8,7 +8,7 @@ export type CoworkRail =
   | { kind: 'code' }
   | { kind: 'tasks' }
   | { kind: 'timeline' }
-  /** The agent's own browser, shown read-only (see AgentBrowserWindow). */
+  /** The agent's own browser (see AgentBrowserWindow). */
   | { kind: 'browser' }
   | { kind: 'background' }
   | null

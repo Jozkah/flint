@@ -73,10 +73,35 @@
     "screenshot": "瀏覽器窗格的螢幕截圖"
   },
   "pane": {
-    "driving": "助理正在使用此瀏覽器",
     "takeOver": "接管",
-    "paused": "助理已暫停",
     "handBack": "交還",
     "blocked": "頁面已遭封鎖：{{reason}}"
+  },
+  "window": {
+    "tabs": "分頁",
+    "newTab": "新分頁",
+    "closeTab": "關閉 {{title}}",
+    "address": "網址",
+    "addressHint": "輸入網址",
+    "more": "更多",
+    "control": "控制權",
+    "flintHas": "Flint 正在控制",
+    "youHave": "你正在控制",
+    "waiting": "Flint 正在等待",
+    "takeOverFirst": "接管後即可使用瀏覽器",
+    "enlarge": "放大",
+    "shrink": "恢復正常大小",
+    "keysHint": "按鍵會傳給頁面。按 F6 離開頁面。",
+    "pageSays": "頁面訊息",
+    "answer": "你的回答",
+    "ok": "確定",
+    "choose": "選擇一個選項",
+    "notAddress": "這不是網址。",
+    "outside": "此瀏覽器只能開啟 {{allowed}} 的頁面。",
+    "unreachable": "該網址沒有回應。",
+    "tooManyTabs": "最多可開啟 {{most}} 個分頁。請先關閉一個。",
+    "download": "此瀏覽器不能下載檔案。",
+    "ended": "此瀏覽器已關閉。",
+    "failed": "瀏覽器沒有完成此操作。請再試一次。"
   }
 }

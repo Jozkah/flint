@@ -127,8 +127,7 @@
     "blockedBanner": "Trang này có thể chặn việc nhúng. Hãy mở trong trình duyệt hoặc tách ra cửa sổ.",
     "interceptSetting": "Mở liên kết trong bản xem trước trong ứng dụng",
     "interceptSettingDesc": "Khi bật, nhấp vào một liên kết web sẽ mở nó trong bảng xem trước thay vì trình duyệt của bạn.",
-    "pipDrag": "Di chuyển cửa sổ xem trước",
-    "pipResize": "Đổi kích thước cửa sổ xem trước"
+    "pipDrag": "Di chuyển cửa sổ xem trước"
   },
   "assistants": "Trợ lý",
   "hardware": "Phần cứng",
@@ -2435,13 +2434,11 @@
   },
   "browserToolMirror": {
     "title": "Trình duyệt của tác tử",
-    "note": "Chế độ xem chỉ đọc của trình duyệt tạm thời riêng của tác tử. Bản xem trước của Flint không được dùng.",
     "lastAction": "Hành động gần nhất: {{action}}",
     "screenshotAlt": "Trang trong trình duyệt của tác tử",
     "live": "Live",
     "idle": "Idle",
     "hide": "Ẩn trình duyệt của tác tử",
-    "tabs": "Các tab trình duyệt của tác tử",
     "waiting": "Đang chờ ảnh đầu tiên của trang…"
   },
   "browserVerify": {

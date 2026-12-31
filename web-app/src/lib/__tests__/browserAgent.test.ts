@@ -74,6 +74,94 @@ describe('switch', () => {
   })
 })
 
+describe('while the user has control of the pane', () => {
+  /** The backend: `calls` answers the browser calls in turn, `waits` the waiting. */
+  const backend = (calls: unknown[], waits: unknown[]) =>
+    invoke.mockImplementation(async (cmd: string) => {
+      const from = cmd === 'browser_agent_wait' ? waits : calls
+      return from.length > 1 ? from.shift() : from[0]
+    })
+  const requests = () =>
+    invoke.mock.calls.filter((c) => c[0] === 'browser_agent_call').map((c) => c[1].request)
+
+  it('waits until they hand it back, and looks at the page then', async () => {
+    vi.useFakeTimers()
+    try {
+      backend([{ status: 'paused' }, ok], [false, true])
+      const call = runBrowserAgentTool('browser_snapshot', {}, 't')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await call).toEqual({ content: ok.content })
+      expect(invoke.mock.calls.map((c) => c[0])).toEqual([
+        'browser_agent_call',
+        'browser_agent_wait',
+        'browser_agent_wait',
+        'browser_agent_call',
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not hammer a backend that keeps saying no', async () => {
+    vi.useFakeTimers()
+    try {
+      const stop = new AbortController()
+      backend([{ status: 'paused' }], [false])
+      const call = runBrowserAgentTool('browser_snapshot', {}, 't', { signal: stop.signal })
+      await vi.advanceTimersByTimeAsync(2000)
+      const asked = invoke.mock.calls.filter((c) => c[0] === 'browser_agent_wait').length
+      expect(asked).toBeGreaterThan(2)
+      expect(asked).toBeLessThan(12)
+      stop.abort()
+      expect(await call).toEqual({ error: 'Stopped.' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ends with the run when that is stopped, though nobody handed anything back', async () => {
+    const stop = new AbortController()
+    invoke.mockImplementation((cmd: string) =>
+      cmd === 'browser_agent_wait' ? new Promise(() => {}) : Promise.resolve({ status: 'paused' })
+    )
+    const call = runBrowserAgentTool('browser_click', { id: '1.1' }, 't', { signal: stop.signal })
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_agent_wait', { owner: 't' }))
+    stop.abort()
+    expect(await call).toEqual({ error: 'Stopped.' })
+    expect(approve).not.toHaveBeenCalled()
+  })
+
+  it('an action chosen before is answered, not asked about and not run', async () => {
+    const note = 'Not run: the user had control of the browser pane'
+    backend([{ status: 'paused' }, { status: 'handed_back', content: note }], [true])
+    expect(await runBrowserAgentTool('browser_click', { id: '1.1' }, 't', { chosenAt: 1234 })).toEqual({ content: note })
+    expect(approve).not.toHaveBeenCalled()
+    expect(requests()).toHaveLength(2)
+    expect(requests()[1]).toMatchObject({ validate_only: true, interrupted: false, chosen_at: 1234 })
+  })
+
+  it('says so when the call was already under way', async () => {
+    backend([{ status: 'paused', started: true }, { status: 'handed_back', content: 'took over' }], [true])
+    expect(await runBrowserAgentTool('browser_open', { url: 'https://a.test/' }, 't')).toEqual({
+      content: 'took over',
+    })
+    expect(requests()[1]).toMatchObject({ tool: 'open', interrupted: true })
+  })
+})
+
+describe('tabs', () => {
+  it('names the conversation, and passes on what is said about tabs', async () => {
+    invoke.mockResolvedValue(ok)
+    await runBrowserAgentTool('browser_open', { url: 'https://a.test/', new_tab: true }, 'chat-1', { runId: 'run-1' })
+    await runBrowserAgentTool('browser_tabs', { op: 'switch', tab: 'a2' }, 'chat-1')
+    const [open, tabs] = invoke.mock.calls.map((c) => c[1].request)
+    expect(open).toMatchObject({ tool: 'open', owner: 'chat-1', run_id: 'run-1', new_tab: true })
+    expect(tabs).toMatchObject({ tool: 'tabs', op: 'switch', tab: 'a2' })
+    // Its own tabs: nothing to ask about.
+    expect(approve).not.toHaveBeenCalled()
+  })
+})
+
 describe('reading', () => {
   it('passes the request through and returns the fenced content', async () => {
     invoke.mockResolvedValueOnce(ok)
@@ -121,13 +209,6 @@ describe('reading', () => {
     expect(
       await runBrowserAgentTool('browser_open', { url: 'http://127.0.0.1/' }, 't')
     ).toEqual({ error: 'blocked: internal address' })
-    invoke.mockResolvedValueOnce({
-      status: 'paused',
-      reason: 'The user took over the browser.',
-    })
-    expect(await runBrowserAgentTool('browser_snapshot', {}, 't')).toEqual({
-      error: 'The user took over the browser.',
-    })
   })
 
   it('turns a thrown command error into a tool error', async () => {
@@ -500,14 +581,14 @@ describe('actions', () => {
   })
 
   it('the chat card id is what the approval is keyed by (so it is answerable there)', () => {
-    expect(browserCallOptions('browser_click', 'call-77')).toEqual({ callId: 'call-77' })
+    expect(browserCallOptions('browser_click', 'call-77', 1234)).toEqual({ callId: 'call-77', chosenAt: 1234 })
     expect(browserCallOptions('browser_scroll', 'call-78')).toEqual({ callId: 'call-78' })
     expect(browserCallOptions('bash', 'call-79')).toEqual({})
   })
 })
 
 describe('schemas and helpers', () => {
-  it('advertise the nine tools, each saying page content is untrusted', () => {
+  it('advertise the ten tools, each saying page content is untrusted', () => {
     const schemas = browserAgentSchemas()
     expect(schemas.map((s) => s.function.name).sort()).toEqual(
       [...BROWSER_TOOL_NAMES].sort()

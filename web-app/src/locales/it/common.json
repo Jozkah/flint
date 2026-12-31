@@ -127,8 +127,7 @@
     "blockedBanner": "Questo sito potrebbe bloccare l'incorporamento. Aprilo nel browser o sganciala in una finestra.",
     "interceptSetting": "Apri i link in un'anteprima nell'app",
     "interceptSettingDesc": "Se attivo, cliccando su un link web questo si apre in un pannello di anteprima invece che nel browser.",
-    "pipDrag": "Sposta la finestra di anteprima",
-    "pipResize": "Ridimensiona la finestra di anteprima"
+    "pipDrag": "Sposta la finestra di anteprima"
   },
   "assistants": "Assistenti",
   "hardware": "Hardware",
@@ -2428,13 +2427,11 @@
   },
   "browserToolMirror": {
     "title": "Browser dell'agente",
-    "note": "Vista di sola lettura del browser temporaneo dell'agente. L'anteprima di Flint non viene usata.",
     "lastAction": "Ultima azione: {{action}}",
     "screenshotAlt": "La pagina nel browser dell'agente",
     "live": "Live",
     "idle": "Idle",
     "hide": "Nascondi browser dell'agente",
-    "tabs": "Schede del browser dell'agente",
     "waiting": "In attesa della prima immagine della pagina…"
   },
   "browserVerify": {
