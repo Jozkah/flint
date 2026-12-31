@@ -516,6 +516,39 @@ pub fn not_installed_hint(name: &str) -> String {
     )
 }
 
+/// What runs instead of `name`, which is not there, if `has` knows the same
+/// program by its other name. Most Linux systems and macOS have only
+/// `python3`; told that `python` was not available and the check could not be
+/// run, a model left its work untested beside a Python that worked.
+pub fn other_name(name: &str, has: impl Fn(&str) -> bool) -> Option<&'static str> {
+    match name {
+        "python" => has("python3").then_some("python3"),
+        "python3" => has("python").then_some("python"),
+        "pip" if has("pip3") => Some("pip3"),
+        "pip" | "pip3" => has("python3").then_some("python3 -m pip"),
+        "node" => has("nodejs").then_some("nodejs"),
+        _ => None,
+    }
+}
+
+/// [`other_name`] on this computer. Not on Windows, where a program that is on
+/// the host's `PATH` may still not start in the sandbox.
+pub fn other_name_here(name: &str) -> Option<&'static str> {
+    if cfg!(windows) {
+        return None;
+    }
+    other_name(name, |other| crate::tools::proc::which(other).is_some())
+}
+
+/// The name Python goes by on this computer where that is not `python`.
+pub fn python_here() -> Option<&'static str> {
+    crate::tools::proc::which("python").is_none().then(|| other_name_here("python")).flatten()
+}
+
+pub fn other_name_hint(name: &str, other: &str) -> String {
+    format!("\n[shell: there is no `{name}` here, but `{other}` is installed. Run it with `{other}` instead.]")
+}
+
 /// The note for a file of the current folder that was started by its bare name, which
 /// PowerShell does not do. It said that the script the model had just written "is not
 /// available in this sandbox".
@@ -1310,6 +1343,19 @@ mod missing_hint_tests {
         assert!(h.contains("`node` is not available in this sandbox"), "{h}");
         assert!(h.contains("do not download or install it"), "{h}");
         assert!(h.contains("treat the check as not run"), "{h}");
+    }
+
+    #[test]
+    fn a_program_that_goes_by_another_name_is_named() {
+        let only = |there: &'static [&'static str]| move |name: &str| there.contains(&name);
+        assert_eq!(other_name("python", only(&["python3"])), Some("python3"));
+        assert_eq!(other_name("python3", only(&["python"])), Some("python"));
+        assert_eq!(other_name("pip", only(&["python3"])), Some("python3 -m pip"));
+        assert_eq!(other_name("pip", only(&["python3", "pip3"])), Some("pip3"));
+        assert_eq!(other_name("python", only(&["node"])), None);
+        assert_eq!(other_name("cargo", only(&["python3"])), None);
+        let hint = other_name_hint("python", "python3");
+        assert!(hint.contains("Run it with `python3`") && !hint.contains("not available"), "{hint}");
     }
 
     #[test]

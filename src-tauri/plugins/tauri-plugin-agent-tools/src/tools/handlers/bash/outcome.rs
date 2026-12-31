@@ -126,6 +126,10 @@ impl OutputNotes {
                     out.push_str(&note);
                 }
             }
+            let other = missing.as_deref().and_then(crate::tools::host_tools::other_name_here);
+            if let (Some(name), Some(other)) = (missing.as_deref(), other) {
+                out.push_str(&crate::tools::host_tools::other_name_hint(name, other));
+            }
             if sandboxed {
                 // An unquoted assignment value, not a missing program.
                 let quoting = missing.as_deref().and_then(|name| {
@@ -140,6 +144,8 @@ impl OutputNotes {
                     out.push_str(&crate::tools::host_tools::bare_script_hint(name));
                 } else if let Some(name) = missing.as_deref().filter(|name| crate::tools::lookup(name).is_some()) {
                     out.push_str(&crate::tools::host_tools::tool_as_command_hint(name));
+                } else if other.is_some() {
+                    // Said above.
                 } else if missing.as_deref().is_some_and(crate::tools::host_tools::asks_cim) {
                     out.push_str(crate::tools::host_tools::CIM_HINT);
                 } else if let Some(name) = missing {
