@@ -965,6 +965,9 @@ pub(crate) fn with_temp_home<T>(f: impl FnOnce(&std::path::Path) -> T) -> T {
     ));
     std::fs::create_dir_all(&home).unwrap();
 
+    // Asked before `HOME` is set below: on unix `home_dir` reads it, and would
+    // name the scratch home.
+    let real = dirs::home_dir();
     let prev_jan_home = std::env::var_os(crate::core::app::commands::JAN_HOME_ENV);
     std::env::set_var(crate::core::app::commands::JAN_HOME_ENV, &home);
     #[cfg(unix)]
@@ -982,7 +985,7 @@ pub(crate) fn with_temp_home<T>(f: impl FnOnce(&std::path::Path) -> T) -> T {
         resolved.display(),
         home.display()
     );
-    if let Some(real) = dirs::home_dir() {
+    if let Some(real) = real {
         assert_ne!(
             resolved,
             real.join(".jan"),
