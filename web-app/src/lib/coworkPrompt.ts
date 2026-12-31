@@ -31,7 +31,21 @@ const IDENTITY =
   'blocked, keep going on the parts it does not affect, and at the end say exactly which parts are done, which ' +
   'are not, and what stands in the way. Be concise; the user sees your tool calls, so do not narrate them.'
 
+/**
+ * Said first of all, because further down it does nothing. Asked for a small
+ * game, a model wrote the whole program in its thoughts and then once more into
+ * the file. The terminal agent says the same (`THINKING` in
+ * `src-tauri/src/core/agent/context.rs`).
+ */
+const THINKING =
+  '# Thinking\n\n' +
+  'Keep your reasoning short. Settle the approach in a few sentences, then act. Never draft code, file contents or full ' +
+  'specifications in your reasoning: anything you write there has to be written again in the file. The file is the draft; ' +
+  'write it with the tool, run it, and fix what turns out wrong. Do not go back over a decision you have made.'
+
 const GUIDELINES = [
+  THINKING,
+  '',
   '# Guidelines',
   '',
   '- Read before you write. Never edit a file you have not read in this session.',
