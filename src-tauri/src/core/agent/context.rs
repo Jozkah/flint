@@ -38,6 +38,15 @@ const WORKING_GUIDELINES: &str = "- When the user asks you to do something, do i
 - Commit messages you write: a short imperative subject of at most 72 characters; a body only when it helps.\n\
 - Do not commit files that likely contain secrets (.env*, *.pem, id_*, credentials*); leave them out of the commit and tell the user if one is in the way.";
 
+/// Said first of all, because further down it does nothing. Asked for a small
+/// game, a model wrote the whole program in its thoughts and then once more into
+/// the file: 31,000 characters, minutes in which nobody saw anything happen. The
+/// app says the same (`THINKING` in `web-app/src/lib/coworkPrompt.ts`).
+const THINKING: &str = "# Thinking\n\n\
+Keep your reasoning short. Settle the approach in a few sentences, then act. Never draft code, file contents or full \
+specifications in your reasoning: anything you write there has to be written again in the file. The file is the draft; \
+write it with the tool, run it, and fix what turns out wrong. Do not go back over a decision you have made.";
+
 /// Always-on behavioral guidelines. Kept short and model-facing.
 const GUIDELINES: &str =
     "- Be concise in your responses.\n- Show file paths clearly when working with files.\n\
@@ -419,7 +428,7 @@ pub(crate) fn safety_guidelines() -> String {
 
 /// The Guidelines block, with the `todo` and `ask` bullets only when offered.
 fn guidelines(offered: Option<&OfferedTools>) -> String {
-    let mut out = String::from("# Guidelines\n\n");
+    let mut out = format!("{THINKING}\n\n# Guidelines\n\n");
     out.push_str(GUIDELINES);
     out.push('\n');
     out.push_str(WORKING_GUIDELINES);
@@ -1868,6 +1877,8 @@ We build with make.")
         let root = scratch_project("identity");
         let out = build_system_prompt(None, &root, None, false).expect("prompt");
         assert!(out.starts_with(DEFAULT_IDENTITY));
+        assert!(out[DEFAULT_IDENTITY.len()..].trim_start().starts_with("# Thinking"), "{out}");
+        assert!(out.contains("Never draft code"));
         assert!(out.contains("# Guidelines"));
         assert!(out.contains("Be concise"));
         assert!(out.contains("Reach for `todo` only when work genuinely needs tracking"));
