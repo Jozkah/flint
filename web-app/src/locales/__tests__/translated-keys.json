@@ -1824,7 +1824,6 @@
   "tools:runEnd.refusal",
   "tools:runEnd.turnLimit",
   "tools:runEnd.userStop",
-  "tools:runStatus.almostDoneThinking",
   "tools:runStatus.modelSlow",
   "tools:runStatus.readingResults",
   "tools:runStatus.stillThinking",
