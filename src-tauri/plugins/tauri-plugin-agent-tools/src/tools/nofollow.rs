@@ -191,7 +191,7 @@ mod imp {
         let result = (|| -> io::Result<()> {
             let mut file = File::from(fd);
             file.write_all(bytes)?;
-            file.sync_all()?;
+            crate::atomic_file::flush(&file)?;
             // The create mode is filtered by the umask; set the exact bits the
             // replaced file had, setuid/setgid/sticky included.
             if let Some(mode) = existing {

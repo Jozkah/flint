@@ -7,13 +7,59 @@
 //! holding either its old content or the full new content, never a prefix of
 //! either, and an edit never silently turns an executable script into a plain
 //! file (Jozkah/jan#39, #36).
+//!
+//! The one exception is a disk too busy to flush in time, see [`flush`].
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, Instant};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// How long a writer waits for the disk.
+const PATIENCE: Duration = Duration::from_secs(2);
+/// How long nobody waits for it again after that.
+const LEFT_ALONE: Duration = Duration::from_secs(30);
+
+/// Have `file` on the disk before going on, unless the disk is too busy for it.
+///
+/// A flush waits for everything else that is being written. Beside a build it
+/// took up to two minutes for a file of a few lines; the tool that wrote it had
+/// been stopped by its own time limit by then, and its model was told that there
+/// was no result. A run flushes some thirty times, so after one long wait none
+/// waits for a while. The data is with the system all the same and is written
+/// when the disk gets to it: only a power cut in just those seconds loses it.
+pub fn flush(file: &File) -> std::io::Result<()> {
+    static BUSY_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+    let file = file.try_clone()?;
+    flush_with(move || file.sync_all(), PATIENCE, &BUSY_UNTIL)
+}
+
+fn flush_with(
+    sync: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+    patience: Duration,
+    busy_until: &Mutex<Option<Instant>>,
+) -> std::io::Result<()> {
+    let busy = || busy_until.lock().unwrap_or_else(|e| e.into_inner());
+    if busy().is_some_and(|until| Instant::now() < until) {
+        return Ok(());
+    }
+    let (done, answer) = mpsc::channel();
+    std::thread::Builder::new().name("flush".into()).spawn(move || {
+        let _ = done.send(sync());
+    })?;
+    match answer.recv_timeout(patience) {
+        Ok(result) => result,
+        Err(_) => {
+            log::warn!("the disk is busy: not waiting for it for {} s", LEFT_ALONE.as_secs());
+            *busy() = Some(Instant::now() + LEFT_ALONE);
+            Ok(())
+        }
+    }
+}
 
 /// A temp path next to `path`, unique within this process and across
 /// processes, so two concurrent writers of the same file never share (and
@@ -38,12 +84,27 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     write_atomic_with_mode(path, bytes, None)
 }
 
+/// [`write_atomic`] for a record that is only good to have, such as the diff of
+/// a call: it does not wait for the disk at all.
+pub fn write_atomic_record(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    replace(path, bytes, None, |_| Ok(()))
+}
+
 /// [`write_atomic`], with `new_mode` (Unix permission bits) applied when the
 /// target does not exist yet. On other platforms `new_mode` is ignored.
 pub fn write_atomic_with_mode(
     path: &Path,
     bytes: &[u8],
     new_mode: Option<u32>,
+) -> Result<(), String> {
+    replace(path, bytes, new_mode, flush)
+}
+
+fn replace(
+    path: &Path,
+    bytes: &[u8],
+    new_mode: Option<u32>,
+    settle: fn(&File) -> std::io::Result<()>,
 ) -> Result<(), String> {
     // A symlink at `path` is written through: the link stays a link and the
     // temp file lands beside the real file. A dangling link is an error
@@ -85,7 +146,7 @@ pub fn write_atomic_with_mode(
         }
         let mut file = options.open(&temp)?;
         file.write_all(bytes)?;
-        file.sync_all()?;
+        settle(&file)?;
         drop(file);
         #[cfg(unix)]
         {
@@ -105,7 +166,7 @@ pub fn write_atomic_with_mode(
         #[cfg(not(unix))]
         let _ = (&existing, new_mode);
         replace_file(&temp, path)?;
-        sync_parent(path);
+        sync_parent(path, settle);
         Ok(())
     })();
     if let Err(e) = result {
@@ -147,21 +208,22 @@ fn replace_file(temp: &Path, path: &Path) -> std::io::Result<()> {
 
 /// Flush the directory entry so the rename survives a power cut (unix only;
 /// best effort).
-fn sync_parent(path: &Path) {
+fn sync_parent(path: &Path, settle: fn(&File) -> std::io::Result<()>) {
     #[cfg(unix)]
     if let Some(parent) = path.parent() {
         let parent = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
         if let Ok(dir) = std::fs::File::open(parent) {
-            let _ = dir.sync_all();
+            let _ = settle(&dir);
         }
     }
     #[cfg(not(unix))]
-    let _ = path;
+    let _ = (path, settle);
 }
 
 /// [`write_atomic`] for files holding secrets (API keys, tokens): on Unix the
 /// result is always mode `0600`, whatever the replaced file had, and the bytes
-/// never sit at any path under a looser mode.
+/// never sit at any path under a looser mode. A key cannot be made again, so this
+/// one waits for the disk however long it takes.
 pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     #[cfg(unix)]
     {
@@ -172,12 +234,39 @@ pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
         }
     }
-    write_atomic_with_mode(path, bytes, Some(0o600))
+    replace(path, bytes, Some(0o600), File::sync_all)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_busy_disk_is_not_waited_for_long_and_then_left_alone() {
+        let busy = Mutex::new(None);
+        let (never, held) = mpsc::channel::<()>();
+        let began = Instant::now();
+        // A flush that does not come back while the test runs.
+        flush_with(move || held.recv().map_err(std::io::Error::other), Duration::from_millis(50), &busy).unwrap();
+        assert!(began.elapsed() < Duration::from_secs(5));
+        // The next one is not even begun.
+        flush_with(|| panic!("the disk was not left alone"), PATIENCE, &busy).unwrap();
+        // Later it is asked again, and what it says counts.
+        *busy.lock().unwrap() = Some(Instant::now());
+        let refused = flush_with(|| Err(std::io::ErrorKind::PermissionDenied.into()), PATIENCE, &busy);
+        assert_eq!(refused.unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        drop(never);
+    }
+
+    #[test]
+    fn a_record_replaces_a_file_whole() {
+        let dir = tempdir();
+        let path = dir.path().join("call.diff");
+        write_atomic_record(&path, b"a long first one").unwrap();
+        write_atomic_record(&path, b"second").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"second");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no temp file left");
+    }
 
     /// A fresh directory under the system temp dir, removed on drop.
     struct TempDir(PathBuf);

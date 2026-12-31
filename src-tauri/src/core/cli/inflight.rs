@@ -168,7 +168,7 @@ fn replace_atomically(file: &Path, body: &[u8]) -> Result<(), HarnessError> {
     let write = || -> std::io::Result<()> {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(body)?;
-        f.sync_all()?;
+        tauri_plugin_agent_tools::atomic_file::flush(&f)?;
         drop(f);
         std::fs::rename(&tmp, file)
     };
@@ -304,7 +304,7 @@ impl Writer {
             let append = || -> std::io::Result<()> {
                 let mut f = std::fs::OpenOptions::new().append(true).open(log_path(&self.dir))?;
                 f.write_all(&body)?;
-                f.sync_data()
+                tauri_plugin_agent_tools::atomic_file::flush(&f)
             };
             if let Err(e) = append() {
                 // A part-written tail cannot be appended after: the next flush

@@ -409,7 +409,7 @@ fn create_new(file: &Path, record: &Record) -> std::io::Result<()> {
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(file)?;
     let body = serde_json::to_vec(record).map_err(std::io::Error::other)?;
     f.write_all(&body)?;
-    f.sync_all()
+    tauri_plugin_agent_tools::atomic_file::flush(&f)
 }
 
 fn write_atomic(file: &Path, record: &Record) -> std::io::Result<()> {
