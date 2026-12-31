@@ -507,8 +507,10 @@ fn runtime_environment_block(project_root: &Path, scratch: Option<&Path>) -> Str
     // point at it too.
     let scratch_line = match scratch {
         Some(scratch) => format!(
-            "\nScratch: `{}` is a writable scratch space for temporary work; it persists for this session.",
-            tauri_plugin_agent_tools::tools::sandbox::scratch_display_path(Some(scratch), scratch)
+            "\nScratch: `{}` is a writable scratch space for temporary work; it persists for this session.{}",
+            tauri_plugin_agent_tools::tools::sandbox::scratch_display_path(Some(scratch), scratch),
+            // The Linux sandbox mounts a new one for each command.
+            if cfg!(target_os = "linux") { " `/tmp` itself is emptied after every sandboxed command: keep files in the scratch instead." } else { "" }
         ),
         None => String::new(),
     };
@@ -2204,6 +2206,7 @@ We build with make.")
             "want {expected}: {block}"
         );
         assert!(block.contains("persists for this session"), "{block}");
+        assert_eq!(block.contains("`/tmp` itself is emptied"), cfg!(target_os = "linux"), "{block}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
