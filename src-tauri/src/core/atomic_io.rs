@@ -1,4 +1,4 @@
-//! Durable atomic file replacement shared by the thread and archive stores.
+//! Durable atomic file replacement shared by the settings, thread and archive stores.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -12,6 +12,15 @@ use std::path::Path;
 /// shape as `messages.jsonl`, and a torn one is skipped by `list_threads` --
 /// the conversation simply vanishes from the sidebar.
 pub fn write_atomic_durable(path: &Path, contents: &[u8]) -> Result<(), String> {
+    write_atomic_durable_stamped(path, contents).map(|_| ())
+}
+
+/// [`write_atomic_durable`], and the metadata the new file had before it took its
+/// place: what another writer puts there right after is not mistaken for it.
+pub fn write_atomic_durable_stamped(
+    path: &Path,
+    contents: &[u8],
+) -> Result<Option<fs::Metadata>, String> {
     // A name of its own for every write: two writers sharing one staging file
     // (two browsers editing a chat, or the desktop app and the server) would
     // truncate each other's content and fail each other's rename.
@@ -30,10 +39,11 @@ pub fn write_atomic_durable(path: &Path, contents: &[u8]) -> Result<(), String> 
         let mut file = File::create(&staging).map_err(|e| e.to_string())?;
         file.write_all(contents).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
+        let written = file.metadata().ok();
         drop(file);
         rename_over(&staging, path)?;
         sync_parent_dir(path);
-        Ok(())
+        Ok(written)
     })();
     if result.is_err() && staging.is_file() {
         let _ = fs::remove_file(&staging);
@@ -80,6 +90,17 @@ mod tests {
         write_atomic_durable(&p, b"a long first version").unwrap();
         write_atomic_durable(&p, b"short").unwrap();
         assert_eq!(fs::read(&p).unwrap(), b"short");
+    }
+
+    #[test]
+    fn says_what_the_new_file_was_before_anyone_else_wrote_there() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("f.json");
+        let mine = write_atomic_durable_stamped(&p, b"mine").unwrap().unwrap();
+        let now = fs::metadata(&p).unwrap();
+        assert_eq!((mine.len(), mine.modified().unwrap()), (now.len(), now.modified().unwrap()));
+        fs::write(&p, b"somebody else's").unwrap();
+        assert_ne!(mine.len(), fs::metadata(&p).unwrap().len());
     }
 
     #[test]
