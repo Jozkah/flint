@@ -41,7 +41,10 @@ const THINKING =
   '# Thinking\n\n' +
   'Keep your reasoning short. Settle the approach in a few sentences, then act. Never draft code, file contents or full ' +
   'specifications in your reasoning: anything you write there has to be written again in the file. The file is the draft; ' +
-  'write it with the tool, run it, and fix what turns out wrong. Do not go back over a decision you have made.'
+  'write it with the tool, run it, and fix what turns out wrong. Do not go back over a decision you have made. There is ' +
+  'no hidden test to outguess: the task is what the user said, and the inputs that count are the ones the task and the ' +
+  'code show, plus the ordinary edge cases (empty, missing, a single one). Do not work through exotic inputs nobody ' +
+  'mentioned.'
 
 const GUIDELINES = [
   THINKING,
