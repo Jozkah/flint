@@ -191,7 +191,8 @@ fn log_unknown_keys(source: &Path, unknown: &[(String, Option<String>)]) {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubagentError {
-    UnknownSubagent(String),
+    /// No such name, but one so close to it that this is a slip.
+    UnknownSubagent { name: String, near: String },
     PermissionDenied(String),
     Upstream(String),
     Cancelled,
@@ -207,13 +208,11 @@ pub enum SubagentError {
 impl std::fmt::Display for SubagentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SubagentError::UnknownSubagent(n) => {
+            SubagentError::UnknownSubagent { name, near } => {
                 write!(
                     f,
-                    "unknown subagent '{n}': no matching definition in the user or \
-                     project scope. For a one-off subagent, retry with a `system_prompt` \
-                     describing its role (required for any subagent_name that isn't already \
-                     saved); to check saved names first, call list_subagents."
+                    "unknown subagent '{name}'; did you mean '{near}'? For a one-off subagent, \
+                     pick another name or retry with a `system_prompt` describing its role."
                 )
             }
             SubagentError::PermissionDenied(m) => write!(f, "permission denied: {m}"),
@@ -1096,13 +1095,23 @@ pub(crate) fn resolve_dispatch(
             })
         }
         None => {
-            // Unregistered: run an ephemeral one-off if an inline system_prompt
-            // was supplied; otherwise it's a genuine unknown-name error.
-            let system_prompt = req
-                .system_prompt
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| SubagentError::UnknownSubagent(req.subagent_name.clone()))?;
+            // Unregistered: a one-off. Models leave its system_prompt out although the
+            // tool asks for one, and the brief says what there is to do. Refused is
+            // only a name that looks like a saved one misspelt.
+            let given = req.system_prompt.clone().filter(|s| !s.trim().is_empty());
+            let system_prompt = match given {
+                Some(prompt) => prompt,
+                None => {
+                    let known: Vec<&str> = registry.list().iter().map(|d| d.name.as_str()).collect();
+                    if let Some(near) = nearest_known_key(&req.subagent_name, &known) {
+                        return Err(SubagentError::UnknownSubagent {
+                            name: req.subagent_name.clone(),
+                            near: near.to_string(),
+                        });
+                    }
+                    format!("You are `{}`, and do the one job you are given.", req.subagent_name)
+                }
+            };
             // A one-off's name ends up in run ids, transcripts and file names
             // like a saved one's does, so it meets the same rule.
             validate_name(&req.subagent_name)?;
@@ -4374,11 +4383,16 @@ auto_compact_window = 9000
     }
 
     #[test]
-    fn resolve_unknown_name_without_inline_prompt_errors() {
+    fn an_unknown_name_without_a_prompt_is_a_one_off_unless_it_is_a_slip() {
         let reg = registry_with("reviewer", None);
         let p = ToolPermissions::allow_all();
-        let err = resolve_dispatch(&reg, &req("nope", None), &p).unwrap_err();
-        assert!(matches!(err, SubagentError::UnknownSubagent(n) if n == "nope"));
+        let resolved = resolve_dispatch(&reg, &req("log-explorer", None), &p).unwrap();
+        assert_eq!(resolved.definition.name, "log-explorer");
+        assert!(resolved.definition.system_prompt.contains("`log-explorer`"));
+        let err = resolve_dispatch(&reg, &req("reviewr", None), &p).unwrap_err();
+        assert!(err.to_string().contains("did you mean 'reviewer'?"), "{err}");
+        // A name no one-off may have stays refused.
+        assert!(resolve_dispatch(&reg, &req("../x", None), &p).is_err());
     }
 
     #[test]
