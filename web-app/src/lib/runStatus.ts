@@ -91,15 +91,35 @@ export function modelWaitStatus(quiet = false): RunStatus {
   }
 }
 
+/** The model is thinking, and none of its answer is there yet. */
+function thinkingStatus(): RunStatus {
+  return {
+    phase: 'thinking',
+    key: 'thinking',
+    label: byAge([
+      [0, rs('thinking', 'Thinking…')],
+      [20 * S, rs('stillThinking', 'Still thinking…')],
+      [60 * S, rs('thinkingHard', 'Thinking hard…')],
+    ]),
+  }
+}
+
+/**
+ * `thinking`: the model sends its thoughts apart from the answer, as most
+ * services do, so no turn says that it is at work. Without it the line asked
+ * the user after two minutes to stop a model that was thinking.
+ */
 export function runStatus(
   running: boolean,
   turns: readonly CoworkTurn[],
-  t?: StatusTranslate
+  t?: StatusTranslate,
+  thinking = false
 ): RunStatus | null {
   if (!running) return null
   const say = (key: string, tool: string) =>
     t ? t(key, { tool }) : ENGLISH[key](tool)
   const last = turns.at(-1)
+  if (thinking && !(last?.role === 'tool' && last.status !== 'done')) return thinkingStatus()
   if (!last || last.role === 'user') return modelWaitStatus()
   if (last.role === 'tool') {
     if (last.status !== 'done') {
@@ -133,18 +153,7 @@ export function runStatus(
     }
   }
   const text = last.content ?? ''
-  if (inThinkBlock(text)) {
-    return {
-      phase: 'thinking',
-      key: 'thinking',
-      label: byAge([
-        [0, rs('thinking', 'Thinking…')],
-        [20 * S, rs('stillThinking', 'Still thinking…')],
-        [60 * S, rs('thinkingHard', 'Thinking hard…')],
-        [120 * S, rs('almostDoneThinking', 'Almost done thinking…')],
-      ]),
-    }
-  }
+  if (inThinkBlock(text)) return thinkingStatus()
   if (!text.replace(CLOSE_THINK, '').trim()) {
     return {
       phase: 'waiting',

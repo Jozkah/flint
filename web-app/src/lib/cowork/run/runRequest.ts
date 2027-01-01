@@ -1002,6 +1002,7 @@ export async function runCoworkRequest(
     pushLive,
     saveInFlight,
     anchorMessageId: () => anchorMessageId(),
+    setThinking: (on) => useCoworkRun.getState().setThinking(sid, on),
   })
 
   // The message this run's work is reported under, named by the same rule the

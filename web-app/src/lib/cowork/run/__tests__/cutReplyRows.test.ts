@@ -42,6 +42,7 @@ async function rowsOf(
     pushLive,
     saveInFlight: vi.fn(),
     anchorMessageId: () => undefined,
+    setThinking: vi.fn(),
   } as unknown as StreamSinkContext)
   const { onStep } = createStepHandlers({
     rs,

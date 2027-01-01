@@ -30,6 +30,7 @@ export { loadRunEndings }
 
 export const useCoworkRun = create<CoworkRunState>()((set, get) => ({
   liveTurns: {},
+  thinking: {},
   subagents: {},
   pendingAsks: {},
   promptSnapshots: {},

@@ -357,6 +357,7 @@ export function CoworkPage() {
   const liveTurns = useCoworkRun(
     (s) => (viewedId ? s.liveTurns[viewedId] : undefined) ?? NO_LIVE_TURNS
   )
+  const thinking = useCoworkRun((s) => !!(viewedId && s.thinking[viewedId]))
   const runEnding = useCoworkRun((s) =>
     viewedId ? s.outcomes[viewedId] : undefined
   )
@@ -827,8 +828,8 @@ export function CoworkPage() {
 
   // The status line's phase: shown for the whole run, not only the gaps.
   const runStatusNow = useMemo(
-    () => runStatus(running, displayedTurns, t),
-    [running, displayedTurns, t]
+    () => runStatus(running, displayedTurns, t, thinking),
+    [running, displayedTurns, t, thinking]
   )
   // A run held on an approval or a question is waiting for the user, not
   // working: the status line and the activity card stop their clocks and say so.
