@@ -348,6 +348,74 @@ async fn edit_file(root: &Path, file: &str, old: &str, new: &str) -> String {
     .await
 }
 
+/// On the command line every prompt is a run of its own. What the one before had read or
+/// written counted as never read, and each change was refused once.
+#[tokio::test]
+async fn the_next_prompt_has_the_files_the_one_before_has_seen() {
+    use crate::{permissions::ToolPermissions, subject::Subject};
+    let root = unique_root();
+    let allowed = ToolPermissions::default();
+    let (main, helper) = (Subject::MainAgent, Subject::NamedAgent("helper".into()));
+    let run = |n: usize| -> &'static str { Box::leak(format!("{}#run-{n}", root.display()).into_boxed_str()) };
+    let runs = [run(1), run(2), run(3), run(4)];
+    let ctx = |n: usize, subject| ToolContext::new(&root, &root, &[]).with_permissions(&allowed, subject).with_run(runs[n], &root);
+    let edit = json!({ "path": "a.txt", "edits": [{ "old_string": "one", "new_string": "one and" }] });
+    let refused = "has not been read in this session";
+    std::fs::write(root.join("a.txt"), "one\n").unwrap();
+
+    // What a subagent reads, only it has seen.
+    execute_text(lookup("read").unwrap(), &json!({ "path": "a.txt" }), &ctx(0, &helper)).await;
+    let out = execute_text(lookup("edit").unwrap(), &edit, &ctx(1, &main)).await;
+    assert!(out.contains(refused), "{out}");
+    execute_text(lookup("read").unwrap(), &json!({ "path": "a.txt" }), &ctx(1, &main)).await;
+    for n in [2, 3] {
+        let out = execute_text(lookup("edit").unwrap(), &edit, &ctx(n, &main)).await;
+        assert!(out.contains("Applied 1 edit(s)"), "prompt {n}: {out}");
+    }
+    let out = execute_text(lookup("edit").unwrap(), &edit, &ctx(3, &helper)).await;
+    assert!(out.contains(refused), "{out}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Gone on with in a new process, a conversation had read nothing: each file it had
+/// read or written the prompt before was refused.
+#[tokio::test]
+async fn a_conversation_goes_on_with_the_files_it_has_seen() {
+    let root = unique_root();
+    let store = root.join("store");
+    let named = |name: &str| -> &'static str { Box::leak(format!("{name}-{}", root.display()).into_boxed_str()) };
+    let (before, after) = (named("before"), named("after"));
+    let ctx = |session: &'static str| propose_ctx(&root, &store, false).in_session(Some(session), false);
+    for name in ["read.txt", "changed.txt", "unread.txt"] {
+        std::fs::write(root.join(name), "one\n").unwrap();
+    }
+    for name in ["read.txt", "changed.txt"] {
+        execute_text(lookup("read").unwrap(), &json!({ "path": name }), &ctx(before)).await;
+    }
+    execute_text(lookup("write").unwrap(), &json!({ "path": "written.txt", "content": "one\n" }), &ctx(before)).await;
+    let seen = root.join("seen.json");
+    super::save_seen(before, &seen).unwrap();
+    std::fs::write(root.join("changed.txt"), "one and more\n").unwrap();
+
+    super::restore_seen(after, &seen);
+    for (name, want) in [
+        ("read.txt", "Applied 1 edit(s)"),
+        ("written.txt", "Applied 1 edit(s)"),
+        ("changed.txt", "has been modified since it was read"),
+        ("unread.txt", "has not been read in this session"),
+    ] {
+        let edit = json!({ "path": name, "edits": [{ "old_string": "one", "new_string": "two" }] });
+        let out = execute_text(lookup("edit").unwrap(), &edit, &ctx(after)).await;
+        assert!(out.contains(want), "{name}: {out}");
+    }
+    // One that has seen nothing leaves what is written down, and a broken file is none.
+    super::save_seen("nobody", &seen).unwrap();
+    assert!(std::fs::read_to_string(&seen).unwrap().contains("read.txt"));
+    std::fs::write(&seen, "{").unwrap();
+    super::restore_seen("nobody", &seen);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// AGTB-025: an edit target over the ceiling is refused before it is read,
 /// and a write over a large file replaces it without loading it.
 #[tokio::test]

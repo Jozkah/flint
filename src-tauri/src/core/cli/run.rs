@@ -3,6 +3,7 @@
 //! of `mod.rs`.
 
 use super::*;
+use tauri_plugin_agent_tools::tools::handlers::save_seen;
 
 /// Autonomous run: as many turns as the task needs, bounded by a `max_turns`
 /// cap when one is set, and by the session token budget.
@@ -947,6 +948,9 @@ pub(super) fn persist_headless_run(
         let meta = worktree_metadata(&agent_dir, save_id, workspace.as_ref());
         match cli_save_thread(&agent_dir, save_id, &model, &history, meta) {
             Ok(id) => {
+                if let Err(e) = save_seen(&id, &super::threads::seen_path(&agent_dir, &id)) {
+                    log::warn!("could not save which files the session has read: {e}");
+                }
                 session_id = Some(id);
                 saved = true;
             }

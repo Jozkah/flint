@@ -424,7 +424,7 @@ pub async fn with_read_success<F: std::future::Future>(work: F) -> (F::Output, O
 /// user, a formatter, another process) is not silently overwritten by a stale
 /// copy of the file the model is still holding.
 ///
-/// Keyed by session (falling back to the run) and then by the resolved path.
+/// Keyed by session (see [`stale_key`]) and then by the resolved path.
 /// A call with neither id is not tracked and not checked: nothing could tell
 /// one caller's reads from another's. Bounded per session; hitting the bound
 /// forgets that session's records, which only asks the model to read again.
@@ -490,8 +490,16 @@ pub(super) async fn file_hash(path: &Path) -> Option<[u8; 32]> {
     .flatten()
 }
 
+/// Whose reads count for a call: its session's. The command line names only the run,
+/// `<session>#run-<n>`, and has a new one for every prompt. For the main agent that is
+/// one conversation all the same. A subagent's reads are its own: the main agent has
+/// not seen them.
 pub(super) fn stale_key(ctx: &ToolContext<'_>) -> Option<String> {
-    ctx.session_id.or(ctx.run_id).map(str::to_string)
+    let of_the_run = || {
+        let (session, _) = ctx.run_id?.split_once("#run-")?;
+        matches!(ctx.subject, Some(crate::subject::Subject::MainAgent)).then_some(session)
+    };
+    ctx.session_id.or_else(of_the_run).or(ctx.run_id).map(str::to_string)
 }
 
 /// The path a call's `path` argument lands on, as the handlers open it.
@@ -528,6 +536,33 @@ pub(super) async fn record_seen(
             seen.remove(&path);
             None
         }
+    }
+}
+
+/// Write down what `session` has seen of each file, for a process that goes on with
+/// the conversation later: paths and checksums, no content. Without it the files read
+/// and written a prompt before counted as never read, and each had to be read again.
+pub fn save_seen(session: &str, to: &Path) -> std::io::Result<()> {
+    let seen: std::collections::BTreeMap<String, String> = {
+        let all = read_hashes().lock().unwrap_or_else(|e| e.into_inner());
+        let Some(files) = all.get(session) else { return Ok(()) };
+        files.iter().filter_map(|(path, hash)| Some((path.to_str()?.to_string(), hex::encode(hash)))).collect()
+    };
+    crate::workspace::write_atomic(to, serde_json::to_string(&seen)?.as_bytes())
+}
+
+/// Take up what [`save_seen`] wrote, as `session`. What this process has seen of a file
+/// itself stays. A file changed since then still has to be read again: its checksum is
+/// not the one written down.
+pub fn restore_seen(session: &str, from: &Path) {
+    let Ok(text) = std::fs::read_to_string(from) else { return };
+    let Ok(files) = serde_json::from_str::<HashMap<PathBuf, String>>(&text) else { return };
+    let mut all = read_hashes().lock().unwrap_or_else(|e| e.into_inner());
+    touch_session(&mut all, &mut session_order().lock().unwrap_or_else(|e| e.into_inner()), session, MAX_TRACKED_SESSIONS);
+    let seen = all.entry(session.to_string()).or_default();
+    for (path, hash) in files.into_iter().take(MAX_TRACKED_FILES) {
+        let Some(hash) = hex::decode(hash).ok().and_then(|hash| <[u8; 32]>::try_from(hash).ok()) else { continue };
+        seen.entry(path).or_insert(hash);
     }
 }
 

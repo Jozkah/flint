@@ -3,6 +3,7 @@
 //! and thread resume. Moved verbatim out of `tui.rs`.
 
 use super::*;
+use tauri_plugin_agent_tools::tools::handlers::restore_seen;
 
 /// `/bug`: show what a diagnostic bundle for this session would hold;
 /// `/bug show <member>` prints one member's redacted content; `/bug save`
@@ -4397,6 +4398,9 @@ pub(super) async fn load_thread(app: &mut App, thread: &serde_json::Value, verb:
     // before journaling (or whose journal was lost).
     let logged = journal::read_journal(&journal::journal_path(&app.agent_dir, full_id));
     app.history = super::super::rebuild_wire_history(&messages).into();
+    if let Some(session) = app.args.as_ref().and_then(|a| a.session_id.as_deref()) {
+        restore_seen(session, &super::super::threads::seen_path(&app.agent_dir, full_id));
+    }
     // A resumed thread was never measured by *this* session's provider calls, and
     // any count left over from the thread we were on describes a different
     // conversation entirely. Estimate until a fresh response lands.
