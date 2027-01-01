@@ -1190,6 +1190,24 @@ fn rebuild_drops_messages_that_carry_nothing() {
     );
 }
 
+/// A session that was summarized goes on from its summary. Without it the next
+/// prompt found a few tool results and nothing of what they were for.
+#[test]
+fn a_resumed_session_keeps_the_summary_of_what_came_before() {
+    let base = tempfile::tempdir().unwrap();
+    let summary = format!("{} condensed to save context]\n\nIntent: port the parser", crate::core::agent::compaction::SUMMARY_MARKER);
+    let history = vec![
+        serde_json::json!({ "role": "system", "content": "You are an agent." }),
+        serde_json::json!({ "role": "system", "content": summary }),
+        serde_json::json!({ "role": "assistant", "content": "", "tool_calls": [call("c1", "read")] }),
+        serde_json::json!({ "role": "tool", "tool_call_id": "c1", "content": "ok" }),
+        serde_json::json!({ "role": "assistant", "content": "Ported." }),
+    ];
+    let id = cli_save_thread(base.path(), None, "m", &history, None).unwrap();
+    let (messages, _) = cli_read_messages_lenient(base.path(), &id).unwrap();
+    assert_eq!(rebuild_wire_history(&messages), history[1..]);
+}
+
 #[test]
 fn completion_text_extracts_assistant_content() {
     let completion = serde_json::json!({ "choices": [{ "message": { "content": "hello" } }] });
