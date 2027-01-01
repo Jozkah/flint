@@ -3465,7 +3465,7 @@ async fn orchestrate_inner(
             #[cfg(feature = "cli")]
             host_tools,
         );
-        local
+        begun_with(local, &conversation_messages, json_body)
             .iter()
             .filter_map(|t| t["function"]["name"].as_str().map(String::from))
             .collect()
@@ -4460,12 +4460,14 @@ fn tools_to_begin_with(
     window: u64,
 ) -> Option<Vec<serde_json::Value>> {
     // Without the one that saves, "remember this" was answered with "noted".
-    const NOW_AND_THEN: [&str; 9] = [
-        "apply_patch", "git", "web_search", "web_fetch", "memory_list", "memory_read", "memory_propose", "todo",
-        "request_access",
+    const NOW_AND_THEN: [&str; 10] = [
+        "apply_patch", "git", "web_search", "web_fetch", "memory_list", "memory_read", "memory_propose", "skill_read",
+        "todo", "request_access",
     ];
-    // A tenth of them all, for work that seldom needs them: where the user asks.
+    // A tenth of them all, for work that seldom needs them: where the user asks. Few say
+    // "subagent"; they have some spawned, or name the model that is to have a look.
     const SUBAGENTS: [&str; 2] = ["dispatch_subagent", "await_subagent"];
+    const ASKED_FOR_BY: [&str; 7] = ["agent", "spawn", "reviewer", "opus", "sonnet", "haiku", "fable"];
     let weight = tool_tokens(tools);
     if tools_crowd_out(weight, window) {
         return core_tools(tools, messages, &[]);
@@ -4474,9 +4476,21 @@ fn tools_to_begin_with(
         return None;
     }
     let asked = messages.iter().rev().find(|m| m["role"] == "user").map(|m| m["content"].to_string().to_lowercase());
-    let for_subagents = asked.is_some_and(|text| text.contains("subagent") || text.contains("sub-agent"));
+    let for_subagents = asked.is_some_and(|text| ASKED_FOR_BY.iter().any(|word| text.contains(word)));
     let also: Vec<&str> = NOW_AND_THEN.into_iter().chain(SUBAGENTS.into_iter().filter(|_| for_subagents)).collect();
     core_tools(tools, messages, &also)
+}
+
+/// `local`, or what is left of them in a small window, for the prompt that describes them.
+/// It spoke of subagents that were not offered: called all the same, without its
+/// parameters in sight, the tool was given the brief under a name it does not know.
+fn begun_with(
+    local: Vec<serde_json::Value>,
+    messages: &[serde_json::Value],
+    body: &serde_json::Value,
+) -> Vec<serde_json::Value> {
+    let window = body.get(BODY_WINDOW).and_then(serde_json::Value::as_u64);
+    window.and_then(|window| tools_to_begin_with(&local, messages, window)).unwrap_or(local)
 }
 
 /// Tells whoever is watching that the run goes on with fewer tools.

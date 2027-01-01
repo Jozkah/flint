@@ -3730,13 +3730,20 @@ fn a_small_window_begins_with_the_tools_that_are_worth_their_room() {
     // Asked for by name, it is there; what somebody said before is over.
     let user = |text: &str| json!({ "role": "user", "content": text });
     let for_them = [user("Use a Subagent for each file.")];
-    assert_eq!(begins(40_000, &for_them).unwrap(), ["read", "bash", "git", "dispatch_subagent"]);
+    for asked in [&for_them, &[user("check with Opus if that is right")], &[user("spawn two to look at it")]] {
+        assert_eq!(begins(40_000, asked).unwrap(), ["read", "bash", "git", "dispatch_subagent"]);
+    }
     assert_eq!(begins(40_000, &[for_them[0].clone(), user("And now commit.")]).unwrap(), ["read", "bash", "git"]);
     // Where they would take a third, the coding set alone.
     assert_eq!(begins(24_000, &[]).unwrap(), ["read", "bash"]);
     for window in [65_536, 131_072] {
         assert_eq!(begins(window, &[]), None, "{window}");
     }
+    // The prompt is written for the same ones.
+    let described = |body: serde_json::Value| begun_with(tools.to_vec(), &[], &body).len();
+    assert_eq!(described(json!({ BODY_WINDOW: 40_000 })), 3);
+    assert_eq!(described(json!({ BODY_WINDOW: 131_072 })), 5);
+    assert_eq!(described(json!({})), 5);
 }
 
 /// All the tools of a run are 20K tokens: a 16K window turned the very first
