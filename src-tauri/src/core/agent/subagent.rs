@@ -270,6 +270,24 @@ fn validate_name(name: &str) -> Result<(), SubagentError> {
     Ok(())
 }
 
+/// Make the name of a one-off usable: `a.py bug finder` as `a-py-bug-finder`. It is the
+/// model's to make up, and refused it only came back under another one. A saved subagent
+/// keeps its name, which nobody has checked where the file was written by hand. One with
+/// nothing in it to keep stays as it is and is refused.
+pub(crate) fn settle_name(req: &mut SubagentRequest, project_root: Option<&Path>) {
+    if validate_name(&req.subagent_name).is_ok() {
+        return;
+    }
+    let saved = project_root.is_some_and(|root| {
+        SubagentRegistry::load_for(root, surface_for_project_root(root)).get(&req.subagent_name).is_some()
+    });
+    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    let parts: Vec<&str> = req.subagent_name.split(|c| !allowed(c)).filter(|part| !part.is_empty()).collect();
+    if !saved && !parts.is_empty() {
+        req.subagent_name = parts.join("-");
+    }
+}
+
 /// Merged view of subagent definitions across the user and project scopes.
 /// Load order is user first, then project, so `get` (which resolves the winning
 /// definition) returns the project entry when both scopes define a name; `list`
@@ -4440,6 +4458,43 @@ auto_compact_window = 9000
         }))
         .unwrap();
         assert_eq!(r.system_prompt.as_deref(), Some("You are a one-off."));
+    }
+
+    /// "a.py bug finder" was refused as "permission denied", and the model had to ask
+    /// again under another name.
+    #[test]
+    fn a_made_up_name_is_made_usable() {
+        let root = unique_root("made-up-name");
+        let dir = project_subagents_dir(&root);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mine.toml"), "name = \"code reviewer\"\ndescription = \"d\"\nsystem_prompt = \"sp\"\n").unwrap();
+        let named = |name: &str| {
+            let mut asked = req(name, None);
+            settle_name(&mut asked, Some(&root));
+            asked.subagent_name
+        };
+        assert_eq!(named("code reviewer"), "code reviewer", "saved by hand under that name");
+        for (given, used) in [("a.py bug finder", "a-py-bug-finder"), ("../x", "x"), ("  lexer (map) ", "lexer-map"), ("one-off_2", "one-off_2")] {
+            assert_eq!(named(given), used);
+            assert!(validate_name(used).is_ok());
+        }
+        assert!(validate_name(&named("../..")).is_err(), "nothing in it to keep");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A brief given as `task` was dropped without a word, and the subagent had nothing
+    /// but the one line beside it.
+    #[test]
+    fn a_brief_under_another_name_reaches_the_subagent() {
+        let parse = |args: serde_json::Value| parse_dispatch_args(&args);
+        let both = parse(serde_json::json!({ "subagent_name": "opus", "description": "Review the plan.", "task": "Read docs/plan.md and say what is missing." })).unwrap();
+        assert_eq!(both.description, "Review the plan.\n\nRead docs/plan.md and say what is missing.");
+        assert_eq!(both.title.as_deref(), Some("Review the plan."));
+        let alone = parse(serde_json::json!({ "role": "reviewer", "prompt": "Read docs/plan.md." })).unwrap();
+        assert_eq!((alone.subagent_name.as_str(), alone.description.as_str(), alone.title), ("reviewer", "Read docs/plan.md.", None));
+        for (args, missing) in [(serde_json::json!({ "task": "t" }), "'subagent_name'"), (serde_json::json!({ "subagent_name": "a", "task": " " }), "'description'")] {
+            assert!(parse(args).unwrap_err().to_string().contains(missing), "{missing}");
+        }
     }
 
     #[test]
