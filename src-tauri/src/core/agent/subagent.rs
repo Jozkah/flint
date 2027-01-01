@@ -1801,6 +1801,8 @@ pub(crate) struct ParentRun {
     pub(crate) send_reasoning: bool,
     /// The parent's `reasoning_effort`, as its request has it.
     pub(crate) reasoning_effort: Option<String>,
+    /// And its `thinking_budget`.
+    pub(crate) thinking_budget: Option<u64>,
     /// The Subagents settings' model choices, read from the data folder the
     /// desktop app writes them to. `Default` is "inherit".
     pub(crate) model_settings: ModelSettings,
@@ -2090,6 +2092,9 @@ pub(crate) fn child_body_resuming(
     // at `low` thought as long as the model liked.
     if let Some(effort) = &parent.reasoning_effort {
         body.insert("reasoning_effort".to_string(), serde_json::json!(effort));
+    }
+    if let Some(budget) = parent.thinking_budget {
+        body.insert("thinking_budget".to_string(), serde_json::json!(budget));
     }
     // The definition's own compaction window; the run loop lowers its trigger
     // to it and never raises it (`apply_child_compact_window`).
@@ -3096,6 +3101,7 @@ mod tests {
             usd_remaining: None,
             send_reasoning: true,
             reasoning_effort: None,
+            thinking_budget: None,
             model_settings: ModelSettings::default(),
         };
         parent.model_settings.global = Some("old-global".into());
@@ -3255,6 +3261,7 @@ b")] {
             usd_remaining: None,
             send_reasoning: true,
             reasoning_effort: None,
+            thinking_budget: None,
             model_settings: ModelSettings::default(),
         };
         parent.model_settings.global = Some("global-model".into());
@@ -4202,6 +4209,7 @@ allowed_tools = [\"read\"]
             usd_remaining: None,
             send_reasoning: true,
             reasoning_effort: None,
+            thinking_budget: None,
             model_settings: ModelSettings::default(),
         }
     }
@@ -4238,8 +4246,9 @@ allowed_tools = [\"read\"]
         let resolved =
             resolve_dispatch(&registry_with("reviewer", None), &req("reviewer", None), &ToolPermissions::allow_all())
                 .expect("resolves");
-        let low = ParentRun { reasoning_effort: Some("low".into()), ..parent_run() };
-        assert_eq!(child_body(&resolved, "task", &low, None, None)["reasoning_effort"], "low");
+        let low = ParentRun { reasoning_effort: Some("low".into()), thinking_budget: Some(2000), ..parent_run() };
+        let body = child_body(&resolved, "task", &low, None, None);
+        assert_eq!((&body["reasoning_effort"], &body["thinking_budget"]), (&"low".into(), &2000.into()));
         assert!(child_body(&resolved, "task", &parent_run(), None, None).get("reasoning_effort").is_none());
     }
 

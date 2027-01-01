@@ -6486,6 +6486,14 @@ fn body_includes_max_tokens_when_set() {
     assert_eq!(body.get("max_tokens").and_then(|v| v.as_u64()), Some(4096));
 }
 
+#[test]
+fn body_includes_the_thinking_budget_only_when_set() {
+    let mut app = test_app();
+    assert!(app.body().get("thinking_budget").is_none());
+    app.thinking_budget = Some(2000);
+    assert_eq!(app.body()["thinking_budget"], 2000);
+}
+
 /// The reasoning-effort level is always forwarded so compatible providers
 /// (OpenAI, Gemini, Tokamak) can scale reasoning depth per request.
 #[test]

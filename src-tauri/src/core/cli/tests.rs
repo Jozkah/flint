@@ -2201,6 +2201,8 @@ fn limits_with(max_turns: Option<u64>, max_session_tokens: u64) -> SessionLimits
         reserve_tokens: 16_384,
         compaction: Default::default(),
         max_tokens: None,
+        effort: None,
+        thinking_budget: None,
         max_session_tokens,
         max_session_tokens_pinned: true,
         max_turns,
@@ -2224,6 +2226,10 @@ fn run_limits_reach_the_request_body() {
         "an unset cap must not write the field at all: {unset}"
     );
     assert_eq!(unset["max_session_tokens"], 128_000);
+    assert_eq!((unset.get("reasoning_effort"), unset.get("thinking_budget")), (None, None));
+    let thinking = SessionLimits { effort: Some("low".into()), thinking_budget: Some(2000), ..limits_with(None, 128_000) };
+    let thinking = request_body("m", &thinking, true, messages.clone());
+    assert_eq!((&thinking["reasoning_effort"], &thinking["thinking_budget"]), (&"low".into(), &2000.into()));
 
     // What `agent step` pins, and what `--max-turns 5` pins, by the same route.
     let stepped = request_body("m", &limits_with(Some(1), 128_000), true, messages.clone());

@@ -1212,6 +1212,23 @@ pub(super) const AGENT_SETTINGS: &[AgentSettingDef] = &[
         scope: SettingScope::Global,
     },
     AgentSettingDef {
+        key: "effort",
+        label: "effort",
+        desc: "how hard the model thinks, in every session; /effort changes it for this one",
+        kind: AgentSettingKind::Enum {
+            options: EFFORT_LEVELS,
+            default: "medium",
+        },
+        scope: SettingScope::Global,
+    },
+    AgentSettingDef {
+        key: "thinking_budget",
+        label: "thinking_budget",
+        desc: "most tokens of thinking in one reply, for servers that take the field (omitted when unset)",
+        kind: AgentSettingKind::Int { default: None, min: 1 },
+        scope: SettingScope::Global,
+    },
+    AgentSettingDef {
         key: "ask_timeout_secs",
         label: "ask_timeout_secs",
         desc: "auto-answer an unanswered ask after N seconds with the recommended option (0 = wait forever)",
