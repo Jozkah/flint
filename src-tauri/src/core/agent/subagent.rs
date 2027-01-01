@@ -864,15 +864,21 @@ pub fn intersect_allowed_tools(
     child: &tauri_plugin_agent_tools::subject::Subject,
 ) -> Result<Option<Vec<String>>, SubagentError> {
     if let Some(requested) = request {
+        // All of them, and what it has instead: told of one at a time, a model asked
+        // three times for the same role.
+        if let Some(def) = definition {
+            let outside: Vec<&str> = requested.iter().filter(|tool| !def.contains(*tool)).map(String::as_str).collect();
+            if !outside.is_empty() {
+                return Err(SubagentError::PermissionDenied(format!(
+                    "{} outside the subagent definition's allowed_tools. It has: {}. Ask for some of those, or leave \
+                     `allowed_tools` out to give it them all",
+                    outside.join(", "),
+                    def.join(", ")
+                )));
+            }
+        }
         let mut effective = Vec::with_capacity(requested.len());
         for tool in requested {
-            if let Some(def) = definition {
-                if !def.iter().any(|t| t == tool) {
-                    return Err(SubagentError::PermissionDenied(format!(
-                        "tool '{tool}' is outside the subagent definition's allowed_tools"
-                    )));
-                }
-            }
             if parent.is_denied(tool, child) {
                 return Err(SubagentError::PermissionDenied(format!(
                     "tool '{tool}' is denied by the parent's policy"

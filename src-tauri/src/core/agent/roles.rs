@@ -245,7 +245,9 @@ mod tests {
         let everything = ToolPermissions::allow_all();
         let reviewer = Subject::NamedAgent("reviewer".to_string());
         let ask_write = vec!["write".to_string()];
-        assert!(intersect_allowed_tools(def("reviewer").as_deref(), Some(&ask_write), &everything, &reviewer).is_err());
+        let refused = intersect_allowed_tools(def("reviewer").as_deref(), Some(&ask_write), &everything, &reviewer);
+        let why = refused.unwrap_err().to_string();
+        assert!(why.contains("outside") && why.contains("It has: read, "), "{why}");
         let got = intersect_allowed_tools(def("reviewer").as_deref(), None, &everything, &reviewer)
             .unwrap()
             .unwrap_or_default();
