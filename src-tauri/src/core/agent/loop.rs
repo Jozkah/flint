@@ -4459,14 +4459,24 @@ fn tools_to_begin_with(
     messages: &[serde_json::Value],
     window: u64,
 ) -> Option<Vec<serde_json::Value>> {
-    const NOW_AND_THEN: [&str; 8] = [
-        "apply_patch", "git", "web_search", "web_fetch", "memory_list", "memory_read", "todo", "request_access",
+    // Without the one that saves, "remember this" was answered with "noted".
+    const NOW_AND_THEN: [&str; 9] = [
+        "apply_patch", "git", "web_search", "web_fetch", "memory_list", "memory_read", "memory_propose", "todo",
+        "request_access",
     ];
+    // A tenth of them all, for work that seldom needs them: where the user asks.
+    const SUBAGENTS: [&str; 2] = ["dispatch_subagent", "await_subagent"];
     let weight = tool_tokens(tools);
     if tools_crowd_out(weight, window) {
         return core_tools(tools, messages, &[]);
     }
-    (window <= SMALL_WINDOW && weight > window / 5).then(|| core_tools(tools, messages, &NOW_AND_THEN)).flatten()
+    if window > SMALL_WINDOW || weight <= window / 5 {
+        return None;
+    }
+    let asked = messages.iter().rev().find(|m| m["role"] == "user").map(|m| m["content"].to_string().to_lowercase());
+    let for_subagents = asked.is_some_and(|text| text.contains("subagent") || text.contains("sub-agent"));
+    let also: Vec<&str> = NOW_AND_THEN.into_iter().chain(SUBAGENTS.into_iter().filter(|_| for_subagents)).collect();
+    core_tools(tools, messages, &also)
 }
 
 /// Tells whoever is watching that the run goes on with fewer tools.

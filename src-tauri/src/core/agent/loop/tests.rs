@@ -3727,6 +3727,11 @@ fn a_small_window_begins_with_the_tools_that_are_worth_their_room() {
     assert!((10_000..12_000).contains(&tool_tokens(&tools)), "{}", tool_tokens(&tools));
     assert_eq!(begins(40_000, &[]).unwrap(), ["read", "bash", "git"]);
     assert_eq!(begins(40_000, &used).unwrap(), ["read", "bash", "git", "ocr"]);
+    // Asked for by name, it is there; what somebody said before is over.
+    let user = |text: &str| json!({ "role": "user", "content": text });
+    let for_them = [user("Use a Subagent for each file.")];
+    assert_eq!(begins(40_000, &for_them).unwrap(), ["read", "bash", "git", "dispatch_subagent"]);
+    assert_eq!(begins(40_000, &[for_them[0].clone(), user("And now commit.")]).unwrap(), ["read", "bash", "git"]);
     // Where they would take a third, the coding set alone.
     assert_eq!(begins(24_000, &[]).unwrap(), ["read", "bash"]);
     for window in [65_536, 131_072] {
