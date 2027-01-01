@@ -642,7 +642,8 @@ pub(super) async fn ls(
     }
     let mut entries = match tokio::fs::read_dir(&target).await {
         Ok(rd) => rd,
-        Err(e) => return format!("ERROR: {e}"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return not_found_message(path, root, &target),
+        Err(e) => return format!("ERROR: {path}: {e}"),
     };
     let mut names: Vec<String> = Vec::new();
     loop {

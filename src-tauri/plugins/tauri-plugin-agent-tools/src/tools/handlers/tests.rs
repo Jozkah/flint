@@ -2535,6 +2535,18 @@ async fn ls_says_a_folder_is_empty() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// It said "No such file or directory (os error 2)" and not of what.
+#[tokio::test]
+async fn ls_names_the_folder_that_is_not_there() {
+    let root = unique_root();
+    let out = execute_builtin(lookup("ls").unwrap(), &json!({ "path": "src/nope" }), &root).await;
+    assert!(out.starts_with("ERROR: File not found: src/nope."), "{out}");
+    let gone = root.join("gone");
+    let out = execute_builtin(lookup("ls").unwrap(), &json!({ "path": gone.to_str().unwrap() }), &root).await;
+    assert!(out.contains("gone") && out.contains("nearest existing folder"), "{out}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Hidden means absent from the listing, not present-but-unopenable: an
 /// entry the agent can never read is only an invitation to try.
 #[tokio::test]
