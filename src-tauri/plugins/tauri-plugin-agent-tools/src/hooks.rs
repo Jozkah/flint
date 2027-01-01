@@ -476,7 +476,7 @@ impl HooksReport {
             } else if self.trusted {
                 "folder trusted"
             } else {
-                "folder NOT trusted (hooks off; run `flint trust`)"
+                "folder NOT trusted (hooks off; run `flint cli trust`)"
             }
         )];
         if let Some(e) = &self.error {
@@ -547,7 +547,7 @@ fn untrusted_note_text(project_root: &Path) -> String {
         };
         format!(
             "[hooks off] this project's .jan/agent/hooks.toml did not run because the folder is not trusted. \
-             Trust it with `flint trust {shown}` (or the banner in the desktop app) to turn its hooks on."
+             Trust it with `flint cli trust {shown}` (or the banner in the desktop app) to turn its hooks on."
         )
     }
 }
@@ -1557,9 +1557,9 @@ tools = [1]
     #[test]
     fn the_hooks_off_note_suggests_a_plain_path() {
         let note = untrusted_note_text(Path::new(r"\\?\C:\work\proj"));
-        assert!(note.contains(r"flint trust C:\work\proj"), "{note}");
+        assert!(note.contains(r"flint cli trust C:\work\proj"), "{note}");
         assert!(!note.contains(r"\\?\"), "{note}");
-        assert!(note.contains("flint trust "), "{note}");
+        assert!(note.contains("flint cli trust "), "{note}");
     }
 
     fn dir(tag: &str) -> PathBuf {

@@ -3113,7 +3113,7 @@ fn format_plugin_list(plugins: &[InstalledPlugin]) -> String {
 
 // ── CLI dispatch ─────────────────────────────────────────────────────────
 
-/// `flint trust`: the list of folders allowed to run their own hooks and
+/// `flint cli trust`: the list of folders allowed to run their own hooks and
 /// agent definitions. Trusting is kept for good; `--revoke` undoes it.
 fn handle_trust(folder: Option<std::path::PathBuf>, revoke: bool, list: bool) {
     use tauri_plugin_agent_tools::folder_trust;
