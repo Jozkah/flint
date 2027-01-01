@@ -542,13 +542,26 @@ pub(super) async fn record_seen(
 /// Write down what `session` has seen of each file, for a process that goes on with
 /// the conversation later: paths and checksums, no content. Without it the files read
 /// and written a prompt before counted as never read, and each had to be read again.
+/// One that has seen nothing has nothing written down either.
 pub fn save_seen(session: &str, to: &Path) -> std::io::Result<()> {
     let seen: std::collections::BTreeMap<String, String> = {
         let all = read_hashes().lock().unwrap_or_else(|e| e.into_inner());
-        let Some(files) = all.get(session) else { return Ok(()) };
-        files.iter().filter_map(|(path, hash)| Some((path.to_str()?.to_string(), hex::encode(hash)))).collect()
+        let files = all.get(session).into_iter().flatten();
+        files.filter_map(|(path, hash)| Some((path.to_str()?.to_string(), hex::encode(hash)))).collect()
     };
+    if seen.is_empty() {
+        return match std::fs::remove_file(to) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
     crate::workspace::write_atomic(to, serde_json::to_string(&seen)?.as_bytes())
+}
+
+/// Forget what `session` has seen: its conversation is over or was cut back, and what
+/// it had read is no longer in it.
+pub fn forget_seen(session: &str) {
+    read_hashes().lock().unwrap_or_else(|e| e.into_inner()).remove(session);
 }
 
 /// Take up what [`save_seen`] wrote, as `session`. What this process has seen of a file

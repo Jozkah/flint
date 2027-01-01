@@ -2371,6 +2371,7 @@ impl App {
     /// `/new`; the model/MCP setup and picker state are untouched.
     pub(super) fn reset_session(&mut self) {
         std::sync::Arc::make_mut(&mut self.history).clear();
+        self.forget_seen_files();
         self.thread_id = None;
         // A fresh session drops any active goal along with the conversation.
         self.goal = None;
@@ -3997,6 +3998,7 @@ impl App {
             // Execute-in-fresh-context: the plan text in this message is all the
             // model gets. The staged todos live outside the history and stay.
             std::sync::Arc::make_mut(&mut self.history).clear();
+            self.forget_seen_files();
             self.tokens = 0;
             self.note("◈ context cleared; implementing from the plan alone");
         }
@@ -4509,6 +4511,14 @@ impl App {
                     .collect();
                 Some((repo, parent, format!("flint agent turn {n}"), id, changed))
             }
+        }
+    }
+
+    /// The files read so far are not in the conversation any more: a change to one
+    /// has to wait until it is read again.
+    pub(super) fn forget_seen_files(&self) {
+        if let Some(session) = self.args.as_ref().and_then(|a| a.session_id.as_deref()) {
+            tauri_plugin_agent_tools::tools::handlers::forget_seen(session);
         }
     }
 
