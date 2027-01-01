@@ -242,6 +242,7 @@ const EXTRA_BODY_KEYS: &[&str] = &[
     "parallel_tool_calls",
     "response_format",
     "max_completion_tokens",
+    "thinking_budget",
 ];
 
 /// The OpenAI `tool_choice` as genai's typed choice: `"auto"`, `"none"`,

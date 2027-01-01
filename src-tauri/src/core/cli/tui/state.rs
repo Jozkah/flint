@@ -1502,6 +1502,8 @@ pub(super) struct App {
     /// Per-request output cap forwarded to the model as OpenAI `max_tokens`.
     /// `None` omits the field (model default).
     pub(super) max_tokens: Option<u64>,
+    /// Most tokens of thinking in one reply, sent as `thinking_budget`.
+    pub(super) thinking_budget: Option<u64>,
     /// Token-spend ceiling for one message's run; `0` is unbounded. The only
     /// cap on run length -- there is no turn limit.
     pub(super) max_session_tokens: u64,
@@ -2156,6 +2158,7 @@ impl App {
             compaction_auto: limits.compaction.auto,
             compaction_keep_recent: limits.compaction.keep_recent,
             max_tokens: limits.max_tokens,
+            thinking_budget: limits.thinking_budget,
             max_session_tokens: limits.max_session_tokens,
             max_session_tokens_pinned: limits.max_session_tokens_pinned,
             repo_root,
@@ -2201,8 +2204,12 @@ impl App {
             // Overwritten from the session config right after construction.
             stream_reasoning: true,
             send_reasoning: true,
-            reasoning_effort: "medium".into(),
-            last_non_low_effort: "medium".into(),
+            last_non_low_effort: limits
+                .effort
+                .clone()
+                .filter(|effort| effort != "low")
+                .unwrap_or_else(|| "medium".into()),
+            reasoning_effort: limits.effort.unwrap_or_else(|| "medium".into()),
             expanded: std::collections::HashSet::new(),
             reveal: None,
             input: String::new(),
@@ -4338,6 +4345,9 @@ impl App {
         // the upstream via `copy_optional_chat_params`.
         if let Some(max) = self.max_tokens {
             body["max_tokens"] = serde_json::json!(max);
+        }
+        if let Some(budget) = self.thinking_budget {
+            body["thinking_budget"] = serde_json::json!(budget);
         }
         // Live plan-mode toggle: the backend reads this per turn and falls back
         // to the session default when absent. Only forwarded in Plan so normal

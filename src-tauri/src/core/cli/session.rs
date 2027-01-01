@@ -177,6 +177,9 @@ pub(crate) struct SessionLimits {
     /// Per-request output cap forwarded to the model as OpenAI `max_tokens`.
     /// `None` omits the field (model default).
     pub max_tokens: Option<u64>,
+    /// `effort` and `thinking_budget` of the project, else the user's.
+    pub effort: Option<String>,
+    pub thinking_budget: Option<u64>,
     /// `--max-session-tokens`, else `[budget].max_tokens`, else the model's
     /// known context window, else the default: marginal token-spend ceiling for
     /// one run. `0` is no ceiling.
@@ -258,6 +261,12 @@ pub(super) fn request_body(
     // the upstream via `copy_optional_chat_params`.
     if let Some(max) = limits.max_tokens {
         body["max_tokens"] = serde_json::json!(max);
+    }
+    if let Some(effort) = &limits.effort {
+        body["reasoning_effort"] = serde_json::json!(effort);
+    }
+    if let Some(budget) = limits.thinking_budget {
+        body["thinking_budget"] = serde_json::json!(budget);
     }
     // Single place a turn cap enters the body: `agent step` pins 1 the same
     // way `--max-turns` pins N, so both go through `limits`. Absent rather
@@ -778,7 +787,10 @@ fn resolve_limits(
             }
         }
     };
+    let (effort, thinking_budget) = crate::core::agent::global_config::thinking_settings();
     Ok(SessionLimits {
+        effort: cfg.agent.effort.clone().or(effort),
+        thinking_budget: cfg.agent.thinking_budget.or(thinking_budget),
         context_window: resolved_window.tokens,
         context_window_source: resolved_window.source,
         reserve_tokens: compaction.reserve_tokens,

@@ -99,6 +99,8 @@ inject = "always"
 | `context_window` | what the model's server lists, else `128000` | Context limit in tokens |
 | `compaction_reserve_tokens` | `16384` | Headroom kept free before [compaction](/docs/agent/context) |
 | `max_tokens` | unset | Cap on tokens generated per response. Omitted from the request when unset |
+| `effort` | `medium` in the console, unset in `flint cli agent run` | How hard the model thinks: `low`, `medium` or `high`, sent as `reasoning_effort`. `--effort` and `/effort` override it for one session. Set it in `~/.jan/config.toml`, or in `/settings`, for every project. Subagents use it too |
+| `thinking_budget` | unset | Most tokens of thinking in one reply, for servers that take a `thinking_budget` field. An effort is a hint; this is a limit the server keeps. Also in `~/.jan/config.toml` and `/settings`. A server that refuses the field is asked again without it |
 | `max_parallel_subagents` | `10` | Subagents that may run at once (min 1); extra dispatches queue FIFO |
 | `show_reasoning` | `false` | Unfold model reasoning (`<thinking>`) blocks in the transcript instead of folding them to a summary row. <kbd>Ctrl</kbd>+<kbd>O</kbd> still toggles a folded block |
 | `send_reasoning` | `true` | Resend a prior turn's reasoning to the model with the conversation. Set `false` for an upstream that rejects the field (e.g. Groq), or to keep chains of thought out of the context budget |

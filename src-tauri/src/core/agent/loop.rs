@@ -1074,6 +1074,7 @@ struct SubagentContext {
     send_reasoning: bool,
     /// The parent's `reasoning_effort`: a child thinks no harder than its run.
     reasoning_effort: Option<String>,
+    thinking_budget: Option<u64>,
     /// Background children of this run, aborted when the run ends.
     bg: std::sync::Arc<crate::core::agent::subagent::BackgroundSubagents>,
 }
@@ -3974,6 +3975,7 @@ async fn orchestrate_inner(
             ledger: Some(budget.share()),
             send_reasoning: body_send_reasoning(json_body),
             reasoning_effort: json_body.get("reasoning_effort").and_then(|v| v.as_str()).map(String::from),
+            thinking_budget: json_body.get("thinking_budget").and_then(|v| v.as_u64()),
             bg: bg.clone(),
         });
         // Resolved once above, where the system prompt also needed it.
