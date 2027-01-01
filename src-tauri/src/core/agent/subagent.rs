@@ -2346,8 +2346,9 @@ where
     }
 }
 
-/// Most of a child's own words kept for a run that ended without an answer.
-const PARTIAL_KEEP_BYTES: usize = 3_000;
+/// Most of a child's own words kept for a run that ended without an answer: its
+/// report at the turn limit is among them, and the last of them.
+const PARTIAL_KEEP_BYTES: usize = 8_000;
 
 /// A turn-limit failure with what the child had said last, screened like any
 /// child text that re-enters the parent. Other failures are left as they are.
@@ -5832,7 +5833,7 @@ auto_compact_window = 9000
         assert_eq!(with_partial_output(limit.clone(), "  "), limit);
         assert_eq!(with_partial_output("token budget spent".into(), "words"), "token budget spent");
         let long = "y".repeat(10_000);
-        assert!(with_partial_output(limit, &long).len() < 3_400);
+        assert!(with_partial_output(limit, &long).len() < PARTIAL_KEEP_BYTES + 400);
     }
 
     #[test]
