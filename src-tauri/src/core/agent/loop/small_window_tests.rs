@@ -559,6 +559,19 @@ async fn only_a_window_that_a_refusal_names_is_remembered() {
     }
 }
 
+/// Sized for the model's window, a subagent's summary and what is kept beside it
+/// filled its own limit at once.
+#[test]
+fn a_subagent_with_a_limit_gets_a_summary_that_fits_it() {
+    let mut body = body("m-child", Some(400_000));
+    let of = |body: &Value| room::Room::of(body).options(body, 10_000);
+    let alone = of(&body);
+    body[BODY_CHILD_COMPACT_WINDOW] = json!(20_000);
+    let child = of(&body);
+    assert_eq!((alone.in_place_tokens, child.in_place_tokens), (Some(4_000), Some(512)));
+    assert!(child.retain_tokens.unwrap() < 5_000, "{:?}", child.retain_tokens);
+}
+
 /// Beside its instructions and tools the window has room for a question, and
 /// none for the reply.
 #[tokio::test]

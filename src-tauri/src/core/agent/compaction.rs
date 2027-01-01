@@ -938,21 +938,23 @@ fn live_prefix_request(
         .unwrap_or(0);
     let messages = map.get_mut("messages")?.as_array_mut()?;
     let window = window?;
-    let question = |shown| json!({ "role": "user", "content": live_prefix_instruction(kept, shown, length, focus, has_prior) });
+    let question = |shown, length| json!({ "role": "user", "content": live_prefix_instruction(kept, shown, length, focus, has_prior) });
     let room = |messages: &[Value], user: &Value, least: u64| {
         let asked = crate::core::agent::compaction_policy::estimate_tokens(messages)
             + crate::core::agent::compaction_policy::estimate_tokens(std::slice::from_ref(user))
             + tools_tokens;
         Some(window.checked_sub(asked)?.min(max_tokens)).filter(|room| *room >= least)
     };
-    let mut user = question(true);
+    let mut user = question(true, length);
     let answer = match room(messages, &user, max_tokens) {
         Some(answer) => answer,
         None => {
-            user = question(false);
+            user = question(false, length);
             messages.truncate(messages.len().checked_sub(kept).filter(|left| *left > 1)?);
             // Rather a little less room for the answer than reading it in parts.
-            room(messages, &user, max_tokens / 2)?
+            let answer = room(messages, &user, max_tokens / 2)?;
+            user = question(false, length.min(answer));
+            answer
         }
     };
     messages.push(user);
@@ -2623,6 +2625,9 @@ mod tests {
         // Without the two newest, which are kept anyway, and with what is left then.
         let room = tight["max_tokens"].as_u64().unwrap();
         assert!(messages(&tight) == 12 && (2_500..4_000).contains(&room), "{room} beside {}", messages(&tight));
+        // And is told the length there is room for.
+        let asked = tight["messages"][11]["content"].as_str().unwrap();
+        assert!(asked.contains(&format!("Use {} words at most", room * 3 / 4)), "{asked}");
         // Less than half is no room for a summary.
         assert!(request(fits - 2_500).is_none());
     }
