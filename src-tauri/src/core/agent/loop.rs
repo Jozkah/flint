@@ -5151,7 +5151,7 @@ pub(crate) const BODY_COMPACT_AT: &str = "jan_compaction_compact_at";
 pub(crate) const BODY_EFFECTIVE_WINDOW: &str = "jan_compaction_effective_window";
 /// The model's window, only where it is known: the thresholds above fall back
 /// to an assumed one.
-const BODY_WINDOW: &str = "jan_compaction_window";
+pub(crate) const BODY_WINDOW: &str = "jan_compaction_window";
 /// The policy the thresholds came from, to find them again for the window a
 /// refusal names.
 const BODY_POLICY: &str = "jan_compaction_policy";
