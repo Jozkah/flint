@@ -493,6 +493,23 @@ impl CompositeToolInvoker {
         }
     }
 
+    /// The limits of this session, for a task it schedules. That runs later and in
+    /// the project: a checkout is gone by then, or has neither the rules nor the
+    /// hooks that the user has set up and not committed.
+    pub(super) fn schedule_creator(&self) -> crate::core::agent::schedule_tool::Creator {
+        crate::core::agent::schedule_tool::Creator {
+            project_root: self.settings_root.clone(),
+            model: self.subagents.as_ref().map(|c| c.model_id.clone()).unwrap_or_default(),
+            plan_mode: false,
+            allowed_tools: self.allowed_tools.as_ref().map(|a| a.iter().cloned().collect()),
+            denied_tools: tauri_plugin_agent_tools::tools::BUILTIN_TOOLS
+                .iter()
+                .filter(|t| self.permissions.is_denied(t.name, &self.subject))
+                .map(|t| t.name.to_string())
+                .collect(),
+        }
+    }
+
     /// `schedule_task`: plan the call against this session's own limits, then
     /// ask a person before anything is created or deleted. Unlike
     /// `approve_repo_mutation` there is no allow rule, grant, auto-approval or
@@ -507,18 +524,7 @@ impl CompositeToolInvoker {
         if self.permissions.is_denied("schedule_task", &self.subject) {
             return denied_by_policy_msg("schedule_task", &self.settings_root);
         }
-        let creator = tool::Creator {
-            project_root: self.project_root.clone(),
-            model: self.subagents.as_ref().map(|c| c.model_id.clone()).unwrap_or_default(),
-            plan_mode: false,
-            allowed_tools: self.allowed_tools.as_ref().map(|a| a.iter().cloned().collect()),
-            denied_tools: tauri_plugin_agent_tools::tools::BUILTIN_TOOLS
-                .iter()
-                .filter(|t| self.permissions.is_denied(t.name, &self.subject))
-                .map(|t| t.name.to_string())
-                .collect(),
-        };
-        let plan = match tool::plan(args, &creator) {
+        let plan = match tool::plan(args, &self.schedule_creator()) {
             Ok(plan) => plan,
             Err(e) => return format!("ERROR [invalid_input]: {e}"),
         };

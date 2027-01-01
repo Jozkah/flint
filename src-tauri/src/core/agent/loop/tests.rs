@@ -6338,6 +6338,25 @@ async fn a_huge_builtin_result_is_spilled_to_a_file() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// A task scheduled from a worktree session runs in the project, under its rules,
+/// and not in the checkout that the session had.
+#[tokio::test]
+async fn a_task_scheduled_from_a_checkout_runs_in_the_project() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let (project, checkout) = (unique_project_root(), unique_project_root());
+    let mut invoker = build_invoker_for(
+        checkout.clone(),
+        tx,
+        PermissionRegistry::default(),
+        ToolPermissions::allow_all(),
+        tauri_plugin_agent_tools::subject::Subject::MainAgent,
+    );
+    invoker.settings_root = project.clone();
+    assert_eq!(invoker.schedule_creator().project_root, project);
+    let _ = std::fs::remove_dir_all(&project);
+    let _ = std::fs::remove_dir_all(&checkout);
+}
+
 /// A `pre-tool` hook that asks becomes a prompt where the gate would have
 /// let the call run; the person's answer decides, and a hook never answers for
 /// them.
