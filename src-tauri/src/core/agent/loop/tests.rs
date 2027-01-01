@@ -4337,6 +4337,47 @@ async fn turn_cycle_at_the_cap_keeps_the_error_when_off_or_for_a_child() {
     }
 }
 
+/// The conversation names files that went with the scratch directory of the process
+/// before, and the model ran into one after the other.
+#[test]
+fn a_resumed_session_hears_which_scratch_directories_are_gone() {
+    let base = tempfile::tempdir().unwrap();
+    let dir = |which: &str| {
+        let id = if which == "old" { "0b0e5c9e-5d5b-4a55-9c3e-1f2f6f6a7b8c" } else { which };
+        base.path().join(format!("jan-agent-{id}"))
+    };
+    let now = dir("now");
+    let said = |role: &str, text: String| json!({ "role": role, "content": text });
+    let pointer = |id: &str| format!("[output of read (900 chars) saved to {}/.flint-outputs/c.txt]", dir(id).display());
+    let reminder = |messages: &[serde_json::Value]| emptied_scratch_reminder(messages, &now);
+    let names = |text: &str, id: &str| text.contains(&*dir(id).to_string_lossy());
+
+    let summary = format!("[Summary of earlier conversation] {}", pointer("old"));
+    for about_it in [said("tool", pointer("old")), said("assistant", format!("It is in {}.", dir("old").display())), said("system", summary)] {
+        let text = reminder(&[said("user", "go on".into()), about_it]).expect("named in the conversation");
+        assert!(names(&text, "old") && !names(&text, "now"), "{text}");
+    }
+    // The system prompt names this one in every session, the user may name any, a
+    // command may leave a file in /tmp where nothing is confined, and Flint's own
+    // sources speak of such directories too.
+    let of_others = [said("system", pointer("now")), said("user", pointer("old")), said("tool", "/tmp/x".into()), said("tool", pointer("s1"))];
+    assert_eq!(reminder(&of_others), None);
+
+    // Once told of an old one, that is that; of its own it hears again when that was
+    // in use again and is gone again.
+    let first = reminder(&[said("tool", pointer("old")), said("tool", pointer("now"))]).unwrap();
+    assert!(names(&first, "old") && names(&first, "now"), "{first}");
+    let mut told = vec![said("tool", pointer("old")), said("user", format!("go on\n\n{first}"))];
+    assert_eq!(reminder(&told), None);
+    told.push(said("tool", format!("cat: {}/a: No such file", dir("old").display())));
+    assert_eq!(reminder(&told), None);
+    told.push(said("tool", pointer("now")));
+    let again = reminder(&told).unwrap();
+    assert!(names(&again, "now") && !names(&again, "old"), "{again}");
+    std::fs::create_dir(&now).unwrap();
+    assert_eq!(reminder(&told), None, "it is there");
+}
+
 #[test]
 fn absent_turn_cap_is_unbounded() {
     assert_eq!(body_turn_cap(&json!({})), 0);
