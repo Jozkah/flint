@@ -64,6 +64,8 @@ pub struct ChildSpec {
     pub max_session_tokens: Option<u64>,
     #[serde(default = "yes")]
     pub send_reasoning: bool,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     /// The turn limit the dispatch asked for. A durable job that asked for none
     /// stays unbounded, as before: it is the one built to run long.
     #[serde(default)]
@@ -216,6 +218,7 @@ pub(crate) fn dispatch(
         data_folder: parent_args.jan_data_folder.clone(),
         max_session_tokens: parent.budget_remaining,
         send_reasoning: parent.send_reasoning,
+        reasoning_effort: parent.reasoning_effort.clone(),
         max_turns: req.max_turns,
     };
     let upstream = |e: HarnessError| SubagentError::Upstream(e.message().to_string());
@@ -386,6 +389,7 @@ mod tests {
             data_folder: dir.to_string_lossy().to_string(),
             max_session_tokens: None,
             send_reasoning: true,
+            reasoning_effort: Some("low".into()),
             max_turns: None,
         }
     }
