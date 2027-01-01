@@ -564,6 +564,13 @@ pub fn forget_seen(session: &str) {
     read_hashes().lock().unwrap_or_else(|e| e.into_inner()).remove(session);
 }
 
+/// Forget those of the files `session` has seen that `which` picks out.
+pub fn forget_seen_files(session: &str, which: impl Fn(&Path) -> bool) {
+    if let Some(seen) = read_hashes().lock().unwrap_or_else(|e| e.into_inner()).get_mut(session) {
+        seen.retain(|path, _| !which(path));
+    }
+}
+
 /// Take up what [`save_seen`] wrote, as `session`. What this process has seen of a file
 /// itself stays. A file changed since then still has to be read again: its checksum is
 /// not the one written down.

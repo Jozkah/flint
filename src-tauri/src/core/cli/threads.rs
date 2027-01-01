@@ -320,6 +320,55 @@ pub(crate) fn seen_path(base: &std::path::Path, thread_id: &str) -> std::path::P
     get_thread_dir(base, thread_id).join("seen.json")
 }
 
+/// What the saved copy of a conversation has in the place of what it hides
+/// (see `secrets::scrub_json`).
+const HIDDEN: [&str; 2] = ["<redacted>", "[redacted]"];
+
+/// Ends each tool result of a conversation gone on with that hides something. It hides
+/// code too (`token = <redacted>`), and that was then written into the user's files.
+/// For the model alone: it is left out again where the conversation is saved.
+const HIDDEN_NOTE: &str = "\n\n(From the saved copy of this conversation: <redacted> and [redacted] stand for something it hides. They are not what the file or the output says. Read it again before you use those lines.)";
+
+fn hides(text: &str) -> bool {
+    HIDDEN.iter().any(|mark| text.contains(mark))
+}
+
+/// Take up, as `session`, which files the saved conversation `thread_id` has seen. One
+/// that `history` shows with something hidden counts as not read: the model knows no
+/// more of it than that.
+pub(crate) fn restore_seen_files(
+    session: &str,
+    base: &std::path::Path,
+    thread_id: &str,
+    history: &[serde_json::Value],
+) {
+    use tauri_plugin_agent_tools::tools::handlers::{forget_seen_files, restore_seen};
+    restore_seen(session, &seen_path(base, thread_id));
+    let mut about = String::new();
+    let mut arguments = std::collections::HashMap::new();
+    for m in history {
+        for call in m["tool_calls"].as_array().into_iter().flatten() {
+            let given = call["function"]["arguments"].as_str().unwrap_or_default();
+            arguments.insert(call["id"].as_str().unwrap_or_default(), given);
+            if hides(given) {
+                about.push_str(given);
+            }
+        }
+        let text = m["content"].as_str().unwrap_or_default();
+        if hides(text) {
+            about.push_str(m["tool_call_id"].as_str().and_then(|id| arguments.get(id)).unwrap_or(&""));
+            about.push_str(text);
+        }
+    }
+    // By its name alone, anywhere in there (`grep` has it lines above, a summary where it
+    // likes): one too many is read once more, and that is all. Not found is a file read
+    // through a link of another name.
+    let about = about.to_lowercase();
+    forget_seen_files(session, |path| {
+        path.file_name().and_then(|name| name.to_str()).is_some_and(|name| about.contains(&name.to_lowercase()))
+    });
+}
+
 /// Persist a TUI conversation as a desktop-compatible thread so it appears in
 /// `/resume` and the desktop app. `history` is OpenAI-shaped (`{role, content}`);
 /// it is written as `thread.message` records plus `thread.json` metadata. Pass
@@ -359,6 +408,7 @@ pub fn cli_save_thread(
         .filter_map(|m| {
             let role = m.get("role").and_then(|v| v.as_str())?;
             let content = openai_content_text(m.get("content"));
+            let content = content.strip_suffix(HIDDEN_NOTE).unwrap_or(&content);
             let mut record = serde_json::json!({
                 "id": uuid::Uuid::new_v4().to_string(),
                 "object": "thread.message",
@@ -487,9 +537,12 @@ pub(crate) fn rebuild_wire_history(messages: &[serde_json::Value]) -> Vec<serde_
     let mut open: Vec<String> = Vec::new();
     for m in messages {
         let role = m.get("role").and_then(|v| v.as_str()).unwrap_or_default();
-        let text = thread_message_text(m);
+        let mut text = thread_message_text(m);
         let images = image_parts(m.get("content"));
         if role == "tool" {
+            if hides(&text) {
+                text.push_str(HIDDEN_NOTE);
+            }
             let id = m
                 .get("tool_call_id")
                 .and_then(|v| v.as_str())

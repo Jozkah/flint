@@ -1131,6 +1131,73 @@ fn a_resumed_run_has_the_files_the_session_has_seen() {
     assert_eq!(written(&base.join("after.json")), Some(seen));
 }
 
+/// The saved copy of a conversation hides what may be a credential, and code that only
+/// handles one with it. Gone on with, a run wrote `[redacted]` into the file it had read:
+/// it is told what that stands for, and has to read such a file again.
+#[test]
+fn a_resumed_run_reads_again_what_the_saved_copy_hides() {
+    use serde_json::{json, Value};
+    use tauri_plugin_agent_tools::tools::handlers::save_seen;
+    let dir = tempfile::tempdir().unwrap();
+    let (base, id) = (dir.path(), "44444444-4444-4444-8444-444444444444");
+    let call = |n: usize, name: &str, args: Value| {
+        json!({ "role": "assistant", "content": "", "tool_calls": [{ "id": format!("c{n}"), "type": "function",
+            "function": { "name": name, "arguments": args.to_string() } }] })
+    };
+    let said = |n: usize, text: &str| json!({ "role": "tool", "tool_call_id": format!("c{n}"), "content": text });
+    let history = [
+        json!({ "role": "user", "content": "look at them" }),
+        call(0, "read", json!({ "path": "app/gate.py" })),
+        said(0, "headers = {\"Authorization\": f\"Bearer {cfg.ledger_token}\"}"),
+        call(1, "read", json!({ "path": "app/plain.py" })),
+        said(1, "print(1)"),
+        call(2, "write", json!({ "path": "app/made.py", "content": "token = tokens.load(path)" })),
+        said(2, "Wrote app/made.py"),
+        call(3, "grep", json!({ "pattern": "token" })),
+        // As `grep` has it: the name, and the lines below.
+        said(3, "app/found.py\n  3: token = tokens.load(path)"),
+    ];
+    cli_save_thread(base, Some(id), "m", &history, None).unwrap();
+    let seen: serde_json::Map<String, Value> =
+        ["gate", "plain", "made", "found", "other"].iter().map(|name| (format!("/p/app/{name}.py"), json!("ab".repeat(32)))).collect();
+    std::fs::write(threads::seen_path(base, id), Value::Object(seen).to_string()).unwrap();
+
+    let resume = || load_resume_history(base, &ResumeRequest::resume(ResumeTarget::Id(id.into()))).unwrap().history;
+    let gone_on = resume();
+    save_seen(id, &base.join("after.json")).unwrap();
+    let left: serde_json::Map<String, Value> =
+        serde_json::from_str(&std::fs::read_to_string(base.join("after.json")).unwrap()).unwrap();
+    assert_eq!(left.keys().collect::<Vec<_>>(), ["/p/app/other.py", "/p/app/plain.py"]);
+
+    let told = |history: &[Value]| -> Vec<usize> {
+        history.iter().map(|m| m["content"].to_string().matches("not what the file or the output says").count()).collect()
+    };
+    assert!(!gone_on[2].to_string().contains("ledger_token"), "{}", gone_on[2]);
+    assert_eq!(told(&gone_on), [0, 0, 1, 0, 0, 0, 0, 0, 1]);
+    // For the model alone: saved again, each record is the one it was.
+    let records = || read_messages_from_file(base, id).unwrap();
+    let before = records();
+    cli_save_thread(base, Some(id), "m", &gone_on, None).unwrap();
+    assert_eq!(records(), before);
+    assert_eq!(resume(), gone_on);
+}
+
+/// What a summary of earlier conversation says of a file goes the same way.
+#[test]
+fn a_summary_that_hides_something_has_its_files_read_again() {
+    use tauri_plugin_agent_tools::tools::handlers::save_seen;
+    let dir = tempfile::tempdir().unwrap();
+    let (base, id) = (dir.path(), "55555555-5555-4555-8555-555555555555");
+    std::fs::create_dir_all(threads::seen_path(base, id).parent().unwrap()).unwrap();
+    let seen = serde_json::json!({ "/p/Gate.py": "ab".repeat(32), "/p/plain.py": "ab".repeat(32) });
+    std::fs::write(threads::seen_path(base, id), seen.to_string()).unwrap();
+    let summary = serde_json::json!({ "role": "system", "content": "[Summary of earlier conversation] gate.py:\n\ntoken = <redacted>" });
+    threads::restore_seen_files(id, base, id, &[summary]);
+    save_seen(id, &base.join("after.json")).unwrap();
+    let left = std::fs::read_to_string(base.join("after.json")).unwrap();
+    assert!(left.contains("plain.py") && !left.contains("Gate.py"), "{left}");
+}
+
 /// `--resume=<id>` naming no session is refused; `--continue` with nothing
 /// saved still starts a new session.
 #[test]

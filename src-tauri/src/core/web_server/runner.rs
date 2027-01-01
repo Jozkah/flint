@@ -59,7 +59,7 @@ use crate::core::cli::turn_host::{
     TurnTask,
 };
 use crate::core::cli::{
-    cli_read_messages_lenient, prepare_agent_session, rebuild_wire_history, AgentSession,
+    cli_read_messages_lenient, prepare_agent_session, rebuild_wire_history, restore_seen_files, AgentSession,
     PermissionMode, SessionFlags,
 };
 
@@ -1148,6 +1148,8 @@ impl Runner {
         let mode = parse_access(meta.get("access").and_then(Value::as_str), self.options.allow_bypass)?;
         let (messages, _) = cli_read_messages_lenient(&self.data_folder, id).map_err(|m| fail(500, m))?;
         let history = rebuild_wire_history(&messages);
+        // Closed while idle, it may have been open in this very process.
+        restore_seen_files(id, &self.data_folder, id, &history);
         let model = thread.pointer("/model/id").and_then(Value::as_str).map(str::to_owned);
         let title = thread.get("title").and_then(Value::as_str).unwrap_or_default().to_owned();
         self.make_room().await?;
@@ -1856,6 +1858,8 @@ impl SessionActor {
         if let Ok((messages, _)) = cli_read_messages_lenient(&self.runner.data_folder, &self.session.id) {
             let rebuilt = rebuild_wire_history(&messages);
             if !rebuilt.is_empty() {
+                let id = &self.session.id;
+                restore_seen_files(id, &self.runner.data_folder, id, &rebuilt);
                 self.session.history = rebuilt;
             }
         }
