@@ -9,7 +9,7 @@ import { trimMessages } from '@/lib/context-manager'
 import { userMessageText } from '@/lib/ccContextHooks'
 import { lastUserQuestion } from '@/lib/coworkActivityRecorder'
 import { groupsToOffer } from '@/lib/coworkToolGroups'
-import { lastUserText, latestUserMessage } from '@/lib/coworkTransportMessages'
+import { latestUserMessage } from '@/lib/coworkTransportMessages'
 import { mcpRankContextFrom } from '@/lib/mcp-orchestrator/tool-budget'
 import { latestUserText } from '@/lib/skillActivation'
 import { lastUserText as lastAsked } from '@/components/shell/nav/RowPreview'
@@ -35,7 +35,6 @@ describe('a note the app wrote in the place of the user', () => {
     'the ranking of MCP tools': (messages) => mcpRankContextFrom(messages, () => undefined).queries,
     'the skills a message activates': latestUserText,
     'the model and the assistant a message is routed to': latestUserMessage,
-    'the request the system prompt is built for': lastUserText,
     'the last question in the list of sessions': lastAsked,
     'the name of the run': lastUserQuestion,
   }
@@ -111,7 +110,6 @@ describe('a note the app wrote in the place of the user', () => {
       'write the essay on lighthouses'
     )
     const folded = [summary, half, note]
-    expect(lastUserText(folded)).toBe('write the essay on lighthouses')
     expect(lastAsked(folded)).toBe('write the essay on lighthouses')
     expect(latestUserText(folded)?.text).toBe('write the essay on lighthouses')
     expect(latestUserMessage(folded)?.text).toBe('write the essay on lighthouses')

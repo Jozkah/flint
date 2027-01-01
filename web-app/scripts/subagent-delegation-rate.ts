@@ -5,7 +5,6 @@
  */
 import { taskTool } from '@/lib/coworkTools'
 import { subagentGuide } from '@/lib/coworkPrompt'
-import { sweepHint } from '@/lib/delegationNudge'
 
 const args = process.argv.slice(2)
 const arg = (n: string, d: string) => {
@@ -81,7 +80,7 @@ async function firstCallNames(prompt: string): Promise<string[]> {
       messages: [
         {
           role: 'system',
-          content: [system, sweepHint(prompt)].filter(Boolean).join('\n\n'),
+          content: system,
         },
         { role: 'user', content: prompt },
       ],

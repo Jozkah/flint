@@ -129,14 +129,6 @@ describe('buildCoworkSystemPrompt', () => {
   // a saved subagent: the shipped roles are always there to delegate to.
   describe('Subagents guide follows the delegation tools', () => {
     const WITH = ['read', 'task', 'team']
-    const SURVEY = 'Survey the whole repo: for each of the packages find how errors are logged.'
-    it('tells a survey request to delegate first, only when delegation is offered', () => {
-      const hint = 'Your first call must be `task`'
-      expect(buildCoworkSystemPrompt(opts({ availableTools: WITH, userRequest: SURVEY }))).toContain(hint)
-      expect(buildCoworkSystemPrompt(opts({ availableTools: WITH, userRequest: 'Say hello.' }))).not.toContain(hint)
-      expect(buildCoworkSystemPrompt(opts({ availableTools: WITH, userRequest: SURVEY, planMode: true }))).not.toContain(hint)
-      expect(buildCoworkSystemPrompt(opts({ availableTools: ['read'], userRequest: SURVEY }))).not.toContain(hint)
-    })
     it('appears with the tools, even when no saved subagent exists', () => {
       const p = buildCoworkSystemPrompt(opts({ availableTools: WITH }))
       expect(p).toContain('# Subagents')
@@ -145,11 +137,14 @@ describe('buildCoworkSystemPrompt', () => {
       expect(p).toContain('explorer (')
       expect(p).toContain('tester (')
     })
-    it('says that a request listing several areas is a request to delegate', () => {
+    // Told to send subagents before reading anything, a model sent two through
+    // twelve files of 7 KB and waited four minutes for them.
+    it('has the model look first and do what it can itself', () => {
       const p = buildCoworkSystemPrompt(opts({ availableTools: WITH }))
-      expect(p).toContain('names several separate areas')
-      expect(p).toContain('one subagent per area')
-      expect(p).toContain('`team` for independent parts')
+      expect(p).toContain('Look first')
+      expect(p).toContain('Do the work yourself unless there is clearly too much')
+      expect(p).toContain('when the user wants none')
+      expect(p).not.toMatch(/before (you read|reading)|first call must be|Do not read/)
     })
     it('is absent when `task` is not advertised', () => {
       for (const tools of [['read'], ['read', 'team']]) {

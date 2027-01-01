@@ -147,7 +147,6 @@ import {
 } from '@/lib/coworkSubagent'
 import { BackgroundTasks } from '@/lib/coworkBackgroundTasks'
 import { createChildRunner } from '@/lib/coworkChildRunner'
-import { DelegationNudge } from '@/lib/delegationNudge'
 import { errorText } from '@/lib/errorText'
 import { loadProjectTooling, type LoadedTooling } from '@/lib/projectTooling'
 import { useAgentToolsConfig } from '@/hooks/useAgentToolsConfig'
@@ -1042,8 +1041,6 @@ export async function runCoworkRequest(
    * only what is particular to this run: where a child works, what it holds,
    * and how its calls are gated.
    */
-  // One hint per run, for a survey the model reads itself.
-  const delegationNudge = new DelegationNudge(() => true)
   const dispatchChild = createChildRunner({
     ...childRunnerOptions({
       sid,
@@ -1297,7 +1294,6 @@ export async function runCoworkRequest(
       tasks: backgroundTasks,
       agents: runAgents,
       ...toolHandlers,
-      nudge: delegationNudge,
       dispatchChild,
       onTeam: teamTool,
     })

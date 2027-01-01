@@ -4,10 +4,14 @@
  * disagree about when to delegate.
  *
  * The wording follows the same triggers as the Rust `dispatch_subagent`
- * description (`core/agent/subagent.rs::dispatch_description`): delegate for an
- * open-ended search, independent parallel parts, or output too large to read
- * yourself; do not delegate a lookup you can do in a call or two; write a
- * complete brief; the user never sees the child's output.
+ * description (`core/agent/subagent.rs::dispatch_description`): delegate
+ * independent parallel parts, or output too large to read yourself; do not
+ * delegate a lookup you can do in a call or two; write a complete brief; the
+ * user never sees the child's output.
+ *
+ * It says to look first how much there is. Told to send one subagent per area
+ * before reading anything, a model did so for twelve files of 7 KB and waited
+ * four minutes for what one step of reading shows.
  *
  * It is re-sent on every turn, so it is kept short enough for a small local
  * model; `coworkSubagentGuide.test.ts` caps its size.
@@ -64,10 +68,10 @@ export const BRIEF_RULE =
   'It cannot see this chat, so `description` must be a complete brief: the goal, the files or names involved, and what to report back.'
 
 export const DELEGATE_WHEN =
-  'Delegate when: a search or investigation is open-ended and needs many reads or rounds; the request covers two or more separate areas, modules or packages, or says all, every or the whole repo, or is an inventory or sweep over many files such as coverage gaps, usages or risks (send one subagent per area, in one message, before reading anything yourself); the output would be large and you only need the conclusion; or a role below fits.'
+  'Do the work yourself unless there is clearly too much. Look first (`ls`, `grep`): one step of parallel reads shows a dozen files, a subagent takes minutes. Delegate when: the reading would fill most of your context; large, independent parts can run at the same time (one subagent each, in one message); you only need the conclusion of a large output; or the user asks for it.'
 
 export const DO_NOT_DELEGATE =
-  'Do not delegate: a lookup you can do in one or two tool calls, a file or symbol you already know, or work another subagent is already doing.'
+  'Do not delegate: a few steps of work, what another subagent is already doing, or when the user wants none. What one reported is done: read again only lines you change or quote. While one runs in the background, do your part.'
 
 export const NOT_SHOWN_TO_USER =
   "The user does not see the subagent's output: read it and tell them what matters."

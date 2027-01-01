@@ -17,7 +17,6 @@ import {
   subagentChoices,
 } from '@/lib/coworkSubagentGuide'
 import { replyLanguageLine } from '@/lib/replyLanguage'
-import { sweepHint } from '@/lib/delegationNudge'
 import {
   DESTRUCTIVE_ACTION_RULE,
   UNTRUSTED_CONTENT_RULE,
@@ -217,8 +216,6 @@ export type CoworkPromptOptions = {
   /** The attached project's current git branch, when one could be read. */
   gitBranch?: string | null
   planMode: boolean
-  /** The latest user message, so a survey-shaped request can be told to delegate. */
-  userRequest?: string
   /**
    * This is the opening turn of a repository-bound session and the request did
    * not say what to change, so the turn reads and proposes rather than acting.
@@ -644,11 +641,6 @@ export function subagentGuide(
     'A subagent works in its own context, so it',
     'can read and search widely and give you back only the conclusion.',
     DELEGATE_WHEN,
-    // A request that already lists its parts is the clearest case, and the one a
-    // model reads files for instead of delegating.
-    'A request that names several separate areas to survey, or says the answer is spread across many files, is a request to delegate: send one subagent per area at once' +
-      (team ? ' (a `team` for independent parts)' : '') +
-      ' before you read those files yourself.',
     DO_NOT_DELEGATE,
     'Write the brief as if to a colleague who has seen none of this conversation.',
     NOT_SHOWN_TO_USER,
@@ -673,8 +665,6 @@ export function buildCoworkSystemPrompt(opts: CoworkPromptOptions): string {
   if (opts.webSearch && hasTool(opts, 'web_search') && hasTool(opts, 'web_fetch')) blocks.push(webBlock(opts))
   if (subagentsOffered(opts)) {
     blocks.push(subagentGuide(opts.subagentNames, { team: hasTool(opts, 'team') }))
-    const hint = sweepHint(opts.userRequest)
-    if (hint) blocks.push(hint)
   }
   if (hasTool(opts, 'list_sessions')) blocks.push(sessionsBlock(opts.messagingSelf))
   // Skills are only worth naming when the run can read them.

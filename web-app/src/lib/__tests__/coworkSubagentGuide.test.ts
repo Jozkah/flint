@@ -21,7 +21,7 @@ describe('delegation tool descriptions', () => {
   it('task teaches when to delegate, when not to, and how to brief', () => {
     const d = taskDescription(names)
     expect(d).toContain('Delegate when')
-    expect(d).toContain('open-ended')
+    expect(d).toContain('independent parts')
     expect(d).toContain('Do not delegate')
     expect(d).toContain('complete brief')
     expect(d).toContain('does not see the subagent')

@@ -31,7 +31,6 @@ export type MainDispatchContext = Pick<
   | 'webSearch'
   | 'scopedInstructions'
   | 'tasks'
-  | 'nudge'
   | 'onEnableTools'
   | 'onTodo'
   | 'onAsk'
@@ -128,7 +127,6 @@ export function createMainDispatch(ctx: MainDispatchContext) {
         onEnableTools: ctx.onEnableTools,
         onTodo: ctx.onTodo,
         onAsk: ctx.onAsk,
-        nudge: ctx.nudge,
         onTask: async (callId, input) => {
           const req = parseSubagentRequest(input)
           if (typeof req === 'string') {
