@@ -504,8 +504,8 @@ pub(crate) struct SkillsSection {
 /// `[budget]` — the only cap on how long a run may go. The agent takes as many
 /// turns as the task needs; `max_tokens` bounds the run's *marginal* token
 /// spend (see `SessionBudget`: replayed context is not recharged each turn).
-/// Unset applies `DEFAULT_MAX_SESSION_TOKENS`; an explicit `0` disables the
-/// ceiling, leaving cancellation as the only guard.
+/// Unset applies `DEFAULT_MAX_SESSION_TOKENS` to each agent of the run by itself;
+/// an explicit `0` disables the ceiling, leaving cancellation as the only guard.
 /// `[memory]` -- ranking of remembered facts. Off by default: the precedence
 /// order is the long-standing behaviour.
 #[derive(Debug, Clone, Default, Deserialize)]

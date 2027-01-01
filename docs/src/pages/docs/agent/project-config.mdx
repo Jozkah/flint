@@ -127,7 +127,7 @@ Desktop. Most projects don't need it. See [Providers](/docs/agent/providers#per-
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `max_tokens` | `500000`, or the model's context window if that is larger | Token-spend ceiling for one run (new spend across all turns). Set `0` to disable the cap. Overridden per invocation by `--max-session-tokens`; `--max-turns` adds a turn cap. |
+| `max_tokens` | `500000`, or the model's context window if that is larger | Token-spend ceiling for one run (new spend across all turns). What you set covers the run and its subagents together; the default is a stop for a run that never ends, and each subagent has as much for itself. Set `0` to disable the cap. Overridden per invocation by `--max-session-tokens`; `--max-turns` adds a turn cap. |
 | `max_usd` | unset | USD one run may spend before it stops. Priced from `prices.toml`; a model with no declared price is refused. Overridden per invocation by `--max-budget-usd` |
 | `pause_at_usd` | unset | USD at which a run pauses once and asks whether to continue. Allow goes on up to `max_usd` (if set); deny stops the run with `finish_reason: budget_exceeded`. A run with nobody to ask continues as if this were unset. Priced from `prices.toml` like `max_usd` |
 
