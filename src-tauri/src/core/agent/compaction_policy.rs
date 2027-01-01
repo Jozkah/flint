@@ -350,6 +350,8 @@ pub const OFFLOAD_DIR: &str = ".flint-outputs";
 
 const POINTER_PREFIX: &str = "[output of ";
 const POINTER_SUFFIX: &str = "; read it with the read tool if you need it]";
+/// What the pointer of a result says that has gone before the model could read it.
+const NOT_SEEN: &str = ", and not shown yet, as there was no room for it";
 const CONDENSED_MARKER: &str = "[... tool output condensed to save context ...]";
 
 /// Moves stale, large tool results into the run's scratch directory so the
@@ -513,50 +515,78 @@ const CLIP_FLOOR_TOKENS: u64 = 60;
 /// What that note comes to.
 const CLIP_NOTE_TOKENS: u64 = 25;
 
-/// `messages` with about `over` tokens less in its largest tool results, each
-/// cut in the middle, or `None` when none is worth cutting.
+/// `messages` with about `over` tokens less in its tool results, or `None` when none
+/// is worth cutting.
 ///
-/// For what no summary can do: the newest result can fill a small window by
-/// itself, with nothing older left to fold.
-pub fn clip_tool_results(messages: &[Value], over: u64) -> Option<Vec<Value>> {
-    let mut left = over;
-    let mut keep: std::collections::BTreeMap<usize, u64> = messages
+/// For what no summary can do: what the newest step came back with can fill a small
+/// window by itself. Results of older steps go first. Of the newest the first ones
+/// stay whole and the last ones go, to a file where there is an `offloader`. A hole
+/// in the middle of each made the model read all of them again, in pieces. Only what
+/// is left of a last one, or a failure, is cut in the middle; the note that says where
+/// one has gone never is.
+pub fn clip_tool_results(
+    messages: &[Value],
+    over: u64,
+    mut offloader: Option<&mut Offloader>,
+) -> Option<Vec<Value>> {
+    let names = call_names(messages);
+    let newest = newest_step(messages);
+    let tool = |at: usize| {
+        let id = messages[at].get("tool_call_id").and_then(Value::as_str).unwrap_or("");
+        (id, names.get(id).copied().unwrap_or("tool"))
+    };
+    let mut results: Vec<(bool, bool, usize, u64)> = messages
         .iter()
         .enumerate()
-        .filter(|(_, m)| role(m) == "tool" && m.get("content").is_some_and(Value::is_string))
-        .map(|(at, m)| (at, estimate_message_tokens(m)))
-        .filter(|(_, size)| *size > CLIP_FLOOR_TOKENS)
+        .filter(|(_, m)| role(m) == "tool")
+        .filter_map(|(at, m)| {
+            let text = m.get("content")?.as_str().filter(|text| !is_pointer(text))?;
+            let failed = is_error_result(tool(at).1, text);
+            let order = if at < newest { at } else { usize::MAX - at };
+            Some((failed, at >= newest, order, estimate_message_tokens(m)))
+        })
+        .filter(|(.., size)| *size > CLIP_FLOOR_TOKENS)
         .collect();
-    let mut cut = std::collections::BTreeSet::new();
-    // Always the largest, by half at most: several large ones share the loss.
-    while left > 0 {
-        let Some((&at, &size)) = keep.iter().max_by_key(|(_, size)| **size) else { break };
-        let kept = size.saturating_sub(left).max(size / 2).max(CLIP_FLOOR_TOKENS);
-        if kept >= size {
+    results.sort_unstable();
+
+    let mut left = over;
+    let mut out: Option<Vec<Value>> = None;
+    for (n, (failed, of_newest, order, size)) in results.iter().enumerate() {
+        if left == 0 {
             break;
         }
-        left -= size - kept;
-        keep.insert(at, kept);
-        cut.insert(at);
-    }
-    if cut.is_empty() {
-        return None;
-    }
-    let mut out = messages.to_vec();
-    for at in cut {
+        let at = if *of_newest { usize::MAX - order } else { *order };
         let text = messages[at]["content"].as_str().unwrap_or_default();
-        let total = text.chars().count();
-        let text_tokens = keep[&at].saturating_sub(CLIP_NOTE_TOKENS);
-        let share = text_tokens as f64 / estimate_message_tokens(&messages[at]).max(1) as f64;
-        let half = (total as f64 * share / 2.0) as usize;
-        let head: String = text.chars().take(half).collect();
-        let tail: String = text.chars().skip(total - half).collect();
-        out[at]["content"] = Value::String(format!(
-            "{head}\n\n[... {} characters left out to fit the context window; read a smaller part to see them ...]\n\n{tail}",
-            total - 2 * half
-        ));
+        // The note and what the count misses: the next one is not to be cut for that.
+        let kept = size.saturating_sub(left + 2 * CLIP_NOTE_TOKENS).max(CLIP_FLOOR_TOKENS);
+        let more_to_cut = results.get(n + 1).is_some_and(|(failed, ..)| !failed);
+        let pointer = (kept < size / 2 && !failed && more_to_cut)
+            .then(|| offloader.as_deref_mut()?.offload(tool(at).0, tool(at).1, text))
+            .flatten()
+            // The model takes a file it has asked for as read unless it is told.
+            .map(|pointer| match of_newest {
+                true => pointer.replace(POINTER_SUFFIX, &format!("{NOT_SEEN}{POINTER_SUFFIX}")),
+                false => pointer,
+            });
+        let shorter = pointer.unwrap_or_else(|| {
+            let total = text.chars().count();
+            let share = kept.saturating_sub(CLIP_NOTE_TOKENS) as f64 / (*size).max(1) as f64;
+            let half = (total as f64 * share / 2.0) as usize;
+            let head: String = text.chars().take(half).collect();
+            let tail: String = text.chars().skip(total - half).collect();
+            format!(
+                "{head}\n\n[... {} characters left out to fit the context window; read a smaller part to see them ...]\n\n{tail}",
+                total - 2 * half
+            )
+        });
+        let saved = estimate_tokens_str(text).saturating_sub(estimate_tokens_str(&shorter));
+        if saved == 0 {
+            continue;
+        }
+        out.get_or_insert_with(|| messages.to_vec())[at]["content"] = Value::String(shorter);
+        left = left.saturating_sub(saved);
     }
-    Some(out)
+    out
 }
 
 fn is_pointer(content: &str) -> bool {
@@ -1482,6 +1512,53 @@ mod tests {
         for past_window in [false, true] {
             assert!(matches!(g.decide(past_window), CompactionDecision::Blocked(_)));
         }
+    }
+
+    /// Nine files read at once: with a hole in each, all had to be read again.
+    #[test]
+    fn of_results_that_do_not_fit_together_the_first_ones_stay_whole() {
+        let scratch = tempfile::tempdir().unwrap();
+        let result = |id: &str, text: String| json!({ "role": "tool", "tool_call_id": id, "content": text });
+        let long = |id: &str| result(id, format!("{id} ").repeat(1_300));
+        let calls = |ids: &[&str]| {
+            let calls: Vec<_> = ids.iter().map(|id| json!({ "id": id, "function": { "name": "read" } })).collect();
+            json!({ "role": "assistant", "content": "", "tool_calls": calls })
+        };
+        let messages = [
+            json!({ "role": "user", "content": "read them" }),
+            calls(&["old"]),
+            long("old"),
+            calls(&["c1", "c2", "c3", "c4"]),
+            long("c1"),
+            long("c2"),
+            result("c3", "ERROR: no such file. ".repeat(190)),
+            long("c4"),
+        ];
+        let one = estimate_message_tokens(&messages[4]);
+        let whole = |out: &[Value]| (0..8).filter(|at| out[*at] == messages[*at]).collect::<Vec<_>>();
+        let mut offloader = Offloader::new(scratch.path());
+        // The oldest first, then from the end; a failure stays.
+        let out = clip_tool_results(&messages, one / 2, Some(&mut offloader)).unwrap();
+        assert_eq!(whole(&out), [0, 1, 3, 4, 5, 6, 7]);
+        let out = clip_tool_results(&messages, one * 2 - 100, Some(&mut offloader)).unwrap();
+        assert_eq!(whole(&out), [0, 1, 3, 4, 5, 6]);
+        let pointer = out[7]["content"].as_str().unwrap();
+        assert!(is_pointer(pointer) && pointer.contains("not shown yet"), "{pointer}");
+        let saved = std::fs::read_to_string(scratch.path().join(OFFLOAD_DIR).join("c4.txt")).unwrap();
+        assert_eq!(saved, messages[7]["content"].as_str().unwrap());
+        // The last one there is keeps what there is room for.
+        let out = clip_tool_results(&messages, one * 7 / 2, Some(&mut offloader)).unwrap();
+        assert_eq!(whole(&out), [0, 1, 3, 6]);
+        assert!(out[4]["content"].as_str().unwrap().contains("characters left out"), "{}", out[4]);
+        let size = estimate_tokens(&messages) - estimate_tokens(&out);
+        assert!(size >= one * 7 / 2 - 60, "{size} of {}", one * 7 / 2);
+        // Where one has gone stays readable, however little room there is.
+        let again = clip_tool_results(&out, one * 9, Some(&mut offloader)).unwrap();
+        assert_eq!(again[7], out[7]);
+        // Without a place for them they are cut, and nothing is when nothing is over.
+        let out = clip_tool_results(&messages, one * 2, None).unwrap();
+        assert!(out[7]["content"].as_str().unwrap().contains("characters left out"));
+        assert!(clip_tool_results(&messages, 0, None).is_none());
     }
 
     #[test]

@@ -5614,7 +5614,7 @@ async fn run_turn_cycle(
                         // 3. What is left can still be more than the window holds.
                         // Its results share the room then, as after a refusal.
                         let over = size(&projected).saturating_sub(thresholds.effective_window.max(thresholds.compact_at));
-                        if let Some(clipped) = cpol::clip_tool_results(&projected, over).filter(|_| over > 0) {
+                        if let Some(clipped) = cpol::clip_tool_results(&projected, over, offloader.as_mut()) {
                             projected = clipped;
                         }
                         let after = cpol::estimate_tokens(&projected);
@@ -5848,6 +5848,7 @@ async fn run_turn_cycle(
                         let clipped = crate::core::agent::compaction_policy::clip_tool_results(
                             &compacted,
                             tokens_over(&conversation_messages, &compacted, weight, room.ceiling(weight.fixed)),
+                            offloader.as_mut(),
                         );
                         if !folded && clipped.is_none() {
                             report_compaction(
