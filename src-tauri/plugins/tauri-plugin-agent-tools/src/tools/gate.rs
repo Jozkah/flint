@@ -1787,6 +1787,7 @@ mod tests {
             "grep -rn x --exclude-dir=.git --exclude-dir=target . | head -5",
             "grep -rn x . | grep -v '\\.git/'",
             "git log -1 --oneline; cat .git/HEAD",
+            "find . -type f -not -path '*/.git/*' -print0 | xargs -0 grep -il x 2>/dev/null",
         ] {
             assert_ne!(decide("bash", json!({ "command": command })), git, "{command}");
         }
@@ -1799,6 +1800,8 @@ mod tests {
         assert_eq!(decide("bash", json!({ "command": "grep x .git/config", "session": "s" })), git);
         for command in [
             "grep -rl x . --exclude-dir=.git | xargs sed -i s/x/y/",
+            "find .git -type f | xargs rm",
+            "echo .git/config | xargs tee",
             "cat a | tee .git/hooks/pre-commit",
             "grep x a > .git/config",
             "sort -o .git/config a",

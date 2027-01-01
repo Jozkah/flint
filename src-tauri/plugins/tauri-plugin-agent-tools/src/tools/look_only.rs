@@ -62,6 +62,13 @@ fn quotes_like_bash(program: &Path) -> bool {
     program.file_name().and_then(|n| n.to_str()).is_some_and(|name| matches!(name, "bash" | "sh" | "dash"))
 }
 
+/// Whether the line hands what one command prints to another as the names of files.
+/// A wildcard in quotes is no text there: `grep '.j*n' | xargs cat` reads what it
+/// finds. The patterns of [`look_only`] do not say so.
+pub fn hands_on_names(command: &str) -> bool {
+    segments(command).is_none_or(|all| all.iter().any(|words| words.first().is_some_and(|w| w.text == "xargs")))
+}
+
 fn patterns(command: &str) -> Option<Vec<String>> {
     if command.len() > MAX_LEN {
         return None;
@@ -201,10 +208,14 @@ fn only_looks(words: &[Word]) -> bool {
     let texts: Vec<&str> = args.iter().map(|a| a.text.as_str()).collect();
     let flags = || texts.iter().filter(|a| a.starts_with('-') && a.len() > 1);
     match program.text.as_str() {
-        // Have no option that writes or runs anything, so any file name will do.
-        "cat" | "head" | "tail" | "wc" | "cut" | "tr" | "nl" | "od" | "cmp" | "comm" | "paste" | "fold" | "rev" | "tac"
-        | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "du" | "md5sum" | "sha256sum" | "echo" | "true"
-        | "false" | "cd" | "pwd" | "ls" | "jq" | "seq" | "grep" | "egrep" | "fgrep" => true,
+        known if takes_any(known) => true,
+        "xargs" => xargs(&texts),
+        // `-v` and `%n` set a variable, and with `PATH` what the next command starts.
+        // A wildcard could find a file of that name.
+        "printf" => args.first().is_some_and(|format| {
+            let plain = format.text.replace("%%", "").replace("%s", "");
+            !format.wild && !format.text.starts_with('-') && !plain.contains('%')
+        }),
         // These have one, and a wildcard could find a file of that name.
         _ if args.iter().any(|a| a.wild) => false,
         "sort" => flags().all(|a| !a.starts_with("--") && !a.contains(['o', 'T', 'S'])),
@@ -227,6 +238,36 @@ fn only_looks(words: &[Word]) -> bool {
         "git" => git(&texts),
         _ => false,
     }
+}
+
+/// Programs that have no option that writes or runs anything, so any file name
+/// will do.
+fn takes_any(program: &str) -> bool {
+    matches!(
+        program,
+        "cat" | "head" | "tail" | "wc" | "cut" | "tr" | "nl" | "od" | "cmp" | "comm" | "paste" | "fold" | "rev" | "tac"
+            | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "du" | "md5sum" | "sha256sum" | "echo" | "true"
+            | "false" | "cd" | "pwd" | "ls" | "jq" | "seq" | "grep" | "egrep" | "fgrep"
+    )
+}
+
+/// Starts one of the programs for which any argument will do, since what it adds to
+/// them is not in the line. Only options that say how the names are cut up.
+fn xargs(args: &[&str]) -> bool {
+    let mut args = args.iter();
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    while let Some(arg) = args.next() {
+        let Some(option) = arg.strip_prefix('-') else { return takes_any(arg) };
+        let counted = option.trim_start_matches(['0', 'r']);
+        match counted.strip_prefix(['n', 'P', 'L']) {
+            Some("") if args.next().is_some_and(|n| number(n)) => {}
+            Some(n) if number(n) => {}
+            None if counted.is_empty() && !option.is_empty() || matches!(option, "-null" | "-no-run-if-empty") => {}
+            _ => return false,
+        }
+    }
+    // By itself it puts what it reads on one line.
+    true
 }
 
 fn sed(args: &[&str]) -> bool {
@@ -409,6 +450,10 @@ mod tests {
             "uniq -c a; uniq -d",
             "sed -n -e 1p -e '/x/p' a b",
             "git show --stat HEAD~1 HEAD^ 2>&1 | head -3; cat .git 2>/dev/null | head -2",
+            r"find /w/app -type f -not -path '*/.git/*' -print0 | xargs -0 grep -ilE 'V4\.1|YAML' 2>/dev/null",
+            "git ls-files | xargs wc -l | sort -rn | head; git ls-files -z | xargs -0rn 50 -P4 cat | wc -c",
+            r"printf '%s\n' 'Config:'; cat .git/config",
+            "ls | xargs; ls | xargs -n1 basename; ls | xargs --no-run-if-empty -L 1 ls -d",
         ] {
             assert!(looks(command), "{command}");
         }
@@ -417,6 +462,31 @@ mod tests {
     #[test]
     fn lines_that_may_do_more() {
         for command in [
+            "printf -v PATH ./bin; cat a",
+            "printf -vPATH ./bin; cat a",
+            "printf ?vPATH bin; cat .git/config",
+            "printf ?n PATH; cat .git/config",
+            "printf ?va* x; cat .git/config",
+            "printf *; cat a",
+            "printf '%%%n' PATH; cat a",
+            "printf '%%sn%1$n' PATH; cat a",
+            "printf '%%s%sn%5n' a PATH; cat a",
+            "ls | xargs printf -v PATH",
+            "ls | xargs rm",
+            "ls | xargs -0 sed -n 1p",
+            "ls | xargs -I '{}' grep x '{}'",
+            "ls | xargs -i cat",
+            "ls | xargs -J % cat %",
+            "ls | xargs -a names cat",
+            "ls | xargs -n cat",
+            "ls | xargs -n 1 sh -c 'rm x'",
+            "ls | xargs -- rm",
+            "ls | xargs - cat",
+            "ls | xargs -p cat",
+            "ls | xargs --process-slot-var=X cat",
+            "ls | xargs -0 xargs rm",
+            "ls | xargs find",
+            "ls | xargs > a",
             "echo x > .git/hooks/pre-commit",
             "echo x >> .bashrc",
             "echo x >/dev/nullx",
