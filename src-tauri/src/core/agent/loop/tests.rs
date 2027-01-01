@@ -4300,7 +4300,7 @@ async fn turn_cycle_at_the_cap_asks_for_a_closing_answer_when_enabled() {
 /// request.
 #[tokio::test]
 async fn turn_cycle_at_the_cap_keeps_the_error_when_off_or_for_a_child() {
-    for (enabled, is_child) in [(false, false), (true, true)] {
+    for (enabled, is_child) in [(false, false), (false, true), (true, true)] {
         let (tx, _rx) = mpsc::unbounded_channel();
         let call = |n: u32| {
             let mut c = tool_call_completion();
@@ -4333,7 +4333,17 @@ async fn turn_cycle_at_the_cap_keeps_the_error_when_off_or_for_a_child() {
         .await
         .expect_err("the cap stays an error");
         assert_eq!(err.kind(), ErrorKind::BudgetExhausted, "{}", err.message());
-        assert_eq!(model.requests.lock().unwrap().len(), 2, "no closing request");
+        let requests = model.requests.lock().unwrap();
+        if !enabled {
+            assert_eq!(requests.len(), 2, "no closing request");
+            continue;
+        }
+        // A child is asked for its report all the same: its parent reads that with
+        // the error, and knew nothing of up to sixty turns of work without it.
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[2]["tool_choice"], "none");
+        let note = crate::core::agent::turn_limit::REPORT_NOTE;
+        assert!(requests[2]["messages"].as_array().unwrap().last().unwrap().to_string().contains(note));
     }
 }
 

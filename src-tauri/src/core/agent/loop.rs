@@ -6695,9 +6695,11 @@ Nobody is available to give guidance, so stop calling tools that are being refus
     // withheld, so the run ends with an account of itself. If that request
     // fails the run ends with the turn-limit error as before. Not past the
     // money ceiling: that one is never crossed for another request.
-    if crate::core::agent::turn_limit::enabled(json_body) && !budget.over_cost_ceiling() {
+    let reports = crate::core::agent::turn_limit::reports(json_body);
+    if (reports || crate::core::agent::turn_limit::enabled(json_body)) && !budget.over_cost_ceiling() {
         use crate::core::agent::turn_limit as tl;
-        crate::core::agent::reminder::attach(&mut conversation_messages, tl::OUT_OF_TURNS_NOTE);
+        let note = if reports { tl::REPORT_NOTE } else { tl::OUT_OF_TURNS_NOTE };
+        crate::core::agent::reminder::attach(&mut conversation_messages, note);
         let request = tl::without_tool_use(build_completion_request(
             model_id,
             &conversation_messages,
@@ -6718,7 +6720,11 @@ Nobody is available to give guidance, so stop calling tools that are being refus
                 let _ = events.send(StreamEvent::MessagesUpdated {
                     messages: conversation_messages.clone(),
                 });
-                return Ok(tl::as_final_answer(completion));
+                // A child's parent has read it from the stream, and learns from the
+                // error below that the work is not done.
+                if !reports {
+                    return Ok(tl::as_final_answer(completion));
+                }
             }
             Err(e) if e.is_cancellation() => return Err(e),
             Err(e) => log::warn!("agent: the closing answer at the turn limit failed: {e}"),

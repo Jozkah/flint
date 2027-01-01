@@ -10,10 +10,11 @@
 //! `budget_exceeded`: the run was stopped by a limit, not failed, and the
 //! answer may describe unfinished work.
 //!
-//! Subagent children never get it: their parent turns the turn-limit error
-//! into a status of its own, so a child keeps today's error whatever the
-//! project says. On by default; a project that sets it off makes nothing here
-//! touch the run.
+//! A subagent is asked for the same, in words of its own, and still ends in the
+//! turn-limit error, which its parent turns into a status: what it says on the
+//! closing request reaches the parent with that, as its last output. Without it a
+//! child that had only called tools came back empty after all of its turns. On by
+//! default; a project that sets it off makes nothing here touch the run.
 //!
 //! The tools stay in the closing request with `tool_choice: "none"` rather
 //! than being dropped, because some providers refuse a history that holds
@@ -38,13 +39,21 @@ pub(crate) const OUT_OF_TURNS_NOTE: &str =
 pub(crate) const OUT_OF_BUDGET_NOTE: &str =
     "You are out of budget for this run. Say what you did, what is unfinished and what to do next.";
 
-/// Set or clear the body key for this run: only a top-level run whose project
-/// enabled it gets the closing answer. A child's key is always cleared, so it
-/// cannot inherit one from a body it was built from.
+/// What a subagent is told there. All the parent will ever know of its work.
+pub(crate) const REPORT_NOTE: &str =
+    "You are out of turns. Report now, without calling a tool: all you have found or changed so far, with file paths, names and values, then what is unfinished.";
+
+/// The value of the key in a subagent's body.
+const FOR_THE_PARENT: &str = "report";
+
+/// Set or clear the body key for this run, where the project enabled it: a closing
+/// answer for a top-level run, a report for a child. Always set anew, so a child
+/// cannot inherit its parent's from a body it was built from.
 pub(crate) fn annotate(body: &mut Value, enabled: bool, is_child: bool) {
     let Some(obj) = body.as_object_mut() else { return };
-    if enabled && !is_child {
-        obj.insert(BODY_FINAL_ANSWER_ON_LIMIT.to_string(), Value::Bool(true));
+    if enabled {
+        let value = if is_child { FOR_THE_PARENT.into() } else { Value::Bool(true) };
+        obj.insert(BODY_FINAL_ANSWER_ON_LIMIT.to_string(), value);
     } else {
         obj.remove(BODY_FINAL_ANSWER_ON_LIMIT);
     }
@@ -53,6 +62,11 @@ pub(crate) fn annotate(body: &mut Value, enabled: bool, is_child: bool) {
 /// Whether this run asked for a closing answer at the turn limit.
 pub(crate) fn enabled(body: &Value) -> bool {
     body.get(BODY_FINAL_ANSWER_ON_LIMIT).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Whether this run is a subagent's that reports at the turn limit.
+pub(crate) fn reports(body: &Value) -> bool {
+    body.get(BODY_FINAL_ANSWER_ON_LIMIT).and_then(Value::as_str) == Some(FOR_THE_PARENT)
 }
 
 /// The closing request: the ordinary request with tool use switched off.
@@ -85,17 +99,19 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn only_an_enabled_top_level_run_is_annotated() {
+    fn an_enabled_run_closes_with_an_answer_and_a_child_with_a_report() {
         let mut body = json!({ "model": "m" });
         annotate(&mut body, false, false);
         assert_eq!(body, json!({ "model": "m" }), "off leaves the body as it was");
         annotate(&mut body, true, true);
-        assert!(!enabled(&body), "a child never gets it");
+        assert_eq!((enabled(&body), reports(&body)), (false, true), "a child reports");
         annotate(&mut body, true, false);
-        assert!(enabled(&body));
-        // A child built from a top-level body loses the key.
+        assert_eq!((enabled(&body), reports(&body)), (true, false));
+        // A child built from a top-level body does not go on with its key.
         annotate(&mut body, true, true);
         assert!(!enabled(&body));
+        annotate(&mut body, false, true);
+        assert_eq!((enabled(&body), reports(&body)), (false, false));
     }
 
     #[test]
