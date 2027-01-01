@@ -86,6 +86,11 @@ pub const NOT_CONFIGURED: &str = "semantic search needs an embedding model, and 
 /// Answers a provider name with its base URL and key.
 pub type ProviderLookup = dyn Fn(&str) -> Option<(Option<String>, Option<String>)>;
 
+/// The model the user has named, if any.
+fn model_named(env: &dyn Fn(&str) -> Option<String>, setting: Option<String>) -> Option<String> {
+    [env(MODEL_ENV), setting].into_iter().flatten().map(|v| v.trim().to_string()).find(|v| !v.is_empty())
+}
+
 /// Resolve the embedding model from what the user named. `provider` answers a
 /// provider name with its base URL and key.
 pub fn resolve(
@@ -94,9 +99,7 @@ pub fn resolve(
     provider: &ProviderLookup,
 ) -> Result<Embedder, HarnessError> {
     let get = |name: &str| env(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
-    let named = get(MODEL_ENV)
-        .or_else(|| setting.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
-        .ok_or_else(|| refuse(ErrorKind::ToolUnavailable, NOT_CONFIGURED))?;
+    let named = model_named(env, setting).ok_or_else(|| refuse(ErrorKind::ToolUnavailable, NOT_CONFIGURED))?;
     let (provider_name, model) = named
         .split_once('/')
         .filter(|(p, m)| !p.is_empty() && !m.is_empty())
@@ -132,6 +135,12 @@ pub fn resolve(
         format!("{}/embeddings", base.trim_end_matches('/'))
     };
     Ok(Embedder { id: named.clone(), model: model.to_string(), url, key: key.filter(|k| !k.trim().is_empty()) })
+}
+
+/// Whether the user has named an embedding model at all. Without one the search can
+/// only say so; one that is named wrongly is for [`configured`] to explain.
+pub fn is_named() -> bool {
+    model_named(&|name| std::env::var(name).ok(), user_setting()).is_some()
 }
 
 /// The embedding model for this process, from the user's settings.
@@ -817,6 +826,16 @@ mod tests {
         std::fs::write(root.join("rank.py"), "def top(items):\n    return sorted(items)\n").unwrap();
         std::fs::write(root.join(".env"), "API_TOKEN=sk-live-should-never-leave-this-machine\n").unwrap();
         (base, root, data)
+    }
+
+    #[test]
+    fn a_model_is_named_by_the_variable_or_else_the_setting() {
+        let env = |value: &'static str| move |name: &str| (name == MODEL_ENV && !value.is_empty()).then(|| value.to_string());
+        let named = |variable: &'static str, setting: Option<&str>| model_named(&env(variable), setting.map(str::to_string));
+        assert_eq!(named("", None), None);
+        assert_eq!(named(" ", Some("  ")), None);
+        assert_eq!(named("", Some(" local/embed ")).as_deref(), Some("local/embed"));
+        assert_eq!(named("a/b", Some("c/d")).as_deref(), Some("a/b"));
     }
 
     #[test]
