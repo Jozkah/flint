@@ -724,6 +724,8 @@ impl CompositeToolInvoker {
                 let outcome = outcomes.into_iter().next().ok_or_else(|| "no result".to_string())?;
                 if outcome.refusal.is_some() || tool_outcome_failed(&name, &outcome.content) {
                     Err(outcome.content)
+                } else if matches!(name.as_str(), "find" | "grep" | "ls") {
+                    Ok(tauri_plugin_agent_tools::tools::handlers::without_count(&outcome.content).to_string())
                 } else {
                     Ok(outcome.content)
                 }
