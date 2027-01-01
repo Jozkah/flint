@@ -790,12 +790,12 @@ fn refill_guard_opens_after_repeated_ineffective_compaction() {
         max_consecutive_failures: 2,
         ..RefillLimits::default()
     });
-    assert_eq!(guard.decide(), CompactionDecision::Proceed);
+    assert_eq!(guard.decide(false), CompactionDecision::Proceed);
     guard.record_failure();
-    assert_eq!(guard.decide(), CompactionDecision::Proceed);
+    assert_eq!(guard.decide(false), CompactionDecision::Proceed);
     guard.record_failure();
     assert!(
-        matches!(guard.decide(), CompactionDecision::Blocked(_)),
+        matches!(guard.decide(false), CompactionDecision::Blocked(_)),
         "the breaker opens after the configured failures"
     );
 }

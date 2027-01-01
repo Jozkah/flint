@@ -53,11 +53,14 @@ conversation event (the reactive path already publishes `MessagesUpdated`).
 ## 4. Rapid-refill circuit breaker — `RefillGuard`
 
 Tracks consecutive failures, consecutive rapid refills after success, whether a
-compaction already ran in this chain, and turns since the last one. Opens (and
-stays open for the run) after `max_consecutive_failures` failures or
+compaction already ran in this chain, and turns since the last one. Only passes
+that ask a model for a summary count; condensing old results in place does not.
+Opens (and stays open for the run) after `max_consecutive_failures` failures or
 `max_rapid_refills` rapid/ineffective compactions, so the loop never compacts
-repeatedly without freeing at least `min_tokens_freed`. `decide()` returns
-`Proceed` or `Blocked(reason)` with a structured, log-safe reason. No conversation
+repeatedly without freeing at least `min_tokens_freed`. A request that is longer
+than the window is compacted all the same, unless the breaker opened because
+compactions failed: otherwise nothing would keep a run to its window once it is
+open. `decide()` returns `Proceed` or `Blocked(reason)` with a structured, log-safe reason. No conversation
 content or secrets are logged — only counts and state.
 
 ## Integration points (loop)
