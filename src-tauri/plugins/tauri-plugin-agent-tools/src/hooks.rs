@@ -529,22 +529,41 @@ pub fn load(project_root: &Path) -> Result<Vec<Hook>, HookError> {
     load_with(project_root, crate::folder_trust::is_trusted(project_root))
 }
 
-/// The `pre-tool` hooks that hold for a call made in `checkout`, a checkout of
-/// `project`, and the folder they start in.
+/// The hooks that hold for a call made in `checkout`, a checkout of `project`, each
+/// lot with the folder it starts in. For `pre-tool` hooks.
 ///
-/// A `hooks.toml` that is the same in both came along with the checkout, and its
-/// scripts with it: it runs there, like every other event's hooks. One that is not
-/// committed, or was changed since, stays behind. Its `pre-tool` hooks then run from
-/// the project, where their scripts are. Without that a check the user has set up is
-/// passed by handing the call to a subagent, which gets a checkout of its own.
-pub fn load_for<'a>(checkout: &'a Path, project: &'a Path) -> Result<(Vec<Hook>, &'a Path), HookError> {
-    let file = |root: &Path| std::fs::read(config_path(root));
-    let from = match file(project) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => checkout,
-        Ok(text) if file(checkout).is_ok_and(|own| own == text) => checkout,
-        _ => project,
+/// What is committed came along with the checkout, and its scripts with it: it runs
+/// there and looks at the work that is done there. A hook that is not committed, or was
+/// changed since, stays behind. It runs from the project, where its script is. Without
+/// that a check the user has set up is passed by handing the call to a subagent, which
+/// gets a checkout of its own.
+pub fn load_for<'a>(checkout: &'a Path, project: &'a Path) -> Result<Vec<(Vec<Hook>, &'a Path)>, HookError> {
+    load_for_with(checkout, project, crate::folder_trust::is_trusted)
+}
+
+/// [`load_for`] with the trust decision made by the caller, as in [`load_with`].
+fn load_for_with<'a>(
+    checkout: &'a Path,
+    project: &'a Path,
+    trusted: impl Fn(&Path) -> bool,
+) -> Result<Vec<(Vec<Hook>, &'a Path)>, HookError> {
+    let mut of_project = load_with(project, trusted(project))?;
+    if checkout == project {
+        return Ok(vec![(of_project, project)]);
+    }
+    let own = if trusted(checkout) {
+        load_with(checkout, true)?
+    } else if of_project.is_empty() {
+        Vec::new()
+    } else {
+        // Nobody has trusted the checkout by itself, but what is in the project's
+        // file as well is trusted there.
+        let mut own = load_with(checkout, true)?;
+        own.retain(|hook| of_project.contains(hook));
+        own
     };
-    load(from).map(|hooks| (hooks, from))
+    of_project.retain(|hook| !own.contains(hook));
+    Ok(vec![(of_project, project), (own, checkout)])
 }
 
 /// The note a run shows when a project's hooks are off because its folder is
@@ -1014,6 +1033,14 @@ fn merge_updated_input(earlier: Option<serde_json::Value>, later: serde_json::Va
             serde_json::Value::Object(a)
         }
         (_, later) => later,
+    }
+}
+
+/// [`merge_updated_input`] where the later hooks may have left the call as it is.
+pub(crate) fn merged(earlier: Option<serde_json::Value>, later: Option<serde_json::Value>) -> Option<serde_json::Value> {
+    match later {
+        Some(later) => Some(merge_updated_input(earlier, later)),
+        None => earlier,
     }
 }
 
@@ -2655,6 +2682,43 @@ timeout_secs = 1
             assert_eq!(decision.runs.len(), 1);
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What came along with the checkout runs there, however its lines end: a check
+    /// that looks at the work is not run on the project instead. The rest of the
+    /// project's hooks runs from the project.
+    #[test]
+    fn a_hook_runs_where_its_script_and_the_work_are() {
+        let (project, checkout) = (dir("for-project"), dir("for-checkout"));
+        let hook = |command: &str| format!("[[hook]]\nevent = \"pre-tool\"\ncommand = \"{command}\"\non_failure = \"block\"\n");
+        let lots = |trusted: &dyn Fn(&Path) -> bool| {
+            let lots = load_for_with(&checkout, &project, trusted).unwrap();
+            assert_eq!((lots[0].1, lots[1].1), (project.as_path(), checkout.as_path()));
+            let commands = |n: usize| lots[n].0.iter().map(|h| h.command.clone()).collect::<Vec<_>>().join(" ");
+            (commands(0), commands(1))
+        };
+        let want = |project: &str, checkout: &str| (project.to_string(), checkout.to_string());
+        let all = |_: &Path| true;
+
+        write_config(&project, &hook("test"));
+        std::fs::remove_file(config_path(&checkout)).ok();
+        assert_eq!(lots(&all), want("test", ""), "not committed");
+        write_config(&checkout, &hook("test").replace('\n', "\r\n"));
+        assert_eq!(lots(&all), want("", "test"), "the same, but for how its lines end");
+        write_config(&project, &(hook("test") + &hook("new")));
+        assert_eq!(lots(&all), want("new", "test"), "one added since");
+
+        // A checkout nobody has trusted has what the trusted project has as well.
+        write_config(&checkout, &(hook("test") + &hook("unseen")));
+        assert_eq!(lots(&|root| root == project), want("new", "test"));
+        assert_eq!(lots(&|_| false), want("", ""));
+        assert_eq!(lots(&|root| root == checkout), want("", "test unseen"));
+        // Nor does what only the checkout has hold where the project has no hooks.
+        std::fs::remove_file(config_path(&project)).unwrap();
+        assert_eq!(lots(&|root| root == project), want("", ""));
+        for root in [&project, &checkout] {
+            let _ = std::fs::remove_dir_all(root);
+        }
     }
 
     /// A confined hook that runs from the project sees the checkout the call is made

@@ -15,12 +15,15 @@ file-writing tool and to `bash`. A `hooks.toml` that is a symlink resolving
 outside the project is not read. A project without the file has no hooks.
 
 A run in a checkout of the project (`flint --worktree`, or a subagent) is held to
-the same file. When the checkout has the same `hooks.toml`, because it is
-committed, the hooks run in the checkout. When it is not committed, or was
-changed since, the project's `pre-tool` hooks run from the project folder, where
-their scripts are; `FLINT_CHECKOUT`, and `cwd` in the JSON on stdin, name the
-folder the call is made in. The other events fire only for hooks the checkout
-has itself.
+the `pre-tool` hooks of the project too. A hook that is committed came along with
+the checkout and runs there. One that is not committed, or was changed since, runs
+from the project folder, where its script is; `FLINT_CHECKOUT`, and `cwd` in the
+JSON on stdin, name the folder the call is made in. The other events fire only for
+hooks the checkout has itself.
+
+Commit a hook together with its script. A checkout has the script as it was
+committed, or none; with `on_failure = "block"` a script that is missing refuses
+the call, with `warn` the call goes on.
 
 ## Format
 

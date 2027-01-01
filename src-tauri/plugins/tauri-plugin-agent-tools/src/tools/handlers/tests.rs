@@ -850,7 +850,7 @@ async fn a_checkout_is_held_to_the_checks_of_its_project() {
     let pre = super::run_pre_tool_hooks(tool, &args, &ctx, &project).await;
     assert!(refused(&pre).contains("exited with 3"), "{pre:?}");
 
-    // Changed since it was committed: the project's own is the one that holds.
+    // Changed since it was committed: what the project has now holds as well.
     write_hooks(&checkout, &hook("pre-tool", "exit 0", "block"));
     let pre = super::run_pre_tool_hooks(tool, &args, &ctx, &project).await;
     assert!(refused(&pre).contains("exited with 3"), "{pre:?}");

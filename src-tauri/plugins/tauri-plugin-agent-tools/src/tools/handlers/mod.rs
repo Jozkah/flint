@@ -210,8 +210,8 @@ pub async fn run_pre_tool_hooks(
     ctx: &ToolContext<'_>,
     project: &Path,
 ) -> PreToolHooks {
-    let (hooks, project_root) = match crate::hooks::load_for(ctx.project_root, project) {
-        Ok(hooks) => hooks,
+    let lots = match crate::hooks::load_for(ctx.project_root, project) {
+        Ok(lots) => lots,
         Err(error) => {
             let harness: crate::harness_error::HarnessError = (&error).into();
             return PreToolHooks {
@@ -224,57 +224,57 @@ pub async fn run_pre_tool_hooks(
             };
         }
     };
-    let checkout = (project_root != ctx.project_root).then_some(ctx.project_root);
-    if hooks.is_empty() {
+    let mut decided = PreToolHooks::default();
+    if lots.iter().all(|(hooks, _)| hooks.is_empty()) && !crate::hooks::config_path(ctx.project_root).is_file() {
         // The handler says it for hooks of the folder the call is made in.
         let run = ctx.session_id.or(ctx.run_id).unwrap_or("-");
-        let off = checkout
-            .and_then(|_| crate::hooks::untrusted_note(project_root))
-            .filter(|_| crate::folder_trust::first_notice(run, project_root));
-        return PreToolHooks { warnings: off.into_iter().collect(), ..Default::default() };
+        let off = crate::hooks::untrusted_note(project).filter(|_| crate::folder_trust::first_notice(run, project));
+        decided.warnings.extend(off);
     }
-    let hook_ctx = crate::hooks::Context {
-        project_root,
-        checkout,
-        allow_network: ctx.allow_network,
-        home_readonly: ctx.home_readonly,
-        sandbox: ctx.sandbox,
-        mask_root: ctx.mask_root,
-        cancel: ctx.cancel.clone(),
-    };
-    let hook_input = crate::hooks::HookInput {
-        tool_name: tool.name.to_string(),
-        tool_input: args.clone(),
-        tool_response: None,
-        session_id: ctx.session_id.map(str::to_string),
-        run_id: ctx.run_id.map(str::to_string),
-        last_assistant_message: None,
-    };
-    let before = crate::hooks::run_with_input(
-        &hooks,
-        crate::hooks::Event::PreTool,
-        Some(tool.name),
-        &hook_ctx,
-        &hook_input,
-    )
-    .await;
-    if let Some(blocked) = before.blocked {
-        let harness: crate::harness_error::HarnessError = (&blocked).into();
-        return PreToolHooks {
-            refusal: Some(format!(
-                "ERROR [{}]: a pre-tool hook refused this call: {}",
-                harness.kind().tag(),
-                blocked.message
-            )),
-            ..Default::default()
+    for (hooks, project_root) in lots.iter().filter(|(hooks, _)| !hooks.is_empty()) {
+        let hook_ctx = crate::hooks::Context {
+            project_root,
+            checkout: (*project_root != ctx.project_root).then_some(ctx.project_root),
+            allow_network: ctx.allow_network,
+            home_readonly: ctx.home_readonly,
+            sandbox: ctx.sandbox,
+            mask_root: ctx.mask_root,
+            cancel: ctx.cancel.clone(),
         };
+        let hook_input = crate::hooks::HookInput {
+            tool_name: tool.name.to_string(),
+            // As the hooks before these rewrote it.
+            tool_input: decided.updated_input.as_ref().unwrap_or(args).clone(),
+            tool_response: None,
+            session_id: ctx.session_id.map(str::to_string),
+            run_id: ctx.run_id.map(str::to_string),
+            last_assistant_message: None,
+        };
+        let before = crate::hooks::run_with_input(
+            hooks,
+            crate::hooks::Event::PreTool,
+            Some(tool.name),
+            &hook_ctx,
+            &hook_input,
+        )
+        .await;
+        if let Some(blocked) = before.blocked {
+            let harness: crate::harness_error::HarnessError = (&blocked).into();
+            return PreToolHooks {
+                refusal: Some(format!(
+                    "ERROR [{}]: a pre-tool hook refused this call: {}",
+                    harness.kind().tag(),
+                    blocked.message
+                )),
+                ..Default::default()
+            };
+        }
+        decided.ask = decided.ask.or(before.ask);
+        decided.updated_input = crate::hooks::merged(decided.updated_input, before.updated_input);
+        let said = before.warnings.iter().map(|w| format!("[pre-tool hook] {}: {}", w.line_tag(), w.message));
+        decided.warnings.extend(said);
     }
-    PreToolHooks {
-        refusal: None,
-        ask: before.ask,
-        updated_input: before.updated_input,
-        warnings: before.warnings.iter().map(|w| format!("[pre-tool hook] {}: {}", w.line_tag(), w.message)).collect(),
-    }
+    decided
 }
 
 /// Runs the call of a tool so that a crash ends this one call. Left alone it

@@ -156,9 +156,10 @@ pub(crate) struct OrchestrationArgs {
     /// The project whose settings hold for this run, where that is not
     /// `project_root`: a run in a worktree of its own. Its checkout has the
     /// `agent.toml` of the last commit or none, and a run there went without the
-    /// sandbox, network and domain rules the user had set. Only `agent.toml` and
-    /// `compaction.json` are read from here; no tool is given the path. Hooks,
-    /// skills and memory are those of the checkout. See [`Self::settings_root`].
+    /// sandbox, network and domain rules the user had set. `agent.toml`,
+    /// `compaction.json` and the `pre-tool` hooks are read from here (see
+    /// `hooks::load_for`); no tool is given the path. The other hooks, skills and
+    /// memory are those of the checkout. See [`Self::settings_root`].
     pub settings_from: Option<std::path::PathBuf>,
     pub permission_requests: PermissionRegistry,
     /// Tools a host process registered for this run, and the registry their
