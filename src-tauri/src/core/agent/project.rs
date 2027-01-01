@@ -974,6 +974,17 @@ pub fn project_compaction_policy(
     Ok(policy)
 }
 
+/// `effort` and `thinking_budget` as they hold in `project_root`: its own, else the
+/// user's from `~/.jan/config.toml`.
+#[cfg(feature = "cli")]
+pub(crate) fn thinking_settings(project_root: Option<&Path>) -> (Option<String>, Option<u64>) {
+    let (effort, budget) = crate::core::agent::global_config::thinking_settings();
+    match project_root.and_then(|root| load_agent_config(root).ok()) {
+        Some(cfg) => (cfg.agent.effort.or(effort), cfg.agent.thinking_budget.or(budget)),
+        None => (effort, budget),
+    }
+}
+
 /// Load + parse agent.toml. Err if missing or malformed (path included in message).
 pub(crate) fn load_agent_config(project_root: &Path) -> Result<AgentToml, String> {
     let path = agent_toml_path(project_root);
