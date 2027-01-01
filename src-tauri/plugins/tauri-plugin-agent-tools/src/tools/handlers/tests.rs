@@ -818,7 +818,7 @@ tools = [\"write\"]
     let tool = lookup("write").unwrap();
     let store = crate::workspace::project_store(&root);
     let ctx = ToolContext::new(&root, &store, &[]);
-    let pre = super::run_pre_tool_hooks(tool, &args, &ctx).await;
+    let pre = super::run_pre_tool_hooks(tool, &args, &ctx, &root).await;
     assert_eq!(pre.ask.as_deref(), Some("check it"));
     assert!(pre.refusal.is_none() && pre.updated_input.is_none());
     // And a handler told they already ran does not run them a second time.
@@ -827,6 +827,71 @@ tools = [\"write\"]
     assert!(!ran.starts_with("ERROR"), "{ran}");
     assert!(root.join("new.txt").exists());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A subagent gets a checkout, and a `hooks.toml` that is not committed is not in
+/// it. The check holds there all the same, and starts where its script is.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_checkout_is_held_to_the_checks_of_its_project() {
+    let (project, checkout) = (unique_root(), unique_root().join("checkout"));
+    std::fs::create_dir_all(&checkout).unwrap();
+    std::fs::write(project.join("the-script"), "").unwrap();
+    let hook = |event: &str, command: &str, policy: &str| {
+        format!("[[hook]]\nevent = \"{event}\"\ncommand = \"{command}\"\non_failure = \"{policy}\"\ntools = [\"write\"]\n")
+    };
+    write_hooks(&project, &hook("pre-tool", "ls the-script && exit 3", "block"));
+    let (tool, args) = (lookup("write").unwrap(), json!({ "path": "new.txt", "content": "hello" }));
+    let store = crate::workspace::project_store(&checkout);
+    let mut ctx = ToolContext::new(&checkout, &store, &[]);
+    ctx.sandbox = false;
+    let refused = |pre: &super::PreToolHooks| pre.refusal.clone().unwrap_or_default();
+
+    let pre = super::run_pre_tool_hooks(tool, &args, &ctx, &project).await;
+    assert!(refused(&pre).contains("exited with 3"), "{pre:?}");
+
+    // Changed since it was committed: the project's own is the one that holds.
+    write_hooks(&checkout, &hook("pre-tool", "exit 0", "block"));
+    let pre = super::run_pre_tool_hooks(tool, &args, &ctx, &project).await;
+    assert!(refused(&pre).contains("exited with 3"), "{pre:?}");
+
+    // The same in both: it runs in the checkout, where that script is missing.
+    write_hooks(&checkout, &hook("pre-tool", "ls the-script && exit 3", "block"));
+    let pre = super::run_pre_tool_hooks(tool, &args, &ctx, &project).await;
+    assert!(!refused(&pre).is_empty() && !refused(&pre).contains("exited with 3"), "{pre:?}");
+
+    // One that cannot be read refuses the call there too.
+    write_hooks(&project, "not a hooks file [");
+    let pre = super::run_pre_tool_hooks(tool, &args, &ctx, &project).await;
+    assert!(refused(&pre).contains("could not be read"), "{pre:?}");
+
+    // A project without hooks leaves the checkout's own alone.
+    std::fs::remove_file(crate::hooks::config_path(&project)).unwrap();
+    write_hooks(&checkout, &hook("pre-tool", "exit 4", "block"));
+    let pre = super::run_pre_tool_hooks(tool, &args, &ctx, &project).await;
+    assert!(refused(&pre).contains("exited with 4"), "{pre:?}");
+    let _ = std::fs::remove_dir_all(&project);
+    let _ = std::fs::remove_dir_all(checkout.parent().unwrap());
+}
+
+/// The path in a call means a file of the checkout, so the hook is told which one.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hook_of_the_project_is_told_where_the_checkout_is() {
+    let (project, checkout) = (unique_root(), unique_root());
+    write_hooks(
+        &project,
+        "[[hook]]\nevent = \"pre-tool\"\ncommand = \"cat; echo; echo $FLINT_CHECKOUT; echo $FLINT_PROJECT_ROOT; pwd; exit 3\"\non_failure = \"block\"\nstdin_json = true\n",
+    );
+    let store = crate::workspace::project_store(&checkout);
+    let mut ctx = ToolContext::new(&checkout, &store, &[]);
+    ctx.sandbox = false;
+    let pre = super::run_pre_tool_hooks(lookup("read").unwrap(), &json!({ "path": "a.txt" }), &ctx, &project).await;
+    let said = pre.refusal.unwrap();
+    let (project, checkout) = (project.to_string_lossy().into_owned(), checkout.to_string_lossy().into_owned());
+    assert!(said.contains(&format!("\"cwd\":\"{checkout}\"")), "{said}");
+    let lines: Vec<&str> = said.lines().rev().take(3).collect();
+    assert!(lines[0].ends_with(&project) && lines[1] == project && lines[2] == checkout, "{said}");
 }
 
 #[tokio::test]

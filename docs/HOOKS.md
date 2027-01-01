@@ -14,6 +14,14 @@ The model cannot create or edit this file: `.jan` is refused to every
 file-writing tool and to `bash`. A `hooks.toml` that is a symlink resolving
 outside the project is not read. A project without the file has no hooks.
 
+A run in a checkout of the project (`flint --worktree`, or a subagent) is held to
+the same file. When the checkout has the same `hooks.toml`, because it is
+committed, the hooks run in the checkout. When it is not committed, or was
+changed since, the project's `pre-tool` hooks run from the project folder, where
+their scripts are; `FLINT_CHECKOUT`, and `cwd` in the JSON on stdin, name the
+folder the call is made in. The other events fire only for hooks the checkout
+has itself.
+
 ## Format
 
 ```toml
@@ -110,6 +118,8 @@ with the same values):
   hook can tell them apart. Set by the harness, never by a model; any other
   value is reported as `main`. Observe-only like the event itself.
 - `FLINT_PROJECT_ROOT` / `JAN_PROJECT_ROOT`: the project root
+- `FLINT_CHECKOUT`: the checkout the call is made in, when a hook runs from the
+  project for it (see above)
 
 Stdin is empty. The prompt, the tool's arguments and provider keys are never
 passed. Captured output is capped at 4096 characters per hook and scrubbed.

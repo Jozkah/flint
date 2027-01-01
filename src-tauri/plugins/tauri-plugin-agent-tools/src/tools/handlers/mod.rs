@@ -200,15 +200,17 @@ pub struct PreToolHooks {
     pub warnings: Vec<String>,
 }
 
-/// Run the project's `pre-tool` hooks for a call and report what they decided
-/// (see [`ToolContext::pre_tool_hooks_done`] for the other half).
+/// Run the `pre-tool` hooks of `project` for a call and report what they decided
+/// (see [`ToolContext::pre_tool_hooks_done`] for the other half). `project` is the
+/// folder whose settings hold, which is not the one the call is made in when that is
+/// a checkout.
 pub async fn run_pre_tool_hooks(
     tool: &BuiltinTool,
     args: &serde_json::Value,
     ctx: &ToolContext<'_>,
+    project: &Path,
 ) -> PreToolHooks {
-    let project_root = ctx.project_root;
-    let hooks = match crate::hooks::load(project_root) {
+    let (hooks, project_root) = match crate::hooks::load_for(ctx.project_root, project) {
         Ok(hooks) => hooks,
         Err(error) => {
             let harness: crate::harness_error::HarnessError = (&error).into();
@@ -222,11 +224,18 @@ pub async fn run_pre_tool_hooks(
             };
         }
     };
+    let checkout = (project_root != ctx.project_root).then_some(ctx.project_root);
     if hooks.is_empty() {
-        return PreToolHooks::default();
+        // The handler says it for hooks of the folder the call is made in.
+        let run = ctx.session_id.or(ctx.run_id).unwrap_or("-");
+        let off = checkout
+            .and_then(|_| crate::hooks::untrusted_note(project_root))
+            .filter(|_| crate::folder_trust::first_notice(run, project_root));
+        return PreToolHooks { warnings: off.into_iter().collect(), ..Default::default() };
     }
     let hook_ctx = crate::hooks::Context {
         project_root,
+        checkout,
         allow_network: ctx.allow_network,
         home_readonly: ctx.home_readonly,
         sandbox: ctx.sandbox,
@@ -334,6 +343,7 @@ async fn run_builtin(
     // when the run started.
     let hook_ctx = crate::hooks::Context {
         project_root,
+        checkout: None,
         allow_network: ctx.allow_network,
         home_readonly: ctx.home_readonly,
         sandbox: ctx.sandbox,

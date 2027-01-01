@@ -2209,6 +2209,7 @@ impl ToolInvoker for CompositeToolInvoker {
         }
         let ctx = Context {
             project_root: &self.project_root,
+            checkout: None,
             allow_network: self.allow_network,
             home_readonly: self.allow_home_read,
             sandbox: self.sandbox,
@@ -2242,6 +2243,7 @@ impl ToolInvoker for CompositeToolInvoker {
         };
         let ctx = Context {
             project_root: &self.project_root,
+            checkout: None,
             allow_network: self.allow_network,
             home_readonly: self.allow_home_read,
             sandbox: self.sandbox,
