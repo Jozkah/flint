@@ -133,6 +133,17 @@ Rate each as high, medium or low. Report nothing you cannot tie to code you read
     },
 ];
 
+/// When a subagent is worth it, for the system prompt and the tool alike. Told to
+/// delegate whatever is open-ended or fits a role, models handed over what they
+/// were reading themselves, and had their own change reviewed unasked: half of all
+/// thinking, and minutes of waiting, for nothing the user had wanted.
+pub const WHEN_TO_DELEGATE: &str = "Delegate when: the work splits into large independent parts that can run in \
+parallel; the output would be large and you only need the conclusion; a search spans more than you could read \
+yourself; or the user asks for it.\n\
+Do not delegate: what a dozen reads and searches of your own would settle, what you have already looked into, a \
+review of your own change that nobody asked for (run the tests instead), or work another subagent is already \
+doing. A subagent starts from nothing and reads everything again while the user waits.";
+
 /// `name (when to use it)` for every shipped role, `; `-separated, for the
 /// dispatch tool description and the Subagents guide.
 pub fn role_menu() -> String {

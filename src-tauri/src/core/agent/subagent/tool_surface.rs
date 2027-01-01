@@ -103,11 +103,11 @@ pub(super) fn dispatch_description(registry: &SubagentRegistry, max_parallel: u3
     let mut out = format!(
         "Hand a self-contained job to a subagent: a nested agent with its own context and tools. \
 It cannot see this chat, so `description` must be a complete brief: the goal, the files or names involved, and what to report back.\n\
-Delegate when: a search or investigation is open-ended and needs many reads or rounds; the work splits into independent parts that can run in parallel; the output would be large and you only need the conclusion; or a role below fits.\n\
-Do not delegate: a lookup you can do in one or two tool calls, a file or symbol you already know, or work another subagent is already doing.\n\
+{}\n\
 Runs in the BACKGROUND and returns a run_id at once. Several dispatch_subagent calls in one message run concurrently (up to {max_parallel}; extras queue); then call await_subagent for each run_id. \
 The user does not see the subagent's output: read it and tell them what matters.\n\
 Roles: {}.",
+        crate::core::agent::roles::WHEN_TO_DELEGATE,
         crate::core::agent::roles::role_menu()
     );
     if !saved.is_empty() {
