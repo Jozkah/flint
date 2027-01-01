@@ -3,7 +3,6 @@
 //! verbatim out of `mod.rs`.
 
 use super::*;
-use tauri_plugin_agent_tools::tools::handlers::restore_seen;
 
 /// Token-spend ceiling for one agent run when `agent.toml [budget].max_tokens`
 /// is unset and the model's context window is not known (see
@@ -974,7 +973,7 @@ pub(super) fn load_resume_history(
         eprintln!("(skipped {skipped} unreadable message(s) in the resumed session)");
     }
     let history = rebuild_wire_history(&messages);
-    restore_seen(&thread_id, &super::threads::seen_path(agent_dir, &thread_id));
+    super::threads::restore_seen_files(&thread_id, agent_dir, &thread_id, &history);
     Ok(ResumedSession { thread_id, history })
 }
 

@@ -408,6 +408,13 @@ async fn a_conversation_goes_on_with_the_files_it_has_seen() {
         let out = execute_text(lookup("edit").unwrap(), &edit, &ctx(after)).await;
         assert!(out.contains(want), "{name}: {out}");
     }
+    // One of them alone can be forgotten.
+    super::forget_seen_files(after, |path| path.ends_with("read.txt"));
+    for (name, again) in [("read.txt", true), ("written.txt", false)] {
+        let edit = json!({ "path": name, "edits": [{ "old_string": "two", "new_string": "one" }] });
+        let out = execute_text(lookup("edit").unwrap(), &edit, &ctx(after)).await;
+        assert_eq!(out.contains("has not been read in this session"), again, "{name}: {out}");
+    }
     // A broken file is none, and one that is not there is nothing seen.
     std::fs::write(root.join("broken.json"), "{").unwrap();
     super::restore_seen("nobody", &root.join("broken.json"));
