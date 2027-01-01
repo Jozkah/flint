@@ -4661,6 +4661,50 @@ impl HttpModelInvoker {
     }
 }
 
+/// Sends what the user set for thinking along with the requests Flint makes on its
+/// own account: whether a goal is met, whether the work is done, a review, a side
+/// question. Without it a model asked for one line thought for as long as it liked,
+/// whatever the user had set.
+struct SetToThink<'a> {
+    model: &'a dyn ModelInvoker,
+    effort: Option<serde_json::Value>,
+    budget: Option<serde_json::Value>,
+}
+
+impl<'a> SetToThink<'a> {
+    #[cfg(feature = "cli")]
+    fn as_configured(args: &OrchestrationArgs, model: &'a dyn ModelInvoker) -> Self {
+        let (effort, budget) = crate::core::agent::project::thinking_settings(args.settings_root());
+        Self { model, effort: effort.map(Into::into), budget: budget.map(Into::into) }
+    }
+
+    /// As the run whose request is `body`.
+    fn like(body: &serde_json::Value, model: &'a dyn ModelInvoker) -> Self {
+        Self { model, effort: body.get("reasoning_effort").cloned(), budget: body.get("thinking_budget").cloned() }
+    }
+}
+
+#[async_trait]
+impl ModelInvoker for SetToThink<'_> {
+    async fn invoke(
+        &self,
+        request: &serde_json::Value,
+        events: &mpsc::UnboundedSender<StreamEvent>,
+    ) -> Result<serde_json::Value, HarnessError> {
+        let mut request = request.clone();
+        for (key, set) in [("reasoning_effort", &self.effort), ("thinking_budget", &self.budget)] {
+            if let (Some(map), Some(set)) = (request.as_object_mut(), set) {
+                map.entry(key).or_insert_with(|| set.clone());
+            }
+        }
+        self.model.invoke(&request, events).await
+    }
+
+    fn provider(&self) -> Option<&str> {
+        self.model.provider()
+    }
+}
+
 /// Manually compact `messages` for the given model, resolving the upstream from
 /// `args` and reusing the same summarization path as the reactive loop. Used by
 /// the TUI `/compact` command, which holds `OrchestrationArgs` + a model id but
@@ -4681,11 +4725,7 @@ pub(crate) async fn compact_history(
         args.settings_root(),
         None,
     )?;
-    let own = args.settings_root().and_then(|root| crate::core::agent::project::load_agent_config(root).ok());
-    let (effort, budget) = crate::core::agent::global_config::thinking_settings();
-    let (effort, budget) = own.map_or((effort.clone(), budget), |cfg| {
-        (cfg.agent.effort.or(effort), cfg.agent.thinking_budget.or(budget))
-    });
+    let (effort, budget) = crate::core::agent::project::thinking_settings(args.settings_root());
     crate::core::agent::compaction::compact_conversation_with(
         messages,
         model_id,
@@ -4722,6 +4762,7 @@ pub(crate) async fn evaluate_goal(
     claim: Option<&crate::core::agent::goal::GoalClaim>,
 ) -> Result<crate::core::agent::goal::GoalVerdict, HarnessError> {
     let model = HttpModelInvoker::for_helper(args, smol_model_id, "goal", Default::default()).await?;
+    let model = SetToThink::as_configured(args, &model);
     crate::core::agent::goal::evaluate(smol_model_id, condition, messages, claim, &model).await
 }
 
@@ -4738,7 +4779,11 @@ pub(crate) async fn utility_completion(
     request: &serde_json::Value,
 ) -> Result<(serde_json::Value, bool), HarnessError> {
     let model = HttpModelInvoker::for_helper(args, model_id, agent_name, Default::default()).await?;
-    crate::core::agent::compaction::ask_within(&model, request).await
+    // The advisor is asked for the sake of what it thinks.
+    if agent_name == "advisor" {
+        return crate::core::agent::compaction::ask_within(&model, request).await;
+    }
+    crate::core::agent::compaction::ask_within(&SetToThink::as_configured(args, &model), request).await
 }
 
 /// Summary of still-open (pending/in-progress) todos, or `None` when there is
@@ -6041,7 +6086,7 @@ Address it and continue."
                 use crate::core::agent::verification::{verify_counted, CompletionSummary, Verdict};
                 let input = assemble_verification_input(&conversation_messages, &final_text);
                 let (report, verifier_tokens, verifier_usage) =
-                    verify_counted(model_id, &input, model).await;
+                    verify_counted(model_id, &input, &SetToThink::like(json_body, model)).await;
                 // The verifier's request is spend like any other, and a retry
                 // is another full worker turn: neither may carry the run past
                 // its session token ceiling (#131).

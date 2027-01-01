@@ -6338,6 +6338,35 @@ async fn a_huge_builtin_result_is_spilled_to_a_file() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// What the run is set to for thinking goes along with a question Flint asks on its
+/// own account, and does not override what that question says itself.
+#[tokio::test]
+async fn a_question_of_flints_own_is_set_to_think_like_the_run() {
+    struct Echo;
+    #[async_trait]
+    impl ModelInvoker for Echo {
+        async fn invoke(
+            &self,
+            request: &serde_json::Value,
+            _events: &mpsc::UnboundedSender<StreamEvent>,
+        ) -> Result<serde_json::Value, HarnessError> {
+            Ok(request.clone())
+        }
+    }
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let run = serde_json::json!({ "model": "m", "reasoning_effort": "low", "thinking_budget": 2000 });
+    let ask = |run: serde_json::Value, request: serde_json::Value| {
+        let tx = tx.clone();
+        async move { SetToThink::like(&run, &Echo).invoke(&request, &tx).await.unwrap() }
+    };
+    let sent = ask(run.clone(), serde_json::json!({ "model": "judge" })).await;
+    assert_eq!(sent, serde_json::json!({ "model": "judge", "reasoning_effort": "low", "thinking_budget": 2000 }));
+    let sent = ask(run, serde_json::json!({ "reasoning_effort": "high" })).await;
+    assert_eq!(sent["reasoning_effort"], "high");
+    let plain = serde_json::json!({ "model": "judge" });
+    assert_eq!(ask(serde_json::json!({}), plain.clone()).await, plain);
+}
+
 /// A `pre-tool` hook that asks becomes a prompt where the gate would have
 /// let the call run; the person's answer decides, and a hook never answers for
 /// them.
