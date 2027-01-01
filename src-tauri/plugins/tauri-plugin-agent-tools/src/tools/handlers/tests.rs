@@ -408,11 +408,17 @@ async fn a_conversation_goes_on_with_the_files_it_has_seen() {
         let out = execute_text(lookup("edit").unwrap(), &edit, &ctx(after)).await;
         assert!(out.contains(want), "{name}: {out}");
     }
-    // One that has seen nothing leaves what is written down, and a broken file is none.
-    super::save_seen("nobody", &seen).unwrap();
-    assert!(std::fs::read_to_string(&seen).unwrap().contains("read.txt"));
-    std::fs::write(&seen, "{").unwrap();
-    super::restore_seen("nobody", &seen);
+    // A broken file is none, and one that is not there is nothing seen.
+    std::fs::write(root.join("broken.json"), "{").unwrap();
+    super::restore_seen("nobody", &root.join("broken.json"));
+    super::save_seen("nobody", &root.join("broken.json")).unwrap();
+    assert!(!root.join("broken.json").exists());
+    // Another conversation in the same process has seen nothing of this.
+    super::forget_seen(after);
+    let out = execute_text(lookup("write").unwrap(), &json!({ "path": "read.txt", "content": "new" }), &ctx(after)).await;
+    assert!(out.contains("has not been read in this session"), "{out}");
+    super::save_seen(after, &seen).unwrap();
+    assert!(!seen.exists(), "nothing is left of it for a later process either");
     let _ = std::fs::remove_dir_all(&root);
 }
 

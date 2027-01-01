@@ -4148,6 +4148,7 @@ pub(super) fn rewind_to(app: &mut App, target: usize, restore_workspace: bool) {
     .0;
 
     std::sync::Arc::make_mut(&mut app.history).truncate(cut);
+    app.forget_seen_files();
     // The rewound-away turns are exactly what the provider's last `prompt_tokens`
     // measured, so that count now overstates the window by the removed prefix.
     app.invalidate_token_provenance();
@@ -4346,6 +4347,7 @@ pub(super) async fn load_thread(app: &mut App, thread: &serde_json::Value, verb:
     };
 
     std::sync::Arc::make_mut(&mut app.history).clear();
+    app.forget_seen_files();
     app.thread_id = Some(full_id.to_string());
     app.transcript.clear();
     app.tool_group = None;
