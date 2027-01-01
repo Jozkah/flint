@@ -274,7 +274,7 @@ pub(super) fn project_tool_offers() -> Vec<(ProjectToolGate, serde_json::Value)>
                 "type": "function",
                 "function": {
                     "name": "semantic_search",
-                    "description": "Find code in this project by meaning rather than by exact words, using the embedding model the user configured -- for example \"where do we retry a failed request\" finds a function named with_backoff. Returns file line ranges with a similarity score. If no embedding model is configured, or the provider does not serve embeddings, it says so and searches nothing; use grep or symbol_find for text.",
+                    "description": "Find code in this project by meaning rather than by exact words, using the embedding model the user configured -- for example \"where do we retry a failed request\" finds a function named with_backoff. Returns file line ranges with a similarity score. If the provider does not serve embeddings, it says so and searches nothing; use grep or symbol_find for text.",
                     "parameters": {
                         "type": "object",
                         "properties": {

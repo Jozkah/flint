@@ -2669,6 +2669,7 @@ fn advertise_local_tools(
                 // `lsp` is only worth a slot in the tool list when a server it
                 // can start exists here; otherwise every call is a refusal.
                 && (named != "lsp" || project_root.is_some_and(crate::core::agent::lsp::worth_offering))
+                && (named != "semantic_search" || crate::core::agent::semantic::is_named())
             {
                 openai_tools.push(schema);
             }
