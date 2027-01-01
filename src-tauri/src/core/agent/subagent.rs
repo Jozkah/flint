@@ -1365,6 +1365,38 @@ pub(crate) struct ChildCheckout {
     /// dispatch so a new run never inherits an earlier run's worktree.
     pub task_id: String,
     pub data_folder: String,
+    /// What is changed in the project and not committed, and so not in here.
+    pub not_in_it: Vec<String>,
+}
+
+impl ChildCheckout {
+    /// The changes of the project this checkout is without, for a sentence.
+    pub(crate) fn names_not_in_it(&self) -> String {
+        let shown: Vec<String> = self.not_in_it.iter().take(20).map(|name| format!("`{}`", shown_name(name))).collect();
+        let more = self.not_in_it.len() - shown.len();
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        format!("{}{more}", shown.join(", "))
+    }
+
+    /// Ends the brief of the child. It is written by somebody who works in the project and
+    /// names files there: each read was refused, and tests were run on the project, where
+    /// none of the child's changes are.
+    fn note_for_the_child(&self, project: &Path) -> String {
+        let mut note = format!(
+            "\n\n[You work in a checkout of the project of your own, `{}`. Where this task names the project's folder \
+             `{}`, the same file is in your checkout: read, change and test it there.",
+            self.path,
+            project.display()
+        );
+        if !self.not_in_it.is_empty() {
+            note.push_str(&format!(
+                " It was made from the last commit, so it is without what has been changed in the project since: {}. \
+                 If the task is about those, look at them in the project's folder with `bash`; you cannot change them there.",
+                self.names_not_in_it()
+            ));
+        }
+        note + "]"
+    }
 }
 
 /// Whether a child with this toolset can change files: any write or exec
@@ -1464,6 +1496,8 @@ pub(crate) fn isolation_for(
         parent_session,
         task_id,
         data_folder: jan_data_folder.to_string(),
+        // Flint's own notes on the project are nobody's work.
+        not_in_it: made.uncommitted_at_creation.into_iter().filter(|name| !name.starts_with(".jan/")).collect(),
     }))
 }
 
@@ -2797,12 +2831,15 @@ pub(crate) fn spawn_subagent(
         });
     }
 
+    let mut description = req.description.clone();
+    if let (Some(c), Some(project)) = (&checkout, &parent_args.project_root) {
+        description.push_str(&c.note_for_the_child(project));
+    }
     let parent_args_for_record = (parent_args.run_id.clone(), parent_args.session_id.clone());
     let parent_args = build_child_args(parent_args, checkout.as_ref());
     let task_events = events.clone();
     let entry_events = events.clone();
     let inherited = parent.clone();
-    let description = req.description.clone();
     let max_turns = req.max_turns;
     let run_id_task = run_id.clone();
     let run_id_task_failed = run_id.clone();
@@ -4181,6 +4218,29 @@ allowed_tools = [\"read\"]
         }
     }
 
+    /// Three reviewers were sent to a checkout with a brief that named the project's folder:
+    /// each read of it was refused, and the tests they ran were those of the project. They
+    /// are told where they are, and what of the project is not there.
+    #[test]
+    fn a_child_hears_what_its_checkout_is_and_is_not() {
+        let root = git_repo("iso-note");
+        let data = unique_root("iso-note-data");
+        let clean = isolate(&root, &data, None, None, "sub-worker-1").unwrap().unwrap();
+        let note = clean.note_for_the_child(&root);
+        assert!(note.contains(&clean.path) && note.contains(&*root.to_string_lossy()), "{note}");
+        assert!(!note.contains("last commit"), "{note}");
+
+        std::fs::write(root.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(root.join("new.txt"), "new\n").unwrap();
+        std::fs::create_dir_all(root.join(".jan/agent")).unwrap();
+        std::fs::write(root.join(".jan/agent/state"), "s").unwrap();
+        let dirty = isolate(&root, &data, None, None, "sub-worker-2").unwrap().unwrap();
+        assert_eq!(dirty.names_not_in_it(), "`a.txt`, `new.txt`");
+        assert!(dirty.note_for_the_child(&root).contains("since: `a.txt`, `new.txt`."));
+        let many = ChildCheckout { not_in_it: (0..23).map(|n| n.to_string()).collect(), ..dirty };
+        assert!(many.names_not_in_it().ends_with("`19` and 3 more"), "{}", many.names_not_in_it());
+    }
+
     /// The same for a read-only role as it is really dispatched, with the
     /// mailbox every child is given. In a checkout of its own it would be shown
     /// the last commit, and a review of uncommitted work would find none.
@@ -5007,6 +5067,7 @@ auto_compact_window = 9000
             parent_session: "s".into(),
             task_id: "t".into(),
             data_folder: "/data".into(),
+            not_in_it: Vec::new(),
         };
         let note = hand_off_note(&c, &["sub_note.txt".to_string(), "src/a.rs".to_string()]);
         for want in ["/data/agent-workspace/worktrees/x", "flint/child-x", "- `sub_note.txt`", "- `src/a.rs`", "NOT copied", "git merge flint/child-x"] {
@@ -5048,6 +5109,7 @@ auto_compact_window = 9000
             parent_session: "s".into(),
             task_id: "t".into(),
             data_folder: "d".into(),
+            not_in_it: Vec::new(),
         };
         let rooted = build_child_args(&parent, Some(&checkout));
         assert_eq!(rooted.project_root, Some(PathBuf::from("/work/checkout")));
@@ -5188,6 +5250,7 @@ auto_compact_window = 9000
                 parent_session: "s".into(),
                 task_id: "t".into(),
                 data_folder: "d".into(),
+                not_in_it: Vec::new(),
             },
         );
         let err = spawn_subagent(&bg, &ok_args, ask.clone(), &parent_run(), &events).unwrap_err().to_string();
