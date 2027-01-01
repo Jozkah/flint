@@ -233,14 +233,17 @@ impl Room {
         // Its answer is counted in, so the part a request may take is not the
         // measure: what that keeps free is for the answer.
         options.live_window = self.window.or(self.effective);
-        options.in_place_tokens = self.policy.as_ref().zip(options.live_window).map(|(policy, window)| in_place_tokens(policy, window));
+        // A subagent's own limit is all the window it has.
+        let window = options.live_window.map(|window| apply_child_compact_window(window, self.child_limit));
+        options.in_place_tokens = self.policy.as_ref().zip(window).map(|(policy, window)| in_place_tokens(policy, window));
+        let summary = options.in_place_tokens.unwrap_or(options.summary_max_tokens);
         let share = self.effective.map(|e| e / crate::core::agent::compaction::RETAIN_SHARE_DIVISOR);
         let most = self
             .thresholds(fixed)
             .map(|t| t.compact_at)
             .or_else(|| self.ceiling(fixed))
             .map(|most| {
-                most.saturating_sub(fixed + options.summary_max_tokens + SUMMARY_FRAME_TOKENS) / 2
+                most.saturating_sub(fixed + summary + SUMMARY_FRAME_TOKENS) / 2
             });
         options.retain_tokens = share.into_iter().chain(most).min();
         options
