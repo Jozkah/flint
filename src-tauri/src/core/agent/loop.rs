@@ -3086,6 +3086,53 @@ fn scratch_root_for(
     }
 }
 
+/// How the note on lost scratch directories begins, which is how it is found again.
+const SCRATCH_GONE: &str = "Gone with an earlier process of this session: ";
+
+/// What a session that is gone on with has to know of its scratch directories: each is
+/// wiped when the process that used it ends, and the conversation still speaks of what
+/// was in there. Names those the run has spoken of since it was last told, and that are
+/// not there. `scratch` is the one this process uses.
+fn emptied_scratch_reminder(messages: &[serde_json::Value], scratch: &std::path::Path) -> Option<String> {
+    const NAME: &str = "jan-agent-";
+    let base = scratch.parent()?;
+    let as_written = serde_json::to_string(&base.join(NAME).to_string_lossy()).ok()?;
+    let as_written = as_written.trim_matches('"');
+    let spoken_of = |message: &serde_json::Value| -> Vec<std::path::PathBuf> {
+        let text = message.to_string();
+        let ends = |c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        text.split(as_written)
+            .skip(1)
+            .map(|rest| rest.split(ends).next().unwrap_or_default().trim_end_matches('.'))
+            .map(|id| (id, base.join(format!("{NAME}{id}"))))
+            // Of a session, and not a path in a source file the run has read.
+            .filter(|(id, dir)| dir == scratch || uuid::Uuid::parse_str(id).is_ok())
+            .map(|(_, dir)| dir)
+            .collect()
+    };
+    let is_note = |m: &serde_json::Value| m["role"] == "user" && m.to_string().contains(SCRATCH_GONE);
+    let told_until = messages.iter().rposition(is_note).map_or(0, |at| at + 1);
+    let told: Vec<_> = messages[..told_until].iter().filter(|m| is_note(m)).flat_map(spoken_of).collect();
+    // Not what the user says: in a new session nothing of it is gone.
+    let of_the_run = |m: &&serde_json::Value| {
+        m["role"] == "assistant" || m["role"] == "tool" || crate::core::agent::compaction::is_compaction_summary(m)
+    };
+    let gone: std::collections::BTreeSet<_> = messages[told_until..]
+        .iter()
+        .filter(of_the_run)
+        .flat_map(spoken_of)
+        // This process has its own anew each time; an old one is lost once.
+        .filter(|dir| dir == scratch || !told.contains(dir))
+        .filter(|dir| std::fs::symlink_metadata(dir).is_err())
+        .collect();
+    (!gone.is_empty()).then(|| {
+        let list = gone.iter().map(|dir| dir.display().to_string()).collect::<Vec<_>>().join(", ");
+        format!(
+            "{SCRATCH_GONE}{list}. Nothing that was in there can be read any more, saved tool outputs included. If you need something from it, run the call that made it again."
+        )
+    })
+}
+
 /// Which todo addendum this turn needs, if any: the init guidance on a `/goal`
 /// turn with no plan staged, otherwise the upkeep guidance whenever a list
 /// already exists. `None` when there is nothing to say (no list, and not a
@@ -3674,6 +3721,11 @@ async fn orchestrate_inner(
             if let Some(changes) = crate::core::agent::context::memory_changes_reminder(root, sid) {
                 crate::core::agent::reminder::attach(&mut conversation_messages, &changes);
             }
+        }
+    }
+    if let (Some(root), Some(sid)) = (project_root.as_deref(), session_id.as_deref()) {
+        if let Some(gone) = emptied_scratch_reminder(&conversation_messages, &scratch_root_for(Some(sid), root)) {
+            crate::core::agent::reminder::attach(&mut conversation_messages, &gone);
         }
     }
     // Paired with the addendum above: force the model's very first tool call
