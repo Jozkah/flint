@@ -541,6 +541,16 @@ async fn what_the_user_typed_stays_theirs_on_a_busy_page_and_when_the_browser_br
     act(&c, json!({ "action": "close" })).await;
 }
 
+/// Keeps the page busy for `ms`. The page is asked to directly, so whatever it is
+/// asked next has to wait. A timer in the page can go off late, and until then the
+/// page answers at once.
+async fn page_is_busy(c: &Caller, ms: u64) {
+    let c = c.clone();
+    tokio::spawn(async move { page_says(&c, &format!("(() => {{ const t = Date.now(); while (Date.now() - t < {ms}); }})()")).await });
+    // It goes out before this is over.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
 /// The agent's answer may be on its way, or the page's, when control passes over.
 #[tokio::test]
 async fn what_the_user_typed_is_not_shown_by_a_page_that_is_slow_to_answer() {
@@ -549,11 +559,10 @@ async fn what_the_user_typed_is_not_shown_by_a_page_that_is_slow_to_answer() {
     }
     let _g = GATE.lock().await;
     let (_app, c) = opened("tk-slow").await;
-    page_says(&c, "const n = document.getElementById('name'); n.focus(); n.addEventListener('input', () => console.error('typed ' + n.value)); window.busy = (ms) => setTimeout(() => { const t = Date.now(); while (Date.now() - t < ms); }, 50), 1").await;
+    page_says(&c, "const n = document.getElementById('name'); n.focus(); n.addEventListener('input', () => console.error('typed ' + n.value)), 1").await;
     act(&c, json!({ "action": "console" })).await;
     // The snapshot is asked for before the user takes over, and made after they typed.
-    page_says(&c, "busy(1500), 1").await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    page_is_busy(&c, 1500).await;
     let look = tokio::spawn({
         let c = c.clone();
         async move { act(&c, json!({ "action": "snapshot" })).await }
@@ -569,8 +578,8 @@ async fn what_the_user_typed_is_not_shown_by_a_page_that_is_slow_to_answer() {
     assert!(!console.contains(SECRET), "{console}");
 
     // Handed back in the middle of what they did: the rest goes nowhere.
-    page_says(&c, "document.getElementById('name').value = '', busy(1000), 1").await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    page_says(&c, "document.getElementById('name').value = '', 1").await;
+    page_is_busy(&c, 1000).await;
     takeover::take_over("tk-slow").await.unwrap();
     let doing = tokio::spawn(async move {
         let mut events = vec![UserInput::Down { x: 0.9, y: 0.9, button: 0, clicks: 1, mods: 0 }, UserInput::Up { x: 0.9, y: 0.9, button: 0, clicks: 1, mods: 0 }];
