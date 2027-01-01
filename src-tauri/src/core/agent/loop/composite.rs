@@ -2709,6 +2709,7 @@ impl CompositeToolInvoker {
                 tool,
                 &args,
                 &self.tool_context_with_run(),
+                &self.settings_root,
             )
             .await;
             if let Some(refusal) = pre.refusal {

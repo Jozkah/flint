@@ -598,6 +598,24 @@ async fn results_that_come_back_together_share_the_room_there_is() {
     }
 }
 
+/// The user has set less than the server would take. Steps that read a lot fill
+/// that again at once, and after three of them in a row nothing was summed up any
+/// more: the rest of the run went on growing, past what was set and up to whatever
+/// the server refuses.
+#[tokio::test]
+async fn a_window_that_fills_up_at_every_step_is_kept_to_all_the_same() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    for (window, at_once) in [(32_768, 3), (32_768, 5), (65_536, 9)] {
+        let model = Writer { chars: 60, at_once, ..Writer::new(1_000_000, 30) };
+        let (result, _) = run_on(&Lengthy, &model, body("m-refills", Some(window)), &tools, opening(2_700)).await;
+        assert_eq!(result.unwrap()["choices"][0]["message"]["content"], "done", "{window}, {at_once} at once");
+        let seen = model.seen();
+        assert_told(&seen.sent);
+        let longest = seen.sent.iter().map(weigh).max().unwrap();
+        assert!(longest <= window, "{window}, {at_once} at once: a request of {longest}, summed up {} times", seen.summed_up);
+    }
+}
+
 /// A server ended it at a length of its own, and had no room for the rest.
 #[test]
 fn a_reply_whose_rest_did_not_fit_has_filled_the_window() {

@@ -156,9 +156,10 @@ pub(crate) struct OrchestrationArgs {
     /// The project whose settings hold for this run, where that is not
     /// `project_root`: a run in a worktree of its own. Its checkout has the
     /// `agent.toml` of the last commit or none, and a run there went without the
-    /// sandbox, network and domain rules the user had set. Only `agent.toml` and
-    /// `compaction.json` are read from here; no tool is given the path. Hooks,
-    /// skills and memory are those of the checkout. See [`Self::settings_root`].
+    /// sandbox, network and domain rules the user had set. `agent.toml`,
+    /// `compaction.json` and the `pre-tool` hooks are read from here (see
+    /// `hooks::load_for`); no tool is given the path. The other hooks, skills and
+    /// memory are those of the checkout. See [`Self::settings_root`].
     pub settings_from: Option<std::path::PathBuf>,
     pub permission_requests: PermissionRegistry,
     /// Tools a host process registered for this run, and the registry their
@@ -1081,12 +1082,10 @@ struct SubagentContext {
 
 impl SubagentContext {
     /// Tokens left under the parent's session cap: the configured max minus
-    /// what the run (parent and children) has spent, not the max itself.
+    /// what the run (parent and children) has spent, not the max itself. The
+    /// whole of it where it holds for each agent (see `SessionBudget::each`).
     fn tokens_remaining(&self) -> Option<u64> {
-        match &self.ledger {
-            Some(ledger) => ledger.remaining_tokens(),
-            None => self.max_session_tokens,
-        }
+        self.ledger.as_ref().and_then(|ledger| ledger.remaining_tokens()).or(self.max_session_tokens)
     }
 
     /// The parent's token rates, for a child's money meter.
@@ -2209,6 +2208,7 @@ impl ToolInvoker for CompositeToolInvoker {
         }
         let ctx = Context {
             project_root: &self.project_root,
+            checkout: None,
             allow_network: self.allow_network,
             home_readonly: self.allow_home_read,
             sandbox: self.sandbox,
@@ -2242,6 +2242,7 @@ impl ToolInvoker for CompositeToolInvoker {
         };
         let ctx = Context {
             project_root: &self.project_root,
+            checkout: None,
             allow_network: self.allow_network,
             home_readonly: self.allow_home_read,
             sandbox: self.sandbox,
@@ -3950,6 +3951,7 @@ async fn orchestrate_inner(
     let max_session_tokens = body_session_budget(json_body);
     let mut budget =
         SessionBudget::new(max_session_tokens)
+            .for_each_agent(json_body.get(BODY_BUDGET_IS_DEFAULT).and_then(|v| v.as_bool()) == Some(true))
             .with_cost_ceiling(body_cost_ceiling(json_body))
             .with_pause_at(body_pause_at_usd(json_body))
             .join(spend_ledger.clone());
@@ -4659,6 +4661,50 @@ impl HttpModelInvoker {
     }
 }
 
+/// Sends what the user set for thinking along with the requests Flint makes on its
+/// own account: whether a goal is met, whether the work is done, a review, a side
+/// question. Without it a model asked for one line thought for as long as it liked,
+/// whatever the user had set.
+struct SetToThink<'a> {
+    model: &'a dyn ModelInvoker,
+    effort: Option<serde_json::Value>,
+    budget: Option<serde_json::Value>,
+}
+
+impl<'a> SetToThink<'a> {
+    #[cfg(feature = "cli")]
+    fn as_configured(args: &OrchestrationArgs, model: &'a dyn ModelInvoker) -> Self {
+        let (effort, budget) = crate::core::agent::project::thinking_settings(args.settings_root());
+        Self { model, effort: effort.map(Into::into), budget: budget.map(Into::into) }
+    }
+
+    /// As the run whose request is `body`.
+    fn like(body: &serde_json::Value, model: &'a dyn ModelInvoker) -> Self {
+        Self { model, effort: body.get("reasoning_effort").cloned(), budget: body.get("thinking_budget").cloned() }
+    }
+}
+
+#[async_trait]
+impl ModelInvoker for SetToThink<'_> {
+    async fn invoke(
+        &self,
+        request: &serde_json::Value,
+        events: &mpsc::UnboundedSender<StreamEvent>,
+    ) -> Result<serde_json::Value, HarnessError> {
+        let mut request = request.clone();
+        for (key, set) in [("reasoning_effort", &self.effort), ("thinking_budget", &self.budget)] {
+            if let (Some(map), Some(set)) = (request.as_object_mut(), set) {
+                map.entry(key).or_insert_with(|| set.clone());
+            }
+        }
+        self.model.invoke(&request, events).await
+    }
+
+    fn provider(&self) -> Option<&str> {
+        self.model.provider()
+    }
+}
+
 /// Manually compact `messages` for the given model, resolving the upstream from
 /// `args` and reusing the same summarization path as the reactive loop. Used by
 /// the TUI `/compact` command, which holds `OrchestrationArgs` + a model id but
@@ -4679,6 +4725,7 @@ pub(crate) async fn compact_history(
         args.settings_root(),
         None,
     )?;
+    let (effort, budget) = crate::core::agent::project::thinking_settings(args.settings_root());
     crate::core::agent::compaction::compact_conversation_with(
         messages,
         model_id,
@@ -4692,6 +4739,10 @@ pub(crate) async fn compact_history(
                     .as_deref(),
             ]),
             project_root: args.project_root.as_deref().map(std::path::PathBuf::from),
+            thinking: crate::core::agent::compaction::Thinking {
+                effort: Some(effort.unwrap_or_else(|| "low".into())),
+                budget,
+            },
             ..crate::core::agent::compaction::CompactOptions::from_policy(&policy, keep_recent)
         },
     )
@@ -4711,6 +4762,7 @@ pub(crate) async fn evaluate_goal(
     claim: Option<&crate::core::agent::goal::GoalClaim>,
 ) -> Result<crate::core::agent::goal::GoalVerdict, HarnessError> {
     let model = HttpModelInvoker::for_helper(args, smol_model_id, "goal", Default::default()).await?;
+    let model = SetToThink::as_configured(args, &model);
     crate::core::agent::goal::evaluate(smol_model_id, condition, messages, claim, &model).await
 }
 
@@ -4727,7 +4779,11 @@ pub(crate) async fn utility_completion(
     request: &serde_json::Value,
 ) -> Result<(serde_json::Value, bool), HarnessError> {
     let model = HttpModelInvoker::for_helper(args, model_id, agent_name, Default::default()).await?;
-    crate::core::agent::compaction::ask_within(&model, request).await
+    // The advisor is asked for the sake of what it thinks.
+    if agent_name == "advisor" {
+        return crate::core::agent::compaction::ask_within(&model, request).await;
+    }
+    crate::core::agent::compaction::ask_within(&SetToThink::as_configured(args, &model), request).await
 }
 
 /// Summary of still-open (pending/in-progress) todos, or `None` when there is
@@ -5002,6 +5058,10 @@ fn cost_ceiling_note(spent: f64, max: f64) -> String {
          unfinished; raising --max-budget-usd and resuming continues it."
     )
 }
+
+/// On a run's body where nobody has set its `max_session_tokens`. Not a chat
+/// parameter: it never reaches a provider.
+pub(crate) const BODY_BUDGET_IS_DEFAULT: &str = "jan_session_tokens_default";
 
 fn body_session_budget(json_body: &serde_json::Value) -> Option<u64> {
     json_body
@@ -5400,7 +5460,7 @@ async fn run_turn_cycle(
             refill_guard.on_turn();
             refill_guard.in_room_of(thresholds.compact_at.saturating_sub(weight.fixed));
             if weight.all >= thresholds.compact_at {
-                match refill_guard.decide() {
+                match refill_guard.decide(weight.all > thresholds.context_window) {
                     cpol::CompactionDecision::Proceed => {
                         let before = cpol::estimate_tokens(&conversation_messages);
                         // 1. Microcompaction: cheap, in place, pairing-safe.
@@ -5411,8 +5471,10 @@ async fn run_turn_cycle(
                         );
                         // 2. Full compaction only if still over the threshold.
                         let mut full_shrunk = false;
+                        let mut asked = false;
                         let condensed = before.saturating_sub(cpol::estimate_tokens(&projected));
                         if weight.all.saturating_sub(condensed) >= thresholds.compact_at {
+                            asked = true;
                             let mut opts = room.options(json_body, weight.fixed);
                             // The request the run last sent, so the summary can
                             // reuse its prompt-cache prefix.
@@ -5477,7 +5539,11 @@ async fn run_turn_cycle(
                         let after = cpol::estimate_tokens(&projected);
                         if projected.len() < conversation_messages.len() || after < before {
                             let freed = before.saturating_sub(after);
-                            refill_guard.record_success(freed);
+                            // Condensing old results asks no model, so there is
+                            // nothing to guard against where it was enough.
+                            if asked {
+                                refill_guard.record_success(freed);
+                            }
                             if let Some(record) = record {
                                 record.note(
                                     "compaction.preflight",
@@ -6020,7 +6086,7 @@ Address it and continue."
                 use crate::core::agent::verification::{verify_counted, CompletionSummary, Verdict};
                 let input = assemble_verification_input(&conversation_messages, &final_text);
                 let (report, verifier_tokens, verifier_usage) =
-                    verify_counted(model_id, &input, model).await;
+                    verify_counted(model_id, &input, &SetToThink::like(json_body, model)).await;
                 // The verifier's request is spend like any other, and a retry
                 // is another full worker turn: neither may carry the run past
                 // its session token ceiling (#131).

@@ -916,8 +916,13 @@ impl RefillGuard {
     /// Decide whether a compaction may run now. Once the breaker is open it stays
     /// open for the rest of the run: repeatedly compacting a conversation that
     /// refills instantly makes no progress and burns tokens.
-    pub fn decide(&self) -> CompactionDecision {
-        if self.open {
+    ///
+    /// `past_window`: the request is longer than the window, so there is no going on
+    /// as it is. Where summaries did free something, and only too little for long,
+    /// another one is made then. Without that nothing held the request back any more.
+    pub fn decide(&self, past_window: bool) -> CompactionDecision {
+        let frees = self.consecutive_failures < self.limits.max_consecutive_failures;
+        if self.open && !(past_window && frees) {
             return CompactionDecision::Blocked(format!(
                 "compaction circuit breaker open (failures={}, rapid_refills={})",
                 self.consecutive_failures, self.consecutive_rapid_refills
@@ -1439,13 +1444,15 @@ mod tests {
     #[test]
     fn breaker_opens_after_repeated_failures() {
         let mut g = RefillGuard::new(RefillLimits::default());
-        assert_eq!(g.decide(), CompactionDecision::Proceed);
+        assert_eq!(g.decide(false), CompactionDecision::Proceed);
         g.record_failure();
         g.record_failure();
         assert!(!g.is_open());
         g.record_failure(); // third — default max.
         assert!(g.is_open());
-        assert!(matches!(g.decide(), CompactionDecision::Blocked(_)));
+        for past_window in [false, true] {
+            assert!(matches!(g.decide(past_window), CompactionDecision::Blocked(_)));
+        }
     }
 
     #[test]
@@ -1458,6 +1465,8 @@ mod tests {
             g.record_success(50_000); // rapid because turns_since_last == 0.
         }
         assert!(g.is_open(), "rapid refills must open the breaker");
+        assert!(matches!(g.decide(false), CompactionDecision::Blocked(_)));
+        assert_eq!(g.decide(true), CompactionDecision::Proceed, "the request cannot be sent as it is");
     }
 
     #[test]

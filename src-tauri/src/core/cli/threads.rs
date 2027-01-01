@@ -463,8 +463,10 @@ pub(crate) const MISSING_TOOL_RESULT: &str =
 /// Tool pairing is enforced, because an OpenAI-compatible upstream rejects a
 /// conversation where it is broken: a result whose call is gone is dropped, and a
 /// call whose result is missing (a crash between the two) gets the placeholder
-/// above. Roles the agent owns (`system`) and messages carrying neither text nor
-/// calls are left out.
+/// above. Messages carrying neither text nor calls are left out, and so are the
+/// agent's own instructions (`system`), which every run writes afresh. A summary of
+/// earlier conversation has that role too and stays: it is all that is left of what
+/// it stands for, the user's first request included.
 pub(crate) fn rebuild_wire_history(messages: &[serde_json::Value]) -> Vec<serde_json::Value> {
     fn answer_open(out: &mut Vec<serde_json::Value>, open: &mut Vec<String>) {
         for id in open.drain(..) {
@@ -497,7 +499,8 @@ pub(crate) fn rebuild_wire_history(messages: &[serde_json::Value]) -> Vec<serde_
             }
             continue;
         }
-        if !matches!(role, "user" | "assistant") {
+        let summary = || crate::core::agent::compaction::is_compaction_summary(&serde_json::json!({ "role": role, "content": text }));
+        if !matches!(role, "user" | "assistant") && !summary() {
             continue;
         }
         // A new turn: whatever the previous assistant left unanswered is closed

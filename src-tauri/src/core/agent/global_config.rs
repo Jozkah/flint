@@ -1386,6 +1386,13 @@ mod tests {
             set_global_key("effort", Some(toml_edit::value("low"))).expect("set");
             set_global_key("thinking_budget", Some(toml_edit::value(2000))).expect("set");
             assert_eq!(thinking_settings(), (Some("low".into()), Some(2000)));
+            // A project's own goes first, each for itself.
+            let project = tempfile::tempdir().unwrap();
+            let set_there = crate::core::agent::project::thinking_settings;
+            assert_eq!(set_there(Some(project.path())), (Some("low".into()), Some(2000)));
+            std::fs::create_dir_all(project.path().join(".jan/agent")).unwrap();
+            std::fs::write(project.path().join(".jan/agent/agent.toml"), "[agent]\neffort = \"high\"\n").unwrap();
+            assert_eq!(set_there(Some(project.path())), (Some("high".into()), Some(2000)));
         });
     }
 

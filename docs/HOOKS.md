@@ -14,6 +14,17 @@ The model cannot create or edit this file: `.jan` is refused to every
 file-writing tool and to `bash`. A `hooks.toml` that is a symlink resolving
 outside the project is not read. A project without the file has no hooks.
 
+A run in a checkout of the project (`flint --worktree`, or a subagent) is held to
+the `pre-tool` hooks of the project too. A hook that is committed came along with
+the checkout and runs there. One that is not committed, or was changed since, runs
+from the project folder, where its script is; `FLINT_CHECKOUT`, and `cwd` in the
+JSON on stdin, name the folder the call is made in. The other events fire only for
+hooks the checkout has itself.
+
+Commit a hook together with its script. A checkout has the script as it was
+committed, or none; with `on_failure = "block"` a script that is missing refuses
+the call, with `warn` the call goes on.
+
 ## Format
 
 ```toml
@@ -110,6 +121,8 @@ with the same values):
   hook can tell them apart. Set by the harness, never by a model; any other
   value is reported as `main`. Observe-only like the event itself.
 - `FLINT_PROJECT_ROOT` / `JAN_PROJECT_ROOT`: the project root
+- `FLINT_CHECKOUT`: the checkout the call is made in, when a hook runs from the
+  project for it (see above)
 
 Stdin is empty. The prompt, the tool's arguments and provider keys are never
 passed. Captured output is capped at 4096 characters per hook and scrubbed.
@@ -132,4 +145,4 @@ a relative path in a hook means the same file under `--sandbox` as without it.
 
 A project's hooks, and the subagent definitions it carries, run only once you have trusted the folder. A folder that arrived with a clone has not been trusted, so its `hooks.toml` is ignored and the first tool result of a run says so (`[hooks off] ...`).
 
-Trust a folder with `flint trust [folder]` (`--list` shows them, `--revoke` undoes it), or with the banner and Settings > Permissions > Trusted folders in the desktop app. Trusting is kept for good: there is no expiry, and it covers the folder, everything under it, and the linked worktrees of a repository. A worktree counts as the repository's only when the repository's own record points back at it.
+Trust a folder with `flint cli trust [folder]` (`--list` shows them, `--revoke` undoes it), or with the banner and Settings > Permissions > Trusted folders in the desktop app. Trusting is kept for good: there is no expiry, and it covers the folder, everything under it, and the linked worktrees of a repository. A worktree counts as the repository's only when the repository's own record points back at it.

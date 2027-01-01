@@ -4341,6 +4341,9 @@ impl App {
             "max_session_tokens": self.max_session_tokens,
             "stream": true,
         });
+        if !self.max_session_tokens_pinned {
+            body[crate::core::agent::r#loop::BODY_BUDGET_IS_DEFAULT] = serde_json::json!(true);
+        }
         // Forward the per-request output cap only when configured; it reaches
         // the upstream via `copy_optional_chat_params`.
         if let Some(max) = self.max_tokens {

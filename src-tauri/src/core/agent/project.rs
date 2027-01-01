@@ -504,8 +504,8 @@ pub(crate) struct SkillsSection {
 /// `[budget]` — the only cap on how long a run may go. The agent takes as many
 /// turns as the task needs; `max_tokens` bounds the run's *marginal* token
 /// spend (see `SessionBudget`: replayed context is not recharged each turn).
-/// Unset applies `DEFAULT_MAX_SESSION_TOKENS`; an explicit `0` disables the
-/// ceiling, leaving cancellation as the only guard.
+/// Unset applies `DEFAULT_MAX_SESSION_TOKENS` to each agent of the run by itself;
+/// an explicit `0` disables the ceiling, leaving cancellation as the only guard.
 /// `[memory]` -- ranking of remembered facts. Off by default: the precedence
 /// order is the long-standing behaviour.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -972,6 +972,17 @@ pub fn project_compaction_policy(
     )?;
     policy.check_window(cfg.agent.context_window)?;
     Ok(policy)
+}
+
+/// `effort` and `thinking_budget` as they hold in `project_root`: its own, else the
+/// user's from `~/.jan/config.toml`.
+#[cfg(feature = "cli")]
+pub(crate) fn thinking_settings(project_root: Option<&Path>) -> (Option<String>, Option<u64>) {
+    let (effort, budget) = crate::core::agent::global_config::thinking_settings();
+    match project_root.and_then(|root| load_agent_config(root).ok()) {
+        Some(cfg) => (cfg.agent.effort.or(effort), cfg.agent.thinking_budget.or(budget)),
+        None => (effort, budget),
+    }
 }
 
 /// Load + parse agent.toml. Err if missing or malformed (path included in message).

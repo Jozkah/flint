@@ -11,7 +11,8 @@ use super::*;
 /// every turn.
 ///
 /// Spending it stops the run (see `body_session_budget`); `--max-turns` adds a
-/// turn cap on top.
+/// turn cap on top. Each subagent has as much for itself; a ceiling somebody has
+/// set is for all of them together.
 ///
 /// Four times what the longest of 947 real runs used. It was 128K, which a run
 /// that thinks a lot in a larger project spends on its first prompt.
@@ -257,6 +258,9 @@ pub(super) fn request_body(
         "max_session_tokens": limits.max_session_tokens,
         "stream": true,
     });
+    if !limits.max_session_tokens_pinned {
+        body[crate::core::agent::r#loop::BODY_BUDGET_IS_DEFAULT] = serde_json::json!(true);
+    }
     // Forward the per-request output cap only when configured; it flows to
     // the upstream via `copy_optional_chat_params`.
     if let Some(max) = limits.max_tokens {
