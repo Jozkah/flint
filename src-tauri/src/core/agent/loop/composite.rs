@@ -3131,6 +3131,7 @@ impl CompositeToolInvoker {
             // ordinary work; both are resolved and canonicalised, so an
             // absolute path into either is not asked about.
             let scope = Scope::new([&self.project_root, &self.scratch_root])
+                .scratch(&self.scratch_root)
                 .confined(self.sandbox && tauri_plugin_agent_tools::tools::jail::backend().enforces());
             args.get("command")
                 .and_then(|v| v.as_str())
