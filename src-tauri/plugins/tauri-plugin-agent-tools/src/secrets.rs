@@ -93,7 +93,7 @@ fn classify_line(line: &str, guard: bool) -> Option<(SecretKind, String)> {
     // key is sk-live-..." has no `NAME =` anywhere in it, so it walked straight
     // through and was stored verbatim. Found by a test asserting that
     // automatic memory saving refuses a secret; it did not.
-    if let Some(found) = token_like(trimmed) {
+    if let Some(found) = token_like(trimmed, guard) {
         return Some(found);
     }
 
@@ -118,7 +118,7 @@ fn classify_line(line: &str, guard: bool) -> Option<(SecretKind, String)> {
             || (!aws
                 && (is_placeholder(value)
                     || is_code_reference(trimmed, v, value)
-                    || (guard && counts_tokens(&name, value))
+                    || (guard && (counts_tokens(&name, value) || is_sample(trimmed, v, value)))
                     || is_benign_value(trimmed, v, value)))
         {
             return None;
@@ -146,6 +146,27 @@ fn counts_tokens(name: &str, value: &str) -> bool {
     name.ends_with("tokens")
         && !OF_A_LOGIN.iter().any(|word| name.contains(word))
         && value.split(|c: char| !c.is_alphanumeric()).all(is_part_of_a_count)
+}
+
+/// Whether this is a stand-in that says so, or one of several sample passwords, as tests
+/// have them for their users: `"CHANGE_ME"`, `"a-long-password-2"`. Both are words alone,
+/// the second with a small number behind a dash, in quotes, and not in a `.env` line. For
+/// what is written only, like [`counts_tokens`].
+fn is_sample(line: &str, v: usize, value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    let is_words = |text: &str| text.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, '-' | '_'));
+    if is_words(&lower) {
+        let words: Vec<&str> = lower.split(['-', '_']).collect();
+        return words.windows(2).any(|pair| pair == ["change", "me"]);
+    }
+    let quoted = v > 0 && matches!(line.as_bytes()[v - 1], b'"' | b'\'');
+    let words = lower.trim_end_matches(|c: char| c.is_ascii_digit());
+    quoted
+        && !is_env_assignment(line, v)
+        && (1..=2).contains(&(lower.len() - words.len()))
+        && words.ends_with(['-', '_'])
+        && is_words(words)
+        && ["password", "passwd", "secret", "token"].iter().any(|thing| words.contains(thing))
 }
 
 /// Whether a value that sits after a credential-sounding name is plainly not a
@@ -598,7 +619,7 @@ const LEAD_PUNCT: [char; 7] = ['(', '[', '{', '<', '`', '*', '_'];
 const TRAIL_PUNCT: [char; 9] = ['.', ';', ':', ')', ']', '}', '`', '*', '>'];
 
 /// A credential recognisable by its own shape, anywhere in a line.
-fn token_like(line: &str) -> Option<(SecretKind, String)> {
+fn token_like(line: &str, guard: bool) -> Option<(SecretKind, String)> {
     // `Bearer <token>` and `Basic <token>` carry no variable name at all, and
     // are how a credential most often appears in pasted terminal output.
     let lower = line.to_ascii_lowercase();
@@ -618,7 +639,10 @@ fn token_like(line: &str) -> Option<(SecretKind, String)> {
         }
     }
 
-    for word in line.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '=')) {
+    // In what is written the markup around a key is not part of it either:
+    // `<code>sk-your-key</code>` is one of 11.
+    let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '=') || (guard && matches!(c, '<' | '>' | '&'));
+    for word in line.split(ends) {
         // Punctuation a sentence puts after a value, not part of it.
         let word = word
             .trim_start_matches(LEAD_PUNCT)
@@ -1165,6 +1189,42 @@ mod code_reading_a_secret_tests {
         assert!(scan_text("sessionTokens: spend.spent\n").is_empty());
         assert!(super::scan_diff("+++ b/coworkRunner.ts\n@@ -1,0 +1,1 @@\n+          sessionTokens: spend.spent,\n").is_empty());
         assert!(!scan_text("sessionTokens: \"abcdefghijklmnop\"\n").is_empty());
+    }
+
+    /// An example configuration, the sample users of a test and a page of documentation
+    /// could not be written. The refusal itself asks for a placeholder.
+    #[test]
+    fn what_stands_in_for_a_credential_is_none() {
+        for line in [
+            r#"{"password":"CHANGE_ME","session_secret":"CHANGE_ME"}"#,
+            "password: change-me-please",
+            "DB_PASSWORD=change_me",
+            r#"c.post("/login", json={"name": "ada", "password": "a-long-password-2"})"#,
+            r#"<span>AUTHORIZATION</span><code>Bearer sk-your-key</code></div>"#,
+        ] {
+            assert!(scan_text(line).is_empty(), "flagged {line}: {:?}", scan_text(line));
+        }
+        for line in [
+            "\"password\": \"hunter-password2024\"",
+            "\"password\": \"a-long-password-20241\"",
+            "\"password\": \"correct-horse-battery-2\"",
+            "DB_PASSWORD=prod_password_42",
+            "JWT_SECRET=\"my-super-secret-token-1\"",
+            "- the staging password: staging-password-7",
+            "password: change_me_Xk29fQ7zLm4V",
+            "postgres://admin:change_me_9fX2kQ@db.internal/app",
+            "<code>sk-proj-Zk3Yv9QzT81aBcDeFg</code>",
+            "<b>key</b> ghp_Zk3Yv9QzT81aBcDeFgHiJkLmNoPqRsTuVw&nbsp;",
+            "Authorization: Bearer Zk3Yv9QzT81aBcDeFg",
+        ] {
+            assert!(!scan_text(line).is_empty(), "missed {line}");
+        }
+        // Hidden in a log is what was hidden before, and the line around it stays.
+        for line in ["password = a-long-password-2", "https://x.test/cb?token=sk-abc123def456ghij&user=ada"] {
+            assert!(redact_secrets(line).contains(REDACTED), "{line}");
+        }
+        let page = "<h1>Docs for id: 7</h1><code>AKIAIOSFODNN7EXAMPLE</code><p>More text.</p>";
+        assert!(redact_secrets(page).contains("More text."));
     }
 
     /// The notes on a model server could not be written: `tokens=` was in them.
