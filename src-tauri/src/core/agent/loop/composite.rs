@@ -1670,6 +1670,12 @@ impl CompositeToolInvoker {
                         " It works in a checkout of its own at {} (branch {}), so its changes are not in the project until the user reviews and applies them.",
                         c.path, c.branch
                     ));
+                    if !c.not_in_it.is_empty() {
+                        out.push_str(&format!(
+                            " It was made from the last commit and is without what has been changed since: {}. If the task is about those, stop it with cancel_subagent and dispatch it again with isolate: false.",
+                            c.names_not_in_it()
+                        ));
+                    }
                 }
                 out
             }
