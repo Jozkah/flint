@@ -311,12 +311,26 @@ pub(super) fn optional_tool_list(args: &serde_json::Value) -> Option<Vec<String>
         })
 }
 
-/// Parse a `dispatch_subagent` tool-call argument object.
+/// Parse a `dispatch_subagent` tool-call argument object. Models that know such a tool
+/// from elsewhere give the brief as `task` or `prompt`, with one line or nothing in
+/// `description`: left unread, the subagent set to work on that line alone.
 pub fn parse_dispatch_args(args: &serde_json::Value) -> Result<SubagentRequest, SubagentError> {
+    let given = |keys: &[&str]| keys.iter().find_map(|key| required_str(args, key).ok());
+    let mut title = given(&["title"]);
+    let description = match (given(&["description"]), given(&["task", "prompt"])) {
+        (Some(line), Some(brief)) => {
+            let whole = if brief.contains(&line) { brief } else { format!("{line}\n\n{brief}") };
+            title = title.or(Some(line));
+            whole
+        }
+        (Some(only), None) | (None, Some(only)) => only,
+        (None, None) => required_str(args, "description")?,
+    };
+    let name = given(&["subagent_name", "subagent_type", "role"]);
     Ok(SubagentRequest {
-        title: clean_title(args.get("title").and_then(|v| v.as_str())),
-        subagent_name: required_str(args, "subagent_name")?,
-        description: required_str(args, "description")?,
+        title: clean_title(title.as_deref()),
+        subagent_name: name.map_or_else(|| required_str(args, "subagent_name"), Ok)?,
+        description,
         allowed_tools: optional_tool_list(args),
         system_prompt: args
             .get("system_prompt")

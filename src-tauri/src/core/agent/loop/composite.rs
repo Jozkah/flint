@@ -1580,10 +1580,11 @@ impl CompositeToolInvoker {
             await_subagent, format_subagent_list, parse_await_args, parse_create_args,
             parse_dispatch_args, spawn_subagent, subagent_dir_for, SubagentRegistry, SubagentScope,
         };
-        let req = match parse_dispatch_args(args) {
+        let mut req = match parse_dispatch_args(args) {
             Ok(r) => r,
             Err(e) => return format!("ERROR: {e}"),
         };
+        crate::core::agent::subagent::settle_name(&mut req, ctx.parent_args.project_root.as_deref());
         let child_name = req.subagent_name.clone();
         // AH-101: a durable child is a job of its own, not a task in
         // this process.
