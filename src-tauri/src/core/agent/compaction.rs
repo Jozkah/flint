@@ -44,7 +44,9 @@ const MIN_SUMMARY_INPUT_CHARS: usize = 1_500;
 /// limit, and the model thought for a minute and a half over a page of text.
 const THINKING_ROOM: u64 = 2_500;
 /// As many tokens of thinking as a summary is worth, where there is a limit at all.
-const SUMMARY_THINKING: u64 = 1_000;
+/// With four times as many it took half as long again and held no more; and what goes
+/// on thinking is missing at the end, where the open tasks and the next step stand.
+const SUMMARY_THINKING: u64 = 250;
 
 /// What the run says about thinking, for the requests a compaction makes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1357,7 +1359,7 @@ mod tests {
                 compact_conversation_with(&messages, "m", &model, &options).await.unwrap();
                 for sent in model.requests.lock().await.iter() {
                     let set = (&sent["max_tokens"], &sent["reasoning_effort"], &sent["thinking_budget"]);
-                    assert_eq!(set, (&json!(2800), &json!(asked), &json!(1000)));
+                    assert_eq!(set, (&json!(2800), &json!(asked), &json!(SUMMARY_THINKING)));
                 }
             }
         }
