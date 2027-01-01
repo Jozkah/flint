@@ -3645,6 +3645,72 @@ impl ModelInvoker for SmallWindowModel {
     }
 }
 
+/// A model whose server cannot read one of the pictures.
+struct PictureModel {
+    sent: StdMutex<Vec<serde_json::Value>>,
+}
+#[async_trait]
+impl ModelInvoker for PictureModel {
+    async fn invoke(
+        &self,
+        request: &serde_json::Value,
+        _events: &mpsc::UnboundedSender<StreamEvent>,
+    ) -> Result<serde_json::Value, HarnessError> {
+        self.sent.lock().unwrap().push(request.clone());
+        if request.to_string().contains("base64,DAMAGED") {
+            return Err("Upstream returned HTTP 400: {\"error\": {\"message\": \"failed to decode base64 image payload\"}}".to_string().into());
+        }
+        Ok(json!({ "choices": [{ "message": { "content": "done" }, "finish_reason": "stop" }] }))
+    }
+}
+
+/// A damaged picture stayed in the conversation, and every request after it was refused:
+/// the session was over.
+#[tokio::test]
+async fn a_picture_the_server_cannot_read_does_not_end_the_session() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let model = PictureModel { sent: StdMutex::default() };
+    let picture = |data: &str| json!({ "type": "image_url", "image_url": { "url": format!("data:image/gif;base64,{data}") } });
+    let convo = vec![
+        json!({ "role": "user", "content": [{ "type": "text", "text": "like this" }, picture("MINE")] }),
+        json!({ "role": "assistant", "content": "", "tool_calls": [
+            { "id": "c1", "type": "function", "function": { "name": "read", "arguments": "{\"path\":\"a.gif\"}" } },
+        ] }),
+        json!({ "role": "tool", "tool_call_id": "c1", "content": [{ "type": "text", "text": "Read image a.gif" }, picture("DAMAGED")] }),
+    ];
+    let result = run_turn_cycle(
+        &tx,
+        &json!({}),
+        "m-pictures",
+        &[],
+        convo,
+        8,
+        &mut SessionBudget::new(None),
+        &model,
+        &MockTool::default(),
+        crate::core::agent::plan::RunMode::Normal,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["choices"][0]["message"]["content"], "done");
+    let sent = model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2, "refused once");
+    let second = sent[1]["messages"].to_string();
+    assert!(second.contains("base64,MINE") && second.contains("failed to decode"), "{second}");
+    let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    assert!(events.iter().any(|ev| matches!(ev, StreamEvent::Retry { reason, .. } if reason.contains("picture"))), "the person is told");
+    // What is kept of the conversation is without it too.
+    let kept = events.iter().rev().find_map(|ev| match ev {
+        StreamEvent::MessagesUpdated { messages } => Some(json!(messages).to_string()),
+        _ => None,
+    });
+    assert!(kept.is_some_and(|kept| !kept.contains("DAMAGED")));
+}
+
 /// One `read` may return more than a small window holds. There is nothing older
 /// to summarize then, and the run ended right there.
 #[tokio::test]
