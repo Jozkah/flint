@@ -6398,6 +6398,38 @@ async fn a_pre_tool_hook_that_asks_puts_the_call_to_the_person() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A subagent works in a checkout, which a `hooks.toml` that is not committed is not
+/// part of. A call the project's hooks refuse is refused there as well.
+#[tokio::test]
+async fn a_run_in_a_checkout_keeps_the_checks_of_its_project() {
+    let (project, checkout) = (unique_project_root(), unique_project_root().join("checkout"));
+    std::fs::create_dir_all(&checkout).unwrap();
+    let dir = project.join(".jan").join("agent");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("hooks.toml"),
+        "[[hook]]\nevent = \"pre-tool\"\ncommand = \"exit 3\"\non_failure = \"block\"\ntools = [\"write\"]\n",
+    )
+    .unwrap();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut invoker = build_invoker_for(
+        checkout.clone(),
+        tx,
+        PermissionRegistry::default(),
+        ToolPermissions::allow_all(),
+        tauri_plugin_agent_tools::subject::Subject::MainAgent,
+    );
+    invoker.sandbox = false;
+    invoker.settings_root = project.clone();
+    let call = serde_json::json!({ "id": "w", "type": "function", "function": {
+        "name": "write", "arguments": "{\"path\":\"new.txt\",\"content\":\"x\"}" } });
+    let out = invoker.invoke(&[call]).await.unwrap();
+    assert!(out[0].content.contains("a pre-tool hook refused this call"), "{}", out[0].content);
+    assert!(!checkout.join("new.txt").exists());
+    let _ = std::fs::remove_dir_all(&project);
+    let _ = std::fs::remove_dir_all(checkout.parent().unwrap());
+}
+
 /// A hook may rewrite a call's input, but the rewrite goes through the gate
 /// as if the model had asked for it: it cannot send a call somewhere the gate
 /// would not have allowed.

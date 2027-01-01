@@ -529,6 +529,43 @@ pub fn load(project_root: &Path) -> Result<Vec<Hook>, HookError> {
     load_with(project_root, crate::folder_trust::is_trusted(project_root))
 }
 
+/// The hooks that hold for a call made in `checkout`, a checkout of `project`, each
+/// lot with the folder it starts in. For `pre-tool` hooks.
+///
+/// What is committed came along with the checkout, and its scripts with it: it runs
+/// there and looks at the work that is done there. A hook that is not committed, or was
+/// changed since, stays behind. It runs from the project, where its script is. Without
+/// that a check the user has set up is passed by handing the call to a subagent, which
+/// gets a checkout of its own.
+pub fn load_for<'a>(checkout: &'a Path, project: &'a Path) -> Result<Vec<(Vec<Hook>, &'a Path)>, HookError> {
+    load_for_with(checkout, project, crate::folder_trust::is_trusted)
+}
+
+/// [`load_for`] with the trust decision made by the caller, as in [`load_with`].
+fn load_for_with<'a>(
+    checkout: &'a Path,
+    project: &'a Path,
+    trusted: impl Fn(&Path) -> bool,
+) -> Result<Vec<(Vec<Hook>, &'a Path)>, HookError> {
+    let mut of_project = load_with(project, trusted(project))?;
+    if checkout == project {
+        return Ok(vec![(of_project, project)]);
+    }
+    let own = if trusted(checkout) {
+        load_with(checkout, true)?
+    } else if of_project.is_empty() {
+        Vec::new()
+    } else {
+        // Nobody has trusted the checkout by itself, but what is in the project's
+        // file as well is trusted there.
+        let mut own = load_with(checkout, true)?;
+        own.retain(|hook| of_project.contains(hook));
+        own
+    };
+    of_project.retain(|hook| !own.contains(hook));
+    Ok(vec![(of_project, project), (own, checkout)])
+}
+
 /// The note a run shows when a project's hooks are off because its folder is
 /// not trusted. `None` when they are not off (or there are none).
 pub fn untrusted_note(project_root: &Path) -> Option<String> {
@@ -798,6 +835,9 @@ impl Decision {
 /// hook without a project.
 pub struct Context<'a> {
     pub project_root: &'a Path,
+    /// Where the call is made, when that is a checkout of the project and not the
+    /// project itself. See [`load_for`].
+    pub checkout: Option<&'a Path>,
     pub allow_network: bool,
     pub home_readonly: bool,
     /// Whether this surface confines tool execution. A hook is confined
@@ -996,6 +1036,14 @@ fn merge_updated_input(earlier: Option<serde_json::Value>, later: serde_json::Va
     }
 }
 
+/// [`merge_updated_input`] where the later hooks may have left the call as it is.
+pub(crate) fn merged(earlier: Option<serde_json::Value>, later: Option<serde_json::Value>) -> Option<serde_json::Value> {
+    match later {
+        Some(later) => Some(merge_updated_input(earlier, later)),
+        None => earlier,
+    }
+}
+
 /// Run one hook and say how it went.
 async fn execute(
     hook: &Hook,
@@ -1023,7 +1071,8 @@ async fn execute(
     let event_name = event.as_str();
     let want_json = hook.json_output;
     let parsed_out = parsed_slot.clone();
-    let stdin_payload = input.map(|i| i.to_stdin(event, ctx.project_root));
+    let checkout = ctx.checkout.map(Path::to_path_buf);
+    let stdin_payload = input.map(|i| i.to_stdin(event, ctx.checkout.unwrap_or(ctx.project_root)));
     let tool_name = tool.unwrap_or_default().to_string();
     let extra_env: Vec<(String, String)> =
         extra_env.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect();
@@ -1061,6 +1110,7 @@ async fn execute(
             .env("JAN_HOOK_EVENT", event_name)
             .env("JAN_HOOK_TOOL", &tool_name)
             .env("JAN_PROJECT_ROOT", &root)
+            .envs(checkout.map(|folder| ("FLINT_CHECKOUT", folder)))
             .envs(extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .stdin(if stdin_payload.is_some() {
                 std::process::Stdio::piped()
@@ -1162,13 +1212,21 @@ async fn execute(
 fn hook_shell(hook: &Hook, ctx: &Context<'_>) -> Result<(crate::tools::proc::ShellConfig, String), HookError> {
     use crate::tools::{jail, proc};
 
-    let policy = crate::tools::sandbox_shell::base_policy(
+    let mut policy = crate::tools::sandbox_shell::base_policy(
         ctx.project_root,
         ctx.allow_network,
         ctx.home_readonly,
         ctx.sandbox,
         ctx.mask_root,
     );
+    if let Some(checkout) = ctx.checkout {
+        policy = policy.with_read_roots(vec![checkout.to_path_buf()]);
+        // Nothing can be mounted on a folder that is not there: this one is read-only.
+        let state = checkout.join(crate::tools::sandbox::JAN_DIR);
+        if ctx.sandbox && state.is_dir() {
+            policy = policy.with_hide_root(&state);
+        }
+    }
     // Which shell can be confined is probed, not assumed -- the same decision
     // `bash` makes, for the same reason: on Windows the MSYS runtime cannot
     // start inside an AppContainer, and running the hook unconfined instead
@@ -1387,6 +1445,7 @@ pub fn fire_post_tool_batch_as(
         };
         let ctx = Context {
             project_root: &root,
+            checkout: None,
             allow_network,
             home_readonly,
             sandbox,
@@ -1472,6 +1531,7 @@ pub fn fire_compaction(
         };
         let ctx = Context {
             project_root: &root,
+            checkout: None,
             allow_network,
             home_readonly,
             sandbox,
@@ -1582,6 +1642,7 @@ tools = [1]
     fn ctx(root: &Path) -> Context<'_> {
         Context {
             project_root: root,
+            checkout: None,
             allow_network: false,
             home_readonly: true,
             sandbox: false,
@@ -2397,6 +2458,7 @@ json_output = true
             Some("write"),
             &Context {
                 project_root: &root,
+                checkout: None,
                 allow_network: false,
                 home_readonly: true,
                 sandbox: false,
@@ -2433,6 +2495,7 @@ timeout_secs = 1
             Some("write"),
             &Context {
                 project_root: &root,
+                checkout: None,
                 allow_network: false,
                 home_readonly: true,
                 sandbox: false,
@@ -2596,6 +2659,7 @@ timeout_secs = 1
             Some("write"),
             &Context {
                 project_root: &root,
+                checkout: None,
                 allow_network: false,
                 home_readonly: true,
                 sandbox: true,
@@ -2618,6 +2682,71 @@ timeout_secs = 1
             assert_eq!(decision.runs.len(), 1);
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What came along with the checkout runs there, however its lines end: a check
+    /// that looks at the work is not run on the project instead. The rest of the
+    /// project's hooks runs from the project.
+    #[test]
+    fn a_hook_runs_where_its_script_and_the_work_are() {
+        let (project, checkout) = (dir("for-project"), dir("for-checkout"));
+        let hook = |command: &str| format!("[[hook]]\nevent = \"pre-tool\"\ncommand = \"{command}\"\non_failure = \"block\"\n");
+        let lots = |trusted: &dyn Fn(&Path) -> bool| {
+            let lots = load_for_with(&checkout, &project, trusted).unwrap();
+            assert_eq!((lots[0].1, lots[1].1), (project.as_path(), checkout.as_path()));
+            let commands = |n: usize| lots[n].0.iter().map(|h| h.command.clone()).collect::<Vec<_>>().join(" ");
+            (commands(0), commands(1))
+        };
+        let want = |project: &str, checkout: &str| (project.to_string(), checkout.to_string());
+        let all = |_: &Path| true;
+
+        write_config(&project, &hook("test"));
+        std::fs::remove_file(config_path(&checkout)).ok();
+        assert_eq!(lots(&all), want("test", ""), "not committed");
+        write_config(&checkout, &hook("test").replace('\n', "\r\n"));
+        assert_eq!(lots(&all), want("", "test"), "the same, but for how its lines end");
+        write_config(&project, &(hook("test") + &hook("new")));
+        assert_eq!(lots(&all), want("new", "test"), "one added since");
+
+        // A checkout nobody has trusted has what the trusted project has as well.
+        write_config(&checkout, &(hook("test") + &hook("unseen")));
+        assert_eq!(lots(&|root| root == project), want("new", "test"));
+        assert_eq!(lots(&|_| false), want("", ""));
+        assert_eq!(lots(&|root| root == checkout), want("", "test unseen"));
+        // Nor does what only the checkout has hold where the project has no hooks.
+        std::fs::remove_file(config_path(&project)).unwrap();
+        assert_eq!(lots(&|root| root == project), want("", ""));
+        for root in [&project, &checkout] {
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    /// A confined hook that runs from the project sees the checkout the call is made
+    /// in, with or without a `.jan` of its own there, and cannot write to it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_confined_hook_sees_the_checkout_and_cannot_write_there() {
+        use crate::tools::jail;
+        let (root, checkout) = (dir("confined-from"), dir("confined-checkout"));
+        if jail::select_shell(&jail::Policy::new(&root, false).with_home_readonly(true)).is_err() {
+            return; // no shell can be confined on this host
+        }
+        std::fs::write(checkout.join("a.txt"), "seen").unwrap();
+        write_config(
+            &root,
+            "[[hook]]\nevent = \"pre-tool\"\ncommand = \"cat $FLINT_CHECKOUT/a.txt; echo x > $FLINT_CHECKOUT/b.txt; exit 3\"\non_failure = \"block\"\n",
+        );
+        let hooks = load(&root).unwrap();
+        let confined = Context { checkout: Some(&checkout), sandbox: true, ..ctx(&root) };
+        for state in [true, false] {
+            let decision = run(&hooks, Event::PreTool, Some("write"), &confined).await;
+            let said = decision.blocked.expect("blocked").message;
+            assert!(said.contains("exited with 3") && said.contains("seen"), "{state}: {said}");
+            assert!(!checkout.join("b.txt").exists());
+            std::fs::remove_dir_all(checkout.join(".jan")).ok();
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&checkout);
     }
 
     /// Runs a confined `post-tool-batch` hook that writes `out` by a relative
@@ -2647,6 +2776,7 @@ timeout_secs = 1
             &["ls".to_string()],
             &Context {
                 project_root: &root,
+                checkout: None,
                 allow_network: false,
                 home_readonly: true,
                 sandbox: true,
