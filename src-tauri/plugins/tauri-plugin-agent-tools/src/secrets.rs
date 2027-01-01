@@ -60,7 +60,7 @@ const REDACTED: &str = "[redacted]";
 /// says "secret" and whose value looks like one, a PEM header, a URL with a
 /// password in it. A vendor list ages badly and misses the in-house token
 /// nobody registered.
-fn classify_line(line: &str) -> Option<(SecretKind, String)> {
+fn classify_line(line: &str, guard: bool) -> Option<(SecretKind, String)> {
     // One diff marker, not every leading dash: stripping them all turns a PEM
     // header into ordinary text and the detector walks straight past a private
     // key, which is the single worst thing it could miss.
@@ -118,6 +118,7 @@ fn classify_line(line: &str) -> Option<(SecretKind, String)> {
             || (!aws
                 && (is_placeholder(value)
                     || is_code_reference(trimmed, v, value)
+                    || (guard && counts_tokens(&name, value))
                     || is_benign_value(trimmed, v, value)))
         {
             return None;
@@ -125,6 +126,26 @@ fn classify_line(line: &str) -> Option<(SecretKind, String)> {
         let kind = secret_name_kind(&name)?;
         Some((kind, format!("{name}={REDACTED}")))
     })
+}
+
+/// Whether this is how many tokens there are and not one of them: `tokens=16384/32768`,
+/// `max_tokens: 128k-in,8k-out`. In a project about language models that stands in every
+/// second file. The name has to be a plural that says nothing of a login, and each part
+/// of the value a number, with a unit at most, or a word; one that mixes more than that,
+/// or runs on for as long as a credential does, is none. For what is written only: what
+/// is hidden in a log stays hidden.
+fn counts_tokens(name: &str, value: &str) -> bool {
+    const OF_A_LOGIN: [&str; 17] = [
+        "access", "refresh", "auth", "api", "app", "session", "recovery", "backup", "secret", "bearer", "csrf",
+        "device", "reset", "service", "otp", "login", "invite",
+    ];
+    let is_part_of_a_count = |part: &str| {
+        let unit = part.trim_start_matches(|c: char| c.is_ascii_digit());
+        part.len() <= 15 && (unit.len() == part.len() || unit.len() <= 4) && unit.chars().all(|c| c.is_ascii_alphabetic())
+    };
+    name.ends_with("tokens")
+        && !OF_A_LOGIN.iter().any(|word| name.contains(word))
+        && value.split(|c: char| !c.is_alphanumeric()).all(is_part_of_a_count)
 }
 
 /// Whether a value that sits after a credential-sounding name is plainly not a
@@ -669,7 +690,7 @@ pub fn scan_text(text: &str) -> Vec<SecretFinding> {
     text.lines()
         .enumerate()
         .filter_map(|(i, line)| {
-            classify_line(line).map(|(kind, hint)| SecretFinding {
+            classify_line(line, true).map(|(kind, hint)| SecretFinding {
                 kind,
                 line: i + 1,
                 file: String::new(),
@@ -713,7 +734,7 @@ pub fn scan_diff(diff: &str) -> Vec<SecretFinding> {
                 Some((n, text)) => (text, n),
                 None => (added, line_no),
             };
-            if let Some((kind, hint)) = classify_line(added) {
+            if let Some((kind, hint)) = classify_line(added, true) {
                 findings.push(SecretFinding {
                     kind,
                     line: line_no,
@@ -945,7 +966,7 @@ fn redact_one_line_core(line: &str) -> String {
         // `classify_line` recognises a credential in prose too, and answering
         // it with `redact_line` threw away the sentence that said where the
         // credential came from.
-        .map(|line| match classify_line(line) {
+        .map(|line| match classify_line(line, false) {
             // A shaped token was replaced, but a named secret without a shape
             // can share its line (Jozkah/jan#277): take those values too.
             Some((_, _)) => match redact_tokens_in_line(line) {
@@ -1144,6 +1165,41 @@ mod code_reading_a_secret_tests {
         assert!(scan_text("sessionTokens: spend.spent\n").is_empty());
         assert!(super::scan_diff("+++ b/coworkRunner.ts\n@@ -1,0 +1,1 @@\n+          sessionTokens: spend.spent,\n").is_empty());
         assert!(!scan_text("sessionTokens: \"abcdefghijklmnop\"\n").is_empty());
+    }
+
+    /// The notes on a model server could not be written: `tokens=` was in them.
+    #[test]
+    fn a_count_of_tokens_is_not_a_credential() {
+        for line in [
+            "tokens=16384/32768",
+            "- throughput at tokens=128k-in+8k-out: 41 tok/s",
+            "max_tokens: 4096*0.8+256",
+            "\"prompt_tokens\": \"1024-131072\"",
+            "MAX_NEW_TOKENS=512:1024:2048",
+            "completion_tokens: unlimited-by-default",
+            "| tokens=prompt+completion | 12.5 |",
+        ] {
+            assert!(scan_text(line).is_empty(), "flagged {line}: {:?}", scan_text(line));
+        }
+        for line in [
+            "tokens=abc123def456ghi789",
+            "access_tokens: \"Zk3Yv9QzT81aBcD\"",
+            "REFRESH_TOKENS=svc:Zk3Yv9QzT81a",
+            "tokens: \"abcdefghijklmnop\"",
+            "tokens=ghp_Zk3Yv9QzT81aBcDeFgHiJkLmNoPqRsTuVw",
+            // One token is no count, and a login has tokens of its own.
+            "token=16384/32768",
+            "recovery_tokens: \"4821-9930-1175-6620\"",
+            "access_tokens: \"correct-horse-battery-staple\"",
+            "APP_TOKENS=abcd-efgh-ijkl-mnop",
+            "tokens: 48219930117566201234",
+        ] {
+            assert!(!scan_text(line).is_empty(), "missed {line}");
+        }
+        // Hidden in a log is what was hidden before, a count too.
+        for line in ["RECOVERY_TOKENS=4821-9930-1175-6620", "tokens=16384/32768"] {
+            assert!(redact_secrets(line).contains(REDACTED), "{line}");
+        }
     }
 
     #[test]
