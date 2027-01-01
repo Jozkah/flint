@@ -13,7 +13,9 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+type Answer = oneshot::Sender<Result<Value, String>>;
+/// The commands that wait for their answer, each with the session it was sent to.
+type Pending = Arc<Mutex<HashMap<u64, (Option<String>, Answer)>>>;
 
 #[derive(Debug, Clone)]
 pub struct Event {
@@ -132,7 +134,7 @@ impl Inbound {
         let Ok(v) = serde_json::from_str::<Value>(text) else { return };
         if let Some(id) = v.get("id").and_then(Value::as_u64) {
             let waiter = self.pending.lock().ok().and_then(|mut p| p.remove(&id));
-            if let Some(waiter) = waiter {
+            if let Some((_, waiter)) = waiter {
                 let result = match v.get("error") {
                     Some(err) => Err(err
                         .get("message")
@@ -144,6 +146,9 @@ impl Inbound {
                 let _ = waiter.send(result);
             }
         } else if let Some(method) = v.get("method").and_then(Value::as_str) {
+            if method == "Target.detachedFromTarget" {
+                self.session_gone(v["params"]["sessionId"].as_str().unwrap_or_default());
+            }
             let _ = events.send(Event {
                 method: method.to_string(),
                 params: v.get("params").cloned().unwrap_or(Value::Null),
@@ -152,11 +157,22 @@ impl Inbound {
         }
     }
 
+    /// A tab or frame went away. The browser says nothing any more about what it
+    /// was told to do there.
+    fn session_gone(&self, session: &str) {
+        if let Ok(mut p) = self.pending.lock() {
+            let its: Vec<u64> = p.iter().filter(|(_, (s, _))| s.as_deref() == Some(session)).map(|(id, _)| *id).collect();
+            for (_, waiter) in its.iter().filter_map(|id| p.remove(id)).collect::<Vec<_>>() {
+                let _ = waiter.send(Err("the page was closed".to_string()));
+            }
+        }
+    }
+
     /// The browser is gone: every caller still waiting gets an answer.
     fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
         if let Ok(mut p) = self.pending.lock() {
-            for (_, waiter) in p.drain() {
+            for (_, (_, waiter)) in p.drain() {
                 let _ = waiter.send(Err("the browser closed".to_string()));
             }
         }
@@ -181,12 +197,12 @@ impl Cdp {
         msg.to_string()
     }
 
-    /// Send a command and wait for its answer.
-    pub async fn call(&self, method: &str, params: Value, session: Option<&str>) -> Result<Value, String> {
+    /// Send a command. Its answer comes on the channel.
+    fn start(&self, method: &str, params: Value, session: Option<&str>) -> Result<(u64, oneshot::Receiver<Result<Value, String>>), String> {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         if let Ok(mut p) = self.pending.lock() {
-            p.insert(id, tx);
+            p.insert(id, (session.map(str::to_string), tx));
         }
         // The reader may have drained between the insert and now: nobody
         // would ever answer this waiter.
@@ -198,6 +214,19 @@ impl Cdp {
             self.forget(id);
             return Err("the browser closed".to_string());
         }
+        Ok((id, rx))
+    }
+
+    /// Send a command now, and look at its answer whenever: commands go out in the
+    /// order of these calls.
+    pub fn send(&self, method: &str, params: Value, session: Option<&str>) -> impl std::future::Future<Output = Result<Value, String>> + Send + 'static {
+        let sent = self.start(method, params, session);
+        async move { sent?.1.await.unwrap_or_else(|_| Err("the browser closed".to_string())) }
+    }
+
+    /// Send a command and wait for its answer.
+    pub async fn call(&self, method: &str, params: Value, session: Option<&str>) -> Result<Value, String> {
+        let (id, rx) = self.start(method, params, session)?;
         match tokio::time::timeout(CALL_TIMEOUT, rx).await {
             Ok(r) => r.unwrap_or_else(|_| Err("the browser closed".to_string())),
             Err(_) => {

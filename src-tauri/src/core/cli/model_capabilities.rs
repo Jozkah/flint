@@ -3,20 +3,22 @@
 //! The effective context window comes from the selected model unless the
 //! project explicitly configures one. This module resolves that without any
 //! provider metadata request: a small fixed catalog of known model families
-//! covers the models Flint ships, and everything else falls back to a
-//! conservative default. The resolved value drives the header gauge and
-//! proactive compaction, and is deliberately never sent up as a generation
-//! parameter.
+//! covers the models Flint ships. For any other it takes what the server has
+//! said by now (`listed_window`, or an overflow error), or else a conservative
+//! default. The resolved value drives the header gauge and proactive
+//! compaction, and is deliberately never sent up as a generation parameter.
 
 pub(crate) const FALLBACK_CONTEXT_WINDOW: u64 = 128_000;
 
 /// Where a resolved context window came from. `Configured` is authoritative:
 /// `[agent].context_window` wins outright. `Catalog` is the built-in model
-/// family table. `Fallback` is the conservative default for an unknown model.
+/// family table. `Server` is what the model's own server said. `Fallback` is the
+/// conservative default for an unknown model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ContextWindowSource {
     Configured,
     Catalog,
+    Server,
     Fallback,
 }
 
@@ -27,11 +29,12 @@ pub(crate) struct ResolvedContextWindow {
 }
 
 impl ContextWindowSource {
-    /// Short label shown in the header: `ctx N/K <configured|catalog|fallback>`.
+    /// Short label shown in the header: `ctx N/K <configured|catalog|server|fallback>`.
     pub(crate) fn label(self) -> &'static str {
         match self {
             ContextWindowSource::Configured => "configured",
             ContextWindowSource::Catalog => "catalog",
+            ContextWindowSource::Server => "server",
             ContextWindowSource::Fallback => "fallback",
         }
     }
@@ -129,7 +132,8 @@ const MIN_PLAUSIBLE_CONTEXT_WINDOW: u64 = 128;
 
 /// Resolve the effective context window for `model_id`. `configured` (from
 /// `[agent].context_window`) is authoritative when set; otherwise the built-in
-/// catalog is consulted; an unknown model gets the conservative fallback.
+/// catalog is consulted; an unknown model gets what its server said, or the
+/// conservative fallback.
 pub(crate) fn resolve_context_window(
     model_id: &str,
     configured: Option<u64>,
@@ -143,10 +147,16 @@ pub(crate) fn resolve_context_window(
         };
     }
     let bare = strip_provider_qualifier(model_id);
-    match catalog_window(bare) {
-        Some(tokens) => ResolvedContextWindow {
+    if let Some(tokens) = catalog_window(bare) {
+        return ResolvedContextWindow {
             tokens,
             source: ContextWindowSource::Catalog,
+        };
+    }
+    match crate::core::agent::learned_window::lookup(model_id) {
+        Some(tokens) => ResolvedContextWindow {
+            tokens,
+            source: ContextWindowSource::Server,
         },
         None => ResolvedContextWindow {
             tokens: FALLBACK_CONTEXT_WINDOW,

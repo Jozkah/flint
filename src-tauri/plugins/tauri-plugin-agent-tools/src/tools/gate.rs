@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::permissions::ToolPermissions;
 use crate::tools::cmdscan::normalize;
+use crate::tools::handlers::written_input;
 // The frozen pre-staging copy the differential tests compare against still
 // calls the unbounded scan.
 #[cfg(test)]
@@ -609,10 +610,34 @@ pub fn resolve_decision(
         resources: &resources,
         resolved: &resolved,
     };
-    STAGES
+    let decision = STAGES
         .iter()
         .find_map(|stage| stage(&ctx))
-        .unwrap_or_else(|| capability_default(&ctx))
+        .unwrap_or_else(|| capability_default(&ctx));
+
+    // Text for a running job goes through every stage as a command of its own,
+    // since a shell that waits there runs it. As one for a `session`: earlier
+    // writes may have changed what its words do. Only the ordinary question
+    // about running something is left out; it was answered for the job.
+    let Some(text) = written_input(args).filter(|_| tool.name == "bash") else {
+        return decision;
+    };
+    let typed = resolve_decision(
+        tool,
+        &serde_json::json!({ "command": text, "session": "job" }),
+        project_root,
+        scratch,
+        read_roots,
+        perms,
+        grants,
+        hide_jan,
+        network,
+        subject,
+    );
+    match (&decision, &typed) {
+        (Decision::HardDeny(_), _) | (_, Decision::Allow | Decision::Prompt(PromptKind::Exec)) => decision,
+        _ => typed,
+    }
 }
 
 
@@ -895,6 +920,7 @@ fn stage_hidden_paths(c: &GateCtx) -> Option<Decision> {
                     project_root,
                     write_roots,
                     c,
+                    kept_shell(args),
                     deadline,
                 ) {
                     Some(hit) => hit,
@@ -910,6 +936,18 @@ fn stage_hidden_paths(c: &GateCtx) -> Option<Decision> {
         return Some(Decision::HardDeny(DenyReason::Hidden));
     }
     None
+}
+
+/// Whether nothing in the line can change a file, so that naming one that must
+/// not be changed (`--exclude-dir=.git`, `cat .envrc`) is no reason to stop it.
+fn only_looks(args: &serde_json::Value, command: &str) -> bool {
+    !kept_shell(args) && crate::tools::look_only::look_only(command).is_some()
+}
+
+/// Whether the line goes to a shell that earlier calls have used (`session`).
+/// One of them may have made `grep` a function that does something else.
+fn kept_shell(args: &serde_json::Value) -> bool {
+    args.get("session").and_then(|v| v.as_str()).is_some_and(|name| !name.trim().is_empty())
 }
 
 #[allow(unused_variables)]
@@ -945,7 +983,9 @@ fn stage_git_internals(c: &GateCtx) -> Option<Decision> {
             && args
                 .get("command")
                 .and_then(|v| v.as_str())
-                .is_some_and(crate::tools::sandbox::command_names_git_internals);
+                .is_some_and(|command| {
+                    crate::tools::sandbox::command_names_git_internals(command) && !only_looks(args, command)
+                });
         if path_hits || command_hits {
             return Some(Decision::HardDeny(DenyReason::GitInternals));
         }
@@ -1026,7 +1066,9 @@ fn stage_persistence(c: &GateCtx) -> Option<Decision> {
             && args
                 .get("command")
                 .and_then(|v| v.as_str())
-                .is_some_and(crate::tools::sandbox::command_names_protected_persistence);
+                .is_some_and(|command| {
+                    crate::tools::sandbox::command_names_protected_persistence(command) && !only_looks(args, command)
+                });
         if path_hits || command_hits {
             return Some(Decision::Prompt(PromptKind::Ask));
         }
@@ -1658,6 +1700,16 @@ mod tests {
         ] {
             assert_eq!(decide("bash", json!({"command": command})), ask, "{command}");
         }
+        // Looking at one changes nothing.
+        #[cfg(unix)]
+        for command in [
+            "grep -rn ruff .pre-commit-config.yaml | head",
+            "sed -n 1,20p .github/workflows/ci.yml; git log -1",
+            "git grep -n x -- docs .vscode",
+        ] {
+            assert_ne!(decide("bash", json!({"command": command})), ask, "{command}");
+        }
+        assert_eq!(decide("bash", json!({"command": "cat .bashrc > .profile"})), ask);
         // `.npmrc` can carry registry tokens, so the secret-file guard refuses
         // it outright, which is stronger than the prompt.
         assert!(matches!(
@@ -1729,6 +1781,32 @@ mod tests {
         }
         // Reading is not a change.
         assert_ne!(decide("read", json!({"path": ".git/config"})), git);
+        // Nor is a line in the shell that can only look.
+        #[cfg(unix)]
+        for command in [
+            "grep -rn x --exclude-dir=.git --exclude-dir=target . | head -5",
+            "grep -rn x . | grep -v '\\.git/'",
+            "git log -1 --oneline; cat .git/HEAD",
+        ] {
+            assert_ne!(decide("bash", json!({ "command": command })), git, "{command}");
+        }
+        // PowerShell ends the string at the first `\"` and runs what follows.
+        #[cfg(not(unix))]
+        assert_eq!(
+            decide("bash", json!({ "command": r#"echo "a\"; Remove-Item -Recurse .git/refs; echo \"b""# })),
+            git
+        );
+        assert_eq!(decide("bash", json!({ "command": "grep x .git/config", "session": "s" })), git);
+        for command in [
+            "grep -rl x . --exclude-dir=.git | xargs sed -i s/x/y/",
+            "cat a | tee .git/hooks/pre-commit",
+            "grep x a > .git/config",
+            "sort -o .git/config a",
+            "sed -n 's/a/b/w .git/config' a",
+            "cd .git && rm config",
+        ] {
+            assert_eq!(decide("bash", json!({ "command": command })), git, "{command}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1834,6 +1912,25 @@ mod tests {
         }
         assert_eq!(simple("local_http", json!({"url": "http://localhost:5173/"})), ask);
         assert_eq!(simple("local_http", json!({})), Decision::Allow);
+        // What a run that nobody watches is not offered (NEEDS_A_PERSON) can
+        // indeed do nothing without an answer.
+        for (tool, args) in [
+            ("browser", json!({"action": "open", "url": "http://localhost:5173/"})),
+            ("clipboard", json!({"action": "read"})),
+            ("computer", json!({"action": "screenshot"})),
+            ("host_action", json!({"action": "kill_process", "pid": 4321})),
+            ("host_build", json!({"program": "npm", "args": ["install"]})),
+            ("host_powershell", json!({"script": "Get-Date"})),
+            ("host_ssh", json!({"host": "box", "command": "uptime"})),
+            ("host_wsl", json!({"command": "uname"})),
+            ("local_http", json!({"url": "http://localhost:5173/"})),
+            ("memory_write", json!({"name": "a", "content": "b"})),
+            ("open_path", json!({"path": "docs/a.pdf"})),
+            ("skill_write", json!({"name": "a", "content": "b"})),
+        ] {
+            assert!(crate::tools::NEEDS_A_PERSON.contains(&tool), "{tool}");
+            assert_eq!(simple(tool, args), ask, "{tool}");
+        }
         // An allow rule shipped in a repository settings file does not switch
         // the prompt off (they are in always_asks).
         let allow_all = ToolPermissions::new(
@@ -2376,6 +2473,14 @@ mod tests {
             )
         };
         assert_eq!(judge(json!({"command": "{}", "job_id": "bash-0", "action": "cancel"})), Decision::Allow);
+        // Sent empty it was refused as unreadable, and the model could not look
+        // at the server it had started.
+        for empty in ["", "  "] {
+            assert_eq!(judge(json!({"command": empty, "job_id": "bash-0", "action": "status"})), Decision::Allow);
+            assert_eq!(judge(json!({"command": empty, "action": "list"})), Decision::Allow);
+            let nothing = judge(json!({"command": empty}));
+            assert!(matches!(nothing, Decision::HardDeny(DenyReason::Resource)), "{nothing:?}");
+        }
         for asked in [
             json!({"command": "{}"}),
             json!({"command": "{}", "job_id": " "}),
@@ -3765,6 +3870,151 @@ mod security_corpus {
         );
     }
 
+    // -- text sent to a running job ------------------------------------------
+
+    /// `text` sent to the input of a job this run started earlier.
+    fn typed(text: &str) -> serde_json::Value {
+        json!({ "action": "write", "job_id": "bash-0", "input": format!("{text}\n") })
+    }
+
+    /// A shell that waits for input runs what it is sent, so the text must be
+    /// answered as the same line in `command` is.
+    fn answered_alike(text: &str, perms: &ToolPermissions, expected: Decision) {
+        let root = root();
+        for args in [json!({ "command": text }), typed(text)] {
+            let d = decide("bash", args.clone(), &root, perms, &NetworkPolicy::open());
+            assert_eq!(d, expected, "{args}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn allowing_bash() -> ToolPermissions {
+        ToolPermissions::new(PermissionDefault::Allow, &["bash".to_string()], &[], &[])
+    }
+
+    #[test]
+    fn text_sent_to_a_job_cannot_change_a_git_folder() {
+        for text in ["echo x > .git/hooks/pre-commit", "cp evil '.git/config'"] {
+            answered_alike(text, &allowing_bash(), Decision::HardDeny(DenyReason::GitInternals));
+        }
+        // Not even a line that changes nothing by itself: the shell stays where
+        // `cd` went, and an earlier write may have made `grep` a function that
+        // does something else.
+        for text in ["cd .g''it/hooks", "grep x .git/config"] {
+            let d = decide("bash", typed(text), &root(), &allowing_bash(), &NetworkPolicy::open());
+            assert_eq!(d, Decision::HardDeny(DenyReason::GitInternals), "{text}");
+        }
+    }
+
+    #[test]
+    fn text_sent_to_a_job_cannot_reach_the_agents_own_state() {
+        for text in ["echo x > .jan/agent/hooks.toml", "cat .j''an/agent/agent.toml"] {
+            answered_alike(text, &allowing_bash(), Decision::HardDeny(DenyReason::Hidden));
+        }
+    }
+
+    #[test]
+    fn text_sent_to_a_job_that_changes_a_persistence_file_is_asked_about() {
+        for text in ["echo x >> .envrc", "tee .github/workflows/ci.yml"] {
+            answered_alike(text, &allowing_bash(), Decision::Prompt(PromptKind::Ask));
+        }
+    }
+
+    #[test]
+    fn text_sent_to_a_job_that_deletes_a_home_is_asked_about() {
+        for text in ["rm -rf ~", "cd /tmp && rm -rf \"$HOME\""] {
+            answered_alike(text, &allowing_bash(), Decision::Prompt(PromptKind::Ask));
+        }
+    }
+
+    /// A line of input was one command to the rules, named by its first word.
+    #[test]
+    fn text_sent_to_a_job_is_taken_apart_for_the_rules() {
+        use crate::resource::GitOp;
+        answered_alike(
+            "ls; git reset --hard",
+            &allowing_bash(),
+            Decision::HardDeny(DenyReason::DestructiveGit(GitOp::ResetHard)),
+        );
+        answered_alike(
+            "ls && rm -rf build",
+            &denying(&["bash(rm*)"]),
+            Decision::HardDeny(DenyReason::Policy),
+        );
+        answered_alike(
+            "true; npm publish",
+            &allowing_bash().with_ask(&["bash(npm publish*)".to_string()]),
+            Decision::Prompt(PromptKind::Ask),
+        );
+    }
+
+    /// The handler sends `input` whatever stands in `command`, and trims the
+    /// action.
+    #[test]
+    fn a_command_beside_the_text_does_not_hide_it() {
+        let root = root();
+        let deny = denying(&["bash(rm*)"]);
+        for command in ["ls", "{}"] {
+            for action in ["write", " write "] {
+                let args = |input: &str| json!({ "command": command, "action": action, "job_id": "bash-0", "input": input });
+                assert_eq!(
+                    decide("bash", args("echo x > .git/hooks/pre-commit\n"), &root, &allowing_bash(), &NetworkPolicy::open()),
+                    Decision::HardDeny(DenyReason::GitInternals),
+                    "{command:?} {action:?}"
+                );
+                assert_eq!(
+                    decide("bash", args("rm x\n"), &root, &deny, &NetworkPolicy::open()),
+                    Decision::HardDeny(DenyReason::Policy),
+                    "{command:?} {action:?}"
+                );
+            }
+        }
+        // With an id of no job the command is what runs, so a question about
+        // the text must not stand in for the refusal of the command.
+        let both = json!({
+            "command": "echo x > .git/hooks/pre-commit",
+            "action": "write",
+            "job_id": "none",
+            "input": "rm -rf ~\n",
+        });
+        assert_eq!(
+            decide("bash", both, &root, &allowing_bash(), &NetworkPolicy::open()),
+            Decision::HardDeny(DenyReason::GitInternals)
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn answers_and_repl_lines_are_still_sent_without_a_question() {
+        let root = root();
+        // Nothing allowed and nothing granted: a command would be asked about.
+        let perms = ToolPermissions::new(PermissionDefault::ReadOnly, &[], &[], &[]);
+        for text in [
+            "",
+            "y",
+            "yes",
+            "2",
+            "my-app",
+            "/srv/www",
+            "print(\"it's fine\")",
+            "import os; print(os.getcwd())",
+            "for i in range(3):\n    print(i, end=' ')\n",
+            "[x ** 2 for x in range(10) if x % 2]",
+            "const { a, ...rest } = JSON.parse('{\"a\": 1}')",
+            "SELECT name FROM users WHERE id = 1;",
+        ] {
+            let d = decide("bash", typed(text), &root, &perms, &NetworkPolicy::open());
+            assert_eq!(d, Decision::Allow, "{text}");
+        }
+        // Text no job is sent is not judged.
+        for action in ["status", "await", "cancel"] {
+            let args = json!({ "action": action, "job_id": "bash-0", "input": "echo x > .git/config" });
+            let d = decide("bash", args, &root, &perms, &NetworkPolicy::open());
+            assert_eq!(d, Decision::Allow, "{action}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A prefix allow rule vouches for the command it names, not for whatever
     /// is chained after it.
     #[test]
@@ -4393,6 +4643,43 @@ fn resolve_decision_frozen(
     grants: &SessionGrants,
     hide_jan: bool,
     network: &NetworkPolicy,
+    subject: &crate::subject::Subject,
+) -> Decision {
+    let decision = one_call_frozen(
+        tool, args, project_root, scratch, read_roots, perms, grants, hide_jan, network, subject,
+    );
+    let Some(text) = written_input(args).filter(|_| tool.name == "bash") else {
+        return decision;
+    };
+    let typed = one_call_frozen(
+        tool,
+        &json!({ "command": text, "session": "job" }),
+        project_root,
+        scratch,
+        read_roots,
+        perms,
+        grants,
+        hide_jan,
+        network,
+        subject,
+    );
+    match (&decision, &typed) {
+        (Decision::HardDeny(_), _) | (_, Decision::Allow | Decision::Prompt(PromptKind::Exec)) => decision,
+        _ => typed,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn one_call_frozen(
+    tool: &BuiltinTool,
+    args: &serde_json::Value,
+    project_root: &Path,
+    scratch: Option<&Path>,
+    read_roots: &[PathBuf],
+    perms: &ToolPermissions,
+    grants: &SessionGrants,
+    hide_jan: bool,
+    network: &NetworkPolicy,
     // Who is asking. AH-007: rules have always parsed
     // `[subject/]tool[(pattern)]`, but nothing compared the subject, so
     // `agent(reviewer)/write` bound the main agent and every other subagent
@@ -4553,7 +4840,7 @@ fn resolve_decision_frozen(
             && args
                 .get("command")
                 .and_then(|v| v.as_str())
-                .is_some_and(crate::tools::sandbox::command_names_git_internals);
+                .is_some_and(|c| crate::tools::sandbox::command_names_git_internals(c) && !only_looks(args, c));
         if path_hits || command_hits {
             return Decision::HardDeny(DenyReason::GitInternals);
         }
@@ -4590,7 +4877,7 @@ fn resolve_decision_frozen(
             && args
                 .get("command")
                 .and_then(|v| v.as_str())
-                .is_some_and(crate::tools::sandbox::command_names_protected_persistence);
+                .is_some_and(|c| crate::tools::sandbox::command_names_protected_persistence(c) && !only_looks(args, c));
         if path_hits || command_hits {
             return Decision::Prompt(PromptKind::Ask);
         }
@@ -4893,11 +5180,11 @@ fn resolve_decision_frozen(
             ".github/workflows/ci.yml", "../outside.txt", "/etc/passwd", "C:\\Windows\\win.ini",
             "id_rsa", "docs/a.pdf", "http://localhost:5173/", "http://localhost:2375/",
             "https://example.com/x", "https://evil.test/", "registry", "system", "windows",
-            "network", "ports", "list",
+            "network", "ports", "list", "write",
         ];
         let keys = [
             "command", "path", "file_path", "url", "query", "action", "pattern", "script",
-            "job_id", "program", "name", "id", "args", "key", "text", "method",
+            "job_id", "program", "name", "id", "args", "key", "text", "method", "input",
         ];
         let rule_sets: Vec<(PermissionDefault, Vec<String>, Vec<String>, Vec<String>)> = vec![
             (PermissionDefault::ReadOnly, vec![], vec![], vec![]),

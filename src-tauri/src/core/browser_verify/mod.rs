@@ -236,6 +236,7 @@ pub mod commands {
     use super::*;
     use std::collections::HashMap;
     use tauri::Emitter;
+    use tauri_plugin_agent_tools::browser::takeover::{self, Refusal, UserAction, UserInput};
     use tokio::sync::watch;
 
     pub const EVENT_PROGRESS: &str = "browser-verify://progress";
@@ -297,34 +298,115 @@ pub mod commands {
     }
 
     /// The event the agent's `browser` tool announces what it is doing on, for
-    /// the preview panel to mirror (read-only: the panel only ever shows what
-    /// is reported, it never loads the page or reaches the agent's browser).
+    /// the preview panel to show. The panel never loads the page; what the user
+    /// does there after taking over goes to the agent's browser as input.
     pub const EVENT_BROWSER_TOOL_ACTIVITY: &str = "browser-tool-activity";
+    /// The agent waits for a user who took its browser over and looks at
+    /// something else, or (`waiting: false`) not any more.
+    pub const EVENT_BROWSER_TOOL_WAITING: &str = "browser-tool-waiting";
 
     /// Route the browser tool's activity notices to the webview as a Tauri
     /// event. Notices are only produced while the panel says it is watching
     /// (`browser_tool_watch`), and emitting never fails a tool call.
     pub fn install_activity_mirror(app: &tauri::AppHandle) {
+        use tauri::Manager;
         use tauri_plugin_agent_tools::browser::session;
         let app = app.clone();
         session::set_activity_sink(Some(std::sync::Arc::new(move |activity| {
-            let _ = app.emit(EVENT_BROWSER_TOOL_ACTIVITY, activity);
+            // A window that was closed does not say that it shows nothing any more.
+            let left = {
+                let mut watchers = watchers();
+                let before = watchers.len();
+                watchers.retain(|(window, _)| app.get_webview(window).is_some());
+                (watchers.len() != before).then(|| sessions_of(&watchers))
+            };
+            if let Some(shown) = left {
+                session::set_activity_watched(shown);
+            }
+            // One that is closed has nobody waiting for it.
+            if activity.kind == "waiting" || activity.kind == "closed" {
+                let waiting = activity.state.as_ref().is_some_and(|s| s.waiting);
+                let _ = app.emit(EVENT_BROWSER_TOOL_WAITING, serde_json::json!({ "run": activity.run_id, "waiting": waiting }));
+            }
+            if activity.kind != "waiting" {
+                let _ = app.emit(EVENT_BROWSER_TOOL_ACTIVITY, activity);
+            }
         })));
     }
 
-    /// A panel is showing the agent's browser (or no longer is). While one is,
-    /// the tool takes the small pictures it shows and streams the browser's live
-    /// view to it; with nobody watching none of that runs.
+    /// Each window with panels that show the agent's browser, and the conversations
+    /// whose browser that is.
+    static WATCHERS: Mutex<Vec<(String, Vec<String>)>> = Mutex::new(Vec::new());
+
+    fn watchers() -> std::sync::MutexGuard<'static, Vec<(String, Vec<String>)>> {
+        WATCHERS.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn sessions_of(watchers: &[(String, Vec<String>)]) -> Vec<String> {
+        watchers.iter().flat_map(|(_, sessions)| sessions.clone()).collect()
+    }
+
+    /// The panels of this window show the agent's browser of these conversations.
+    /// For those the tool takes the small pictures they show and streams the
+    /// browser's live view; for nobody none of that runs. Returns the
+    /// conversations with an open browser: one that was closed while no panel was
+    /// there to hear it is not among them.
     #[tauri::command]
-    pub fn browser_tool_watch(watching: bool) {
-        tauri_plugin_agent_tools::browser::session::set_activity_watched(watching);
+    pub fn browser_tool_watch(webview: tauri::Webview, sessions: Vec<String>) -> Vec<String> {
+        use tauri_plugin_agent_tools::browser::session;
+        let shown = {
+            let mut watchers = watchers();
+            watchers.retain(|(window, _)| window != webview.label());
+            if !sessions.is_empty() {
+                watchers.push((webview.label().to_string(), sessions));
+            }
+            sessions_of(&watchers)
+        };
+        session::set_activity_watched(shown);
+        session::open_sessions()
     }
 
     /// End the agent browser of a conversation or Cowork session: its run
     /// ended, the user switched away, or the thread was deleted. Idempotent.
+    /// With `spare_user` a browser the user took over stays until they hand it
+    /// back. The shared pane is the user's again either way.
     #[tauri::command]
-    pub fn browser_tool_close(id: String) -> usize {
-        tauri_plugin_agent_tools::browser::session::close_for(&id)
+    pub fn browser_tool_close(app: tauri::AppHandle, id: String, spare_user: Option<bool>) -> usize {
+        use tauri_plugin_agent_tools::browser::session;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        crate::core::browser_agent::pane::release(&app, &id);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let _ = app;
+        if spare_user == Some(true) { session::run_ended_for(&id) } else { session::close_for(&id) }
+    }
+
+    /// The user takes over the agent's browser of the run `run`, or hands it
+    /// back. The agent's calls wait meanwhile.
+    #[tauri::command]
+    pub async fn browser_tool_control(run: String, user: bool) -> Result<(), Refusal> {
+        if user { takeover::take_over(&run).await } else { takeover::hand_back(&run).await }
+    }
+
+    /// What the user, who has control, did with mouse and keys on the picture.
+    /// It goes to that browser and nowhere else, and is not logged.
+    #[tauri::command]
+    pub async fn browser_tool_input(run: String, events: Vec<UserInput>) -> Result<(), Refusal> {
+        takeover::user_input(&run, events).await
+    }
+
+    /// What the user, who has control, did with the window around the page:
+    /// tabs, address, back, an answer to the page. Text they copied comes back.
+    #[tauri::command]
+    pub async fn browser_tool_act(run: String, action: UserAction) -> Result<Option<String>, Refusal> {
+        takeover::user_do(&run, action).await
+    }
+
+    /// Asked before a `browser` call is put to the user: waits while they have
+    /// control of that browser. The answer for the agent when the call is not
+    /// to run any more. `chosen_at`: when the agent was asked for it (ms).
+    #[tauri::command]
+    pub async fn browser_tool_turn(thread_id: String, input: serde_json::Value, chosen_at: Option<u64>) -> Option<String> {
+        takeover::turn(&thread_id, &input, chosen_at).await
     }
 
     /// One line naming what a `browser` tool call will do, with the element

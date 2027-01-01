@@ -27,8 +27,12 @@
 //! * **Not lost by a hiccup.** Only a different token counts as a takeover. A
 //!   heartbeat that cannot be written (an antivirus lock, a full disk) is
 //!   logged and retried on the next tick; the holder gives up, with its own
-//!   error, only once the last good heartbeat is older than the ttl, which is
-//!   when another process may legitimately take the run.
+//!   error, only when it still cannot be written once the last good heartbeat is
+//!   older than the ttl, which is when another process may legitimately take the
+//!   run.
+//! * **Not lost by a pause.** A computer that slept, or a disk that stood still,
+//!   for longer than the ttl leaves a holder that is late but was not replaced.
+//!   It takes its own lease back the way another process would take it over.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -291,24 +295,55 @@ impl Lease {
         else {
             return Err(self.lose());
         };
+        record.heartbeat_ms = now;
         // Past the ttl since the last good renewal the lease is fair game: a
         // taker may be replacing the file right now, and a read-then-write
-        // here could overwrite the taker's lease. Never write; the holder
-        // gives up as unrefreshed (see `keep_alive`).
+        // here could overwrite the taker's lease.
         if self.refresh_overdue(now) {
-            return Err(self.hiccup(
-                std::io::Error::other("the last renewal is older than the ttl"),
-                "could not be renewed",
-                now,
-            ));
+            return self.take_back(&record, now);
         }
-        record.heartbeat_ms = now;
         match (self.writer)(&self.file, &record) {
             Ok(()) => {
                 self.last_ok_ms.store(now, Ordering::SeqCst);
                 Ok(())
             }
             Err(e) => Err(self.hiccup(e, "could not be renewed", now)),
+        }
+    }
+
+    /// Take this holder's own expired lease again, as a taker does it: only one
+    /// process can rename the file away, and what it moved says whose it was.
+    fn take_back(&self, record: &Record, now: u64) -> Result<(), HarnessError> {
+        let failed = |e| Err(self.hiccup(e, "could not be renewed", now));
+        let aside = self.file.with_extension(format!("json.late-{}", &self.token[..8]));
+        // Only once it can be written again is the file moved at all.
+        if let Err(e) = (self.writer)(&aside, record) {
+            return failed(e);
+        }
+        match std::fs::rename(&self.file, &aside) {
+            Ok(()) => {}
+            Err(e) => {
+                let _ = std::fs::remove_file(&aside);
+                // Not there: a taker is moving it at this moment.
+                return if e.kind() == std::io::ErrorKind::NotFound { Err(self.lose()) } else { failed(e) };
+            }
+        }
+        if read(&aside).is_none_or(|moved| moved.token != self.token) {
+            // A taker's, put there after this holder had looked: it goes back.
+            if std::fs::rename(&aside, &self.file).is_err() {
+                let _ = std::fs::remove_file(&aside);
+            }
+            return Err(self.lose());
+        }
+        let made = create_new(&self.file, record);
+        let _ = std::fs::remove_file(&aside);
+        match made {
+            Ok(()) => {
+                self.last_ok_ms.store(now, Ordering::SeqCst);
+                Ok(())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(self.lose()),
+            Err(e) => failed(e),
         }
     }
 
@@ -409,7 +444,7 @@ fn create_new(file: &Path, record: &Record) -> std::io::Result<()> {
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(file)?;
     let body = serde_json::to_vec(record).map_err(std::io::Error::other)?;
     f.write_all(&body)?;
-    f.sync_all()
+    tauri_plugin_agent_tools::atomic_file::flush(&f)
 }
 
 fn write_atomic(file: &Path, record: &Record) -> std::io::Result<()> {
@@ -517,17 +552,49 @@ mod tests {
         assert!(matches!(status_at(dir.path(), now + 3, &always), Status::Held(r) if r.token == fresh.token));
     }
 
+    fn files_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> =
+            std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    /// Closing a laptop for a minute ended the tool that was running and left the
+    /// run without a lease, although nobody had taken it.
+    #[test]
+    fn a_holder_that_slept_past_the_ttl_takes_its_lease_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let slept = Lease::acquire_with(dir.path(), "run-1", TTL, 1_000, &always).unwrap();
+        let late = 1_000 + 10 * TTL.as_millis() as u64;
+        slept.heartbeat_at(late).expect("nobody else had it");
+        assert!(!slept.is_lost());
+        assert!(matches!(status_at(dir.path(), late + 1, &always), Status::Held(r) if r.token == slept.token));
+        assert_eq!(files_in(dir.path()), [FILE]);
+        // From here on it is an ordinary lease again.
+        slept.heartbeat_at(late + 10_000).unwrap();
+        assert!(Lease::acquire_with(dir.path(), "run-2", TTL, late + 11_000, &always).is_err());
+    }
+
     #[test]
     fn a_holder_resuming_past_the_ttl_does_not_write_over_a_taker() {
         let dir = tempfile::tempdir().unwrap();
-        let stalled = Lease::acquire_with(dir.path(), "run-1", TTL, 1_000, &always).unwrap();
         let late = 1_000 + TTL.as_millis() as u64 + 1;
-        let before = std::fs::read(&stalled.file).unwrap();
-        // Still its own token on disk, but too late to renew safely.
-        let err = stalled.heartbeat_at(late).expect_err("overdue");
-        assert_eq!(err.kind(), ErrorKind::Io);
-        assert!(err.message().contains("could not refresh the lease"), "{}", err.message());
-        assert_eq!(std::fs::read(&stalled.file).unwrap(), before, "a late heartbeat wrote");
+        let mut stalled = Lease::acquire_with(dir.path(), "run-1", TTL, 1_000, &always).unwrap();
+        // The taker comes just after the holder has read its own token there.
+        let (root, taker) = (dir.path().to_path_buf(), Arc::new(Mutex::new(None)));
+        let taken = taker.clone();
+        with_writer(
+            &mut stalled,
+            Box::new(move |file, record| {
+                *taken.lock().unwrap() = Some(Lease::acquire_with(&root, "run-1", TTL, late, &always).unwrap());
+                write_atomic(file, record)
+            }),
+        );
+        assert_eq!(stalled.heartbeat_at(late).expect_err("taken").kind(), ErrorKind::LeaseLost);
+        assert!(stalled.is_lost());
+        let taker = taker.lock().unwrap().take().unwrap();
+        assert!(taker.heartbeat_at(late + 1).is_ok(), "the taker's lease was touched");
+        assert_eq!(files_in(dir.path()), [FILE]);
     }
 
     #[test]

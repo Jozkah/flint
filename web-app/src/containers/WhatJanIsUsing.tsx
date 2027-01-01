@@ -1114,7 +1114,7 @@ export function WhatJanIsUsingPanel({
       <AgentBrowserWindow
         sessionId={threadId}
         onHide={() => useBrowserToolMirror.getState().clear(threadId)}
-        className="min-h-[300px] flex-1"
+        className="min-h-[340px] flex-1"
       />
     </aside>
   )

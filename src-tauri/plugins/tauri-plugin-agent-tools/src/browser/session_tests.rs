@@ -17,32 +17,43 @@ use super::session::{self, Activity, Caller};
 use crate::lifecycle::{Scope, StopReason};
 
 /// One browser at a time: these start real processes.
-static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static ACTIVITY: Mutex<Vec<Activity>> = Mutex::new(Vec::new());
 static SINK_ONCE: Once = Once::new();
 
-fn install_sink() {
+pub(super) fn install_sink() {
     SINK_ONCE.call_once(|| {
         session::set_activity_sink(Some(Arc::new(|a: Activity| {
             if let Ok(mut v) = ACTIVITY.lock() {
                 v.push(a);
             }
         })));
-        session::set_activity_watched(true);
+        watch_everybody(true);
     });
 }
 
-/// One notice per action; the live view's frames are counted apart.
+/// Every browser is shown by a panel, or none is.
+pub(super) fn watch_everybody(on: bool) {
+    session::set_activity_watched(on.then(|| session::EVERYBODY.to_string()).into_iter().collect());
+}
+
+/// Everything any browser of these tests told the panel.
+pub(super) fn activity() -> Vec<Activity> {
+    ACTIVITY.lock().unwrap().clone()
+}
+
+/// One notice per action; the live view's frames and what the window around the
+/// page shows are counted apart.
 fn activity_for(key: &str) -> Vec<Activity> {
-    ACTIVITY.lock().unwrap().iter().filter(|a| a.run_id == key && a.kind != "frame").cloned().collect()
+    activity().into_iter().filter(|a| a.run_id == key && a.kind != "frame" && a.kind != "state").collect()
 }
 
 fn frames_for(key: &str) -> Vec<Activity> {
     ACTIVITY.lock().unwrap().iter().filter(|a| a.run_id == key && a.kind == "frame").cloned().collect()
 }
 
-struct App {
-    port: u16,
+pub(super) struct App {
+    pub(super) port: u16,
     stop: Arc<AtomicBool>,
 }
 
@@ -53,7 +64,7 @@ impl Drop for App {
 }
 
 impl App {
-    fn url(&self, path: &str) -> String {
+    pub(super) fn url(&self, path: &str) -> String {
         format!("http://127.0.0.1:{}{path}", self.port)
     }
 }
@@ -77,7 +88,7 @@ const HOME: &str = r#"<html><head><title>Demo shop</title></head><body>
 
 /// A tiny app: a form, buttons for a console error, an alert, a confirm and a
 /// popup, a link off the origin, a file download and a 404 fetch.
-fn serve() -> App {
+pub(super) fn serve() -> App {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     listener.set_nonblocking(true).unwrap();
@@ -94,11 +105,20 @@ fn serve() -> App {
                 let mut buf = [0u8; 4096];
                 let n = s.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]);
-                let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let path = req.split_whitespace().nth(1).unwrap_or("/").split('?').next().unwrap_or("/").to_string();
+                // Whatever is asked for in here takes a while, and is not there.
+                if path.starts_with("/late/") {
+                    std::thread::sleep(Duration::from_millis(900));
+                }
                 let (status, extra, body): (&str, &str, String) = match path.as_str() {
                     "/" => ("200 OK", "Content-Type: text/html\r\n", HOME.to_string()),
                     "/next" => ("200 OK", "Content-Type: text/html\r\n", "<html><head><title>Next</title></head><body><h1>Next page</h1><a href=\"/\">Home</a></body></html>".into()),
                     "/tabs" => ("200 OK", "Content-Type: text/html\r\n", "<html><head><title>Tabs page</title></head><body><a href=\"/next\" target=\"_blank\">Open elsewhere</a></body></html>".into()),
+                    // The browser cannot keep this one as it is, and builds it anew when somebody goes back.
+                    "/anew" => ("200 OK", "Content-Type: text/html\r\nCache-Control: no-store\r\n", "<html><head><title>Anew</title></head><body onunload=\"1\"><label>Your name <input id=\"name\"></label></body></html>".into()),
+                    "/later" => ("200 OK", "Content-Type: text/html\r\n", "<html><body><div id=\"app\"></div><script>setTimeout(() => { document.getElementById('app').textContent = 'Loaded' }, 900)</script></body></html>".into()),
+                    "/heavy" => ("200 OK", "Content-Type: text/html\r\n", "<html><head><title>Heavy</title></head><body><h1>Heavy page</h1><img src=\"/late/picture\"></body></html>".into()),
+                    "/inner" => ("200 OK", "Content-Type: text/html\r\n", "<html><body style=\"margin:0\"><input id=\"inner\" style=\"width:100%;height:60px;box-sizing:border-box\"></body></html>".into()),
                     "/upload" => ("200 OK", "Content-Type: text/html\r\n", "<html><head><title>Upload page</title></head><body><label>Resume <input type=\"file\" id=\"f\"></label><button id=\"b\">Not a file</button><div id=\"out\"></div><script>document.getElementById('f').onchange=()=>{const f=document.getElementById('f').files[0];document.getElementById('out').textContent='picked '+f.name+' '+f.size}</script></body></html>".into()),
                     "/file.zip" => ("200 OK", "Content-Type: application/zip\r\nContent-Disposition: attachment; filename=\"a.zip\"\r\n", "PK".into()),
                     _ => ("404 Not Found", "Content-Type: text/plain\r\n", "nope".into()),
@@ -114,7 +134,7 @@ fn serve() -> App {
     App { port, stop }
 }
 
-fn browser_or_skip(test: &str) -> bool {
+pub(super) fn browser_or_skip(test: &str) -> bool {
     // A shared CI runner opts out: opening a page there is not reliable.
     if std::env::var_os("FLINT_SKIP_BROWSER_TESTS").is_some() {
         println!("SKIPPED {test}: FLINT_SKIP_BROWSER_TESTS is set");
@@ -132,16 +152,16 @@ fn browser_or_skip(test: &str) -> bool {
     }
 }
 
-fn caller(key: &str) -> Caller {
+pub(super) fn caller(key: &str) -> Caller {
     Caller { key: key.to_string(), session: format!("sess-{key}"), run: key.to_string() }
 }
 
-async fn act(c: &Caller, args: Value) -> String {
+pub(super) async fn act(c: &Caller, args: Value) -> String {
     session::run(c, &args).await.text
 }
 
 /// The ref of the first outline line containing `needle`.
-fn ref_of(outline: &str, needle: &str) -> String {
+pub(super) fn ref_of(outline: &str, needle: &str) -> String {
     let line = outline
         .lines()
         .find(|l| l.contains(needle) && l.contains('['))
@@ -152,7 +172,7 @@ fn ref_of(outline: &str, needle: &str) -> String {
     line[start..end].to_string()
 }
 
-fn browser_processes_using(marker: &str) -> usize {
+pub(super) fn browser_processes_using(marker: &str) -> usize {
     #[cfg(windows)]
     {
         // The marker is split in the script so this very command line cannot match itself.
@@ -173,7 +193,7 @@ fn browser_processes_using(marker: &str) -> usize {
     }
 }
 
-async fn wait_until(what: &str, secs: u64, mut ok: impl FnMut() -> bool) {
+pub(super) async fn wait_until(what: &str, secs: u64, mut ok: impl FnMut() -> bool) {
     let until = Instant::now() + Duration::from_secs(secs);
     while !ok() {
         assert!(Instant::now() < until, "timed out waiting for {what}");
@@ -897,6 +917,23 @@ async fn a_compact_screenshot_is_a_bounded_jpeg_and_the_default_stays_a_png() {
 }
 
 #[tokio::test]
+async fn waiting_for_a_text_does_not_take_a_script_for_it() {
+    if !browser_or_skip("wait-text") {
+        return;
+    }
+    let _g = GATE.lock().await;
+    install_sink();
+    let app = serve();
+    let c = caller("wait-text");
+    act(&c, json!({ "action": "open", "url": app.url("/later") })).await;
+    let r = act(&c, json!({ "action": "wait", "text": "Loaded", "timeout_ms": 5000 })).await;
+    assert!(r.contains("Found"), "{r}");
+    let there = act(&c, json!({ "action": "snapshot" })).await;
+    assert!(there.contains("Loaded"), "said before it was there: {there}");
+    act(&c, json!({ "action": "close" })).await;
+}
+
+#[tokio::test]
 async fn a_watching_panel_gets_a_throttled_live_view_and_a_closed_one_gets_none() {
     if !browser_or_skip("live-view") {
         return;
@@ -907,7 +944,7 @@ async fn a_watching_panel_gets_a_throttled_live_view_and_a_closed_one_gets_none(
     let c = caller("live");
     let frames = || frames_for("live");
     // A page that keeps changing, so the browser keeps producing frames.
-    session::set_activity_watched(true);
+    watch_everybody(true);
     act(&c, json!({ "action": "open", "url": app.url("/") })).await;
     act(&c, json!({ "action": "evaluate", "expression": "setInterval(() => { document.title = 'tick ' + Date.now(); document.body.style.background = '#' + (Date.now() % 4096).toString(16).padStart(3, '0') }, 30), 1" })).await;
     wait_until("live frames", 15, || frames().len() >= 3).await;
@@ -921,15 +958,15 @@ async fn a_watching_panel_gets_a_throttled_live_view_and_a_closed_one_gets_none(
     tokio::time::sleep(Duration::from_millis(2000)).await;
     let n = frames().len();
     assert!(n <= 4 * 12 + 1, "{n} frames");
-    // Nobody watching: the browser is told to stop and no more frames arrive.
-    session::set_activity_watched(false);
+    // Nobody watching this one: the browser is told to stop and no more frames arrive.
+    session::set_activity_watched(vec!["sess-another".into()]);
     tokio::time::sleep(Duration::from_millis(700)).await;
     let after_stop = frames().len();
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(frames().len(), after_stop, "frames kept coming with no panel watching");
     // A panel that appears later gets the view of the browser already open. It
     // asks from a plain thread, as the desktop's synchronous command does.
-    std::thread::spawn(|| session::set_activity_watched(true)).join().unwrap();
+    std::thread::spawn(|| session::set_activity_watched(vec!["sess-live".into()])).join().unwrap();
     wait_until("frames again", 15, || frames().len() > after_stop).await;
     // Tabs are listed in the notices once there is more than one.
     act(&c, json!({ "action": "tab", "op": "new", "url": app.url("/next") })).await;
@@ -937,7 +974,7 @@ async fn a_watching_panel_gets_a_throttled_live_view_and_a_closed_one_gets_none(
     let listed = activity_for("live").into_iter().rev().find(|a| a.tabs.len() == 2).unwrap();
     assert!(listed.tabs.iter().any(|t| t.id == "t2" && t.active), "{:?}", listed.tabs);
     act(&c, json!({ "action": "close" })).await;
-    session::set_activity_watched(true);
+    watch_everybody(true);
 }
 
 #[tokio::test]

@@ -73,10 +73,35 @@
     "screenshot": "Zrzut ekranu panelu przeglądarki"
   },
   "pane": {
-    "driving": "Asystent używa tej przeglądarki",
     "takeOver": "Przejmij",
-    "paused": "Asystent wstrzymany",
     "handBack": "Oddaj",
     "blocked": "Zablokowano stronę: {{reason}}"
+  },
+  "window": {
+    "tabs": "Karty",
+    "newTab": "Nowa karta",
+    "closeTab": "Zamknij {{title}}",
+    "address": "Adres",
+    "addressHint": "Wpisz adres",
+    "more": "Więcej",
+    "control": "Kto ma kontrolę",
+    "flintHas": "Flint ma kontrolę",
+    "youHave": "Masz kontrolę",
+    "waiting": "Flint czeka",
+    "takeOverFirst": "Przejmij kontrolę, aby używać przeglądarki",
+    "enlarge": "Powiększ",
+    "shrink": "Wróć do zwykłego rozmiaru",
+    "keysHint": "Klawisze trafiają na stronę. Naciśnij F6, aby z niej wyjść.",
+    "pageSays": "Komunikat strony",
+    "answer": "Twoja odpowiedź",
+    "ok": "OK",
+    "choose": "Wybierz opcję",
+    "notAddress": "To nie jest adres internetowy.",
+    "outside": "Ta przeglądarka otwiera tylko strony z {{allowed}}.",
+    "unreachable": "Pod tym adresem nic nie odpowiada.",
+    "tooManyTabs": "Limit otwartych kart: {{most}}. Najpierw zamknij jedną.",
+    "download": "Pobieranie jest w tej przeglądarce wyłączone.",
+    "ended": "Ta przeglądarka jest zamknięta.",
+    "failed": "Przeglądarka tego nie zrobiła. Spróbuj ponownie."
   }
 }

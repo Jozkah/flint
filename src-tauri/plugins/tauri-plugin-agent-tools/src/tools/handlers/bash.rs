@@ -121,17 +121,41 @@ pub(super) use outcome::*;
 pub(crate) use policy::{build_bash_policy, AnchoredRoots, BashPolicy};
 use shell::*;
 
+/// Whether a `bash` call names a job, or wants the list of them.
+pub(crate) fn manages_a_job(args: &serde_json::Value) -> bool {
+    arg_str(args, "job_id").is_some_and(|id| !id.trim().is_empty())
+        || arg_str(args, "action").map(str::trim) == Some("list")
+}
+
 /// The command of a `bash` call, empty when it has none. Models that manage a
 /// job write `{}` into the field all the same; beside a job_id, or the wish for
 /// a list, such a filler is no command and is never run as one.
 pub(crate) fn command_of(args: &serde_json::Value) -> &str {
     let command = arg_str(args, "command").unwrap_or("");
-    let manages = arg_str(args, "job_id").is_some_and(|id| !id.trim().is_empty())
-        || arg_str(args, "action").map(str::trim) == Some("list");
-    if manages && matches!(command.trim(), "{}" | "[]" | "()" | "null" | "none" | "None" | "\"\"" | "''" | "-") {
+    if manages_a_job(args) && matches!(command.trim(), "{}" | "[]" | "()" | "null" | "none" | "None" | "\"\"" | "''" | "-") {
         return "";
     }
     command
+}
+
+/// The text a `bash` call sends to a running job (`action: "write"`), if any,
+/// whatever stands in `command`. What waits for it may be a shell, which runs
+/// it, so every check that reads `command` has to read this too.
+///
+/// A check sees one call at a time. A line sent in halves by two writes, or one
+/// that needs an earlier write to mean what it does (a variable, a `cd`), is
+/// judged by what its own text says; the sandbox is what holds there.
+pub fn written_input(args: &serde_json::Value) -> Option<&str> {
+    if arg_str(args, "action").map(str::trim) != Some("write") {
+        return None;
+    }
+    arg_str(args, "input").filter(|text| !text.trim().is_empty())
+}
+
+/// Every text a `bash` call hands to a shell: its command, and what it sends to
+/// a running job.
+pub fn shell_texts(args: &serde_json::Value) -> impl Iterator<Item = &str> {
+    arg_str(args, "command").into_iter().chain(written_input(args))
 }
 
 /// Whether the call names something to do with a job of this conversation. It
@@ -850,7 +874,11 @@ impl BashCapture {
         // Truncated when the model-facing output lost real lines (front dropped)
         // or bytes (tail cap). CR-only progress redraws collapse to a single
         // line, so they read as complete rather than truncated.
-        let truncated = self.total_newlines > shown_lines || capped.len() < collapsed.len();
+        // A single line longer than the window loses its front with no newline
+        // going missing; only a redraw (`\r`) would have overwritten it anyway.
+        let first_line = retained.split('\n').next().unwrap_or("");
+        let front_lost = self.total_bytes > self.tail.len() && !first_line.trim_end_matches('\r').contains('\r');
+        let truncated = front_lost || self.total_newlines > shown_lines || capped.len() < collapsed.len();
 
         // Always emit an explicit exit marker on its own line. A bare exit code
         // (including 0) is the only reliable success signal: commands like

@@ -27,6 +27,8 @@ const ASK_GUIDELINE: &str = "- When a decision is the user's to make (an ambiguo
 /// messages the way a person would. Project runs only; the local API proxy
 /// gets [`safety_guidelines`] alone.
 const WORKING_GUIDELINES: &str = "- When the user asks you to do something, do it with your tools; do not describe what you would do instead.\n\
+- A question (how do I..., what could be improved) wants an answer: look it up, change no file for it. \
+\"Can you add...\" wants the change.\n\
 - Never say something was tested or verified unless a tool actually ran it. Say plainly what was not run and why.\n\
 - After changing code, rerun the project's existing tests or checks if any exist and the runtime is available, and report the results.\n\
 - To check behaviour, prefer the project's existing relevant tests. Add a test file with named cases when the change is a fix worth guarding against regression or the logic is not trivial; a short inspection command is fine for a straightforward check. Before asserting an outcome, make sure the fixture itself is valid (e.g. a legal game position).\n\
@@ -37,6 +39,15 @@ const WORKING_GUIDELINES: &str = "- When the user asks you to do something, do i
 - Prefer the built-in tools. Use an MCP shell or exec server only when the user asked for that server, or the built-in tool cannot do the job and the user agreed.\n\
 - Commit messages you write: a short imperative subject of at most 72 characters; a body only when it helps.\n\
 - Do not commit files that likely contain secrets (.env*, *.pem, id_*, credentials*); leave them out of the commit and tell the user if one is in the way.";
+
+/// Said first of all, because further down it does nothing. Asked for a small
+/// game, a model wrote the whole program in its thoughts and then once more into
+/// the file: 31,000 characters, minutes in which nobody saw anything happen. The
+/// app says the same (`THINKING` in `web-app/src/lib/coworkPrompt.ts`).
+const THINKING: &str = "# Thinking\n\n\
+Keep your reasoning short. Settle the approach in a few sentences, then act. Never draft code, file contents or full \
+specifications in your reasoning: anything you write there has to be written again in the file. The file is the draft; \
+write it with the tool, run it, and fix what turns out wrong. Do not go back over a decision you have made.";
 
 /// Always-on behavioral guidelines. Kept short and model-facing.
 const GUIDELINES: &str =
@@ -349,23 +360,19 @@ authenticated shell instead: use `gh` (e.g. `gh repo view`, `gh api repos/<owner
 `gh run list`) or plain `git` in the attached workspace folder. Use `web_fetch` on a code-host URL only when the \
 repository is public.";
 
-/// Guidance injected only when subagent tools are actually available, so the
-/// model delegates context-heavy exploration instead of exhausting its own
-/// (limited) context window reading files and tool output directly.
+/// Guidance injected only when subagent tools are actually available: what they
+/// are for, and that most work does not need one.
 fn subagent_guide() -> String {
     format!(
-        "# Subagents\n\nYour own context window is limited. `dispatch_subagent` hands a job to a subagent that \
-works in its own context, so it can read and search widely and give you back only the conclusion.\n\
-Delegate when: a search or investigation is open-ended and needs many reads or rounds; the work splits into \
-independent parts that can run in parallel; the output would be large and you only need the conclusion; or a \
-role below fits.\n\
-Do not delegate: a lookup you can do in one or two tool calls, a file or symbol you already know, or work \
-another subagent is already doing.\n\
+        "# Subagents\n\n`dispatch_subagent` hands a job to a subagent that works in its own context, so it can \
+read and search widely and give you back only the conclusion.\n\
+{}\n\
 To run parts in parallel, make several `dispatch_subagent` calls in the same message, then `await_subagent` \
 each run_id. Write each brief as if to a colleague who has seen none of this conversation: the goal, the \
 files or names involved, and what to report back. The user does not see a subagent's output: read it and \
 tell them what matters.\n\
 Roles: {}.",
+        crate::core::agent::roles::WHEN_TO_DELEGATE,
         crate::core::agent::roles::role_menu()
     )
 }
@@ -419,7 +426,7 @@ pub(crate) fn safety_guidelines() -> String {
 
 /// The Guidelines block, with the `todo` and `ask` bullets only when offered.
 fn guidelines(offered: Option<&OfferedTools>) -> String {
-    let mut out = String::from("# Guidelines\n\n");
+    let mut out = format!("{THINKING}\n\n# Guidelines\n\n");
     out.push_str(GUIDELINES);
     out.push('\n');
     out.push_str(WORKING_GUIDELINES);
@@ -493,6 +500,11 @@ fn runtime_environment_block(project_root: &Path, scratch: Option<&Path>) -> Str
         shell_notes.push_str(&toolchain_line(&report.runnable, &report.unavailable));
     }
 
+    // Known before the first command fails for it.
+    if let Some(python) = tauri_plugin_agent_tools::tools::host_tools::python_here() {
+        shell_notes.push_str(&format!("\nPython: run it as `{python}`; there is no `python` here"));
+    }
+
     let user_line = live_user_line(toolchains.is_some());
     let git_branch = git::current_branch(project_root);
     let git_line = match &git_branch {
@@ -507,8 +519,10 @@ fn runtime_environment_block(project_root: &Path, scratch: Option<&Path>) -> Str
     // point at it too.
     let scratch_line = match scratch {
         Some(scratch) => format!(
-            "\nScratch: `{}` is a writable scratch space for temporary work; it persists for this session.",
-            tauri_plugin_agent_tools::tools::sandbox::scratch_display_path(Some(scratch), scratch)
+            "\nScratch: `{}` is a writable scratch space for temporary work; it persists for this session.{}",
+            tauri_plugin_agent_tools::tools::sandbox::scratch_display_path(Some(scratch), scratch),
+            // The Linux sandbox mounts a new one for each command.
+            if cfg!(target_os = "linux") { " `/tmp` itself is emptied after every sandboxed command: keep files in the scratch instead." } else { "" }
         ),
         None => String::new(),
     };
@@ -1861,6 +1875,8 @@ We build with make.")
         let root = scratch_project("identity");
         let out = build_system_prompt(None, &root, None, false).expect("prompt");
         assert!(out.starts_with(DEFAULT_IDENTITY));
+        assert!(out[DEFAULT_IDENTITY.len()..].trim_start().starts_with("# Thinking"), "{out}");
+        assert!(out.contains("Never draft code"));
         assert!(out.contains("# Guidelines"));
         assert!(out.contains("Be concise"));
         assert!(out.contains("Reach for `todo` only when work genuinely needs tracking"));
@@ -2204,6 +2220,7 @@ We build with make.")
             "want {expected}: {block}"
         );
         assert!(block.contains("persists for this session"), "{block}");
+        assert_eq!(block.contains("`/tmp` itself is emptied"), cfg!(target_os = "linux"), "{block}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

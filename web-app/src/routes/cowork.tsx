@@ -1555,18 +1555,16 @@ export function CoworkPage() {
         )}
         {rail?.kind === 'browser' && session?.id && (
           // The agent's own browser, as a tab of the output panel: a window like
-          // the in-app preview, read-only, opened by the agent's first page and
-          // gone when its browser closes.
+          // the in-app preview, opened by the agent's first page and gone when
+          // its browser closes. It has a title bar of its own.
           <CoworkSidePanel
+            untitled
             title={t('common:browserToolMirror.title')}
             data-testid="cowork-agent-browser-panel"
             onClose={closeRail}
           >
-            <div className="flex h-full min-h-0 flex-col p-3">
-              <AgentBrowserWindow
-                sessionId={session.id}
-                className="min-h-[320px] flex-1"
-              />
+            <div className="h-full min-h-[340px] p-3">
+              <AgentBrowserWindow sessionId={session.id} className="h-full" />
             </div>
           </CoworkSidePanel>
         )}

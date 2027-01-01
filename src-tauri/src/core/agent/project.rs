@@ -609,6 +609,15 @@ pub(crate) struct AgentSection {
     /// single response. Omitted from the request when unset (model default).
     #[serde(default)]
     pub max_tokens: Option<u64>,
+    /// How hard the model thinks, sent as `reasoning_effort`. `--effort` and the
+    /// console's `/effort` come first; unset defers to the user's `effort`.
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// Most tokens of thinking in one reply, sent as `thinking_budget`. Unlike an
+    /// effort it is a hard limit, where the server knows it; one that refuses the
+    /// field is asked again without. Unset defers to the user's.
+    #[serde(default)]
+    pub thinking_budget: Option<u64>,
     /// Cap on concurrently-running background subagents for a run (defaults to
     /// 10 if unset). Dispatches beyond the cap queue FIFO and start as running
     /// ones finish. Snapshot at run start: a mid-run change affects the next
@@ -780,6 +789,8 @@ const AGENT_TOML_TEMPLATE: &str = r#"[agent]
 # context_window = 128000  # tokens; defaults to 128K if unset
 # compaction_reserve_tokens = 16384  # headroom before auto-compaction; defaults to 16K
 # max_tokens = 4096  # cap on tokens the model generates per response (OpenAI max_tokens); omitted if unset
+# effort = "low"  # how hard the model thinks: low, medium, high; same as --effort
+# thinking_budget = 2000  # most tokens of thinking in one reply, for servers that take the field
 # max_parallel_subagents = 10  # max concurrently-running subagents per run; extra dispatches queue FIFO
 # compaction_model = "gpt-6-luna"  # model that writes compaction summaries; defaults to the run's own model
 # max_subagent_depth = 1  # how deep subagents may nest (1 = only the top-level run dispatches; max 3)

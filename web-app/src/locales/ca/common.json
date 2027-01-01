@@ -127,8 +127,7 @@
     "blockedBanner": "Aquest lloc pot bloquejar la incrustació. Obre'l al navegador o treu-lo a una finestra.",
     "interceptSetting": "Obre els enllaços en una previsualització dins l'aplicació",
     "interceptSettingDesc": "Si està activat, en fer clic en un enllaç web s'obre en un tauler de previsualització en lloc del navegador.",
-    "pipDrag": "Mou la finestra de previsualització",
-    "pipResize": "Canvia la mida de la finestra de previsualització"
+    "pipDrag": "Mou la finestra de previsualització"
   },
   "assistants": "Assistents",
   "hardware": "Maquinari",
@@ -2429,13 +2428,11 @@
   },
   "browserToolMirror": {
     "title": "Navegador de l'agent",
-    "note": "Vista de només lectura del navegador temporal de l'agent. No s'utilitza la previsualització de Flint.",
     "lastAction": "Última acció: {{action}}",
     "screenshotAlt": "La pàgina al navegador de l'agent",
     "live": "Live",
     "idle": "Idle",
     "hide": "Amaga el navegador de l'agent",
-    "tabs": "Pestanyes del navegador de l'agent",
     "waiting": "S'està esperant la primera imatge de la pàgina…"
   },
   "browserVerify": {

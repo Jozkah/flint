@@ -78,6 +78,22 @@ describe('browser tool results and run-end wiring', () => {
     expect(getToolScreenshot('call-1')).toBeUndefined()
   })
 
+  it('asks nobody about a click that is not to run any more, and does not run it', async () => {
+    const said = 'Not run: the user had control of the browser and has handed it back.'
+    const approve = vi.fn(async () => true)
+    invoke.mockImplementation(async (command: string) => (command === 'browser_tool_turn' ? said : null))
+    const input = { action: 'click', ref: 'e4' }
+    expect(await executeAgentTool('browser', input, 't1', { callId: 'c', approve })).toEqual({ content: said })
+    expect(invoke).toHaveBeenCalledWith('browser_tool_turn', { threadId: 't1', input })
+    expect(approve).not.toHaveBeenCalled()
+    expect(executeTool).not.toHaveBeenCalled()
+
+    invoke.mockResolvedValue(null)
+    executeTool.mockResolvedValue({ content: 'Clicked e4.', diff: null, isError: false })
+    expect(await executeAgentTool('browser', input, 't1', { callId: 'c', approve })).toMatchObject({ content: 'Clicked e4.' })
+    expect(approve).toHaveBeenCalledTimes(1)
+  })
+
   it('says nothing about a picture when the call failed or has no id to keep it under', async () => {
     executeTool.mockResolvedValue({ content: 'ERROR: no page', diff: null, isError: true, images: [{ dataUrl: shot, name: 'x' }] })
     const failed = await executeAgentTool('browser', { action: 'screenshot' }, 't1', { callId: 'c' })
@@ -101,7 +117,11 @@ describe('browser tool results and run-end wiring', () => {
 
   it('ends a deleted thread’s agent browser with its workspace', async () => {
     await cleanupThreadWorkspace('t-del')
-    expect(invoke).toHaveBeenCalledWith('browser_tool_close', { id: 't-del' })
+    // Nobody is left to hand it back: it ends even while the user has control.
+    expect(invoke).toHaveBeenCalledWith('browser_tool_close', {
+      id: 't-del',
+      spareUser: false,
+    })
     expect(threadWorkspaceDelete).toHaveBeenCalledWith('/data', 't-del')
   })
 })

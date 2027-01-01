@@ -6,6 +6,9 @@
 //! headers do not apply. The web side measures the rail's content box and
 //! drives the view through the commands below.
 //!
+//! Every tab of the pane is a webview of its own, so a page keeps its state while
+//! another tab is in front. The web side makes, shows and closes them.
+//!
 //! Isolation:
 //! - label prefix `web-preview-`; capabilities are scoped to the `main`
 //!   webview label, so no capability matches the preview and remote pages get
@@ -21,6 +24,9 @@ use url::Url;
 pub const LABEL_PREFIX: &str = "web-preview-";
 /// Event emitted to the main webview on page loads and title changes.
 pub const EVENT_NAVIGATED: &str = "web-preview://navigated";
+/// Event emitted to the main webview: the page in the tab `{ from }` opens
+/// `{ url }` in a new one.
+pub const EVENT_NEW_TAB: &str = "web-preview://new-tab";
 
 /// Hosts that Tauri/wry use to serve custom schemes on Windows/Android
 /// (`<scheme>://localhost` becomes `http://<scheme>.localhost`).
@@ -60,7 +66,8 @@ pub fn is_allowed_preview_url(url: &Url, app_origin: Option<&Url>) -> bool {
 pub fn parse_preview_url(raw: &str, app_origin: Option<&Url>) -> Result<Url, String> {
     let url = Url::parse(raw).map_err(|e| format!("invalid url: {e}"))?;
     if url.scheme() == "about" || !is_allowed_preview_url(&url, app_origin) {
-        return Err(format!("url not allowed in preview: {raw}"));
+        // Without the address: the user can have typed it, and errors are logged.
+        return Err(format!("this {} address is not allowed in the preview", url.scheme()));
     }
     Ok(url)
 }
@@ -170,35 +177,38 @@ mod desktop {
         let title_id = id.clone();
         let popup_app = app.clone();
         let popup_label = label.clone();
+        let popup_id = id.clone();
         let popup_origin = origin.clone();
 
         let builder = WebviewBuilder::new(&label, WebviewUrl::External(target))
+            .initialization_script(include_str!("web_preview_links.js"))
+            .initialization_script_for_all_frames(crate::core::browser_agent::document_script())
+            // The user can be writing in the chat while the agent opens a page.
+            .focused(false)
             .data_directory(data_dir)
             .on_navigation(move |u| {
                 let mut ok = is_allowed_preview_url(u, nav_origin.as_ref());
                 if !ok {
-                    log::warn!("web preview blocked navigation to {u}");
+                    log::warn!("web preview blocked navigation to a {} address", u.scheme());
                 } else if !crate::core::browser_agent::navigation_permitted(&nav_label, u) {
-                    // The agent holds the pane and the policy stops this hop.
+                    // The agent holds the tab and the policy stops this hop.
                     // This callback runs on the webview's thread: it only
                     // queues the notice and never waits.
-                    crate::core::browser_agent::report_block(&nav_app, u);
+                    crate::core::browser_agent::report_block(&nav_app, &nav_label, u);
                     ok = false;
                 }
                 ok
             })
             .on_page_load(move |_wv, payload| {
-                crate::core::browser_agent::on_page_load(
-                    &load_label,
-                    matches!(payload.event(), PageLoadEvent::Started),
-                );
+                let started = matches!(payload.event(), PageLoadEvent::Started);
+                crate::core::browser_agent::on_page_load(&load_label, started);
                 emit(
                     &load_app,
                     NavigatedPayload {
                         id: load_id.clone(),
                         url: Some(payload.url().to_string()),
                         title: None,
-                        loading: Some(matches!(payload.event(), PageLoadEvent::Started)),
+                        loading: Some(started),
                     },
                 );
             })
@@ -213,11 +223,18 @@ mod desktop {
                     },
                 );
             })
-            // Popups (target=_blank, window.open) load in the same view
-            // instead of spawning unmanaged windows.
+            // Popups (target=_blank, window.open) become a tab instead of an
+            // unmanaged window. While the agent drives this one they load in
+            // it: it acts on the tab in front, and the page is held to its policy.
             .on_new_window(move |u, _features| {
-                if is_allowed_preview_url(&u, popup_origin.as_ref()) {
-                    if let Some(wv) = popup_app.get_webview(&popup_label) {
+                if is_allowed_preview_url(&u, popup_origin.as_ref()) && u.scheme() != "about" {
+                    if !crate::core::browser_agent::drives(&popup_label) {
+                        let _ = popup_app.emit_to(
+                            EventTarget::webview("main"),
+                            EVENT_NEW_TAB,
+                            serde_json::json!({ "from": popup_id, "url": u.as_str() }),
+                        );
+                    } else if let Some(wv) = popup_app.get_webview(&popup_label) {
                         let _ = wv.navigate(u);
                     }
                 }
@@ -349,6 +366,9 @@ mod tests {
         assert!(parse_preview_url("about:blank", None).is_err());
         assert!(parse_preview_url("not a url", None).is_err());
         assert!(parse_preview_url("https://example.com", None).is_ok());
+        // What was typed is not in the error: errors end up in the log.
+        let e = parse_preview_url("file:///C:/Users/me/secret.txt", None).unwrap_err();
+        assert!(e.contains("file") && !e.contains("secret"), "{e}");
     }
 
     #[test]

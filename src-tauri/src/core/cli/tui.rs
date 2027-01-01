@@ -583,6 +583,7 @@ async fn compute_context_report(snapshot: ContextSnapshot) -> ContextReport {
             &args.mcp_settings,
             &args.permissions,
             root.as_deref(),
+            args.confines_bash(),
             snapshot.run_mode,
             args.subagents_enabled,
             args.max_parallel_subagents,
@@ -1138,6 +1139,8 @@ pub async fn run(
     app.stream_reasoning = stream_reasoning;
     app.send_reasoning = send_reasoning;
     app.args = Some(args.clone());
+    // While the first message is typed.
+    app.ask_for_window();
     // Adopt the session's startup run mode (e.g. `--plan`) so the header badge
     // shows immediately; a resumed thread overrides this via restore_run_mode.
     app.run_mode = args.run_mode;
@@ -1530,7 +1533,9 @@ impl LoopTasks {
                 }
             }
         }
-        if self.compact_task.is_none() {
+        // Not beside a run: both would replace the history, and the answer of the
+        // run could be lost.
+        if self.compact_task.is_none() && self.current.is_none() {
             if let Some(kind) = app.compact_request.take() {
                 let args = args.clone();
                 let model = app.model.clone();
@@ -1776,6 +1781,8 @@ async fn chat_loop<B: Backend>(
         // run if everything it waits on is ready.
         tasks.start_requested_jobs(app, args, mcp_servers);
         tasks.start_queued_run(app, args).await;
+
+        app.take_window_answer();
 
         // Wrap the repaint in synchronized-output (`\x1b[?2026h/l`) so the
         // terminal buffers the whole frame and flips it atomically, eliminating

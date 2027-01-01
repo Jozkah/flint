@@ -71,9 +71,12 @@ describe('chatRun', () => {
     const first = continueOrBeginChatRun('t1', { model: 'm' })
     const firstStep = nextChatInvocation('t1')
     markChatAwaitingTools('t1', true)
+    first.askedAt = 1
     const second = continueOrBeginChatRun('t1', { model: 'm' })
     const secondStep = nextChatInvocation('t1')
     expect(second.run).toBe(first.run)
+    // What its reply chooses is for the world as this request tells of it.
+    expect(second.askedAt).toBeGreaterThan(1)
     expect(secondStep).not.toBe(firstStep)
     expect(chatAwaitsTools('t1')).toBe(false)
     endChatRun('t1', 'done')

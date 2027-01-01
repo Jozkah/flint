@@ -73,10 +73,35 @@
     "screenshot": "Snímek panelu prohlížeče"
   },
   "pane": {
-    "driving": "Asistent používá tento prohlížeč",
     "takeOver": "Převzít",
-    "paused": "Asistent pozastaven",
     "handBack": "Předat zpět",
     "blocked": "Stránka byla zablokována: {{reason}}"
+  },
+  "window": {
+    "tabs": "Karty",
+    "newTab": "Nová karta",
+    "closeTab": "Zavřít {{title}}",
+    "address": "Adresa",
+    "addressHint": "Zadejte adresu",
+    "more": "Další",
+    "control": "Kdo má kontrolu",
+    "flintHas": "Flint má kontrolu",
+    "youHave": "Máte kontrolu",
+    "waiting": "Flint čeká",
+    "takeOverFirst": "Chcete-li prohlížeč používat, převezměte ho",
+    "enlarge": "Zvětšit",
+    "shrink": "Zpět na běžnou velikost",
+    "keysHint": "Klávesy jdou na stránku. Opustíte ji klávesou F6.",
+    "pageSays": "Stránka říká",
+    "answer": "Vaše odpověď",
+    "ok": "OK",
+    "choose": "Vyberte možnost",
+    "notAddress": "To není webová adresa.",
+    "outside": "Tento prohlížeč otevírá jen stránky z {{allowed}}.",
+    "unreachable": "Na této adrese nic neodpovídá.",
+    "tooManyTabs": "Otevřených může být nejvýše {{most}} karet. Nejdřív jednu zavřete.",
+    "download": "V tomto prohlížeči je stahování vypnuté.",
+    "ended": "Tento prohlížeč je zavřený.",
+    "failed": "Prohlížeč to neprovedl. Zkuste to znovu."
   }
 }

@@ -476,7 +476,7 @@ export function ThreadConversation({
   useEffect(() => {
     if ((status !== 'ready' && status !== 'error') || threadBusy) return
     const id = threadId
-    const timer = setTimeout(() => void closeBrowserSession(id), BROWSER_IDLE_CLOSE_MS)
+    const timer = setTimeout(() => void closeBrowserSession(id, true), BROWSER_IDLE_CLOSE_MS)
     return () => clearTimeout(timer)
   }, [status, threadId, threadBusy])
 

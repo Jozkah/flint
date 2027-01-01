@@ -31,6 +31,8 @@ type Rules = {
   /** What deletes files in code given on the command line. */
   inlineDeletes: string[]
   deleteCommands: string[]
+  /** Folders that programs fill by themselves and fill again when they are gone. */
+  cacheFolders: string[]
   sqlPhrases: string[]
 }
 
@@ -548,7 +550,106 @@ function outsideReason(words: string[], target: string, verb: string): string {
  * The approved roots, whether a `cd` has left them, and whether a sandbox
  * keeps the shell inside them whatever it runs.
  */
-type Scope = { roots: DeletionScope; cwdUnknown: boolean; confined: boolean }
+type Scope = {
+  roots: DeletionScope
+  cwdUnknown: boolean
+  confined: boolean
+  /** The run's own folder for temporary work. */
+  scratch?: string
+  /** Variables this line has set to something that may go (see `mayGo`). */
+  temporary: string[]
+  /**
+   * The line makes links or sources a file, so a path or a variable in it may
+   * lead elsewhere by the time it is used (see `leadsElsewhere`).
+   */
+  unsure: boolean
+}
+
+/**
+ * Whether `command` has an `ln` or sources a file, at whatever depth. A link made
+ * in the scratch folder leads out of it, and a sourced file may set any variable
+ * anew.
+ */
+function leadsElsewhere(command: string): boolean {
+  const words = command.split(/[\s;&|(){}<>"'`$=]/)
+  if (words.some((word) => ['ln', 'source', 'mklink'].includes(commandName(word)))) return true
+  return [...command.matchAll(/\.(?=\s)/g)].some(({ index }) => {
+    const before = command.slice(0, index).replace(/[ \t]+$/, '')
+    const keyword = /[\p{L}\p{N}]*$/u.exec(before)?.[0] ?? ''
+    return !before || /[\n;&|({"'`]$/.test(before) || RULES.keywords.includes(keyword)
+  })
+}
+
+/**
+ * What a line adds to a delete to keep it quiet. The last is what is left of
+ * `2>&1`, which is taken apart at its `&`.
+ */
+const QUIET = ['2>/dev/null', '>/dev/null', '2>']
+
+/**
+ * Whether a sandboxed line may delete all of `targets`, recursively and by
+ * force, without a question. A line that shows no target gets it from elsewhere
+ * (`Get-ChildItem src | Remove-Item -Recurse -Force`) and is asked about.
+ */
+function allMayGo(args: string[], targets: string[], scope: Scope): boolean {
+  const named = targets.filter((target) => !QUIET.includes(target))
+  // Behind `--` a name may begin with a dash, and was taken for an option.
+  const end = args.indexOf('--')
+  const dashed = end >= 0 && args.slice(end + 1).some((arg) => arg.startsWith('-'))
+  return !dashed && named.length > 0 && named.every((target) => mayGo(target, scope))
+}
+
+/**
+ * Whether `target` is a cache, something in the run's own folder for temporary
+ * work, or a variable the line itself has set to such a thing. Only what is
+ * spelled plainly: a space or a comma may make two targets of one, and a
+ * backslash hides what stands behind it.
+ */
+function mayGo(target: string, scope: Scope): boolean {
+  if (!scope.confined || scope.unsure) return false
+  const variable = /^\$(?:\{(\w+)\}|(\w+))$/.exec(target)
+  if (variable) return scope.temporary.includes(variable[1] ?? variable[2])
+  const parts = target.replace(/\/+$/, '').split('/')
+  if (!/^[\w/.+=@-]+$/.test(target) || parts.includes('..')) return false
+  if (target.startsWith('/')) {
+    const names = (path: string) => path.split('/').filter((part) => part && part !== '.')
+    const scratch = names(scope.scratch ?? '')
+    const path = names(target)
+    return (
+      scratch.length > 0 &&
+      path.length > scratch.length &&
+      scratch.every((part, at) => part === path[at])
+    )
+  }
+  return !scope.cwdUnknown && RULES.cacheFolders.includes(parts.at(-1) ?? '')
+}
+
+/** Names that the shell gives a value itself. */
+const SHELLS_OWN = ['PWD', 'OLDPWD', 'REPLY', '_']
+
+/**
+ * Note `NAME=value` when the value is a new folder of `mktemp -d` or may go
+ * itself. `command` must set the variable once, here, and after that only read
+ * it: `read NAME`, `for NAME in`, `${NAME:=x}` and a second `NAME=` all give it
+ * another value, and one that was read before may have had a value already.
+ */
+function rememberTemporary(word: string, command: string, scope: Scope) {
+  const [, name, value] = /^(\w+)=([\s\S]*)$/.exec(word) ?? []
+  if (!name || SHELLS_OWN.includes(name)) return
+  const isNew = value === '$(mktemp -d)' || value === '`mktemp -d`'
+  if (!isNew && (value.startsWith('$') || !mayGo(value, scope))) return
+  let sets = 0
+  for (const { 0: found, index } of command.matchAll(/\w+/g)) {
+    if (found !== name) continue
+    const before = command.slice(0, index)
+    const after = command.slice(index + name.length)
+    if (after.startsWith('=')) sets++
+    // Part of a path: `/tmp` beside a variable `tmp`.
+    else if (before.endsWith('/')) continue
+    else if (!sets || after.startsWith(':') || !/\$\{?$/.test(before)) return
+  }
+  if (sets === 1) scope.temporary = [...scope.temporary, name]
+}
 
 const outside = (target: string, scope: Scope) =>
   // Where a name only the shell can fill in leads is the sandbox's to guard.
@@ -698,7 +799,7 @@ function checkSegment(
       // Inside it too, a delete that cannot be taken back is worth one look:
       // shredding, or recursive and forced.
       if (cmd === 'shred') return '`shred` destroys file contents beyond recovery'
-      if (recursive && forced(lower)) {
+      if (recursive && forced(lower) && !allMayGo(args, targets, workspace)) {
         return `\`${words.join(' ')}\` deletes recursively and forcibly`
       }
       return null
@@ -916,7 +1017,10 @@ function reasonForReading(
     }
     const segment = parsed.segments[at]
     const words = segment ? stripPrefixes(segment.words) : []
-    if (!words.length) continue
+    if (!words.length) {
+      for (const word of segment?.words ?? []) rememberTemporary(word, command, scope)
+      continue
+    }
     const reason = checkSegment(words, scope, depth, segment.piped)
     if (reason) return reason
     if (changesToUnknownDir(words, scope)) scope.cwdUnknown = true
@@ -937,17 +1041,20 @@ function reasonForReading(
  *
  * `confined`: a sandbox keeps the shell inside the scope, so what the text
  * cannot tell (code on the command line, a path in a variable) is not asked
- * about for that alone.
+ * about for that alone. `scratch`: the run's own folder for temporary work.
  */
 export function destructiveCommandReason(
   command: string,
   workspace: string | DeletionScope,
-  { confined = false }: { confined?: boolean } = {}
+  { confined = false, scratch }: { confined?: boolean; scratch?: string } = {}
 ): string | null {
   const scope: Scope = {
     roots: typeof workspace === 'string' ? [workspace] : workspace,
     cwdUnknown: false,
     confined,
+    scratch,
+    temporary: [],
+    unsure: leadsElsewhere(command),
   }
   try {
     return reasonAtDepth(command, scope, 0)

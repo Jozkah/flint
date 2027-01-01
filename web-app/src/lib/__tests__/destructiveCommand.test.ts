@@ -115,8 +115,10 @@ describe('destructiveCommandReason', () => {
     expect(rules.cases.length).toBeGreaterThan(40)
     const wrong = rules.cases
       .map((c) => {
-        const reason = destructiveCommandReason(c.command, c.workspace, {
+        const scratch = 'scratch' in c ? c.scratch : undefined
+        const reason = destructiveCommandReason(c.command, scratch ? [c.workspace, scratch] : c.workspace, {
           confined: 'confined' in c && c.confined === true,
+          scratch,
         })
         const got = reason === null ? 'allow' : 'ask'
         return got === c.expect

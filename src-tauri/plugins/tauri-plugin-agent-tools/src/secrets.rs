@@ -143,7 +143,7 @@ fn is_benign_value(line: &str, v: usize, value: &str) -> bool {
     if quoted && value.contains(char::is_whitespace) {
         return true;
     }
-    if is_stand_in_value(&lower) {
+    if is_stand_in_value(&lower) || is_filled_in(line, v, value) || names_code(line, v, value) {
         return true;
     }
     // A label: only words, one of which is the thing the field asks for.
@@ -172,6 +172,56 @@ fn is_benign_value(line: &str, v: usize, value: &str) -> bool {
             .chars()
             .any(|c| matches!(c, '_' | '$' | '.' | '!' | '?' | '<' | '>' | '[' | ']' | ':'));
     (first.is_ascii_alphabetic() || matches!(first, '_' | '$' | '&')) && identifier_chars && structured
+}
+
+/// Words that say what a credential is for.
+const CREDENTIAL_WORDS: [&str; 7] = ["password", "passwd", "secret", "token", "credential", "key", "auth"];
+
+/// A place in a text that code fills in when it runs: `f"Password: {entry.password}"`
+/// in Python, `"#{user.password}"` in Ruby. A password manager's own source was
+/// refused for it. What stands inside has to be plain names up to the closing
+/// brace, and one of them has to say that it is the credential: ODBC puts the
+/// password itself in braces, a map (`auth: {password: ...}`) has it further on,
+/// and so has `{password || "..."}`.
+fn is_filled_in(line: &str, v: usize, value: &str) -> bool {
+    let Some(inside) = value.strip_prefix("#{").or_else(|| value.strip_prefix('{')) else {
+        return false;
+    };
+    // Unquoted, the pair ends before the closing brace.
+    let closed = inside
+        .strip_suffix('}')
+        .map(|inside| (inside, ""))
+        .or_else(|| Some((inside, line[v + value.len()..].strip_prefix('}')?)));
+    let Some((inside, after)) = closed else {
+        return false;
+    };
+    let lower = inside.to_ascii_lowercase();
+    !is_env_assignment(line, v)
+        && !after.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && CREDENTIAL_WORDS.iter().any(|word| lower.contains(word))
+        && inside.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && inside.split(['.', '(', ')', '[', ']', '!', '?']).filter(|part| !part.is_empty()).all(is_plain_name)
+}
+
+/// Where a program starts, as `pyproject.toml` has it (`password_manager:main`),
+/// or the pattern of a check (`/^[A-Z0-9!@#]+$/`). Any other `a:b` may be a user
+/// and a password.
+fn names_code(line: &str, v: usize, value: &str) -> bool {
+    if is_env_assignment(line, v) {
+        return false;
+    }
+    let quoted = v > 0 && matches!(line.as_bytes()[v - 1], b'"' | b'\'');
+    if !quoted && (value.starts_with("/^[") || value.starts_with("/[")) {
+        return true;
+    }
+    value.split_once(':').is_some_and(|(module, function)| {
+        matches!(function, "main" | "cli" | "app" | "run") && module.split('.').all(is_plain_name)
+    })
+}
+
+/// A name without a digit, since those are what a generated secret has.
+fn is_plain_name(part: &str) -> bool {
+    !part.is_empty() && part.chars().all(|c| c.is_ascii_alphabetic() || c == '_')
 }
 
 /// A value that announces itself as a fixture or a stand-in.
@@ -1039,6 +1089,54 @@ mod code_reading_a_secret_tests {
 \treq.Header.Set(\"Authorization\", \"Bearer \"+cfg.InternalSecret)\n\
 \ttoken := loadToken(ctx)\n";
         assert!(scan_text(go).is_empty(), "{:?}", scan_text(go));
+    }
+
+    /// `passkeep/cli.py` was refused for its line 66, twice, and never written.
+    #[test]
+    fn a_place_that_code_fills_in_is_not_a_credential() {
+        for line in [
+            "    print(f\"Password: {entry.password}\")",
+            "    print(f\"Password: {account_password}\")",
+            "puts \"Password: #{user.password}\"",
+            "log(f\"token={session.token!r}\")",
+            "connect(password=\"{db_password}\")",
+            "<Login password={entry.password} />",
+            "password-manager = \"password_manager.cli:main\"",
+            "const allowedPasswordCharacters = /^[A-Z!@#$%^&*()_+={}:;\"'<>?,./]+$/;",
+        ] {
+            assert!(scan_text(line).is_empty(), "flagged {line}: {:?}", scan_text(line));
+        }
+        // Braces, a colon and a slash alone make no code of a credential.
+        for line in [
+            "password: {hunter2hunter2}",
+            "DB_PASSWORD={correcthorsebattery",
+            "password = \"{a}k3Yv9QzT\"",
+            "password = \"admin:hunter2hunter2\"",
+            "secret_key = /Zk3Yv9QzT81",
+            "SERVICE_AUTH=octocat:ghp_Zk3Yv9QzT81aBcDeFgHiJkLmNoPqRsTuVw",
+            "git_token: \"octocat:gh_Zk3Yv9QzT81aBcDeFgHiJkLmNoPq\"",
+            "SERVICE_TOKEN=svc:Zk3_Yv9QzT81aBcDeFgHiJkLmNoPqRs",
+            "SERVICE_TOKEN=admin:correcthorsebattery",
+            "auth_token: \"deploy:S3cret_Pass_2024\"",
+            "SERVICE_TOKEN=svc:main",
+            "password = \"/^k3Yv9QzT81aa\"",
+            "password = \"/[k3Yv9QzT81aa\"",
+            "Password={S3cret_Pw_2024};",
+            "Password={CorrectHorseBattery}",
+            "password: \"{Tr0:ub4d:or_3}\"",
+            // The value of a map, or what is used when there is none.
+            "auth: {password: Zk3Yv9QzT81aBcD}",
+            "basic_auth: {password: Zk3Yv9QzT81aBcD, username: ci}",
+            "const auth = {password: \"Zk3Yv9QzT81aBcD\"};",
+            "const secrets = {apiKey: \"Zk3Yv9QzT81aBcD\"};",
+            "secrets: {database_password: Zk3Yv9QzT81aBcD}",
+            "<Login password={password || \"Zk3Yv9QzT81aBcD\"} />",
+            "<Api accessToken={accessToken ?? \"Zk3Yv9QzT81aBcD\"} />",
+            "print(f\"Password: {password or 'Zk3Yv9QzT81aBcD'}\")",
+            "password: {password}Zk3Yv9QzT81aBcD",
+        ] {
+            assert!(!scan_text(line).is_empty(), "missed {line}");
+        }
     }
 
     #[test]

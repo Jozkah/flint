@@ -27,6 +27,10 @@ const GLOBAL_CONFIG_TEMPLATE: &str = r#"# Flint Agent global provider config.
 # worktree = true                     # run each session in its own git worktree
 #                                     # (same as passing --worktree); off by
 #                                     # default, so the agent edits your checkout
+# effort = "low"                      # how hard a model thinks (same as --effort);
+#                                     # the console starts at "medium" when unset
+# thinking_budget = 2000              # most tokens of thinking in one reply, for
+#                                     # servers that take `thinking_budget`
 # think_tags = false                  # stop treating <think> tags in model
 #                                     # content as reasoning; they render and
 #                                     # are resent as ordinary prose. On by
@@ -95,6 +99,13 @@ struct GlobalConfigToml {
     /// default, off. The "permanently on" answer to `--worktree`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worktree: Option<bool>,
+    /// The `--effort` of every session. `None`: the console's `medium`, and no
+    /// word on it in a headless run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effort: Option<String>,
+    /// Most tokens of thinking in one reply. `None`: no limit is sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thinking_budget: Option<u64>,
     /// Parse `<think>` tags in model *content* as reasoning. `None` = the
     /// default, on. Native `reasoning_content` streaming is a separate
     /// mechanism and is unaffected.
@@ -398,6 +409,13 @@ pub(crate) fn sandbox_setting() -> Option<bool> {
 pub(crate) fn worktree_setting() -> Option<bool> {
     load_raw().ok().and_then(|config| config.worktree)
 }
+
+/// `effort` and `thinking_budget` in `~/.jan/config.toml`, each `None` when
+/// unset or unreadable, like [`sandbox_setting`].
+pub(crate) fn thinking_settings() -> (Option<String>, Option<u64>) {
+    load_raw().map(|config| (config.effort, config.thinking_budget)).unwrap_or_default()
+}
+
 /// Whether inline `<think>` tags in model content are parsed as reasoning
 /// (`think_tags` in `~/.jan/config.toml`), defaulting to on. `false` makes the
 /// tags ordinary prose: rendered verbatim, kept in the answer sent back as
@@ -553,6 +571,8 @@ const ROOT_KEYS: &[&str] = &[
     "mouse",
     "sandbox",
     "worktree",
+    "effort",
+    "thinking_budget",
     "hide_secrets",
     "ca_bundle",
     "forge_api",
@@ -965,6 +985,9 @@ pub(crate) fn with_temp_home<T>(f: impl FnOnce(&std::path::Path) -> T) -> T {
     ));
     std::fs::create_dir_all(&home).unwrap();
 
+    // Asked before `HOME` is set below: on unix `home_dir` reads it, and would
+    // name the scratch home.
+    let real = dirs::home_dir();
     let prev_jan_home = std::env::var_os(crate::core::app::commands::JAN_HOME_ENV);
     std::env::set_var(crate::core::app::commands::JAN_HOME_ENV, &home);
     #[cfg(unix)]
@@ -982,7 +1005,7 @@ pub(crate) fn with_temp_home<T>(f: impl FnOnce(&std::path::Path) -> T) -> T {
         resolved.display(),
         home.display()
     );
-    if let Some(real) = dirs::home_dir() {
+    if let Some(real) = real {
         assert_ne!(
             resolved,
             real.join(".jan"),
@@ -1353,6 +1376,16 @@ mod tests {
             let raw = std::fs::read_to_string(&path).unwrap();
             assert!(raw.contains("Flint Agent global provider config"), "{raw}");
             assert_eq!(wave_glyph().as_deref(), Some("~"));
+        });
+    }
+
+    #[test]
+    fn effort_and_thinking_budget_are_read_from_the_toml_keys() {
+        with_temp_home(|_| {
+            assert_eq!(thinking_settings(), (None, None), "missing file");
+            set_global_key("effort", Some(toml_edit::value("low"))).expect("set");
+            set_global_key("thinking_budget", Some(toml_edit::value(2000))).expect("set");
+            assert_eq!(thinking_settings(), (Some("low".into()), Some(2000)));
         });
     }
 

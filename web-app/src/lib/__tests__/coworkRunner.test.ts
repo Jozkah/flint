@@ -86,6 +86,24 @@ const deps = (
 const user = (text: string): UIMessage =>
   ({ id: 'u1', role: 'user', parts: [{ type: 'text', text }] }) as UIMessage
 
+/// A call is judged by what the model knew: what happened while it was writing
+/// (the user took a browser over, say) it could not have reckoned with.
+it('says of every call when the model was asked for it, not when it answered', async () => {
+  const at: number[] = []
+  const d = deps([toolStep('read', 'c1'), toolStep('read', 'c2'), textStep('done')])
+  const send = d.sendStep.getMockImplementation()!
+  d.sendStep.mockImplementation(async () => {
+    at.push(Date.now())
+    await new Promise((r) => setTimeout(r, 15))
+    return send()
+  })
+  await runTurn({ messages: [user('go')], signal: new AbortController().signal, deps: d })
+  const chosen = d.dispatch.mock.calls.map(([call]: unknown[]) => (call as { chosenAt: number }).chosenAt)
+  expect(chosen).toHaveLength(2)
+  chosen.forEach((when, i) => expect(when).toBeLessThanOrEqual(at[i]))
+  expect(chosen[1]).toBeGreaterThan(at[0])
+})
+
 describe('finishing a worked turn', () => {
   it('does not request duplicate confirmations after a final answer', async () => {
     const steps = [

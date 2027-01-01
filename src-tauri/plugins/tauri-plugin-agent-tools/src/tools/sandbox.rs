@@ -573,17 +573,23 @@ pub fn command_touches_hidden_jan_path_in(
 /// complex to check, rather than let a scan cut short read as clean.
 pub const COMMAND_SCAN_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Words of a command that are looked at whatever the clock says. On a computer
+/// busy with something else three seconds can pass over six words, and `git
+/// status && git log` was refused for naming too many paths.
+const TOKENS_BEFORE_DEADLINE: usize = 200;
+
 /// [`command_touches_hidden_jan_path_in`] within `deadline`: `None` when the
 /// scan ran out of time before it could say, which callers must not read as
-/// "no".
+/// "no". `kept_shell`: the line goes to a shell that earlier calls have used.
 pub fn command_touches_hidden_jan_path_within(
     project_root: &Path,
     write_roots: &[PathBuf],
     command: &str,
+    kept_shell: bool,
     deadline: std::time::Instant,
 ) -> Option<bool> {
     for root in std::iter::once(project_root).chain(write_roots.iter().map(PathBuf::as_path)) {
-        if scan_hidden(root, command, Some(deadline))? {
+        if scan_hidden(root, command, kept_shell, Some(deadline))? {
             return Some(true);
         }
     }
@@ -651,9 +657,23 @@ fn shell_cwd_alias_rest(token: &str) -> Option<String> {
 
 /// The token scan behind [`command_touches_hidden_jan_path`]; `None` when
 /// `deadline` passed before it finished.
-fn scan_hidden(project_root: &Path, command: &str, deadline: Option<std::time::Instant>) -> Option<bool> {
+fn scan_hidden(project_root: &Path, command: &str, kept_shell: bool, deadline: Option<std::time::Instant>) -> Option<bool> {
+    // In a line that can only look, nothing reads its quotes a second time: a
+    // wildcard in them (`grep '.*' a.txt`) is text, and only those outside count.
+    let expanded = if kept_shell { None } else { super::look_only::look_only(command) };
+    // Each part of the path is asked, since what stands before it may be another
+    // way to say "here" (`/proc/self/cwd/.j*`, `src/../.j*`).
+    let finds_jan = |glob: &String| glob.split('/').any(|part| glob_names_jan(project_root, part));
+    if expanded.as_ref().is_some_and(|globs| globs.iter().any(finds_jan)) {
+        return Some(true);
+    }
+    let glob_names_jan = |root: &Path, token: &str| expanded.is_none() && glob_names_jan(root, token);
     let command = &without_patterns(command);
-    let late = || deadline.is_some_and(|d| std::time::Instant::now() >= d);
+    let checked = std::cell::Cell::new(0usize);
+    let late = || {
+        checked.set(checked.get() + 1);
+        checked.get() > TOKENS_BEFORE_DEADLINE && deadline.is_some_and(|d| std::time::Instant::now() >= d)
+    };
     let names = |t: &str| {
         is_hidden_jan_path(project_root, t)
             || glob_names_jan(project_root, t)
@@ -731,7 +751,7 @@ fn without_patterns(command: &str) -> String {
 /// refusing: a false positive costs a rephrased command, a miss costs hooks.
 pub fn command_touches_hidden_jan_path(project_root: &Path, command: &str) -> bool {
     // No deadline here, so the scan always finishes.
-    scan_hidden(project_root, command, None).unwrap_or(true)
+    scan_hidden(project_root, command, false, None).unwrap_or(true)
 }
 
 /// Whether the text holds a `.j` or `.ja` that a substitution could finish
@@ -781,8 +801,20 @@ fn glob_names_jan(project_root: &Path, token: &str) -> bool {
     let relative = token
         .strip_prefix(&format!("{}/", root.trim_end_matches('/')))
         .unwrap_or(&token);
-    let relative = relative.trim_start_matches("./");
-    let first = relative.split('/').next().unwrap_or("");
+    // Elsewhere, or no path at all: `awk '/.*/ { print }'`.
+    if relative.starts_with('/') {
+        return false;
+    }
+    // `src/../.j*` and `.//.j*` are other ways to write `.j*`.
+    let mut parts: Vec<&str> = Vec::new();
+    for part in relative.split('/').filter(|part| !matches!(*part, "" | ".")) {
+        if part == ".." && parts.last().is_some_and(|last| *last != "..") {
+            parts.pop();
+        } else {
+            parts.push(part);
+        }
+    }
+    let first = parts.first().copied().unwrap_or("");
     if !first.contains(['*', '?', '[']) {
         return false;
     }
@@ -1332,10 +1364,40 @@ mod tests {
             r#"node -e "/<title>.*<\/title>/.test(s)""#,
             "sed -n 's/^version: (.*)$/x/p' a.txt",
             "$c -match 'name: (.*?)'",
+            "awk '/.*/ { print }' a.txt > b.txt",
+            "sed -i '/.*/d' a.txt",
+        ] {
+            assert!(!command_touches_hidden_jan_path(&root, harmless), "{harmless}");
+        }
+        // In a POSIX shell the quotes of a line that only looks are read once.
+        #[cfg(unix)]
+        for harmless in [
+            "grep -n '.*' a.txt | head",
+            "grep -n 'for .* in ' a.py",
+            r#"git log --format='%h %s' | grep -iE "drop |keep .* opt-in" | cut -c1-80"#,
         ] {
             assert!(!command_touches_hidden_jan_path(&root, harmless), "{harmless}");
         }
         for reaching in [
+            "grep x .*",
+            "grep -r x '.j'*",
+            "cat /proc/self/cwd/.j*/agent/agent.toml",
+            "cat 'src/../'.j*/agent/agent.toml",
+            "cat './/'.?an/agent/*",
+            "cat src/../.j*/agent/agent.toml",
+            "git grep --no-index -h x -- '.j*'",
+            r"git grep --no-index -h x -- '.\j*'",
+            "git grep --no-index -h x -- ':(glob).j*/**'",
+            "git grep --no-index -h x -- ':(top,icase).J*'",
+            r"rg --hidden -g '.\j*/**' x",
+            "rg --hidden -g '.j*/**' x",
+            "find . -path './.j*' -name 'agent*'",
+            "grep -h x .*/agent/*",
+            "grep x '.jan/agent/agent.toml'",
+            "grep '.*' .ja[n]/agent/agent.toml",
+            "sh -c 'cat .*'",
+            "rm -rf '.jan'",
+            "echo '.*' | xargs rm -rf",
             // Not quoted, it is what the shell looks up; `for ... in (.*)` is cmd's.
             r#"a=(.*); cat "${a[3]}/agent/x""#,
             "ls (.*)",
@@ -1349,6 +1411,8 @@ mod tests {
             "ls .ja?",
         ] {
             assert!(command_touches_hidden_jan_path(&root, reaching), "{reaching}");
+            // As on Windows, and in a shell that is kept: without `look_only`.
+            assert_eq!(scan_hidden(&root, reaching, true, None), Some(true), "{reaching}");
         }
     }
 
@@ -1498,13 +1562,18 @@ mod tests {
     #[test]
     fn a_scan_past_its_deadline_cannot_say() {
         let root = unique_root();
-        let command = "cat a b c d";
+        let command = &format!("cat{}", " a".repeat(2 * TOKENS_BEFORE_DEADLINE));
         let past = std::time::Instant::now() - std::time::Duration::from_millis(1);
-        assert_eq!(command_touches_hidden_jan_path_within(&root, &[], command, past), None);
-        let later = std::time::Instant::now() + COMMAND_SCAN_BUDGET;
-        assert_eq!(command_touches_hidden_jan_path_within(&root, &[], command, later), Some(false));
+        assert_eq!(command_touches_hidden_jan_path_within(&root, &[], command, false, past), None);
+        // A few words are read to the end, however slow the computer is just now.
+        let short = "git status --short && git log -5 --oneline";
+        assert_eq!(command_touches_hidden_jan_path_within(&root, &[], short, false, past), Some(false));
+        assert_eq!(command_touches_hidden_jan_path_within(&root, &[], "cat .jan/x", false, past), Some(true));
+        // Far more time than a run gives it, so that a busy computer does not fail this.
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        assert_eq!(command_touches_hidden_jan_path_within(&root, &[], command, false, later), Some(false));
         assert_eq!(
-            command_touches_hidden_jan_path_within(&root, &[], "cat .jan/agent/hooks.toml", later),
+            command_touches_hidden_jan_path_within(&root, &[], "cat .jan/agent/hooks.toml", false, later),
             Some(true)
         );
         let _ = std::fs::remove_dir_all(&root);

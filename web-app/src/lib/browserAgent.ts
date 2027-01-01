@@ -29,6 +29,7 @@ export const BROWSER_TOOL_NAMES = new Set([
   'browser_type',
   'browser_press',
   'browser_select',
+  'browser_tabs',
 ])
 
 export const isBrowserTool = (name: string): boolean =>
@@ -44,6 +45,7 @@ const OPS: Record<string, string> = {
   browser_type: 'type',
   browser_press: 'press',
   browser_select: 'select',
+  browser_tabs: 'tabs',
 }
 
 /** Tools that change the page or the site's state: each needs the normal tool approval. */
@@ -58,13 +60,17 @@ const ACTION_TOOLS = new Set([
  * The options a surface passes `executeAgentTool` for a browser call. The
  * browser tools ask the user themselves, and the question is only answerable
  * under the call's own card when it carries that card's id.
+ *
+ * `chosenAt`: when the model was asked for the step the call is from. A user who
+ * took the browser over since may have changed the page the call was meant for.
  */
 export function browserCallOptions(
   toolName: string,
-  toolCallId: string
-): { callId?: string } {
+  toolCallId: string,
+  chosenAt?: number
+): { callId?: string; chosenAt?: number } {
   return isBrowserTool(toolName) || toolName === 'browser'
-    ? { callId: toolCallId }
+    ? { callId: toolCallId, chosenAt }
     : {}
 }
 
@@ -110,6 +116,11 @@ export function browserAgentSchemas() {
         url: {
           type: 'string',
           description: 'The full http:// or https:// address.',
+        },
+        new_tab: {
+          type: 'boolean',
+          description:
+            'Open it in a new tab and keep the current page, for example to have two pages open at once (default false).',
         },
       },
       ['url']
@@ -196,6 +207,22 @@ export function browserAgentSchemas() {
       },
       ['id', 'value']
     ),
+    fn(
+      'browser_tabs',
+      'List the tabs you opened in the browser pane, bring one to the front or close one. The other browser tools always act on the tab in front; take a new snapshot after switching.',
+      {
+        op: {
+          type: 'string',
+          enum: ['list', 'switch', 'close'],
+          description: 'Default list.',
+        },
+        tab: {
+          type: 'string',
+          description: 'The tab id from the list, like a2. For switch and close.',
+        },
+      },
+      []
+    ),
   ]
 }
 
@@ -205,8 +232,13 @@ type BrowserResponse = {
     | 'needs_permission'
     | 'needs_confirmation'
     | 'denied'
+    // The user has control of the pane: call again once they do not.
     | 'paused'
+    // Not carried out after that; `content` tells the model why.
+    | 'handed_back'
     | 'error'
+  /** With `paused`: the call was under way when the user took over. */
+  started?: boolean
   content?: string
   url?: string
   title?: string
@@ -219,6 +251,8 @@ type BrowserResponse = {
 
 export type BrowserToolOptions = {
   callId?: string
+  /** When the model was asked for this step (ms); see `browserCallOptions`. */
+  chosenAt?: number
   signal?: AbortSignal
   /** The run the call belongs to; actions are counted per run. */
   runId?: string
@@ -280,13 +314,35 @@ export async function applyAnswer(
 
 const messageOf = errorText
 
+/** The least time between two questions whether the pane is free again. */
+const WAIT_AGAIN_MS = 250
+
+/** Wait until the user has handed the pane back; false when the run was stopped. */
+async function untilHandedBack(owner: string, signal?: AbortSignal): Promise<boolean> {
+  let stop: () => void = () => {}
+  const stopped = new Promise<void>((r) => (stop = r))
+  signal?.addEventListener('abort', stop)
+  try {
+    // The backend answers now and then without good news, so that a wait nobody
+    // needs any more comes to an end there too.
+    while (!signal?.aborted) {
+      if (await Promise.race([invoke<boolean>('browser_agent_wait', { owner }), stopped])) return true
+      await Promise.race([new Promise((r) => setTimeout(r, WAIT_AGAIN_MS)), stopped])
+    }
+    return false
+  } finally {
+    signal?.removeEventListener('abort', stop)
+  }
+}
+
 /**
  * Run one browser tool. Returns what the model should see.
  *
- * The loop handles the three things that need a person: a first visit to a
- * site (domain prompt, then retry), a submit-like click (approval, then retry
- * with `confirmed`), and an action's ordinary tool approval (before the first
- * try). A refusal from Rust is final and is reported as the tool's error.
+ * The loop handles the things that need a person: a first visit to a site
+ * (domain prompt, then retry), a submit-like click (approval, then retry with
+ * `confirmed`), an action's ordinary tool approval (before the first try), and
+ * a user who took the pane over (wait, then retry). A refusal from Rust is
+ * final and is reported as the tool's error.
  */
 export async function runBrowserAgentTool(
   toolName: string,
@@ -318,11 +374,16 @@ export async function runBrowserAgentTool(
   const base = {
     tool: op,
     run_id: options.runId ?? threadId,
+    owner: threadId,
+    chosen_at: options.chosenAt,
     enabled: true,
     unattended: options.unattended === true && permissionMode !== 'bypass',
     max_actions: cfg.browserAgentMaxActions,
     project_root: options.projectRoot ?? null,
     url: typeof args.url === 'string' ? args.url : undefined,
+    new_tab: typeof args.new_tab === 'boolean' ? args.new_tab : undefined,
+    op: typeof args.op === 'string' ? args.op : undefined,
+    tab: typeof args.tab === 'string' ? args.tab : undefined,
     id: args.id != null ? String(args.id) : undefined,
     text: typeof args.text === 'string' ? args.text : undefined,
     key: typeof args.key === 'string' ? args.key : undefined,
@@ -370,10 +431,11 @@ export async function runBrowserAgentTool(
   }
 
   let asked = 0
+  let interrupted = false
   type Exchange = { response: BrowserResponse } | { error: string }
   /**
-   * One call to the backend, with the first-visit question put to the user and
-   * the call repeated when they allow it. Everything else comes back as is.
+   * One call to the backend, repeated when the user allows a first visit, and
+   * when they hand the pane back. Everything else comes back as is.
    */
   const exchange = async (
     extra: Record<string, unknown>
@@ -381,8 +443,13 @@ export async function runBrowserAgentTool(
     for (;;) {
       if (options.signal?.aborted) return { error: 'Stopped.' }
       const r = await invoke<BrowserResponse>('browser_agent_call', {
-        request: { ...base, ...extra },
+        request: { ...base, ...extra, interrupted },
       })
+      if (r.status === 'paused') {
+        interrupted ||= r.started === true
+        if (!(await untilHandedBack(threadId, options.signal))) return { error: 'Stopped.' }
+        continue
+      }
       if (r.status !== 'needs_permission') return { response: r }
       const host = r.host ?? ''
       if (
@@ -417,6 +484,9 @@ export async function runBrowserAgentTool(
       // user is asked about it, and the question can name the real control.
       const checked = await exchange({ validate_only: true })
       if ('error' in checked) return checked
+      if (checked.response.status === 'handed_back') {
+        return { content: checked.response.content ?? '' }
+      }
       if (checked.response.status !== 'ok') {
         return { error: checked.response.reason ?? 'The browser tool failed.' }
       }
@@ -442,6 +512,8 @@ export async function runBrowserAgentTool(
           if (r.image && options.callId) {
             useBrowserShots.getState().put(options.callId, r.image)
           }
+          return { content: r.content ?? '' }
+        case 'handed_back':
           return { content: r.content ?? '' }
         case 'needs_confirmation': {
           if (

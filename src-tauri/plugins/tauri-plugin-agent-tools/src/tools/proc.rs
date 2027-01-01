@@ -2445,7 +2445,7 @@ pub async fn spawn(
     cwd: &Path,
     scratch: Option<&Path>,
 ) -> std::io::Result<Child> {
-    spawn_with_stdin(cfg, command, cwd, scratch, false).await
+    spawn_as(cfg, command, cwd, scratch, false, false).await
 }
 
 /// [`spawn`], optionally leaving the child's stdin open as a pipe the caller
@@ -2453,12 +2453,28 @@ pub async fn spawn(
 /// command that reads it sees end-of-file at once. A shell that takes its
 /// command on stdin (`via_stdin`) always gets a pipe, but it is closed after
 /// the command is written, so `keep_stdin` does not apply to it.
+///
+/// For output that is read as one text: on Unix stderr goes into the stdout
+/// pipe, in the order it was written. Read from two pipes, a program's errors
+/// land in the middle of its lines (`wc0 total` and then `: a.txt: No such
+/// file`) or after everything that came later.
 pub async fn spawn_with_stdin(
     cfg: &ShellConfig,
     command: &str,
     cwd: &Path,
     scratch: Option<&Path>,
     keep_stdin: bool,
+) -> std::io::Result<Child> {
+    spawn_as(cfg, command, cwd, scratch, keep_stdin, true).await
+}
+
+async fn spawn_as(
+    cfg: &ShellConfig,
+    command: &str,
+    cwd: &Path,
+    scratch: Option<&Path>,
+    keep_stdin: bool,
+    #[cfg_attr(not(unix), allow(unused_variables))] one_stream: bool,
 ) -> std::io::Result<Child> {
     let mut cmd = Command::new(&cfg.program);
     // Strip every inherited variable, then re-add only the allowlist so the
@@ -2500,6 +2516,10 @@ pub async fn spawn_with_stdin(
     set_process_group(&mut cmd);
     #[cfg(unix)]
     confine_limits(&mut cmd);
+    #[cfg(unix)]
+    if one_stream {
+        stderr_into_stdout(&mut cmd);
+    }
 
     let mut child = cmd.spawn()?;
 
@@ -2547,6 +2567,22 @@ pub fn detach_from_terminal(cmd: &mut Command) {
     unsafe {
         cmd.pre_exec(|| {
             if nix::libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Point the child's stderr at its stdout. Its own stderr pipe then has no
+/// writer, so whoever reads it sees the end at once.
+#[cfg(unix)]
+fn stderr_into_stdout(cmd: &mut Command) {
+    // SAFETY: runs in the forked child before exec, after its stdio is in
+    // place; `dup2` is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            if nix::libc::dup2(nix::libc::STDOUT_FILENO, nix::libc::STDERR_FILENO) == -1 {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(())

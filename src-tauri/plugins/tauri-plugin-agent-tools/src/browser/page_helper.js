@@ -6,9 +6,13 @@
 // stale ref is detected (the helper is gone, or the element is detached).
 // `token` is random per process and never reaches the page, so a page cannot
 // pre-install a fake API under the key this helper trusts (O02-020).
-((prefix, token) => {
+// `hands` says when the user had control, and `watcher` is the watch over typing
+// (typed_watch.js, which has been there since the document began): what they
+// typed then is not part of anything this helper reports.
+((prefix, token, hands, watcher) => {
   const KEY = Symbol.for('flint.browser.v1.' + token);
-  if (window[KEY]) return window[KEY];
+  if (window[KEY]) return window[KEY].know(hands);
+  const watch = watcher('flint.typed.' + token);
 
   const refs = new Map(); // 'e3' -> WeakRef(element)
   const ids = new WeakMap(); // element -> 'e3'
@@ -39,16 +43,33 @@
     if (cs.display === 'none' || cs.visibility === 'hidden') return false;
     return el.getClientRects().length > 0;
   };
+  // A field the user typed into is only said to be filled in.
+  const FILLED = '(filled in by the user)';
+  const theirs = (el) => watch.theirs(el, hands);
+  const textOf = (el) => watch.textOf(el, hands, FILLED);
+  // Its words as they are in the document, shown or not.
+  const wordsOf = (el) => (el ? watch.textOf(el, hands, FILLED, el.textContent) : '');
+  // Where the user was, an address can repeat what they typed.
+  let short = false;
+  const brief = (address) => (short ? address.replace(/\?[^#]*/, '').replace(/#.*[?=&].*/, '') : address);
+  // Answered once the page has drawn them: a frame of another site draws on its
+  // own, and would still show the text on a picture taken before that.
+  const dotTyped = async (on) => {
+    const fields = watch.dots(on, hands);
+    if (on && fields) await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+    return fields;
+  };
+
   const labelOf = (el) => {
     const a = el.getAttribute('aria-label');
     if (a && a.trim()) return a;
     const lb = el.getAttribute('aria-labelledby');
     if (lb) {
-      const t = lb.split(/\s+/).map((i) => (document.getElementById(i) || {}).textContent || '').join(' ');
+      const t = lb.split(/\s+/).map((i) => wordsOf(document.getElementById(i))).join(' ');
       if (t.trim()) return t;
     }
     if (el.labels && el.labels.length) {
-      const t = [...el.labels].map((l) => l.textContent).join(' ');
+      const t = [...el.labels].map(wordsOf).join(' ');
       if (t.trim()) return t;
     }
     const tag = el.tagName;
@@ -59,7 +80,8 @@
       return el.getAttribute('placeholder') || el.getAttribute('title') || el.name || '';
     }
     if (tag === 'TEXTAREA' || tag === 'SELECT') return el.getAttribute('placeholder') || el.getAttribute('title') || el.name || '';
-    const inner = el.innerText || el.textContent || '';
+    if (theirs(el)) return el.getAttribute('title') || '';
+    const inner = textOf(el);
     return inner.trim() ? inner : el.getAttribute('title') || '';
   };
   const WIDGETS = new Set(['button', 'link', 'checkbox', 'radio', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'switch', 'textbox', 'searchbox', 'combobox', 'listbox', 'slider', 'spinbutton', 'option', 'treeitem', 'filebutton', 'clickable']);
@@ -114,6 +136,7 @@
   };
   const valueOf = (el, role) => {
     const ty = (el.type || '').toLowerCase();
+    if (role !== 'slider' && el.tagName !== 'SELECT' && theirs(el)) return (el.value || el.textContent || '').trim() ? FILLED : '';
     if (el.tagName === 'INPUT' && ty === 'password') return el.value ? '(hidden, ' + el.value.length + ' chars)' : '';
     if (el.tagName === 'SELECT') {
       return [...el.selectedOptions].map((o) => clean(o.textContent, 60)).join(', ');
@@ -127,7 +150,7 @@
   const describe = (el) => {
     const t = el.localName;
     const id = el.id ? '#' + el.id : '';
-    const txt = clean(el.innerText || el.getAttribute('aria-label') || '', 40);
+    const txt = clean(textOf(el) || el.getAttribute('aria-label') || '', 40);
     return '<' + t + id + '>' + (txt ? ' "' + txt + '"' : '');
   };
 
@@ -139,24 +162,32 @@
       if (['script', 'style', 'noscript', 'template', 'head', 'meta', 'link', 'svg', 'canvas', 'option', 'optgroup'].includes(tag)) continue;
       if (el.getAttribute('aria-hidden') === 'true' || el.hidden) continue;
       if (!rendered(el)) continue;
-      const role = roleOf(el);
+      // Whatever else it is, an editor the user wrote in is a field to the agent.
+      // It can be plain text again by now, and is only said to be there then.
+      const wrote = !watch.isField(el) && theirs(el);
+      const role = wrote && el.isContentEditable ? 'textbox' : roleOf(el);
+      if (wrote && !WIDGETS.has(role) && role !== 'heading') {
+        out.nodes.push({ role: 'text', name: textOf(el), depth });
+        continue;
+      }
       if (role && WIDGETS.has(role)) {
         const node = { ref: refOf(el), role, name: clean(labelOf(el), 80), depth };
         const st = stateOf(el, role);
         if (st.length) node.states = st;
         const v = valueOf(el, role);
         if (v) node.value = v;
-        if (tag === 'a' && el.getAttribute('href')) node.href = clean(el.getAttribute('href'), 100);
+        const href = tag === 'a' && el.getAttribute('href');
+        if (href) node.href = clean(brief(href), 100);
         if (tag === 'select') node.options = [...el.options].slice(0, 12).map((o) => clean(o.textContent, 40));
         out.nodes.push(node);
         continue;
       }
       if (role === 'heading') {
-        out.nodes.push({ role, name: clean(el.innerText, 100), level: Number(tag[1]) || 0, depth });
+        out.nodes.push({ role, name: clean(textOf(el), 100), level: Number(tag[1]) || 0, depth });
         continue;
       }
       if (role === 'img') { out.nodes.push({ role, name: clean(el.getAttribute('alt'), 80), depth }); continue; }
-      if (role === 'iframe') { out.nodes.push({ role, name: clean(el.title || el.getAttribute('src'), 80), depth }); continue; }
+      if (role === 'iframe') { out.nodes.push({ role, name: clean(el.title || brief(el.getAttribute('src') || ''), 80), depth }); continue; }
       if (role) {
         const label = clean(el.getAttribute('aria-label') || el.getAttribute('name') || '', 60);
         out.nodes.push({ role, name: label, depth });
@@ -175,7 +206,8 @@
     walk(el.children, depth, out);
   };
 
-  const snapshot = (rootRef) => {
+  const snapshot = (rootRef, shortAddresses) => {
+    short = shortAddresses;
     const out = { nodes: [], truncated: 0 };
     if (rootRef) {
       const el = get(rootRef);
@@ -232,9 +264,11 @@
   };
 
   // Focus a text field for typing. Returns what to do next.
+  let writing = null; // the field the agent writes over, and what the user had typed there
   const focusField = (ref, clear, text) => {
     const el = get(ref);
     if (!el) return { stale: true };
+    writing = clear ? { el, old: watch.before(el, hands) } : null;
     const ce = el.getAttribute('contenteditable');
     const editableDiv = ce === '' || ce === 'true' || ce === 'plaintext-only';
     const ty = (el.type || 'text').toLowerCase();
@@ -303,7 +337,8 @@
     return pos();
   };
 
-  const hasText = (t) => !!document.body && document.body.innerText.includes(t);
+  // What is seen of the page: nothing yet, where there is only a script.
+  const hasText = (t) => !!(document.body && document.body.innerText) && textOf(document.body).includes(t);
   const hasSelector = (s) => {
     let el;
     try { el = document.querySelector(s); } catch (e) { return { bad: String(e.message || e) }; }
@@ -328,8 +363,62 @@
     return { ok: true, multiple: !!el.multiple, accept: el.accept || '' };
   };
   const element = (ref) => get(ref);
+  // The agent wrote over all that was in the field.
+  const wroteOver = (text) => {
+    if (writing) watch.wroteOver(writing.el, writing.old, text);
+    writing = null;
+    return true;
+  };
 
-  const api = { snapshot, locate, rectOf, focusField, choose, scrollBy, scrollTo, hasText, hasSelector, meta, pos, focus, fileCheck, element };
+  // The dropdown list under a point, for the user to choose from: a click sent
+  // over DevTools never reaches the list the browser itself opens.
+  let list = null;
+  const listAt = (x, y, most) => {
+    let el = document.elementFromPoint(x, y);
+    while (el && el.shadowRoot) {
+      const inner = el.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    list = null;
+    if (!el || el.tagName !== 'SELECT' || el.multiple || el.size > 1 || el.disabled) return null;
+    list = el;
+    el.focus();
+    const r = el.getBoundingClientRect();
+    return {
+      x: r.left / innerWidth,
+      y: r.top / innerHeight,
+      width: r.width / innerWidth,
+      height: r.height / innerHeight,
+      options: [...el.options].slice(0, most).map((o) => {
+        const group = o.parentElement && o.parentElement.tagName === 'OPTGROUP' ? o.parentElement : null;
+        return { label: clean(o.label || o.textContent, 160), group: group ? clean(group.label, 80) : '', disabled: o.disabled || !!(group && group.disabled), selected: o.selected };
+      }),
+    };
+  };
+  const pick = (index) => {
+    const el = list;
+    list = null;
+    const o = el && el.isConnected && el.options[index];
+    if (!o || o.disabled) return false;
+    if (el.selectedIndex === index) return true;
+    el.selectedIndex = index;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  };
+  // What the user selected, for their own clipboard. Never a password.
+  const selection = () => {
+    let el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
+      if (el.type === 'password' || typeof el.selectionStart !== 'number') return '';
+      return el.value.slice(el.selectionStart, el.selectionEnd);
+    }
+    return String(getSelection());
+  };
+
+  const api = { snapshot, locate, rectOf, focusField, choose, scrollBy, scrollTo, hasText, hasSelector, meta, pos, focus, fileCheck, element, wroteOver, dotTyped, listAt, pick, selection, know: (now) => { hands = now; return api; } };
   Object.defineProperty(window, KEY, { value: api, enumerable: false, configurable: false, writable: false });
   return api;
 })

@@ -59,9 +59,13 @@ the headroom kept free so compaction has space to work in:
 
 ```toml
 [agent]
-context_window = 128000            # defaults to 128K
+context_window = 128000            # defaults to what is known of the model, else 128K
 compaction_reserve_tokens = 16384  # defaults to 16K
 ```
+
+Without `context_window`, Flint takes the window of a model it knows, or the one the model's server
+puts in its model list (`max_model_len`, `context_length` and the like). The header says which:
+`catalog`, `server`, or `fallback` for the 128K it takes when nobody says.
 
 Compaction triggers as usage nears `context_window - compaction_reserve_tokens`. When it runs, the
 session history is replaced with the compacted version and the console says so:

@@ -126,8 +126,7 @@
     "blockedBanner": "Diese Website blockiert möglicherweise die Einbettung. Öffne sie in deinem Browser oder lagere sie in ein eigenes Fenster aus.",
     "interceptSetting": "Links in einer App-Vorschau öffnen",
     "interceptSettingDesc": "Wenn aktiviert, öffnet ein Klick auf einen Weblink diesen in einem Vorschaubereich statt in deinem Browser.",
-    "pipDrag": "Vorschaufenster verschieben",
-    "pipResize": "Größe des Vorschaufensters ändern"
+    "pipDrag": "Vorschaufenster verschieben"
   },
   "assistants": "Assistenten",
   "hardware": "Hardware",
@@ -2383,13 +2382,11 @@
   },
   "browserToolMirror": {
     "title": "Agent-Browser",
-    "note": "Eine schreibgeschützte Ansicht des temporären Browsers des Agenten. Die Vorschau von Flint wird nicht verwendet.",
     "lastAction": "Letzte Aktion: {{action}}",
     "screenshotAlt": "Die Seite im Browser des Agenten",
     "live": "Live",
     "idle": "Idle",
     "hide": "Agent-Browser ausblenden",
-    "tabs": "Tabs des Agent-Browsers",
     "waiting": "Warten auf das erste Bild der Seite…"
   },
   "browserVerify": {

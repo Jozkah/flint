@@ -73,10 +73,35 @@
     "screenshot": "Screenshot des Browserbereichs"
   },
   "pane": {
-    "driving": "Der Assistent verwendet diesen Browser",
     "takeOver": "Übernehmen",
-    "paused": "Assistent pausiert",
     "handBack": "Zurückgeben",
     "blocked": "Eine Seite wurde blockiert: {{reason}}"
+  },
+  "window": {
+    "tabs": "Tabs",
+    "newTab": "Neuer Tab",
+    "closeTab": "{{title}} schließen",
+    "address": "Adresse",
+    "addressHint": "Adresse eingeben",
+    "more": "Mehr",
+    "control": "Wer die Kontrolle hat",
+    "flintHas": "Flint hat die Kontrolle",
+    "youHave": "Du hast die Kontrolle",
+    "waiting": "Flint wartet",
+    "takeOverFirst": "Übernimm, um den Browser zu benutzen",
+    "enlarge": "Vergrößern",
+    "shrink": "Zurück zur normalen Größe",
+    "keysHint": "Tasten gehen an die Seite. Mit F6 verlässt du sie.",
+    "pageSays": "Die Seite sagt",
+    "answer": "Deine Antwort",
+    "ok": "OK",
+    "choose": "Option wählen",
+    "notAddress": "Das ist keine Webadresse.",
+    "outside": "Dieser Browser öffnet nur Seiten von {{allowed}}.",
+    "unreachable": "Unter dieser Adresse antwortet nichts.",
+    "tooManyTabs": "Es können höchstens {{most}} Tabs offen sein. Schließe zuerst einen.",
+    "download": "Downloads sind in diesem Browser aus.",
+    "ended": "Dieser Browser ist geschlossen.",
+    "failed": "Der Browser hat das nicht ausgeführt. Versuche es noch einmal."
   }
 }

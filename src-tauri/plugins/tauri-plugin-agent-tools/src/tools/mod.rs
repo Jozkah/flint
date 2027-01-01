@@ -33,6 +33,7 @@ pub mod open_path;
 pub mod docker_tool;
 pub mod host_read;
 pub mod local_http;
+pub(crate) mod look_only;
 pub mod handlers;
 pub mod patch_format;
 pub(crate) mod nofollow;
@@ -1051,6 +1052,11 @@ pub const BUILTIN_TOOLS: &[BuiltinTool] = &[
         capability: Capability::Read,
         path_args: &[],
     },
+    BuiltinTool {
+        name: "browser_tabs",
+        capability: Capability::Read,
+        path_args: &[],
+    },
 ];
 
 /// The browser-pane tools (`core/browser_agent` on the desktop).
@@ -1064,6 +1070,7 @@ pub const BROWSER_TOOL_NAMES: &[&str] = &[
     "browser_type",
     "browser_press",
     "browser_select",
+    "browser_tabs",
 ];
 
 pub fn is_browser_tool(name: &str) -> bool {
@@ -1104,6 +1111,32 @@ pub fn is_studio_tool(name: &str) -> bool {
 pub fn is_desktop_only_tool(name: &str) -> bool {
     matches!(name, "open_in_browser" | "list_plugins") || is_image_tool(name) || is_studio_tool(name) || is_browser_tool(name)
 }
+
+/// Tools the gate asks a person about on every call that does something, whatever
+/// the mode and the rules say. Where nobody can answer they only cost a refused
+/// call. `browser` is one because a page has to be opened first.
+pub const NEEDS_A_PERSON: &[&str] = &[
+    "browser",
+    "clipboard",
+    "computer",
+    "host_action",
+    "host_build",
+    "host_powershell",
+    "host_ssh",
+    "host_wsl",
+    "local_http",
+    "memory_write",
+    "open_path",
+    "skill_write",
+];
+
+/// Tools that do for a confined `bash` what it cannot: run a build with the
+/// host's own tools, reach a server on this computer. A `bash` that is not
+/// confined does both, and beside it these only add a question for every call.
+pub const ROUND_THE_SANDBOX: &[&str] = &["host_build", "local_http"];
+
+/// Tools that start a Chromium-based browser from this computer.
+pub const NEEDS_A_BROWSER: &[&str] = &["browser", "screenshot"];
 
 /// Tools the desktop answers itself (a prompt, or a store only the app can
 /// read). Auto-allowed by the gate like the workspace tools.
@@ -1229,13 +1262,13 @@ mod tests {
         // + host_powershell, a script outside the sandbox, asked every time.
         // + host_package, host_wsl, host_ssh and notify_user.
         // + git, the host's git and gh with per-call classification.
-        // + the 9 browser-pane tools, which only the desktop can run.
+        // + the 10 browser-pane tools, which only the desktop can run.
         // + browser, the interactive confined browser.
         // + ocr, text out of an image or PDF with the OS engine.
         // + apply_patch, a multi-file patch gated path by path.
         // + studio_list_generations, studio_generate_image and studio_open_in_editor, which the desktop answers itself.
         // + git_read, the local reads of `git` for roles that may change nothing.
-        assert_eq!(BUILTIN_TOOLS.len(), 63);
+        assert_eq!(BUILTIN_TOOLS.len(), 64);
     }
 
     /// `Read` is what lets a read-only role hold it, so the handler has to
@@ -1269,7 +1302,7 @@ mod tests {
 
     #[test]
     fn browser_tools_are_registered_read_only_host_tools() {
-        assert_eq!(BROWSER_TOOL_NAMES.len(), 9);
+        assert_eq!(BROWSER_TOOL_NAMES.len(), 10);
         for name in BROWSER_TOOL_NAMES {
             let t = lookup(name).expect("registered");
             assert_eq!(t.capability, Capability::Read, "{name}");

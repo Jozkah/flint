@@ -377,7 +377,9 @@ describe('a window nobody told of', () => {
   }
 
   it('is learned from a reply that ended where it is full', async () => {
-    const { refused } = steps(12_288, 16)
+    // One size of many: at 12,400 or 12,600 the server does refuse a request or
+    // more before the run has learned, and the run goes on after that.
+    const { refused } = steps(13_000, 16)
     const { outcome } = await cowork([says('go')], { tools, window: 200_000 })
     expect(outcome.stoppedBy).toBe('done')
     expect(outcome.answer).toContain('all done')

@@ -38,7 +38,7 @@ pub fn write_atomic_durable_stamped(
     let result = (|| {
         let mut file = File::create(&staging).map_err(|e| e.to_string())?;
         file.write_all(contents).map_err(|e| e.to_string())?;
-        file.sync_all().map_err(|e| e.to_string())?;
+        tauri_plugin_agent_tools::atomic_file::flush(&file).map_err(|e| e.to_string())?;
         let written = file.metadata().ok();
         drop(file);
         rename_over(&staging, path)?;
@@ -72,7 +72,7 @@ fn sync_parent_dir(path: &Path) {
     #[cfg(unix)]
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         if let Ok(d) = File::open(dir) {
-            let _ = d.sync_all();
+            let _ = tauri_plugin_agent_tools::atomic_file::flush(&d);
         }
     }
     #[cfg(not(unix))]

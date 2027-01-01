@@ -73,10 +73,35 @@
     "screenshot": "ブラウザーパネルのスクリーンショット"
   },
   "pane": {
-    "driving": "アシスタントがこのブラウザーを操作中です",
     "takeOver": "操作を引き継ぐ",
-    "paused": "アシスタントは一時停止中です",
     "handBack": "操作を戻す",
     "blocked": "ページがブロックされました: {{reason}}"
+  },
+  "window": {
+    "tabs": "タブ",
+    "newTab": "新しいタブ",
+    "closeTab": "{{title}} を閉じる",
+    "address": "アドレス",
+    "addressHint": "アドレスを入力",
+    "more": "その他",
+    "control": "操作しているのは",
+    "flintHas": "Flint が操作中",
+    "youHave": "あなたが操作中",
+    "waiting": "Flint が待っています",
+    "takeOverFirst": "ブラウザーを使うには操作を引き継いでください",
+    "enlarge": "拡大",
+    "shrink": "元のサイズに戻す",
+    "keysHint": "キー入力はページに送られます。F6 キーで抜けられます。",
+    "pageSays": "ページからのメッセージ",
+    "answer": "回答",
+    "ok": "OK",
+    "choose": "オプションを選択",
+    "notAddress": "Web アドレスではありません。",
+    "outside": "このブラウザーで開けるのは {{allowed}} のページだけです。",
+    "unreachable": "このアドレスからは応答がありません。",
+    "tooManyTabs": "開けるタブは {{most}} 個までです。先に 1 つ閉じてください。",
+    "download": "このブラウザーではダウンロードは無効です。",
+    "ended": "このブラウザーは閉じられています。",
+    "failed": "ブラウザーで実行できませんでした。もう一度お試しください。"
   }
 }

@@ -84,6 +84,12 @@
     "remove-item",
     "ri"
   ],
+  "cacheFolders": [
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache"
+  ],
   "sqlPhrases": [
     "drop database",
     "drop schema",
@@ -928,6 +934,321 @@
       "command": "echo 'unterminated",
       "workspace": "/home/me/project",
       "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "rm -rf __pycache__",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "allow",
+      "confined": true
+    },
+    {
+      "command": "rm -rf lib/__pycache__ tests/__pycache__/ ./.pytest_cache",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "allow",
+      "confined": true
+    },
+    {
+      "command": "rm -rf /tmp/jan-agent-1/check",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "allow",
+      "confined": true
+    },
+    {
+      "command": "s=/tmp/jan-agent-1/check; rm -rf \"$s\"; mkdir -p \"$s/a\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "allow",
+      "confined": true
+    },
+    {
+      "command": "s=/tmp/jan-agent-1/check\nmkdir -p ${s}\nrm -rf \"${s}\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "allow",
+      "confined": true
+    },
+    {
+      "command": "tmp=$(mktemp -d); touch \"$tmp/a\"; ls /x/tmp; rm -rf -- \"$tmp\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "allow",
+      "confined": true
+    },
+    {
+      "command": "tmp=\"$(mktemp -d)\" && rm -rf \"$tmp\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "allow",
+      "confined": true
+    },
+    {
+      "command": "rm -rf __pycache__ src",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "rm -rf __pycache__/../src",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "rm -rf src/__pycache__/*",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "cd \"$X\" && cd .. && rm -rf __pycache__",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "rm -rf /tmp/jan-agent-1",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "rm -rf /tmp/jan-agent-1/..",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "rm -rf /tmp/jan-agent-1x/a",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "s=/home/me/project/src; rm -rf \"$s\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "s=/tmp/jan-agent-1/a; s=src; rm -rf \"$s\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "s=/tmp/jan-agent-1/a; read s; rm -rf \"$s\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "s=/tmp/jan-agent-1/a; for s in *; do rm -rf \"$s\"; done",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "s=/tmp/jan-agent-1/a; rm -rf \"$s\"/..",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "s=/tmp/jan-agent-1/a; rm -rf \"$s$b\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "s=/tmp/jan-agent-1/a; rm -rf \"$sb\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "rm -rf \"$tmp\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "tmp=$(mktemp -d); rm -rf \"$tmp\" src",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "tmp=$(mktemp -d src/XX); rm -rf \"$tmp\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "tmp=$(cat x); rm -rf \"$tmp\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "rm -rf __pycache__",
+      "workspace": "/home/me/project",
+      "expect": "ask"
+    },
+    {
+      "command": "rm -rf __pycache__ 2>/dev/null",
+      "workspace": "/home/me/project",
+      "expect": "allow",
+      "confined": true
+    },
+    {
+      "command": "Get-ChildItem src | Remove-Item -Recurse -Force",
+      "workspace": "/home/me/project",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "Get-ChildItem src | Remove-Item -Recurse -Force",
+      "workspace": "/home/me/project",
+      "expect": "ask"
+    },
+    {
+      "command": "Remove-Item -Recurse -Force -LiteralPath:src",
+      "workspace": "/home/me/project",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "Remove-Item -Recurse -Force -LiteralPath:src",
+      "workspace": "/home/me/project",
+      "expect": "ask"
+    },
+    {
+      "command": "Remove-Item -Recurse -Force src,lib/__pycache__",
+      "workspace": "/home/me/project",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "d=\"src lib/__pycache__\"; rm -rf $d",
+      "workspace": "/home/me/project",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "[ -n \"$CI\" ] && OUT=/tmp/jan-agent-1/out; : \"${OUT:=dist}\"; rm -rf \"$OUT\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "[ -n \"$OUT\" ] || OUT=/tmp/jan-agent-1/out; rm -rf \"$OUT\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "OUT=/tmp/jan-agent-1/out; source ./env.sh; rm -rf \"$OUT\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "PWD=/tmp/jan-agent-1/a; cd src; rm -rf \"$PWD\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "rm -rf /tmp/jan-agent-1/a/\\.\\./\\.\\./\\.\\./home/me/project/src",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "ln -s /home/me/project /tmp/jan-agent-1/p; rm -rf /tmp/jan-agent-1/p/dist",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "rm -rf /tmp/jan-agent-1/.",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "rm -rf __pycache__ -- -old",
+      "workspace": "/home/me/project",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "OUT=/tmp/jan-agent-1/out; [ -f env.sh ] && { . ./env.sh; }; rm -rf \"$OUT\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "load() { source env.sh; }; OUT=/tmp/jan-agent-1/out; load; rm -rf \"$OUT\"",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "{ ln -s /home/me/project /tmp/jan-agent-1/p; }; rm -rf /tmp/jan-agent-1/p/dist",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "ln -s /home/me/project /tmp/jan-agent-1/p; x=$(rm -rf /tmp/jan-agent-1/p/dist)",
+      "workspace": "/home/me/project",
+      "scratch": "/tmp/jan-agent-1",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "ln -s \"$PWD/src\" .ruff_cache; rm -rf .ruff_cache/",
+      "workspace": "/home/me/project",
+      "expect": "ask",
+      "confined": true
+    },
+    {
+      "command": "find . -name x; rm -rf __pycache__ >/dev/null 2>&1",
+      "workspace": "/home/me/project",
+      "expect": "allow",
       "confined": true
     }
   ]

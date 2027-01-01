@@ -2678,6 +2678,59 @@ async fn grep_caps_results_and_notes_the_overflow() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Asked how many requests failed, a model counted 16 lines by eye and said 17.
+#[tokio::test]
+async fn a_long_list_says_how_many_it_holds() {
+    let root = unique_root();
+    let run = |tool: &'static str, args: serde_json::Value| {
+        let root = root.clone();
+        async move { execute_builtin(lookup(tool).unwrap(), &args, &root).await }
+    };
+    std::fs::write(root.join("a.log"), "hit\nmiss\n".repeat(16)).unwrap();
+    let out = run("grep", json!({"pattern": "hit", "context": 1})).await;
+    assert!(out.ends_with("\n\n[16 matching lines]"), "{out}");
+    std::fs::write(root.join("b.log"), "hit\n").unwrap();
+    let out = run("grep", json!({"pattern": "hit"})).await;
+    assert!(out.ends_with("\n\n[17 matching lines in 2 files]"), "{out}");
+    // A handful is counted at a glance.
+    let out = run("grep", json!({"pattern": "hit", "path": "b.log"})).await;
+    assert_eq!(out, "b.log\n  1: hit");
+
+    for i in 0..12 {
+        std::fs::write(root.join(format!("f{i:02}.txt")), "x").unwrap();
+    }
+    let out = run("find", json!({"pattern": "*.txt"})).await;
+    assert!(out.ends_with(".txt\n\n[12 files]"), "{out}");
+    let out = run("ls", json!({})).await;
+    assert!(out.ends_with("\n\n[14 entries]"), "{out}");
+    // Stopping at the limit is said as well: the model is told that a list
+    // without such a line is whole.
+    let out = run("find", json!({"pattern": "*.txt", "limit": 5})).await;
+    assert_eq!(out.lines().filter(|l| l.ends_with(".txt")).count(), 5, "{out}");
+    assert!(out.contains("[Showing the first 5 files; there are more."), "{out}");
+    let out = run("find", json!({"pattern": "*.log", "limit": 2})).await;
+    assert!(!out.contains('['), "{out}");
+    // Cut by its size, a higher limit would show no more of it.
+    let deep = root.join("d".repeat(200)).join("e".repeat(200));
+    std::fs::create_dir_all(&deep).unwrap();
+    for i in 0..200 {
+        std::fs::write(deep.join(format!("{i}.long")), "").unwrap();
+    }
+    let out = run("find", json!({"pattern": "*.long", "limit": 199})).await;
+    assert!(out.ends_with("[truncated: 64KB limit]\n\n[More than 199 files match. Narrow the pattern or path]"), "{out}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_script_gets_a_list_without_its_length() {
+    assert_eq!(without_count("a\nb\n\n[12 files]"), "a\nb");
+    assert_eq!(without_count("a\nb/\n\n[14 entries]"), "a\nb/");
+    assert_eq!(without_count("a.log\n  1: hit\n\n[17 matching lines in 2 files]"), "a.log\n  1: hit");
+    for whole in ["a\nb", "No matches.", "a\n\n[Showing the first 5 files; there are more.]", "a.md\n  1: [3 files]"] {
+        assert_eq!(without_count(whole), whole);
+    }
+}
+
 #[tokio::test]
 async fn grep_invalid_pattern_errors() {
     let root = unique_root();
@@ -3686,6 +3739,19 @@ async fn bash_output_past_the_byte_cap_is_truncated() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Errors stand where the command wrote them, not in the middle of a line of
+/// its other output or after all of it.
+#[cfg(unix)]
+#[tokio::test]
+async fn bash_keeps_stderr_in_its_place() {
+    let root = unique_root();
+    let command = "for i in 1 2 3 4 5 6 7 8; do echo out$i; echo err$i >&2; printf half; printf 'E\\n' >&2; done";
+    let out = execute_builtin(lookup("bash").unwrap(), &json!({ "command": command }), &root).await;
+    let want: String = (1..=8).map(|i| format!("out{i}\nerr{i}\nhalfE\n")).collect();
+    assert!(out.starts_with(&want), "{out}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn bash_cr_progress_is_collapsed_not_truncated() {
     let root = unique_root();
@@ -3714,6 +3780,23 @@ async fn bash_cr_progress_is_collapsed_not_truncated() {
         "final redraw lost: {out}"
     );
     assert!(out.contains("[exit 0]"), "unexpected: {out}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// One line longer than the window loses its front, and no newline goes with
+/// it. The model was handed the end of it as if it were everything.
+#[cfg(unix)]
+#[tokio::test]
+async fn bash_a_cut_in_one_long_line_is_said() {
+    let root = unique_root();
+    let run = |command: &'static str| {
+        let root = root.clone();
+        async move { execute_builtin(lookup("bash").unwrap(), &json!({ "command": command }), &root).await }
+    };
+    let out = run("head -c 300000 /dev/zero | tr '\\0' x").await;
+    assert!(out.contains("output truncated at") && out.contains("of 300000 bytes"), "{}", &out[out.len() - 200..]);
+    let whole = run("head -c 3000 /dev/zero | tr '\\0' x").await;
+    assert!(!whole.contains("truncated"), "{whole}");
     let _ = std::fs::remove_dir_all(&root);
 }
 

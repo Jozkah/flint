@@ -184,6 +184,11 @@ describe('a browser action in a Cowork session', () => {
     expect(browser.mock.calls[0][1].request.unattended).toBe(true)
     expect(out.isError).toBeFalsy()
   })
+
+  it('the backend hears when the model chose it, and whose run it is', async () => {
+    await dispatchCoworkTool({ ...call('browser_snapshot'), chosenAt: 1234 }, ctx())
+    expect(browser.mock.calls[0][1].request).toMatchObject({ chosen_at: 1234, owner: SID })
+  })
 })
 
 describe('the first-visit question in Cowork', () => {

@@ -73,10 +73,35 @@
     "screenshot": "Tangkapan layar panel browser"
   },
   "pane": {
-    "driving": "Asisten sedang memakai browser ini",
     "takeOver": "Ambil alih",
-    "paused": "Asisten dijeda",
     "handBack": "Serahkan kembali",
     "blocked": "Sebuah halaman diblokir: {{reason}}"
+  },
+  "window": {
+    "tabs": "Tab",
+    "newTab": "Tab baru",
+    "closeTab": "Tutup {{title}}",
+    "address": "Alamat",
+    "addressHint": "Masukkan alamat",
+    "more": "Lainnya",
+    "control": "Siapa yang memegang kendali",
+    "flintHas": "Flint memegang kendali",
+    "youHave": "Anda memegang kendali",
+    "waiting": "Flint menunggu",
+    "takeOverFirst": "Ambil alih untuk memakai browser",
+    "enlarge": "Perbesar",
+    "shrink": "Kembali ke ukuran normal",
+    "keysHint": "Tombol diteruskan ke halaman. Tekan F6 untuk keluar.",
+    "pageSays": "Pesan dari halaman",
+    "answer": "Jawaban Anda",
+    "ok": "OK",
+    "choose": "Pilih opsi",
+    "notAddress": "Itu bukan alamat web.",
+    "outside": "Browser ini hanya membuka halaman dari {{allowed}}.",
+    "unreachable": "Tidak ada yang menjawab di alamat itu.",
+    "tooManyTabs": "Paling banyak {{most}} tab dapat dibuka. Tutup salah satu dulu.",
+    "download": "Unduhan dinonaktifkan di browser ini.",
+    "ended": "Browser ini sudah ditutup.",
+    "failed": "Browser tidak melakukannya. Coba lagi."
   }
 }

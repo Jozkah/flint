@@ -1413,6 +1413,47 @@ fn tui_session_ignores_a_project_model_with_no_usable_provider() {
     });
 }
 
+/// A worktree has the `agent.toml` of the last commit or none. A session there
+/// went without the sandbox its project asks for.
+#[test]
+fn a_session_in_a_worktree_goes_by_the_settings_of_its_project() {
+    crate::core::agent::global_config::with_temp_home(|_| {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().canonicalize().unwrap();
+        for args in [&["init", "-q"][..], &["commit", "-q", "--allow-empty", "-m", "first"]] {
+            crate::core::agent::worktree::run(&project, args).unwrap();
+        }
+        let settings = crate::core::agent::project::agent_toml_path(&project);
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        std::fs::write(&settings, "[tools]\nsandbox = true\ndeny = [\"web_fetch\"]\n[profiles.open]\nsandbox = false\n").unwrap();
+        let prepare = |flags: SessionFlags| {
+            prepare_agent_session(project.to_str().unwrap(), None, ProviderOverrides::default(), flags, None).unwrap()
+        };
+        let goes_by_them = |session: &AgentSession| {
+            let main = tauri_plugin_agent_tools::subject::Subject::MainAgent;
+            session.args.settings_root() == Some(project.as_path())
+                && session.args.confines_bash()
+                && session.args.permissions.is_denied("web_fetch", &main)
+        };
+        for worktree in [false, true] {
+            let session = prepare(SessionFlags { worktree: Some(worktree), ..Default::default() });
+            assert_eq!(session.workspace.is_some(), worktree, "{:?}", session.workspace_note);
+            assert_eq!(session.args.project_root.as_deref() == Some(project.as_path()), !worktree);
+            assert!(goes_by_them(&session));
+            // The profile counts over the project, and the flag over both.
+            let open = SessionFlags { worktree: Some(worktree), profile: Some("open".into()), ..Default::default() };
+            assert!(!prepare(open.clone()).args.confines_bash());
+            assert!(prepare(SessionFlags { sandbox: Some(true), ..open }).args.confines_bash());
+        }
+        // A checkout the caller made: the browser server, a rebuilt RPC session,
+        // a durable subagent.
+        let checkout = dir.path().join("checkout");
+        let session = prepare(SessionFlags { checkout: Some(checkout.clone()), ..Default::default() });
+        assert_eq!(session.args.project_root, Some(checkout));
+        assert!(session.workspace.is_none() && goes_by_them(&session));
+    });
+}
+
 /// End-to-end for the sign-in gate, arranged so the pre-existing
 /// "nothing usable is configured" guard cannot mask it: a usable non-Tokamak
 /// provider is present (so the guard passes) but names no models (so
@@ -1993,6 +2034,9 @@ fn a_fork_base_captures_the_source_checkout_when_there_is_no_snapshot() {
     crate::core::agent::git::worktree_add(&repo, &wt, "jan/agent/testfb", &head).unwrap();
     std::fs::write(wt.join("notes.txt"), "one\ntwo\n").unwrap();
     std::fs::write(wt.join("added.txt"), "new\n").unwrap();
+    // A session over RPC keeps its conversation in the folder it works in.
+    std::fs::create_dir_all(wt.join(".jan/agent/threads/t")).unwrap();
+    std::fs::write(wt.join(".jan/agent/threads/t/messages.jsonl"), "private\n").unwrap();
 
     let source = serde_json::json!({
         "id": "src-thread",
@@ -2017,6 +2061,9 @@ fn a_fork_base_captures_the_source_checkout_when_there_is_no_snapshot() {
         Some("new"),
         "untracked files the agent created are carried too"
     );
+    assert_eq!(show(".jan/agent/threads/t/messages.jsonl"), None, "what was said stays out of the branch");
+    // The branch of the fork can be merged: it grew out of the project.
+    assert_eq!(git(&["-C", &r, "merge-base", &base, "HEAD"]).as_deref(), Some(head.as_str()));
 
     // A recorded checkout the user deleted leaves the choice to HEAD.
     std::fs::remove_dir_all(&wt).unwrap();
@@ -2129,6 +2176,10 @@ fn a_known_context_window_sets_the_session_budget_by_default() {
     assert_eq!(resolve_session_budget(None, Some(50_000), window), 50_000);
     assert_eq!(resolve_session_budget(Some(20_000), None, window), 20_000);
     assert_eq!(resolve_session_budget(None, Some(0), window), 0, "0 still disables");
+    // A small window does not cut the work short.
+    let small = Some(32_768);
+    assert_eq!(resolve_session_budget(None, None, small), DEFAULT_MAX_SESSION_TOKENS);
+    assert_eq!(session_budget_source(None, None, small), "default");
 
     let guess = ResolvedContextWindow {
         tokens: 128_000,
@@ -2150,6 +2201,8 @@ fn limits_with(max_turns: Option<u64>, max_session_tokens: u64) -> SessionLimits
         reserve_tokens: 16_384,
         compaction: Default::default(),
         max_tokens: None,
+        effort: None,
+        thinking_budget: None,
         max_session_tokens,
         max_session_tokens_pinned: true,
         max_turns,
@@ -2173,6 +2226,10 @@ fn run_limits_reach_the_request_body() {
         "an unset cap must not write the field at all: {unset}"
     );
     assert_eq!(unset["max_session_tokens"], 128_000);
+    assert_eq!((unset.get("reasoning_effort"), unset.get("thinking_budget")), (None, None));
+    let thinking = SessionLimits { effort: Some("low".into()), thinking_budget: Some(2000), ..limits_with(None, 128_000) };
+    let thinking = request_body("m", &thinking, true, messages.clone());
+    assert_eq!((&thinking["reasoning_effort"], &thinking["thinking_budget"]), (&"low".into(), &2000.into()));
 
     // What `agent step` pins, and what `--max-turns 5` pins, by the same route.
     let stepped = request_body("m", &limits_with(Some(1), 128_000), true, messages.clone());

@@ -424,7 +424,14 @@ impl Resource {
         // turned legitimate calls (a `bash` job poll, a `web_search` query)
         // into denials.
         if tool_name == "bash" {
-            match args.get("command") {
+            // A model that asks about a job often sends `"command": ""` with it.
+            // That names no command, just as leaving it out does; refused, the
+            // model had no way left to see what the server it started was doing.
+            let given = args.get("command").filter(|command| {
+                let empty = command.as_str().is_some_and(|line| line.trim().is_empty());
+                !(empty && crate::tools::handlers::manages_a_job(args))
+            });
+            match given {
                 Some(serde_json::Value::String(line)) if !line.trim().is_empty() => {
                     // One resource per command the line runs, not one for the
                     // line (Jozkah/jan#227): deny, ask and the destructive-git
@@ -454,20 +461,13 @@ impl Resource {
                             pid: None,
                         });
                     }
-                    // Text written to an interactive job's stdin may be read
-                    // as commands (a shell, a REPL), so each line is gated
-                    // like a command the model had run itself.
-                    if args.get("action").and_then(|v| v.as_str()) == Some("write") {
-                        if let Some(input) = args.get("input").and_then(|v| v.as_str()) {
-                            out.extend(
-                                input
-                                    .lines()
-                                    .filter(|l| !l.trim().is_empty())
-                                    .map(Resource::command),
-                            );
-                        }
-                    }
                 }
+            }
+            // Text written to an interactive job's stdin may be read as
+            // commands (a shell, a REPL), so each line is gated like a command
+            // the model had run itself, also with a `command` beside it.
+            if let Some(input) = crate::tools::handlers::written_input(args) {
+                out.extend(input.lines().filter(|l| !l.trim().is_empty()).map(Resource::command));
             }
         }
 

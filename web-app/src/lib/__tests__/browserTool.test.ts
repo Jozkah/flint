@@ -11,9 +11,11 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 
 import {
+  awaitBrowserTurn,
   browserAlwaysAsks,
   browserCallClass,
   browserInputForPrompt,
+  closeBrowserSession,
   describeBrowserCall,
   localBrowserSummary,
 } from '../browserTool'
@@ -124,6 +126,33 @@ describe('approveBrowserTool', () => {
     expect(await approveBrowserTool({ action: 'evaluate', expression: '1' }, 't1', opts({ unattended: true }))).toMatch(/nobody is available/)
     expect(await approveBrowserTool({ action: 'click', ref: 'e1' }, 't1', opts({ unattended: true }))).toBeNull()
     expect(requestApproval).not.toHaveBeenCalled()
+  })
+})
+
+describe('while the user has control', () => {
+  it('a call waits for them, and is answered instead of run when the page changed', async () => {
+    const said = 'Not run: the user had control of the browser and has handed it back.'
+    const ask = vi.fn(async () => said)
+    expect(await awaitBrowserTurn({ action: 'click', ref: 'e1' }, 't1', 1234, ask)).toBe(said)
+    // With the time the model chose it: a look at the page since does not make it newer.
+    expect(ask).toHaveBeenCalledWith('t1', { action: 'click', ref: 'e1' }, 1234)
+    expect(await awaitBrowserTurn({ action: 'click' }, 't1', undefined, async () => null)).toBeNull()
+    // Without the desktop behind it, or with an older one, nothing is held up.
+    expect(
+      await awaitBrowserTurn({ action: 'click' }, 't1', 1234, async () => {
+        throw new Error('no such command')
+      })
+    ).toBeNull()
+  })
+
+  it('a run that ends by itself leaves them the browser, a stopped one does not', async () => {
+    const close = vi.fn(async () => undefined)
+    await closeBrowserSession('t1', true, close)
+    await closeBrowserSession('t1', undefined, close)
+    await closeBrowserSession(null, false, close)
+    expect(close.mock.calls).toEqual([['t1', true], ['t1', false]])
+    const gone = vi.fn(async () => Promise.reject(new Error('gone')))
+    await expect(closeBrowserSession('t1', false, gone)).resolves.toBeUndefined()
   })
 })
 

@@ -1,3 +1,4 @@
+import { writtenInput } from '@/lib/shellTexts'
 import { isPlainObject, parseToolInput } from '@/lib/toolInputSummary'
 
 /**
@@ -20,8 +21,8 @@ export function normalizeCommand(command: string): string {
 }
 
 /**
- * The key identifying a `bash` call's command, or null for any other tool or
- * a call with no command text.
+ * The key identifying a `bash` call's command, or null for any other tool, a
+ * call with no command text, or one that also sends text to a running job.
  */
 export function repeatCommandKey(
   toolName: string,
@@ -29,7 +30,7 @@ export function repeatCommandKey(
 ): string | null {
   if (toolName !== 'bash') return null
   const parsed = parseToolInput(input)
-  if (!isPlainObject(parsed)) return null
+  if (!isPlainObject(parsed) || writtenInput(parsed) !== undefined) return null
   const command = parsed.command
   if (typeof command !== 'string') return null
   const normalized = normalizeCommand(command)

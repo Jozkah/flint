@@ -127,8 +127,7 @@
     "blockedBanner": "Este site pode bloquear a incorporação. Abra-o no navegador ou destaque-o em uma janela.",
     "interceptSetting": "Abrir links em uma pré-visualização no app",
     "interceptSettingDesc": "Quando ativado, clicar em um link da web o abre em um painel de pré-visualização em vez do navegador.",
-    "pipDrag": "Mover janela de pré-visualização",
-    "pipResize": "Redimensionar janela de pré-visualização"
+    "pipDrag": "Mover janela de pré-visualização"
   },
   "assistants": "Assistentes",
   "hardware": "Hardware",
@@ -2434,13 +2433,11 @@
   },
   "browserToolMirror": {
     "title": "Navegador do agente",
-    "note": "Uma visualização somente leitura do navegador temporário do próprio agente. A prévia do Flint não é usada.",
     "lastAction": "Última ação: {{action}}",
     "screenshotAlt": "A página no navegador do agente",
     "live": "Live",
     "idle": "Idle",
     "hide": "Ocultar navegador do agente",
-    "tabs": "Abas do navegador do agente",
     "waiting": "Aguardando a primeira imagem da página…"
   },
   "browserVerify": {

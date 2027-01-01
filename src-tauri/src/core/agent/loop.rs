@@ -41,8 +41,9 @@ const MAX_REPEATED_BROKEN_TOOL_TURNS: usize = 5;
 /// Hard ceiling on consecutive turns with nothing executable, however the
 /// broken calls vary, so a run can never loop forever on malformed calls.
 const MAX_CONSECUTIVE_BROKEN_TOOL_TURNS: usize = 15;
-/// Consecutive turns whose every tool call failed, after which the run is
-/// considered stuck and the user is asked for guidance.
+/// Consecutive turns whose every tool call failed, and failed with the same
+/// calls, after which the run is considered stuck and the user is asked for
+/// guidance. Different failing calls have more room (`VARIED_ERROR_LIMIT`).
 pub(crate) const STUCK_TURN_LIMIT: usize = 3;
 /// Consecutive turns issuing the identical set of tool calls (same names and
 /// arguments), after which the run is considered stuck. The model is reminded
@@ -152,6 +153,13 @@ pub(crate) struct OrchestrationArgs {
     /// the project's own configuration.
     pub profile: Option<String>,
     pub project_root: Option<std::path::PathBuf>,
+    /// The project whose settings hold for this run, where that is not
+    /// `project_root`: a run in a worktree of its own. Its checkout has the
+    /// `agent.toml` of the last commit or none, and a run there went without the
+    /// sandbox, network and domain rules the user had set. Only `agent.toml` and
+    /// `compaction.json` are read from here; no tool is given the path. Hooks,
+    /// skills and memory are those of the checkout. See [`Self::settings_root`].
+    pub settings_from: Option<std::path::PathBuf>,
     pub permission_requests: PermissionRegistry,
     /// Tools a host process registered for this run, and the registry their
     /// calls are answered through. Only a client on the headless stdio channel
@@ -257,6 +265,21 @@ pub(crate) struct OrchestrationArgs {
     /// by dispatched subagents via the cloned parent args, so a child shell is
     /// confined exactly as its parent's was.
     pub sandbox: Option<bool>,
+}
+
+impl OrchestrationArgs {
+    /// The folder whose `agent.toml` holds for this run.
+    pub(crate) fn settings_root(&self) -> Option<&std::path::Path> {
+        self.settings_from.as_deref().or(self.project_root.as_deref())
+    }
+
+    /// Whether `bash` is confined in this run: by its `--sandbox` flag, its
+    /// profile or the settings of its project.
+    #[cfg(feature = "cli")]
+    pub(crate) fn confines_bash(&self) -> bool {
+        self.settings_root()
+            .is_some_and(|root| resolve_run_settings(root, self.sandbox, self.profile.as_deref()).sandbox)
+    }
 }
 
 #[allow(clippy::double_must_use)]
@@ -696,7 +719,7 @@ fn announce_new(out: &[ToolOutcome], announced: &mut usize, on_complete: &OnComp
 /// `cfg` is loaded on the first external result and reused. MCP results are
 /// announced only after `screen_batch` and are left to it.
 fn announce_screened(
-    project_root: &std::path::Path,
+    settings_root: &std::path::Path,
     tool_calls: &[serde_json::Value],
     out: &mut [ToolOutcome],
     announced: &mut usize,
@@ -716,7 +739,7 @@ fn announce_screened(
         })
     });
     if external {
-        let cfg = cfg.get_or_insert_with(|| screening::Screening::load(project_root));
+        let cfg = cfg.get_or_insert_with(|| screening::Screening::load(settings_root));
         screening::screen_outcomes(cfg, tool_calls, &[], fresh);
     }
     announce_new(out, announced, on_complete);
@@ -1049,6 +1072,9 @@ struct SubagentContext {
     /// resends the reasoning of its own tool-call turns, so an opt-out that
     /// stopped at the parent would still break a strict provider.
     send_reasoning: bool,
+    /// The parent's `reasoning_effort`: a child thinks no harder than its run.
+    reasoning_effort: Option<String>,
+    thinking_budget: Option<u64>,
     /// Background children of this run, aborted when the run ends.
     bg: std::sync::Arc<crate::core::agent::subagent::BackgroundSubagents>,
 }
@@ -1124,6 +1150,8 @@ struct CompositeToolInvoker {
     /// invoker that mints it.
     invocations: std::sync::Arc<Invocations>,
     project_root: std::path::PathBuf,
+    /// Whose `agent.toml` holds, see [`OrchestrationArgs::settings_from`].
+    settings_root: std::path::PathBuf,
     /// Where `memory/` and `skills/` live. Co-located with the project here, so
     /// the on-disk layout is unchanged; the desktop points this at its permanent
     /// store instead.
@@ -2343,6 +2371,7 @@ pub(crate) async fn run_server_side_openai_orchestration(
         jan_data_folder: jan_data_folder.to_string(),
         permissions: tauri_plugin_agent_tools::permissions::ToolPermissions::allow_all(),
         project_root: None,
+        settings_from: None,
         permission_requests: Arc::new(Mutex::new(HashMap::new())),
         ask_requests: None,
         host_answers_prompts: None,
@@ -2608,8 +2637,15 @@ fn advertise_local_tools(
             }
             openai_tools.push(schema);
         }
+        let named = |t: &serde_json::Value, names: &[&str]| {
+            t["function"]["name"].as_str().is_some_and(|name| names.contains(&name))
+        };
         if sandbox {
             tauri_plugin_agent_tools::tools::schema::name_confined_shell(openai_tools);
+        } else if openai_tools.iter().any(|t| named(t, &["bash"])) {
+            // A session that said "auto-approved" stood still at `npm test`
+            // until somebody came back.
+            openai_tools.retain(|t| !named(t, tauri_plugin_agent_tools::tools::ROUND_THE_SANDBOX));
         }
         // For a subagent role that names one. A run with no allowlist holds
         // `git`, so it is not offered the read half beside it.
@@ -2970,6 +3006,7 @@ pub(crate) async fn context_advertised_tools(
     mcp_settings: &Arc<Mutex<McpSettings>>,
     permissions: &tauri_plugin_agent_tools::permissions::ToolPermissions,
     project_root: Option<&std::path::Path>,
+    sandbox: bool,
     run_mode: crate::core::agent::plan::RunMode,
     subagents_enabled: bool,
     max_parallel_subagents: u32,
@@ -3007,7 +3044,7 @@ pub(crate) async fn context_advertised_tools(
         // /context has no session identity; the four small schemas are not
         // counted.
         false,
-        project_root.is_some_and(effective_sandbox),
+        sandbox,
         host_tools,
     );
     // Sized as a run sends them: held back behind `mcp_tools` when too many.
@@ -3151,6 +3188,7 @@ async fn orchestrate_inner(
         jan_data_folder,
         permissions,
         project_root,
+        settings_from: _,
         permission_requests,
         #[cfg(feature = "cli")]
         host_tools,
@@ -3176,6 +3214,7 @@ async fn orchestrate_inner(
         subject,
         sandbox,
     } = args;
+    let settings_root = args.settings_root();
 
     // Per-turn override: the TUI toggles plan mode live via the request body
     // (like `model`/`max_tokens`), falling back to the session default. Any
@@ -3225,7 +3264,7 @@ async fn orchestrate_inner(
     // An agent.toml that exists but cannot be read would otherwise drop all of
     // the project's policy (rules, allowlists, judge) without a word. Say so
     // and do not start, as the CLI already does.
-    if let Some(root) = project_root.as_deref() {
+    if let Some(root) = settings_root {
         if crate::core::agent::project::agent_toml_path(root).is_file() {
             crate::core::agent::project::load_agent_config_with_profile(root, profile.as_deref())
                 .map_err(|e| {
@@ -3235,12 +3274,10 @@ async fn orchestrate_inner(
     }
     // F1x3-009: parsed once here and read by every section consumer below, so
     // one run start cannot see two states of a file edited mid-startup.
-    let agent_cfg = project_root.as_deref().and_then(|root| {
+    let agent_cfg = settings_root.and_then(|root| {
         crate::core::agent::project::load_agent_config_with_profile(root, profile.as_deref()).ok()
     });
-    let settings = project_root
-        .as_deref()
-        .map(|root| resolve_run_settings(root, *sandbox, profile.as_deref()));
+    let settings = settings_root.map(|root| resolve_run_settings(root, *sandbox, profile.as_deref()));
 
     // AH-076: the one compaction policy, for every surface that runs through
     // here -- the CLI, the desktop's agent runs and the API server. A policy
@@ -3248,7 +3285,7 @@ async fn orchestrate_inner(
     // a point nobody chose.
     let compaction = tauri_plugin_agent_tools::compaction_policy::Policy::resolve(
         (!jan_data_folder.is_empty()).then(|| std::path::Path::new(jan_data_folder.as_str())),
-        project_root.as_deref(),
+        settings_root,
         None,
     )?;
     // jan#8976: resolve the proactive compaction thresholds from the model
@@ -3322,8 +3359,7 @@ async fn orchestrate_inner(
         args.parent_run.is_some() || child_run_id.is_some(),
     );
     // `[agent] min_free_ram_mb` / `min_free_vram_mb`: checked before each turn.
-    let perf = project_root
-        .as_deref()
+    let perf = settings_root
         .map(crate::core::agent::project::AgentPerf::load)
         .unwrap_or_default();
     crate::core::agent::ram_guard::annotate(
@@ -3356,7 +3392,7 @@ async fn orchestrate_inner(
         let allowed = crate::core::agent::tool_profile::restrict(
             allowed,
             early_tool_profile(
-                project_root.as_deref(),
+                settings_root,
                 profile.as_deref(),
                 json_body.get("model").and_then(|v| v.as_str()),
                 assistant_model_hint.as_deref(),
@@ -3749,7 +3785,7 @@ async fn orchestrate_inner(
     // child resolves its own model here, not its parent's). It only removes
     // tools: the allowlist above is intersected with it, so MCP tools it does
     // not name are dropped, and the same set refuses a call to a hidden tool.
-    let tool_profile = run_tool_profile(project_root.as_deref(), profile.as_deref(), &model_id)?;
+    let tool_profile = run_tool_profile(settings_root, profile.as_deref(), &model_id)?;
     let allowed_names = crate::core::agent::tool_profile::restrict(allowed_names, tool_profile);
     if tool_profile != crate::core::agent::tool_profile::ToolProfile::Full {
         if let Some(names) = &allowed_names {
@@ -3938,6 +3974,8 @@ async fn orchestrate_inner(
             max_session_tokens,
             ledger: Some(budget.share()),
             send_reasoning: body_send_reasoning(json_body),
+            reasoning_effort: json_body.get("reasoning_effort").and_then(|v| v.as_str()).map(String::from),
+            thinking_budget: json_body.get("thinking_budget").and_then(|v| v.as_u64()),
             bg: bg.clone(),
         });
         // Resolved once above, where the system prompt also needed it.
@@ -4082,6 +4120,7 @@ async fn orchestrate_inner(
             scratch_root: scratch_root.clone(),
             user_skills: crate::core::agent::skills::user_skill_store(),
             project_root: root.clone(),
+            settings_root: settings_root.unwrap_or(root).to_path_buf(),
             permissions: permissions.clone(),
             events: events.clone(),
             permission_requests: permission_requests.clone(),
@@ -4637,7 +4676,7 @@ pub(crate) async fn compact_history(
     // the same strategy and summary cap as the run's own.
     let policy = tauri_plugin_agent_tools::compaction_policy::Policy::resolve(
         (!args.jan_data_folder.is_empty()).then(|| std::path::Path::new(args.jan_data_folder.as_str())),
-        args.project_root.as_deref(),
+        args.settings_root(),
         None,
     )?;
     crate::core::agent::compaction::compact_conversation_with(
@@ -6458,7 +6497,7 @@ Address it and continue."
                     )
                     .at(Stage::Stream));
                 }
-                UserGuidance::Unavailable if !wrap_up_offered => {
+                UserGuidance::Unavailable if !wrap_up_offered || stuck.moved_on() => {
                     wrap_up_offered = true;
                     stuck.reset();
                     conversation_messages.push(serde_json::json!({

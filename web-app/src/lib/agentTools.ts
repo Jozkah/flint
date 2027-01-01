@@ -69,6 +69,7 @@ import {
 } from '@/lib/toolScreenshots'
 import {
   BROWSER_TOOL_NAME,
+  awaitBrowserTurn,
   browserAlwaysAsks,
   browserCallClass,
   browserOpenRefusal,
@@ -982,6 +983,8 @@ export type AgentToolOptions = {
   unattended?: boolean
   /** Cowork's own question-asker, so browser actions are asked like its edits. */
   approve?: BrowserToolOptions['approve']
+  /** For a browser call: when the model was asked for this step (ms). */
+  chosenAt?: BrowserToolOptions['chosenAt']
   /** Shown in a `request_access` prompt when a subagent or child is asking. */
   origin?: string
   /**
@@ -1056,6 +1059,8 @@ export async function executeAgentTool(
       // its audit and its guard can see the answer.
       const callId = options.callId ?? `${BROWSER_TOOL_NAME}-${Date.now()}`
       options = { ...options, callId }
+      const instead = await awaitBrowserTurn(input, threadId, options.chosenAt)
+      if (instead) return { content: instead }
       const declined = await approveBrowserTool(input, threadId, options)
       if (declined) return { error: declined }
     }
@@ -1064,6 +1069,7 @@ export async function executeAgentTool(
       // The built-in browser pane: prompts, policy and the page itself.
       const r = await runBrowserAgentTool(toolName, input, threadId, {
         callId: options.callId,
+        chosenAt: options.chosenAt,
         signal: options.signal,
         runId: options.undoRun,
         projectRoot: options.readOnlyProject,

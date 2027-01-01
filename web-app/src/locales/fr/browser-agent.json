@@ -73,10 +73,35 @@
     "screenshot": "Capture du volet navigateur"
   },
   "pane": {
-    "driving": "L'assistant utilise ce navigateur",
     "takeOver": "Reprendre la main",
-    "paused": "Assistant en pause",
     "handBack": "Rendre la main",
     "blocked": "Une page a été bloquée : {{reason}}"
+  },
+  "window": {
+    "tabs": "Onglets",
+    "newTab": "Nouvel onglet",
+    "closeTab": "Fermer {{title}}",
+    "address": "Adresse",
+    "addressHint": "Saisissez une adresse",
+    "more": "Plus",
+    "control": "Qui a la main",
+    "flintHas": "Flint a la main",
+    "youHave": "Vous avez la main",
+    "waiting": "Flint attend",
+    "takeOverFirst": "Reprenez la main pour utiliser le navigateur",
+    "enlarge": "Agrandir",
+    "shrink": "Revenir à la taille normale",
+    "keysHint": "Les touches vont à la page. Appuyez sur F6 pour en sortir.",
+    "pageSays": "La page indique",
+    "answer": "Votre réponse",
+    "ok": "OK",
+    "choose": "Choisissez une option",
+    "notAddress": "Ce n'est pas une adresse web.",
+    "outside": "Ce navigateur n'ouvre que les pages de {{allowed}}.",
+    "unreachable": "Rien ne répond à cette adresse.",
+    "tooManyTabs": "{{most}} onglets au maximum peuvent être ouverts. Fermez-en un d'abord.",
+    "download": "Les téléchargements sont désactivés dans ce navigateur.",
+    "ended": "Ce navigateur est fermé.",
+    "failed": "Le navigateur ne l'a pas fait. Réessayez."
   }
 }

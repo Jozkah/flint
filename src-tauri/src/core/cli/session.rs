@@ -12,7 +12,10 @@ use super::*;
 ///
 /// Spending it stops the run (see `body_session_budget`); `--max-turns` adds a
 /// turn cap on top.
-pub(super) const DEFAULT_MAX_SESSION_TOKENS: u64 = 128_000;
+///
+/// Four times what the longest of 947 real runs used. It was 128K, which a run
+/// that thinks a lot in a larger project spends on its first prompt.
+pub(super) const DEFAULT_MAX_SESSION_TOKENS: u64 = 500_000;
 
 /// Where the session token ceiling in effect came from, so `agent status` can
 /// say which source won.
@@ -30,8 +33,8 @@ pub(super) fn session_budget_source(
     match (flag, configured, window) {
         (Some(_), _, _) => "flag",
         (None, Some(_), _) => "agent.toml",
-        (None, None, Some(_)) => "context_window",
-        (None, None, None) => "default",
+        (None, None, Some(window)) if window > DEFAULT_MAX_SESSION_TOKENS => "context_window",
+        (None, None, _) => "default",
     }
 }
 
@@ -97,12 +100,12 @@ pub(super) fn resolve_cost_ceiling(
 ///
 /// `window` is the model's context window, passed only when it is actually
 /// known (configured or in the catalog, not the 128K fallback guess). With
-/// neither flag nor config, it sets the ceiling: a fixed 128K made a run on a
-/// 1M-context model hit its budget and compact long before the window did.
+/// neither flag nor config, a window larger than the default raises the ceiling.
+/// A smaller one does not lower it: it says how much fits at once, not how long a
+/// run may work, and a model with 32K was cut off after 32K tokens of work.
 pub(super) fn resolve_session_budget(flag: Option<u64>, configured: Option<u64>, window: Option<u64>) -> u64 {
     flag.or(configured)
-        .or(window)
-        .unwrap_or(DEFAULT_MAX_SESSION_TOKENS)
+        .unwrap_or_else(|| window.unwrap_or_default().max(DEFAULT_MAX_SESSION_TOKENS))
 }
 
 /// The context window to derive the session budget from: `Some` only when it
@@ -174,6 +177,9 @@ pub(crate) struct SessionLimits {
     /// Per-request output cap forwarded to the model as OpenAI `max_tokens`.
     /// `None` omits the field (model default).
     pub max_tokens: Option<u64>,
+    /// `effort` and `thinking_budget` of the project, else the user's.
+    pub effort: Option<String>,
+    pub thinking_budget: Option<u64>,
     /// `--max-session-tokens`, else `[budget].max_tokens`, else the model's
     /// known context window, else the default: marginal token-spend ceiling for
     /// one run. `0` is no ceiling.
@@ -255,6 +261,12 @@ pub(super) fn request_body(
     // the upstream via `copy_optional_chat_params`.
     if let Some(max) = limits.max_tokens {
         body["max_tokens"] = serde_json::json!(max);
+    }
+    if let Some(effort) = &limits.effort {
+        body["reasoning_effort"] = serde_json::json!(effort);
+    }
+    if let Some(budget) = limits.thinking_budget {
+        body["thinking_budget"] = serde_json::json!(budget);
     }
     // Single place a turn cap enters the body: `agent step` pins 1 the same
     // way `--max-turns` pins N, so both go through `limits`. Absent rather
@@ -419,6 +431,9 @@ pub struct SessionFlags {
     /// defers to `[agent].worktree`, then the global `worktree`, then the CLI
     /// default of off.
     pub worktree: Option<bool>,
+    /// Work in this checkout, which the caller made or found. The settings stay
+    /// those of the project the session is prepared for.
+    pub checkout: Option<PathBuf>,
     /// `--max-turns`: hard cap on agentic turns. `None` (not passed) leaves the run unbounded by turns; `0`
     /// is unbounded as well.
     pub max_turns: Option<u64>,
@@ -539,11 +554,15 @@ pub(super) fn fork_base(source: Option<&serde_json::Value>) -> Option<String> {
     // Keyed per source thread and cleaned up: this index is a one-shot, unlike
     // the per-thread one a session keeps warm across its turns.
     let key = format!("fork-base-{}", source.get("id")?.as_str()?);
+    // Not Flint's own folder: a session over RPC keeps its conversation in there.
     let changed: Vec<PathBuf> = git::changed_paths(&workspace.path)
         .into_iter()
         .map(PathBuf::from)
+        .filter(|path| !path.starts_with(".jan"))
         .collect();
-    let sha = git::snapshot(&workspace.path, None, "jan agent fork base", &key, &changed).ok();
+    let sha = git::snapshot(&workspace.path, None, "jan agent fork base", &key, &changed)
+        .inspect_err(|e| log::warn!("agent: the fork starts without the edits that are not committed: {e}"))
+        .ok();
     git::cleanup_snapshot_index(&key);
     sha
 }
@@ -768,7 +787,10 @@ fn resolve_limits(
             }
         }
     };
+    let (effort, thinking_budget) = crate::core::agent::global_config::thinking_settings();
     Ok(SessionLimits {
+        effort: cfg.agent.effort.clone().or(effort),
+        thinking_budget: cfg.agent.thinking_budget.or(thinking_budget),
         context_window: resolved_window.tokens,
         context_window_source: resolved_window.source,
         reserve_tokens: compaction.reserve_tokens,
@@ -815,7 +837,7 @@ pub(crate) fn prepare_agent_session(
     validate_tool_flags(&flags.allow_tools, &flags.deny_tools)?;
     // `--deny-tool` only adds to the project's denies; it can never lift one.
     cfg.tools.deny.extend(flags.deny_tools.iter().cloned());
-    let permissions = permissions_from(&cfg).with_root(&project_root);
+    let permissions = permissions_from(&cfg);
 
     let model = resolve_model(model_override, &cfg, &overrides, &flags, &project_root)?;
     // AH-194: the project's own rules about which model answers what. Read
@@ -863,11 +885,18 @@ pub(crate) fn prepare_agent_session(
     // The tools work in the worktree when there is one; everything else about
     // the session (agent.toml, credentials, the thread store) stays keyed to the
     // project, which is where the user configured it.
-    let (workspace, workspace_note) = resolve_workspace(&project_root, flags.worktree, resume);
-    let tool_root = workspace
-        .as_ref()
-        .map(|w| w.path.clone())
+    let (workspace, workspace_note) = match &flags.checkout {
+        Some(_) => (None, None),
+        None => resolve_workspace(&project_root, flags.worktree, resume),
+    };
+    let tool_root = flags
+        .checkout
+        .clone()
+        .or_else(|| workspace.as_ref().map(|w| w.path.clone()))
         .unwrap_or_else(|| project_root.clone());
+    let settings_from = (tool_root != project_root).then(|| project_root.clone());
+    // `write(src/**)` means the `src` the tools work in.
+    let permissions = permissions.with_root(&tool_root);
     let mut args = build_cli_orchestration_args(
         tool_root,
         permissions,
@@ -890,6 +919,7 @@ pub(crate) fn prepare_agent_session(
         cfg.agent.fallback.clone(),
         flags.profile.clone(),
     );
+    args.settings_from = settings_from;
     args.max_subagent_depth = cfg
         .agent
         .max_subagent_depth

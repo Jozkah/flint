@@ -1009,14 +1009,11 @@ impl Runner {
             require_model: true,
             sandbox: Some(tauri_plugin_agent_tools::tools::jail::backend().enforces()),
             worktree: Some(false),
+            checkout: worktree.as_ref().map(|record| wt::tool_dir(record, folder)),
             ..Default::default()
         };
-        let tool_dir = match &worktree {
-            Some(record) => wt::tool_dir(record, folder),
-            None => folder.to_path_buf(),
-        };
         let mut agent = prepare_agent_session(
-            &tool_dir.to_string_lossy(),
+            &folder.to_string_lossy(),
             model,
             ProviderOverrides::default(),
             flags.clone(),
@@ -1966,11 +1963,7 @@ impl SessionActor {
             match crate::core::agent::upstream::resolve_upstream_for_model(&model, configs).await {
                 Err(message) => Err(fail(422, message)),
                 Ok(_) => match prepare_agent_session(
-                    &match &self.session.worktree {
-                        Some(record) => wt::tool_dir(record, &self.session.folder),
-                        None => self.session.folder.clone(),
-                    }
-                    .to_string_lossy(),
+                    &self.session.folder.to_string_lossy(),
                     Some(model),
                     ProviderOverrides::default(),
                     self.session.flags.clone(),

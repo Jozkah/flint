@@ -1166,6 +1166,7 @@ pub(crate) fn copy_optional_chat_params(
         "frequency_penalty",
         "presence_penalty",
         "reasoning_effort",
+        "thinking_budget",
     ] {
         if let Some(v) = from.get(key) {
             into.insert(key.to_string(), v.clone());

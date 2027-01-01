@@ -126,8 +126,7 @@
     "blockedBanner": "此網站可能阻止嵌入。請在瀏覽器中開啟或彈出到視窗。",
     "interceptSetting": "在應用程式內預覽中開啟連結",
     "interceptSettingDesc": "開啟後，點擊網頁連結會在預覽面板中開啟，而不是在你的瀏覽器中開啟。",
-    "pipDrag": "移動預覽視窗",
-    "pipResize": "調整預覽視窗大小"
+    "pipDrag": "移動預覽視窗"
   },
   "assistants": "助理",
   "hardware": "硬體",
@@ -2388,13 +2387,11 @@
   },
   "browserToolMirror": {
     "title": "代理程式瀏覽器",
-    "note": "代理程式自有暫時瀏覽器的唯讀檢視。不使用 Flint 的預覽。",
     "lastAction": "最後動作：{{action}}",
     "screenshotAlt": "代理程式瀏覽器中的頁面",
     "live": "Live",
     "idle": "Idle",
     "hide": "隱藏代理程式瀏覽器",
-    "tabs": "代理程式瀏覽器分頁",
     "waiting": "正在等待頁面的第一張圖片…"
   },
   "browserVerify": {

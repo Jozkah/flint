@@ -505,7 +505,7 @@ impl CompositeToolInvoker {
             return plan_mode_read_only_msg("schedule_task");
         }
         if self.permissions.is_denied("schedule_task", &self.subject) {
-            return denied_by_policy_msg("schedule_task", &self.project_root);
+            return denied_by_policy_msg("schedule_task", &self.settings_root);
         }
         let creator = tool::Creator {
             project_root: self.project_root.clone(),
@@ -724,6 +724,8 @@ impl CompositeToolInvoker {
                 let outcome = outcomes.into_iter().next().ok_or_else(|| "no result".to_string())?;
                 if outcome.refusal.is_some() || tool_outcome_failed(&name, &outcome.content) {
                     Err(outcome.content)
+                } else if matches!(name.as_str(), "find" | "grep" | "ls") {
+                    Ok(tauri_plugin_agent_tools::tools::handlers::without_count(&outcome.content).to_string())
                 } else {
                     Ok(outcome.content)
                 }
@@ -882,6 +884,8 @@ impl CompositeToolInvoker {
             token_rates: ctx.token_rates(),
             usd_remaining: ctx.usd_remaining(),
             send_reasoning: ctx.send_reasoning,
+            reasoning_effort: ctx.reasoning_effort.clone(),
+            thinking_budget: ctx.thinking_budget,
             model_settings: crate::core::agent::subagent::load_model_settings(),
         };
         // Every reviewer is dispatched before any is awaited, so they
@@ -1589,6 +1593,8 @@ impl CompositeToolInvoker {
                     token_rates: ctx.token_rates(),
                     usd_remaining: ctx.usd_remaining(),
                     send_reasoning: ctx.send_reasoning,
+                    reasoning_effort: ctx.reasoning_effort.clone(),
+                    thinking_budget: ctx.thinking_budget,
                     model_settings: crate::core::agent::subagent::load_model_settings(),
                 },
             ) {
@@ -1630,6 +1636,8 @@ impl CompositeToolInvoker {
                 token_rates: ctx.token_rates(),
                 usd_remaining: ctx.usd_remaining(),
                 send_reasoning: ctx.send_reasoning,
+                reasoning_effort: ctx.reasoning_effort.clone(),
+                thinking_budget: ctx.thinking_budget,
                 model_settings: crate::core::agent::subagent::load_model_settings(),
             },
             &self.events,
@@ -2337,7 +2345,7 @@ impl CompositeToolInvoker {
             // project denies them, but a model can call a tool it was not
             // shown. The deny is enforced here too, as it is for MCP tools.
             if self.permissions.is_denied(name, &self.subject) {
-                out.push(ToolOutcome::plain(id, denied_by_policy_msg(name, &self.project_root)));
+                out.push(ToolOutcome::plain(id, denied_by_policy_msg(name, &self.settings_root)));
                 return true;
             }
             // Commits, rebases and branch switches rewrite the checkout
@@ -2385,7 +2393,7 @@ impl CompositeToolInvoker {
                 return;
             }
             if self.permissions.is_denied(name, &self.subject) {
-                out.push(ToolOutcome::plain(id, denied_by_policy_msg(name, &self.project_root)));
+                out.push(ToolOutcome::plain(id, denied_by_policy_msg(name, &self.settings_root)));
                 return;
             }
             let args: serde_json::Value = tc
@@ -2451,7 +2459,7 @@ impl CompositeToolInvoker {
         if self.permissions.is_denied(name, &self.subject) {
             out.push(ToolOutcome::plain(
                 id,
-                denied_by_policy_msg(name, &self.project_root),
+                denied_by_policy_msg(name, &self.settings_root),
             ));
             return;
         }
@@ -2615,7 +2623,7 @@ impl CompositeToolInvoker {
         // every result with its note.
         let silent = |_: &ToolOutcome| {};
         let on_complete: &OnComplete<'_> =
-            if crate::core::agent::diagnostics::enabled(&self.project_root) {
+            if crate::core::agent::diagnostics::enabled(&self.settings_root) {
                 &silent
             } else {
                 on_complete
@@ -2643,7 +2651,7 @@ impl CompositeToolInvoker {
         // `[screening]`, loaded on the first web/browser result.
         let mut screening_cfg = None;
         for tc in tool_calls {
-            announce_screened(&self.project_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
+            announce_screened(&self.settings_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
             let name = tc
                 .get("function")
                 .and_then(|f| f.get("name"))
@@ -2750,7 +2758,7 @@ impl CompositeToolInvoker {
                     std::mem::take(&mut read_futures).into_iter().collect();
                 while let Some(outcome) = reads.next().await {
                     out.push(outcome);
-                    announce_screened(&self.project_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
+                    announce_screened(&self.settings_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
                 }
             }
             // The harness's own word that this call ended in the null-device
@@ -2776,7 +2784,7 @@ impl CompositeToolInvoker {
                     execute_builtin_with_diff(tool, &args, &ctx).await
                 }
                 Decision::HardDeny(reason) => {
-                    (hard_deny_msg(name, reason, &self.project_root), None, None)
+                    (hard_deny_msg(name, reason, &self.settings_root), None, None)
                 }
                 Decision::Prompt(kind) => {
                     match self
@@ -2834,7 +2842,7 @@ impl CompositeToolInvoker {
                 ..ToolOutcome::plain(id, text)
             });
         }
-        announce_screened(&self.project_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
+        announce_screened(&self.settings_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
         // Driven together but announced one by one as each resolves: a fast
         // read should not wait on a slow one batched beside it. `out` is put in
         // call order below, so the completion order here costs nothing.
@@ -2844,7 +2852,7 @@ impl CompositeToolInvoker {
                 read_futures.into_iter().collect();
             while let Some(outcome) = reads.next().await {
                 out.push(outcome);
-                announce_screened(&self.project_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
+                announce_screened(&self.settings_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
             }
         }
         #[cfg(feature = "cli")]
@@ -2863,7 +2871,7 @@ impl CompositeToolInvoker {
                 .collect();
             while let Some(outcome) = calls.next().await {
                 out.push(outcome);
-                announce_screened(&self.project_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
+                announce_screened(&self.settings_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
             }
         }
         if !mcp_calls.is_empty() {
@@ -2912,9 +2920,9 @@ impl CompositeToolInvoker {
         // `[screening]`: what MCP tools returned is scanned for control text
         // and secrets before the model reads it. Web/browser results were
         // screened as they were announced (`announce_screened`).
-        crate::core::agent::screening::screen_batch(&self.project_root, &mcp_calls, &mcp_calls, &mut out);
+        crate::core::agent::screening::screen_batch(&self.settings_root, &mcp_calls, &mcp_calls, &mut out);
         // The MCP batch answers as one, so this is the earliest it is announceable.
-        announce_screened(&self.project_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
+        announce_screened(&self.settings_root, tool_calls, &mut out, &mut announced, &mut screening_cfg, on_complete);
         let order: HashMap<&str, usize> = tool_calls
             .iter()
             .enumerate()
@@ -2968,7 +2976,7 @@ impl CompositeToolInvoker {
         };
         let mut strictest = tool_level;
         if let Decision::HardDeny(reason) = strictest {
-            return Err(hard_deny_msg("apply_patch", reason, &self.project_root));
+            return Err(hard_deny_msg("apply_patch", reason, &self.settings_root));
         }
         for (path, touch) in patch_format::touched(&hunks) {
             let (tool_name, label) = match touch {
@@ -2993,7 +3001,7 @@ impl CompositeToolInvoker {
             if let Decision::HardDeny(reason) = decision {
                 return Err(format!(
                     "ERROR: apply_patch refused: it would {label} {path}. {} Nothing was changed; fix or drop that file and send the patch again.",
-                    hard_deny_msg(tool_name, reason, &self.project_root)
+                    hard_deny_msg(tool_name, reason, &self.settings_root)
                         .trim_start_matches("ERROR: ")
                 ));
             }
@@ -3019,7 +3027,7 @@ impl CompositeToolInvoker {
     ) -> Gated {
         use tauri_plugin_agent_tools::tools::{
             gate::{resolve_decision, with_secret_flag, Decision, PromptKind},
-            handlers::secret_findings,
+            handlers::{secret_findings, shell_texts, written_input},
             Capability,
         };
         // Plan mode: mutation-capable builtins (Write/Exec) are hard-denied
@@ -3075,9 +3083,13 @@ impl CompositeToolInvoker {
         // blocked class of action (force push, `curl | bash`, editing the
         // agent's own config, ...) is refused before the auto-approval turns
         // the prompt into a silent yes. Off by default -> `block_reason` is
-        // `None` and nothing here changes.
+        // `None` and nothing here changes. Text for a running job raises no
+        // prompt of its own, so it is looked at here all the same.
+        let sends_text = name == "bash" && written_input(args).is_some();
         if self.auto_approve {
-            if let Decision::Prompt(PromptKind::Write | PromptKind::Exec) = decision {
+            if matches!(decision, Decision::Prompt(PromptKind::Write | PromptKind::Exec))
+                || (sends_text && decision == Decision::Allow)
+            {
                 if let Some(block) =
                     self.auto_mode.block_reason(name, tool.capability, args)
                 {
@@ -3106,9 +3118,10 @@ impl CompositeToolInvoker {
         // is the same access by another route: always put to the person, and
         // refused where nobody can be asked, auto-approval or not.
         let names_denied_path = (name == "bash" && !self.bypass)
-            .then(|| args.get("command").and_then(|v| v.as_str()))
+            .then(|| shell_texts(args))
+            .into_iter()
             .flatten()
-            .and_then(|c| {
+            .find_map(|c| {
                 tauri_plugin_agent_tools::tools::command_guards::denied_path_named(
                     &self.permissions,
                     c,
@@ -3117,24 +3130,24 @@ impl CompositeToolInvoker {
                 )
             });
         let git_destructive = git_destructive.or(names_denied_path);
-        let destructive = git_destructive.filter(|_| !self.bypass).or_else(|| (name == "bash" && !self.bypass)
-            .then(|| args.get("command").and_then(|v| v.as_str()))
-            .flatten()
-            .and_then(|c| {
-                // Inside the project or the run's own scratch directory is
-                // ordinary work; both are resolved and canonicalised, so an
-                // absolute path into either is not asked about.
-                crate::core::agent::destructive::forced_prompt_reason(
-                    c,
-                    &crate::core::agent::destructive::Scope::new([
-                        &self.project_root,
-                        &self.scratch_root,
-                    ])
-                    .confined(
-                        self.sandbox && tauri_plugin_agent_tools::tools::jail::backend().enforces(),
-                    ),
-                )
-            }));
+        let destructive = git_destructive.filter(|_| !self.bypass).or_else(|| {
+            use crate::core::agent::destructive::{destructive_reason_in, forced_prompt_reason, Scope};
+            if name != "bash" || self.bypass {
+                return None;
+            }
+            // Inside the project or the run's own scratch directory is
+            // ordinary work; both are resolved and canonicalised, so an
+            // absolute path into either is not asked about.
+            let scope = Scope::new([&self.project_root, &self.scratch_root])
+                .scratch(&self.scratch_root)
+                .confined(self.sandbox && tauri_plugin_agent_tools::tools::jail::backend().enforces());
+            args.get("command")
+                .and_then(|v| v.as_str())
+                .and_then(|c| forced_prompt_reason(c, &scope))
+                // Text for a running job is asked about for what it destroys, not
+                // for hiding what it runs: `2 * 3` does in a shell, not in a REPL.
+                .or_else(|| written_input(args).and_then(|text| destructive_reason_in(text, &scope)))
+        });
         // `[auto_mode] judge`: a second model looks at a call that is about
         // to be put to the person or waved through by auto-approval. It can
         // refuse the call; "ask", an error, a timeout or no judge at all
@@ -3142,7 +3155,7 @@ impl CompositeToolInvoker {
         // (reads, explicit allows) or denies never reach it.
         if self.judge.is_some()
             && (matches!(decision, Decision::Prompt(_))
-                || (matches!(decision, Decision::Allow) && destructive.is_some()))
+                || (matches!(decision, Decision::Allow) && (destructive.is_some() || sends_text)))
         {
             if let crate::core::agent::auto_mode::GateOutcome::Deny(block) =
                 self.consult_judge(name, args).await
@@ -3650,9 +3663,8 @@ impl CompositeToolInvoker {
             }
         } else {
             matches!(tool.capability, Capability::Exec)
-                .then(|| args.get("command").and_then(|v| v.as_str()))
+                .then(|| crate::core::agent::approval_flow::shown_command(args))
                 .flatten()
-                .map(String::from)
         }
     }
 
@@ -3666,7 +3678,7 @@ impl CompositeToolInvoker {
     /// where the model is already looking and costs no extra turn.
     pub(super) async fn note_diagnostics(&self, tool_calls: &[serde_json::Value], out: &mut [ToolOutcome]) {
         use crate::core::agent::diagnostics;
-        if !diagnostics::enabled(&self.project_root) {
+        if !diagnostics::enabled(&self.settings_root) {
             return;
         }
         // Which files this turn actually changed, from the calls that were

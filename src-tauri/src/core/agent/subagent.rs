@@ -1799,6 +1799,10 @@ pub(crate) struct ParentRun {
     /// A child never gets the parent's `pause_at_usd`: it stops here instead.
     pub(crate) usd_remaining: Option<f64>,
     pub(crate) send_reasoning: bool,
+    /// The parent's `reasoning_effort`, as its request has it.
+    pub(crate) reasoning_effort: Option<String>,
+    /// And its `thinking_budget`.
+    pub(crate) thinking_budget: Option<u64>,
     /// The Subagents settings' model choices, read from the data folder the
     /// desktop app writes them to. `Default` is "inherit".
     pub(crate) model_settings: ModelSettings,
@@ -2083,6 +2087,14 @@ pub(crate) fn child_body_resuming(
     // the field on the second child turn.
     if !parent.send_reasoning {
         body.insert("send_reasoning".to_string(), serde_json::json!(false));
+    }
+    // Without a word on it the server takes its own default, and a child of a run
+    // at `low` thought as long as the model liked.
+    if let Some(effort) = &parent.reasoning_effort {
+        body.insert("reasoning_effort".to_string(), serde_json::json!(effort));
+    }
+    if let Some(budget) = parent.thinking_budget {
+        body.insert("thinking_budget".to_string(), serde_json::json!(budget));
     }
     // The definition's own compaction window; the run loop lowers its trigger
     // to it and never raises it (`apply_child_compact_window`).
@@ -2510,8 +2522,9 @@ fn authorize_spawn(
     let project_root = parent_args.project_root.as_ref().ok_or_else(|| {
         SubagentError::Upstream("subagents require an active project".to_string())
     })?;
-    check_project_spawn_allowed(project_root, &req.subagent_name)?;
-    let policy = crate::core::agent::project::subagent_failure_policy(project_root)
+    let settings_root = parent_args.settings_root().unwrap_or(project_root);
+    check_project_spawn_allowed(settings_root, &req.subagent_name)?;
+    let policy = crate::core::agent::project::subagent_failure_policy(settings_root)
         .map_err(SubagentError::Upstream)?;
     let surface = surface_for_project_root(project_root);
     let registry = SubagentRegistry::load_for(project_root, surface);
@@ -2522,13 +2535,14 @@ fn authorize_spawn(
 /// The arguments a child runs with: the parent's, rooted in the child's own
 /// checkout when it has one. The child's whole world is its checkout: the root
 /// its tools resolve, the root its writes are confined to, the root its shell
-/// starts in.
+/// starts in. What it may do there, its parent's settings say.
 fn build_child_args(
     parent_args: &crate::core::agent::r#loop::OrchestrationArgs,
     checkout: Option<&ChildCheckout>,
 ) -> crate::core::agent::r#loop::OrchestrationArgs {
     let mut child = parent_args.clone();
     if let Some(c) = checkout {
+        child.settings_from = parent_args.settings_root().map(Path::to_path_buf);
         child.project_root = Some(PathBuf::from(&c.path));
     }
     child
@@ -3086,6 +3100,8 @@ mod tests {
             token_rates: None,
             usd_remaining: None,
             send_reasoning: true,
+            reasoning_effort: None,
+            thinking_budget: None,
             model_settings: ModelSettings::default(),
         };
         parent.model_settings.global = Some("old-global".into());
@@ -3244,6 +3260,8 @@ b")] {
             token_rates: None,
             usd_remaining: None,
             send_reasoning: true,
+            reasoning_effort: None,
+            thinking_budget: None,
             model_settings: ModelSettings::default(),
         };
         parent.model_settings.global = Some("global-model".into());
@@ -4190,6 +4208,8 @@ allowed_tools = [\"read\"]
             token_rates: None,
             usd_remaining: None,
             send_reasoning: true,
+            reasoning_effort: None,
+            thinking_budget: None,
             model_settings: ModelSettings::default(),
         }
     }
@@ -4219,6 +4239,17 @@ allowed_tools = [\"read\"]
             None,
         );
         assert_eq!(off["send_reasoning"], serde_json::json!(false));
+    }
+
+    #[test]
+    fn child_body_keeps_the_parents_effort() {
+        let resolved =
+            resolve_dispatch(&registry_with("reviewer", None), &req("reviewer", None), &ToolPermissions::allow_all())
+                .expect("resolves");
+        let low = ParentRun { reasoning_effort: Some("low".into()), thinking_budget: Some(2000), ..parent_run() };
+        let body = child_body(&resolved, "task", &low, None, None);
+        assert_eq!((&body["reasoning_effort"], &body["thinking_budget"]), (&"low".into(), &2000.into()));
+        assert!(child_body(&resolved, "task", &parent_run(), None, None).get("reasoning_effort").is_none());
     }
 
     /// A child is metered at the parent's rates against what is left of the
@@ -4907,6 +4938,9 @@ auto_compact_window = 9000
         };
         let rooted = build_child_args(&parent, Some(&checkout));
         assert_eq!(rooted.project_root, Some(PathBuf::from("/work/checkout")));
+        // A grandchild too goes by the settings of the project itself.
+        assert_eq!(rooted.settings_root(), parent.project_root.as_deref());
+        assert_eq!(build_child_args(&rooted, Some(&checkout)).settings_root(), parent.project_root.as_deref());
         // Nothing else about the parent changes.
         assert_eq!(rooted.subagents_enabled, parent.subagents_enabled);
     }
@@ -5078,6 +5112,7 @@ auto_compact_window = 9000
             jan_data_folder: std::env::temp_dir().to_string_lossy().into_owned(),
             permissions: ToolPermissions::allow_all(),
             project_root: Some(root.to_path_buf()),
+            settings_from: None,
             permission_requests: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             host_tools: crate::core::agent::host_tools::HostToolSet::new(),
             host_tool_requests: crate::core::agent::host_tools::new_registry(),

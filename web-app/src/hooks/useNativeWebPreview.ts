@@ -1,8 +1,10 @@
+import { isMainWindow } from '@/lib/mainWindow'
 import { isTauriBuild } from '@/lib/platform/tauriBuild'
 import { useEffect, useRef, useState } from 'react'
 import { invokeCommand } from '@/lib/backend'
 import { listen } from '@tauri-apps/api/event'
-import { useWebPreview } from '@/hooks/useWebPreview'
+import { useBrowserAgentPane } from '@/hooks/useBrowserAgentPane'
+import { tabUrl, useWebPreview } from '@/hooks/useWebPreview'
 import {
   NativeWebPreviewController,
   OVERLAY_SELECTOR,
@@ -13,7 +15,6 @@ import {
 
 export type NativePreviewMode = 'pending' | 'native' | 'iframe'
 
-export const NATIVE_PREVIEW_ID = 'rail'
 const NAVIGATED_EVENT = 'web-preview://navigated'
 
 type NavigatedPayload = {
@@ -25,27 +26,35 @@ type NavigatedPayload = {
 
 // A second WebKitGTK view inside the main window can take the shared web
 // process down on Linux, leaving the whole window grey. Linux uses the iframe.
+// So does a chat window: the backend lays its views over the main window.
 const nativeSupported = () =>
-  isTauriBuild() && !(typeof IS_LINUX !== 'undefined' && IS_LINUX)
+  isTauriBuild() && isMainWindow() && !(typeof IS_LINUX !== 'undefined' && IS_LINUX)
 
 /**
- * Drives a native child webview laid over `container` (the preview panel's
- * content box). Returns the render mode: `native` while the child view is up,
- * `iframe` when it is unavailable (web build, creation failed) so the caller
- * falls back to the sandboxed iframe, `pending` while it is being created.
+ * Drives the native child webview of one preview tab, laid over `container`
+ * (the tab's content box). Returns the render mode: `native` while the child
+ * view is up, `iframe` when it is unavailable (web build, creation failed) so
+ * the caller falls back to the sandboxed iframe, `pending` while it is being
+ * created.
  */
 export function useNativeWebPreview({
+  id,
   enabled,
   url,
   reloadNonce,
   container,
+  active = true,
   suspended = false,
   invokeFn = invokeCommand as InvokeFn,
 }: {
+  /** The tab's id, which names the webview. */
+  id: string
   enabled: boolean
   url: string
   reloadNonce: number
   container: HTMLElement | null
+  /** The tab is in front. Another one keeps its page, unseen. */
+  active?: boolean
   /** Hide the native view (keeping the page) while something needs the screen. */
   suspended?: boolean
   invokeFn?: InvokeFn
@@ -75,10 +84,10 @@ export function useNativeWebPreview({
     }
   }, [enabled, url, mode])
 
-  // Lifetime: one controller per open session; closed on disable/unmount.
+  // Lifetime: one controller per tab that shows a page; closed on disable/unmount.
   useEffect(() => {
     if (!enabled || mode === 'iframe') return
-    const ctrl = new NativeWebPreviewController(NATIVE_PREVIEW_ID, invokeFn)
+    const ctrl = new NativeWebPreviewController(id, invokeFn)
     ctrlRef.current = ctrl
     return () => {
       ctrl.dispose()
@@ -86,33 +95,32 @@ export function useNativeWebPreview({
       setMode((m) => (m === 'native' ? 'pending' : m))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, mode === 'iframe', invokeFn])
+  }, [id, enabled, mode === 'iframe', invokeFn])
 
   // Create once a container is measurable.
   useEffect(() => {
     const ctrl = ctrlRef.current
-    if (!enabled || !container || !ctrl || ctrl.isCreated || mode !== 'pending') return
+    if (!enabled || !active || !container || !ctrl || ctrl.isCreated || mode !== 'pending') return
     const bounds = toPhysicalBounds(container.getBoundingClientRect(), window.devicePixelRatio || 1)
-    const initialUrl = urlRef.current
-    lastNativeUrl.current = initialUrl
-    ownNav.current = true
-    let cancelled = false
+    if (!ctrl.isCreating) {
+      lastNativeUrl.current = urlRef.current
+      ownNav.current = true
+    }
+    const initialUrl = lastNativeUrl.current
+    // Followed to its end whatever is in front by then: a view that came up
+    // unnoticed would lie over the app for good.
     ctrl
       .create(initialUrl, bounds)
       .then(() => {
-        if (!cancelled && ctrl.isCreated) setMode('native')
+        if (ctrl.isCreated) setMode('native')
       })
       .catch((err) => {
+        if (ctrlRef.current !== ctrl) return
         console.warn('Native web preview unavailable, using iframe:', err)
-        if (!cancelled) {
-          failedUrl.current = initialUrl
-          setMode('iframe')
-        }
+        failedUrl.current = initialUrl
+        setMode('iframe')
       })
-    return () => {
-      cancelled = true
-    }
-  }, [enabled, container, mode])
+  }, [enabled, active, container, mode])
 
   // Store-driven navigation (address changes, back/forward in the toolbar).
   useEffect(() => {
@@ -128,38 +136,50 @@ export function useNativeWebPreview({
     void ctrlRef.current?.reload().catch(() => {})
   }, [reloadNonce, mode])
 
-  // Page loads inside the native view update the address bar/history.
+  // Page loads inside the native view update the address bar/history. Listening
+  // from before the view is made: a quick page has said its name by the time the
+  // view is reported to be there.
   useEffect(() => {
-    if (mode !== 'native') return
+    if (!enabled || mode === 'iframe') return
     let unlisten: (() => void) | undefined
-    let active = true
+    let listening = true
     listen<NavigatedPayload>(NAVIGATED_EVENT, ({ payload }) => {
-      if (payload.id !== NATIVE_PREVIEW_ID) return
-      if (payload.title) useWebPreview.getState().setPageTitle(payload.title)
+      if (payload.id !== id) return
+      if (payload.title) useWebPreview.getState().setTitle(payload.title, id)
       if (!payload.url) return
       applyNavigated(payload.url, payload.loading !== false)
     })
       .then((u) => {
-        if (active) unlisten = u
+        if (listening) unlisten = u
         else u()
       })
       .catch(() => {})
     return () => {
-      active = false
+      listening = false
       unlisten?.()
     }
-  }, [mode])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, enabled, mode === 'iframe'])
 
   function applyNavigated(navUrl: string, started: boolean) {
     const store = useWebPreview.getState()
+    const tab = store.tabs.find((t) => t.id === id)
+    // The tab was sent somewhere else while its view was being made: the view
+    // goes there once it is up, and this page is not wanted any more.
+    if (!ctrlRef.current?.isCreated && tabUrl(tab) !== lastNativeUrl.current) return
     lastNativeUrl.current = navUrl
+    store.setLoading(started, id)
     if (started) {
-      store.setPageTitle('')
-      if (ownNav.current) store.replaceUrl(navUrl)
-      else if (navUrl !== store.url()) store.navigate(navUrl)
+      if (ownNav.current) store.replaceUrl(navUrl, id)
+      else if (navUrl !== tabUrl(tab)) {
+        // The page went on by itself, or somebody clicked in it: Flint while it
+        // is driving, the user otherwise.
+        const flint = useBrowserAgentPane.getState().active && tab?.byFlint === true
+        store.navigate(navUrl, id, flint)
+      }
       inFlight.current = true
     } else {
-      if (inFlight.current || ownNav.current) store.replaceUrl(navUrl)
+      if (inFlight.current || ownNav.current) store.replaceUrl(navUrl, id)
       inFlight.current = false
       ownNav.current = false
     }
@@ -171,7 +191,7 @@ export function useNativeWebPreview({
   useEffect(() => {
     const ctrl = ctrlRef.current
     if (mode !== 'native' || !ctrl) return
-    if (!container) {
+    if (!container || !active) {
       ctrl.setVisible(false)
       return
     }
@@ -214,7 +234,7 @@ export function useNativeWebPreview({
       mo.disconnect()
       ctrl.setVisible(false)
     }
-  }, [mode, container])
+  }, [mode, container, active])
 
   return mode
 }

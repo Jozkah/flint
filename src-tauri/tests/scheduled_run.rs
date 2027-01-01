@@ -66,7 +66,11 @@ fn stub_provider(replies: &'static [&'static str], delay: Duration) -> (String, 
             let Ok(mut stream) = stream else { continue };
             let count = Arc::clone(&count);
             std::thread::spawn(move || {
-                drain_request(&mut stream);
+                // `GET /models`, which this server does not have.
+                if !drain_request(&mut stream) {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+                    return;
+                }
                 let i = count.fetch_add(1, Ordering::SeqCst);
                 std::thread::sleep(delay);
                 let reply = replies[i.min(replies.len() - 1)];
@@ -82,13 +86,14 @@ fn stub_provider(replies: &'static [&'static str], delay: Duration) -> (String, 
     (format!("http://{addr}/v1"), served)
 }
 
-fn drain_request(stream: &mut TcpStream) {
+/// Reads one request off the wire; whether it carried a body.
+fn drain_request(stream: &mut TcpStream) -> bool {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
         match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => return,
+            Ok(0) | Err(_) => return false,
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
         }
         let Some(head) = buf.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
@@ -99,7 +104,7 @@ fn drain_request(stream: &mut TcpStream) {
             .and_then(|v| v.trim().parse::<usize>().ok())
             .unwrap_or(0);
         if buf.len() >= head + 4 + want {
-            return;
+            return want > 0;
         }
     }
 }

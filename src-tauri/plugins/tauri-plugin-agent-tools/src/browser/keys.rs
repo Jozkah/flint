@@ -82,27 +82,31 @@ pub fn parse(spec: &str) -> Option<KeySpec> {
         let shown = if modifiers & 8 != 0 && c.is_ascii_lowercase() { upper } else { c };
         (shown.to_string(), code, vk, Some(shown.to_string()))
     };
-    let commands = if modifiers & 2 != 0 || modifiers & 4 != 0 {
-        match key_part.to_ascii_lowercase().as_str() {
-            "a" => vec!["selectAll"],
-            "c" => vec!["copy"],
-            "x" => vec!["cut"],
-            "v" => vec!["paste"],
-            "z" if modifiers & 8 != 0 => vec!["redo"],
-            "z" => vec!["undo"],
-            _ => vec![],
-        }
-    } else {
-        vec![]
-    };
     Some(KeySpec {
         key,
         code,
         vk,
         text: if command_held { None } else { text },
         modifiers,
-        commands,
+        commands: commands(key_part, modifiers),
     })
+}
+
+/// What a shortcut does in a text field: a headless browser has no menu to map
+/// it. Empty for a key that is not one.
+pub fn commands(key: &str, modifiers: i64) -> Vec<&'static str> {
+    if modifiers & (2 | 4) == 0 {
+        return vec![];
+    }
+    match key.to_ascii_lowercase().as_str() {
+        "a" => vec!["selectAll"],
+        "c" => vec!["copy"],
+        "x" => vec!["cut"],
+        "v" => vec!["paste"],
+        "z" if modifiers & 8 != 0 => vec!["redo"],
+        "z" => vec!["undo"],
+        _ => vec![],
+    }
 }
 
 impl KeySpec {

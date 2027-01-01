@@ -30,6 +30,7 @@ import {
   type GitPlan,
 } from '@/lib/gitTool'
 import { isSelfApprovalTool } from '@/lib/selfApprovalTools'
+import { shownWrittenInput } from '@/lib/shellTexts'
 import { similarToolCall } from '@/lib/similarToolCall'
 
 export type PermissionCategory =
@@ -299,7 +300,7 @@ function resourcesFor(
       }
       break
     case 'command':
-      raw = [str(args.command) ?? str(args.cmd)].filter(Boolean) as string[]
+      raw = [shownWrittenInput(args) ?? str(args.command) ?? str(args.cmd)].filter(Boolean) as string[]
       break
     case 'network':
       raw = [str(args.url) ?? str(args.query)].filter(Boolean) as string[]
@@ -937,6 +938,8 @@ export const requestSubject = (
       const prompt = str(parsed.prompt)
       if (prompt) return redactSecrets(prompt)
     }
+    const written = shownWrittenInput(parsed)
+    if (written) return written
     for (const key of ['command', 'cmd', 'url', 'query']) {
       const value = parsed[key]
       if (typeof value === 'string' && value.trim()) return value.trim()

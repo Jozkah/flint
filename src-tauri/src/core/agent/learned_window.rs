@@ -1,7 +1,8 @@
 //! Context limits learned from the provider's own overflow errors.
 //!
-//! A remote model's window is not reported anywhere Flint can read, so proactive
-//! compaction assumed the documented 128K default for it. When a provider rejects
+//! Many servers do not say how long a remote model's window is, so proactive
+//! compaction assumed the documented 128K default for it. (Where the model list
+//! says it, `cli::listed_window` records it here too.) When a provider rejects
 //! a request for length it usually says what the limit is ("maximum context
 //! length is 8192 tokens", "prompt is too long: 210000 tokens > 200000
 //! maximum"). This module reads that number and remembers it per model for the
