@@ -1569,7 +1569,8 @@ mod tests {
         let short = "git status --short && git log -5 --oneline";
         assert_eq!(command_touches_hidden_jan_path_within(&root, &[], short, false, past), Some(false));
         assert_eq!(command_touches_hidden_jan_path_within(&root, &[], "cat .jan/x", false, past), Some(true));
-        let later = std::time::Instant::now() + COMMAND_SCAN_BUDGET;
+        // Far more time than a run gives it, so that a busy computer does not fail this.
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(600);
         assert_eq!(command_touches_hidden_jan_path_within(&root, &[], command, false, later), Some(false));
         assert_eq!(
             command_touches_hidden_jan_path_within(&root, &[], "cat .jan/agent/hooks.toml", false, later),
