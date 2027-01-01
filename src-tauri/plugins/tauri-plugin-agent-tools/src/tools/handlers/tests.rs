@@ -1011,11 +1011,11 @@ async fn read_with_offset_and_limit_slices_lines() {
 }
 
 #[tokio::test]
-async fn read_rejects_binary() {
+async fn read_shows_the_bytes_of_a_broken_text() {
     let root = unique_root();
     std::fs::write(root.join("bin"), [0xff, 0xfe, 0x00]).unwrap();
     let out = execute_builtin(lookup("read").unwrap(), &json!({"path": "bin"}), &root).await;
-    assert!(out.starts_with("ERROR"), "unexpected: {out}");
+    assert!(out.starts_with("[bin is not text: 3 bytes") && out.contains("ff fe 00"), "{out}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -1158,7 +1158,7 @@ async fn read_extension_fallback_catches_a_misnamed_image() {
 }
 
 #[tokio::test]
-async fn read_image_with_offset_falls_back_to_text_error() {
+async fn read_image_with_offset_shows_its_bytes() {
     let root = unique_root();
     std::fs::write(root.join("pic.png"), b"\x89PNG\r\n\x1a\n").unwrap();
     let out = execute_builtin(
@@ -1168,7 +1168,7 @@ async fn read_image_with_offset_falls_back_to_text_error() {
     )
     .await;
     assert!(
-        out.starts_with("ERROR"),
+        out.starts_with("[pic.png is not text: 8 bytes") && out.ends_with(".PNG...."),
         "slicing an image must not render: {out}"
     );
     let _ = std::fs::remove_dir_all(&root);
@@ -3509,6 +3509,56 @@ async fn a_text_that_is_not_utf_8_is_read_and_edited_in_its_own_encoding() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// "Binary file; read only returns text" was a dead end, and 32 calls of one run
+/// ended there: it was about what is in such files.
+#[tokio::test]
+async fn read_shows_a_file_that_is_not_text_as_hex() {
+    let root = unique_root();
+    std::fs::create_dir_all(&root).unwrap();
+    let bytes: Vec<u8> = (0..4000u32).map(|i| (i % 256) as u8).collect();
+    std::fs::write(root.join("a.bin"), &bytes).unwrap();
+    let shown = |args: serde_json::Value| {
+        let root = root.clone();
+        async move { read(&args, &root, None, &[]).await.0 }
+    };
+
+    let first = shown(serde_json::json!({"path": "a.bin"})).await;
+    let lines: Vec<&str> = first.lines().collect();
+    assert!(lines[0].starts_with("[a.bin is not text: 4000 bytes"), "{first}");
+    assert_eq!(lines[1], "00000000  00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f  ................");
+    assert_eq!(lines[5], "00000040  40 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f  @ABCDEFGHIJKLMNO");
+    assert_eq!(lines.len(), 1 + 128 + 1, "{first}");
+    assert_eq!(lines[129], "[122 more lines: use offset/limit to read on]");
+
+    let last = shown(serde_json::json!({"path": "a.bin", "offset": 250, "limit": 40})).await;
+    assert_eq!(last.lines().count(), 2, "{last}");
+    assert!(last.contains("\n00000f90  90 91"), "{last}");
+    let beyond = shown(serde_json::json!({"path": "a.bin", "offset": 251})).await;
+    assert_eq!(beyond, "ERROR: offset 251 is beyond end of file (250 lines of 16 bytes)");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Bytes that were looked at are no text the model has read: writing text over
+/// such a file stays refused.
+#[tokio::test]
+async fn a_look_at_bytes_does_not_allow_writing_over_them() {
+    let root = unique_root();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.bin"), [0x00_u8, 0x9f, 0x92, 0x96]).unwrap();
+    std::fs::write(root.join("a.txt"), "old").unwrap();
+    let store = root.join("store");
+    let mut ctx = ToolContext::new(&root, &store, &[]);
+    let session = root.display().to_string();
+    ctx.session_id = Some(&session);
+    for (name, allowed) in [("a.txt", true), ("a.bin", false)] {
+        let (seen, _) = read_or_list(&serde_json::json!({"path": name}), &ctx).await;
+        assert!(!seen.starts_with("ERROR"), "{seen}");
+        let out = execute_text(lookup("write").unwrap(), &serde_json::json!({"path": name, "content": "new"}), &ctx).await;
+        assert_eq!(!out.starts_with("ERROR"), allowed, "{name}: {out}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn read_and_ls_explain_the_common_mistakes() {
     let root = unique_root();
@@ -3529,7 +3579,11 @@ async fn read_and_ls_explain_the_common_mistakes() {
     assert_eq!(dir, "ERROR: dir is a directory; use ls.");
 
     let (bin, _) = read(&serde_json::json!({"path": "blob.bin"}), &root, None, &[]).await;
-    assert_eq!(bin, "ERROR: Binary file (4 bytes); read only returns text.");
+    assert_eq!(
+        bin,
+        "[blob.bin is not text: 4 bytes, shown as hex, 16 to a line. `offset` and `limit` count these lines.]\n\
+         00000000  00 9f 92 96                                      ...."
+    );
 
     let git = ls(
         &serde_json::json!({"path": ".git"}),

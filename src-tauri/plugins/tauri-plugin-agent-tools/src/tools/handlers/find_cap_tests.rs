@@ -70,7 +70,7 @@ async fn allow_large_has_a_ceiling_and_keeps_the_binary_refusal() {
         "{out}"
     );
     let (out, _) = read(&args("blob.bin"), &root, None, &[]).await;
-    assert!(out.contains("Binary file"), "{out}");
+    assert!(out.contains("is not text"), "{out}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
