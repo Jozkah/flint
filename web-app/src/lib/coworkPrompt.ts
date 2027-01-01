@@ -43,6 +43,10 @@ const THINKING =
   'specifications in your reasoning: anything you write there has to be written again in the file. The file is the draft; ' +
   'write it with the tool, run it, and fix what turns out wrong. Do not go back over a decision you have made.'
 
+/** For the user's own words only: a subagent works from a brief. */
+const QUESTION_RULE =
+  '- A question (how do I..., what could be improved) wants an answer: look it up, change no file for it. "Can you add..." wants the change.'
+
 const GUIDELINES = [
   THINKING,
   '',
@@ -64,7 +68,7 @@ const GUIDELINES = [
   '- Before opening a pull request, check that the issue is still unresolved, fetch its actual base branch from the target repository, and use the `git` tool to run `merge-tree --write-tree <fetched-base> <head>` against the pushed commit. Resolve reported conflicts first. Supply explicit `--repo`, `--base` and `--head` to `gh pr create`; the tool refuses an unverified or conflicting merge.',
   '- If the user names a tool parameter that does not exist, map it onto what the tool offers and say so.',
   '- When the user asks you to do something, do it with your tools; do not describe what you would do instead.',
-  '- A question (how do I..., what could be improved) wants an answer: look it up, change no file for it. "Can you add..." wants the change.',
+  QUESTION_RULE,
   "- After changing code, rerun the project's existing tests or checks if any exist and the runtime is available, and report the results.",
   "- To check behaviour, prefer the project's existing relevant tests. Add a test file with named cases when the change is a fix worth guarding against regression or the logic is not trivial; a short inspection command is fine for a straightforward check. Before asserting an outcome, make sure the fixture itself is valid (e.g. a legal game position).",
   '- Never say something was tested or verified unless a tool actually ran it. Say plainly what was not run and why.',
@@ -77,11 +81,12 @@ const GUIDELINES = [
 ].join('\n')
 
 /**
- * The guidelines for a subagent: the same rules, less the ones about tools a
- * child is not given (`todo`, `ask`, `request_access`).
+ * The guidelines for a subagent: the same rules, less the one about the user's
+ * questions and the ones about tools a child is not given (`todo`, `ask`,
+ * `request_access`).
  */
 const SUBAGENT_GUIDELINES = GUIDELINES.split('\n')
-  .filter((line) => !/`(todo|ask|request_access)`|todo done/.test(line))
+  .filter((line) => line !== QUESTION_RULE && !/`(todo|ask|request_access)`|todo done/.test(line))
   .join('\n')
 
 /**
