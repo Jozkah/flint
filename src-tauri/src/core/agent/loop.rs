@@ -5400,7 +5400,7 @@ async fn run_turn_cycle(
             refill_guard.on_turn();
             refill_guard.in_room_of(thresholds.compact_at.saturating_sub(weight.fixed));
             if weight.all >= thresholds.compact_at {
-                match refill_guard.decide() {
+                match refill_guard.decide(weight.all > thresholds.context_window) {
                     cpol::CompactionDecision::Proceed => {
                         let before = cpol::estimate_tokens(&conversation_messages);
                         // 1. Microcompaction: cheap, in place, pairing-safe.
@@ -5411,8 +5411,10 @@ async fn run_turn_cycle(
                         );
                         // 2. Full compaction only if still over the threshold.
                         let mut full_shrunk = false;
+                        let mut asked = false;
                         let condensed = before.saturating_sub(cpol::estimate_tokens(&projected));
                         if weight.all.saturating_sub(condensed) >= thresholds.compact_at {
+                            asked = true;
                             let mut opts = room.options(json_body, weight.fixed);
                             // The request the run last sent, so the summary can
                             // reuse its prompt-cache prefix.
@@ -5477,7 +5479,11 @@ async fn run_turn_cycle(
                         let after = cpol::estimate_tokens(&projected);
                         if projected.len() < conversation_messages.len() || after < before {
                             let freed = before.saturating_sub(after);
-                            refill_guard.record_success(freed);
+                            // Condensing old results asks no model, so there is
+                            // nothing to guard against where it was enough.
+                            if asked {
+                                refill_guard.record_success(freed);
+                            }
                             if let Some(record) = record {
                                 record.note(
                                     "compaction.preflight",
