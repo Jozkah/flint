@@ -132,4 +132,4 @@ a relative path in a hook means the same file under `--sandbox` as without it.
 
 A project's hooks, and the subagent definitions it carries, run only once you have trusted the folder. A folder that arrived with a clone has not been trusted, so its `hooks.toml` is ignored and the first tool result of a run says so (`[hooks off] ...`).
 
-Trust a folder with `flint trust [folder]` (`--list` shows them, `--revoke` undoes it), or with the banner and Settings > Permissions > Trusted folders in the desktop app. Trusting is kept for good: there is no expiry, and it covers the folder, everything under it, and the linked worktrees of a repository. A worktree counts as the repository's only when the repository's own record points back at it.
+Trust a folder with `flint cli trust [folder]` (`--list` shows them, `--revoke` undoes it), or with the banner and Settings > Permissions > Trusted folders in the desktop app. Trusting is kept for good: there is no expiry, and it covers the folder, everything under it, and the linked worktrees of a repository. A worktree counts as the repository's only when the repository's own record points back at it.
