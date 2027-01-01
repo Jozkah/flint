@@ -1888,7 +1888,6 @@ c
 }
 
 /// `HEAD`'s commit sha, or `None` on an unborn branch (or no git).
-#[cfg(feature = "cli")]
 pub(crate) fn head_sha(repo: &Path) -> Option<String> {
     run(repo, None, &["rev-parse", "HEAD"])
         .ok()
