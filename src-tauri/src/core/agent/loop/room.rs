@@ -33,7 +33,7 @@ const SUMMARY_FRAME_TOKENS: u64 = 100;
 ///
 /// The wording matters: asked to note what it needs "if" it goes on, a model did so in
 /// one step of three late in a long run, told to begin with notes in every one.
-pub(super) const RESULTS_LEAVE_NOTE: &str = "The context window is nearly full: the tool results above leave this conversation as soon as you call another tool. Begin your reply with a few lines of notes on what they showed that matters for the task (names, values, paths, line numbers; only what your earlier notes do not hold), then make the next call in the same reply. What you do not note is lost and has to be read again: never fill it in from memory. If you need no more tools, just answer, without a word about this note.";
+pub(super) const RESULTS_LEAVE_NOTE: &str = "The context window is nearly full: the tool results above leave this conversation as soon as you call another tool. Begin your reply with a few lines of notes that hold what matters for the task from them: the names, values, paths and line numbers themselves, not that you have found them (leave out what your earlier notes hold already). Then make the next call in the same reply. What is not in your notes is lost and has to be read again: never fill it in from memory. If you need no more tools, just answer, without a word about this note.";
 
 /// What a request weighs, by the server's own count where there is one.
 #[derive(Clone, Copy, Debug)]

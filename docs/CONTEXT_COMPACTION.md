@@ -83,6 +83,9 @@ recording the outcome with `record_success`/`record_failure`. No summary is aske
 for where the conversation before the newest step comes to less than a quarter of
 the room: one step can fill a small window by itself, and a summary of the little
 before it was made after every step. What is still longer than the window then has
-its results shortened (`clip_tool_results`), as after a refusal. Observability
+its results shortened (`clip_tool_results`), as after a refusal: those of older steps
+first, then the newest step's from the last one back, which go to files and say that
+they were not shown yet. The first ones stay whole: with a piece cut out of each the
+model took every file for read, and missed what stood in the gap. Observability
 fields to emit: current tokens, `compact_at`, `effective_window`, tokens removed,
 compaction kind, failure/refill counts, breaker state.
