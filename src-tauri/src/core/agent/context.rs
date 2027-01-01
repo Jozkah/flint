@@ -358,23 +358,19 @@ authenticated shell instead: use `gh` (e.g. `gh repo view`, `gh api repos/<owner
 `gh run list`) or plain `git` in the attached workspace folder. Use `web_fetch` on a code-host URL only when the \
 repository is public.";
 
-/// Guidance injected only when subagent tools are actually available, so the
-/// model delegates context-heavy exploration instead of exhausting its own
-/// (limited) context window reading files and tool output directly.
+/// Guidance injected only when subagent tools are actually available: what they
+/// are for, and that most work does not need one.
 fn subagent_guide() -> String {
     format!(
-        "# Subagents\n\nYour own context window is limited. `dispatch_subagent` hands a job to a subagent that \
-works in its own context, so it can read and search widely and give you back only the conclusion.\n\
-Delegate when: a search or investigation is open-ended and needs many reads or rounds; the work splits into \
-independent parts that can run in parallel; the output would be large and you only need the conclusion; or a \
-role below fits.\n\
-Do not delegate: a lookup you can do in one or two tool calls, a file or symbol you already know, or work \
-another subagent is already doing.\n\
+        "# Subagents\n\n`dispatch_subagent` hands a job to a subagent that works in its own context, so it can \
+read and search widely and give you back only the conclusion.\n\
+{}\n\
 To run parts in parallel, make several `dispatch_subagent` calls in the same message, then `await_subagent` \
 each run_id. Write each brief as if to a colleague who has seen none of this conversation: the goal, the \
 files or names involved, and what to report back. The user does not see a subagent's output: read it and \
 tell them what matters.\n\
 Roles: {}.",
+        crate::core::agent::roles::WHEN_TO_DELEGATE,
         crate::core::agent::roles::role_menu()
     )
 }
