@@ -118,6 +118,8 @@ mod local_tools;
 mod body;
 use body::*;
 
+mod pictures;
+
 mod room;
 #[allow(unused_imports)]
 pub(crate) use approvals::{PermissionRegistry, answer_unattended, approval_digest, is_check_in, record_deny_reason, secret_denied_message, secret_prompt_text, secret_unattended_msg};
@@ -5721,6 +5723,7 @@ async fn run_turn_cycle(
         // On a context-overflow error, compact the conversation and retry.
         // Compaction runs progressively (a smaller kept tail each attempt) and
         // the loop gives up if a pass fails to shrink the message list.
+        let mut pictures_left = false;
         let (mut completion, charged) = if let Some(scripted) = scripted_first_call.take() {
             (scripted, false)
         } else {
@@ -6008,10 +6011,29 @@ async fn run_turn_cycle(
                             messages: conversation_messages.clone(),
                         });
                     }
+                    // Each pass leaves out at least one, so this ends.
+                    Err(e) if pictures::are_refused(&e, &conversation_messages) => {
+                        let words = pictures::words_of(&e);
+                        let left_out = pictures::leave_out(&mut conversation_messages, &words);
+                        let _ = events.send(StreamEvent::Retry {
+                            attempt: 2,
+                            max_attempts: 2,
+                            delay_ms: 0,
+                            reason: format!("the model's server did not take {left_out} picture(s), going on without: {words}"),
+                        });
+                        pictures_left = true;
+                    }
                     Err(e) => return Err(e),
                 }
             }
         };
+
+        // Only now that it was them: a run that fails all the same keeps its pictures.
+        if pictures_left {
+            let _ = events.send(StreamEvent::MessagesUpdated {
+                messages: conversation_messages.clone(),
+            });
+        }
 
         // Publish before the tool calls run: the numbers describe the request
         // that just landed, and a long tool phase shouldn't sit on them.
