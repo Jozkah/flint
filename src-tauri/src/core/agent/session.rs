@@ -126,6 +126,11 @@ impl SpendLedger {
 #[derive(Debug, Default)]
 pub(crate) struct SessionBudget {
     max_tokens: Option<u64>,
+    /// `max_tokens` holds for each agent of the run by itself. It does where nobody
+    /// set it: Flint's own default is there to end a run that goes on for ever, and
+    /// added up over a parent and its subagents it ended work that was getting on.
+    /// What the user has set holds for all of them together.
+    each: bool,
     spent_tokens: u64,
     last_total: u64,
     last_prompt: Option<u64>,
@@ -154,6 +159,7 @@ impl SessionBudget {
     pub(crate) fn new(max_tokens: Option<u64>) -> Self {
         Self {
             max_tokens,
+            each: false,
             spent_tokens: 0,
             last_total: 0,
             last_prompt: None,
@@ -176,7 +182,7 @@ impl SessionBudget {
             return ledger.clone();
         }
         let ledger = Arc::new(SpendLedger {
-            max_tokens: self.max_tokens,
+            max_tokens: self.max_tokens.filter(|_| !self.each),
             ceiling: self.ceiling,
             spend: Mutex::new(LedgerSpend {
                 parent_tokens: self.spent_tokens,
@@ -228,6 +234,12 @@ impl SessionBudget {
     /// Own spend plus, for a parent, its subagents'.
     fn total_usd(&self) -> f64 {
         self.spent_usd + self.children().1
+    }
+
+    /// See [`Self::each`].
+    pub(crate) fn for_each_agent(mut self, each: bool) -> Self {
+        self.each = each;
+        self
     }
 
     /// Ask once when spend reaches `pause_at_usd`. `None` (or a value that is
@@ -365,8 +377,12 @@ impl SessionBudget {
         self.spent_tokens
     }
 
-    /// Own tokens plus, for a parent, its subagents'.
+    /// Own tokens plus, for a parent, its subagents', as far as they count toward
+    /// its cap.
     pub(crate) fn spent(&self) -> u64 {
+        if self.each {
+            return self.spent_tokens;
+        }
         self.spent_tokens.saturating_add(self.children().0)
     }
 
@@ -687,6 +703,26 @@ mod tests {
         assert!(!b.over_cost_ceiling(), "$0.80 together");
         b.record(&twenty_cents());
         assert!(a.over_cost_ceiling() && b.over_cost_ceiling(), "$1.00 together stops both");
+    }
+
+    /// Flint's own default ends a run that goes on for ever. Five subagents on one
+    /// piece of work are none, and together they had used it up.
+    #[test]
+    fn the_default_cap_holds_for_each_agent_by_itself() {
+        let used = |total: u64| Some(Usage { total_tokens: Some(total), ..Default::default() });
+        let mut parent = SessionBudget::new(Some(1_000)).for_each_agent(true);
+        let ledger = parent.share();
+        parent.record(&used(400));
+        assert_eq!(ledger.remaining_tokens(), None);
+        for _ in 0..5 {
+            let mut child = SessionBudget::new(Some(1_000)).join(Some(ledger.clone()));
+            child.record(&used(900));
+            assert!(!child.exhausted() && !parent.exhausted());
+            child.record(&used(1_100));
+            assert!(child.exhausted(), "its own cap ends it");
+        }
+        parent.record(&used(1_000));
+        assert!(parent.exhausted(), "and the parent's own ends the parent");
     }
 
     #[test]

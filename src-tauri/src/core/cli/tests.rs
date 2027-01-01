@@ -2238,6 +2238,14 @@ fn run_limits_reach_the_request_body() {
     assert_eq!(capped["max_turns"], 5);
     assert_eq!(capped["max_session_tokens"], 20_000);
 
+    // Whether somebody set the ceiling or it is Flint's own (see `SessionBudget::each`).
+    for pinned in [true, false] {
+        let limits = SessionLimits { max_session_tokens_pinned: pinned, ..limits_with(None, 20_000) };
+        let body = request_body("m", &limits, true, messages.clone());
+        let default = body.get(crate::core::agent::r#loop::BODY_BUDGET_IS_DEFAULT);
+        assert_eq!(default.is_some(), !pinned, "{body}");
+    }
+
     // An explicit 0 is the engine's "unbounded" encoding and must survive as
     // itself rather than being dropped back to the absent case.
     let zero = request_body("m", &limits_with(Some(0), 0), true, messages);

@@ -1081,12 +1081,10 @@ struct SubagentContext {
 
 impl SubagentContext {
     /// Tokens left under the parent's session cap: the configured max minus
-    /// what the run (parent and children) has spent, not the max itself.
+    /// what the run (parent and children) has spent, not the max itself. The
+    /// whole of it where it holds for each agent (see `SessionBudget::each`).
     fn tokens_remaining(&self) -> Option<u64> {
-        match &self.ledger {
-            Some(ledger) => ledger.remaining_tokens(),
-            None => self.max_session_tokens,
-        }
+        self.ledger.as_ref().and_then(|ledger| ledger.remaining_tokens()).or(self.max_session_tokens)
     }
 
     /// The parent's token rates, for a child's money meter.
@@ -3950,6 +3948,7 @@ async fn orchestrate_inner(
     let max_session_tokens = body_session_budget(json_body);
     let mut budget =
         SessionBudget::new(max_session_tokens)
+            .for_each_agent(json_body.get(BODY_BUDGET_IS_DEFAULT).and_then(|v| v.as_bool()) == Some(true))
             .with_cost_ceiling(body_cost_ceiling(json_body))
             .with_pause_at(body_pause_at_usd(json_body))
             .join(spend_ledger.clone());
@@ -5002,6 +5001,10 @@ fn cost_ceiling_note(spent: f64, max: f64) -> String {
          unfinished; raising --max-budget-usd and resuming continues it."
     )
 }
+
+/// On a run's body where nobody has set its `max_session_tokens`. Not a chat
+/// parameter: it never reaches a provider.
+pub(crate) const BODY_BUDGET_IS_DEFAULT: &str = "jan_session_tokens_default";
 
 fn body_session_budget(json_body: &serde_json::Value) -> Option<u64> {
     json_body
