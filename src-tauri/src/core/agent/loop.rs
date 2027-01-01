@@ -5614,6 +5614,11 @@ async fn run_turn_cycle(
             }
         }
 
+        // What the request weighed if it ended in the note below. A model that gets
+        // back only the thinking of its current turn takes that for a new one: the
+        // server counts none of it then, and all of it again in the next request.
+        let mut noted = 0;
+
         // On a context-overflow error, compact the conversation and retry.
         // Compaction runs progressively (a smaller kept tail each attempt) and
         // the loop gives up if a pass fails to shrink the message list.
@@ -5639,13 +5644,24 @@ async fn run_turn_cycle(
                 {
                     conversation_messages = strip_assistant_reasoning(&conversation_messages);
                 }
-                let request_value = build_completion_request(
+                let mut request_value = build_completion_request(
                     model_id,
                     &conversation_messages,
                     &turn_tools,
                     json_body,
                     (turn == 0 && kept_tools.is_none()).then_some(force_first_tool).flatten(),
                 );
+                // In this request only: by the next one they are gone, or there
+                // was room after all.
+                let weight = room::weigh(&conversation_messages, &turn_tools, usage_anchor.as_ref());
+                let filled = room.is_filled_by_another_step(&conversation_messages, weight, refill_guard.is_open());
+                noted = 0;
+                if filled && said.is_empty() {
+                    if let Some(messages) = request_value["messages"].as_array_mut() {
+                        crate::core::agent::reminder::attach(messages, room::RESULTS_LEAVE_NOTE);
+                        noted = weight.all;
+                    }
+                }
                 let answer = if said.is_empty() {
                     model.invoke(&request_value, events).await
                 } else {
@@ -5906,7 +5922,7 @@ async fn run_turn_cycle(
             .as_ref()
             .and_then(|u| u.prompt_tokens)
             .and_then(|tokens| {
-                crate::core::agent::compaction_policy::UsageAnchor::new(tokens, &conversation_messages)
+                crate::core::agent::compaction_policy::UsageAnchor::new(tokens.max(noted), &conversation_messages)
             });
         if budget.max_usd().is_some() {
             last_completion = Some(completion.clone());

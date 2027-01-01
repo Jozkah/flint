@@ -14,7 +14,7 @@ use super::{
 };
 use crate::core::agent::compaction::{in_place_tokens, is_compaction_summary, CompactOptions};
 use crate::core::agent::compaction_policy::{
-    calibrated_tokens, estimate_message_tokens, estimate_tokens, Thresholds, UsageAnchor,
+    calibrated_tokens, estimate_message_tokens, estimate_tokens, newest_step_tokens, Thresholds, UsageAnchor,
 };
 use crate::core::agent::brief::is_by_default;
 use crate::core::agent::genai_bridge::reply_limit_in;
@@ -27,6 +27,10 @@ const MIN_REPLY_TOKENS: u64 = 512;
 
 /// A summary's heading and the task that travels with it, beside its own text.
 const SUMMARY_FRAME_TOKENS: u64 = 100;
+
+/// Said while the results are still there. A model that reads on without a word had
+/// nothing left of them two steps later, and made up what was in them.
+pub(super) const RESULTS_LEAVE_NOTE: &str = "The context window is nearly full. The tool results above leave this conversation as soon as the next ones come in. If you need another tool, first write down, in a few lines and without thinking long about it, what you still need from them and have not written down yet (names, values, paths, line numbers), and make the call in that same message. What is not written down has to be read again later: never fill it in from memory. If you are done, answer as you would have, without a word about this note.";
 
 /// What a request weighs, by the server's own count where there is one.
 #[derive(Clone, Copy, Debug)]
@@ -214,6 +218,15 @@ impl Room {
     /// Where compaction starts in a run whose every request carries `fixed`.
     pub(super) fn thresholds(&self, fixed: u64) -> Option<Thresholds> {
         self.thresholds.map(|t| t.beside(fixed))
+    }
+
+    /// Whether one more step like the newest one fills the window, so that results
+    /// have to go. `held`: whether none go before the window is past its end, since too
+    /// many passes in a row brought nothing.
+    pub(super) fn is_filled_by_another_step(&self, messages: &[Value], weight: Weight, held: bool) -> bool {
+        let step = newest_step_tokens(messages);
+        let full = |t: Thresholds| if held { t.context_window } else { t.compact_at };
+        self.thresholds(weight.fixed).is_some_and(|t| step > 0 && weight.all + step >= full(t))
     }
 
     /// The most a request may weigh after one was refused: a fifth of the

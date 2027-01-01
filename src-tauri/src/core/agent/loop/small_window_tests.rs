@@ -43,6 +43,8 @@ struct Writer {
     thinks: u64,
     /// Whether it gives out what it thinks, and counts it when it comes back.
     aloud: bool,
+    /// Whether it gets back only what it thought since the last message of a user.
+    forgets: bool,
     /// Whether it thinks less when told to be brief.
     heeds: bool,
     /// What it says once the files are there.
@@ -61,6 +63,7 @@ impl Writer {
             counts: 1.0,
             thinks: 0,
             aloud: false,
+            forgets: false,
             heeds: true,
             last_words: "done".into(),
             seen: StdMutex::default(),
@@ -95,7 +98,9 @@ impl ModelInvoker for Writer {
         request: &Value,
         events: &mpsc::UnboundedSender<StreamEvent>,
     ) -> Result<Value, HarnessError> {
-        let again: u64 = request["messages"].as_array().into_iter().flatten().map(thoughts_in).sum();
+        let messages = request["messages"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let since = messages.iter().rposition(|m| m["role"] == "user").filter(|_| self.forgets).unwrap_or(0);
+        let again: u64 = messages[since..].iter().map(thoughts_in).sum();
         let size = (weigh(request) as f64 * self.counts) as u64 + if self.aloud { again } else { 0 };
         let mut seen = self.seen();
         if size > self.room {
@@ -618,6 +623,72 @@ async fn a_window_that_fills_up_at_every_step_is_kept_to_all_the_same() {
         // Of the little before a step that fills the window by itself, none is made.
         assert!(seen.summed_up <= 10, "{window}, {at_once} at once: summed up {} times in 30 steps", seen.summed_up);
     }
+}
+
+/// Results went as soon as the next ones came in. Nobody had told the model, which
+/// had read on without a word and made up what was in them.
+#[tokio::test]
+async fn results_do_not_go_before_the_model_was_told_to_write_down_what_it_needs() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    let whole = |request: &Value, id: &str| {
+        let messages = request["messages"].as_array().unwrap();
+        messages.iter().any(|m| m["tool_call_id"] == id && m["content"].as_str().is_some_and(|text| text.len() > 9_000))
+    };
+    let notes = |request: &Value| text_of(request).matches("The context window is nearly full").count();
+    for (window, at_once) in [(32_768, 2), (32_768, 4), (65_536, 9), (1_000_000, 4)] {
+        let model = Writer { chars: 60, at_once, ..Writer::new(1_000_000, 12) };
+        let (result, _) = run_on(&Lengthy, &model, body("m-told", Some(window)), &tools, opening(2_700)).await;
+        assert_eq!(result.unwrap()["choices"][0]["message"]["content"], "done", "{window}, {at_once} at once");
+        let sent = &model.seen().sent;
+        for (step, pair) in sent.windows(2).enumerate() {
+            let ids = (0..step).flat_map(|of| (0..at_once).map(move |n| if n == 0 { format!("c{of}") } else { format!("c{of}-{n}") }));
+            let gone: Vec<_> = ids.filter(|id| whole(&pair[0], id) && !whole(&pair[1], id)).collect();
+            assert!(gone.is_empty() || notes(&pair[0]) == 1, "{window}, {at_once} at once: {gone:?} went after step {step} without a word");
+        }
+        // One at most, since it is in no record, and none where there is room.
+        let most = if window == 1_000_000 { 0 } else { 1 };
+        assert_eq!(sent.iter().map(notes).max(), Some(most), "{window}, {at_once} at once");
+    }
+}
+
+/// Answers with a long text, but for one step, which brings next to nothing.
+struct Uneven {
+    short_at: usize,
+    lines: usize,
+}
+
+#[async_trait]
+impl ToolInvoker for Uneven {
+    async fn invoke(&self, tool_calls: &[Value]) -> Result<Vec<ToolOutcome>, HarnessError> {
+        let outcome = |call: &Value| {
+            let id = call["id"].as_str().unwrap_or_default().to_string();
+            let lines = if id == format!("c{}", self.short_at) { 1 } else { self.lines };
+            ToolOutcome::plain(id, "a line of what it found. ".repeat(lines))
+        };
+        Ok(tool_calls.iter().map(outcome).collect())
+    }
+}
+
+/// To such a model the note is a new turn. The count that came back was without all it
+/// had thought, which the next request had in it again.
+#[tokio::test]
+async fn what_a_model_forgets_for_the_note_is_counted_all_the_same() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    let mut cut = Vec::new();
+    for thinks in [3_000, 4_000] {
+        for lines in [300, 400] {
+            for short_at in 1..5 {
+                let model = Writer { chars: 60, thinks, aloud: true, forgets: true, ..Writer::new(32_768, 8) };
+                let (result, _) = run_on(&Uneven { short_at, lines }, &model, body("m-forgets", Some(32_768)), &tools, opening(2_700)).await;
+                assert_eq!(result.unwrap()["choices"][0]["message"]["content"], "done");
+                let seen = model.seen();
+                if seen.refused + seen.cut > 0 {
+                    cut.push((thinks, lines, short_at));
+                }
+            }
+        }
+    }
+    assert!(cut.is_empty(), "{} ran out of room: {cut:?}", cut.len());
 }
 
 /// A server ended it at a length of its own, and had no room for the rest.
