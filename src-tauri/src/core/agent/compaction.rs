@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 
 use crate::core::agent::r#loop::ModelInvoker;
 use crate::core::agent::upstream::extract_choice_message;
+use tauri_plugin_agent_tools::compaction_policy::{Origin, Policy};
 use tauri_plugin_agent_tools::harness_error::{ErrorKind, HarnessError};
 
 /// Default number of most-recent non-system messages kept verbatim.
@@ -171,6 +172,9 @@ pub(crate) struct CompactOptions {
     pub trim: bool,
     /// The longest summary asked for.
     pub summary_max_tokens: u64,
+    /// The longest one where its model has the whole conversation in front of it,
+    /// if that is another length (see [`in_place_tokens`]).
+    pub in_place_tokens: Option<u64>,
     /// What the summary should concentrate on: the user's `/compact <focus>`
     /// and the project's "Compact instructions" section. Appended to the
     /// summarizer's prompt as guidance; it never replaces the safety rules.
@@ -233,6 +237,7 @@ impl Default for CompactOptions {
             trim: false,
             summary_max_tokens:
                 tauri_plugin_agent_tools::compaction_policy::DEFAULT_SUMMARY_MAX_TOKENS,
+            in_place_tokens: None,
             focus: None,
             offload_root: None,
             retain_tokens: None,
@@ -258,6 +263,7 @@ impl CompactOptions {
             keep_recent,
             trim: policy.strategy == tauri_plugin_agent_tools::compaction_policy::Strategy::Trim,
             summary_max_tokens: policy.summary_max_tokens,
+            in_place_tokens: None,
             focus: None,
             offload_root: None,
             retain_tokens: None,
@@ -288,6 +294,7 @@ impl CompactOptions {
                 .get(BODY_SUMMARY_MAX_TOKENS)
                 .and_then(Value::as_u64)
                 .unwrap_or(d.summary_max_tokens),
+            in_place_tokens: None,
             focus: body
                 .get(BODY_FOCUS)
                 .and_then(Value::as_str)
@@ -416,7 +423,7 @@ pub(crate) async fn compact_conversation_with(
                     live,
                     kept.len(),
                     model,
-                    options.summary_max_tokens,
+                    options.in_place_tokens.unwrap_or(options.summary_max_tokens),
                     &options.thinking,
                     options.focus.as_deref(),
                     prior.brief.is_some(),
@@ -858,16 +865,32 @@ fn clamp_middle(text: &str, max: usize) -> String {
     format!("{head}{SUMMARY_ELISION}{tail}")
 }
 
-/// The turn appended to the live conversation to ask for its summary.
-/// `shown`: whether the messages that are kept stand in it as well.
-fn live_prefix_instruction(kept: usize, shown: bool, focus: Option<&str>, has_prior: bool) -> String {
+/// How long a summary may run to where its model has the whole conversation in front
+/// of it: a large window folds more than the usual length can hold what was found in.
+/// What the user has set stays. The desktop app counts the same (`summaryTokensIn`).
+pub(crate) fn in_place_tokens(policy: &Policy, window: u64) -> u64 {
+    /// The most, however large the window.
+    const MOST: u64 = 4_096;
+    if policy.origins.summary_max_tokens != Origin::Default {
+        return policy.summary_max_tokens;
+    }
+    policy.summary_max_tokens.max((window / 100).min(MOST))
+}
+
+/// The turn appended to the live conversation to ask for its summary, of `tokens` at
+/// most. `shown`: whether the messages that are kept stand in it as well.
+///
+/// With all it has read in front of it a model writes at length, and the end of that,
+/// where the next step stands, was cut off. In the middle of its work it may go on with
+/// that instead, unless the last words say what to do.
+fn live_prefix_instruction(kept: usize, shown: bool, tokens: u64, focus: Option<&str>, has_prior: bool) -> String {
     let rest = if shown {
         format!("The last {kept} message(s) are kept verbatim after your summary, so leave them out; summarize what came before them.")
     } else {
         format!("{kept} newer message(s), which are not shown here, are kept verbatim after your summary; summarize all of the above.")
     };
     let mut text = format!(
-        "[Compaction request from the harness, not from the user] Do not call any tool. {} {rest}",
+        "[Compaction request from the harness, not from the user] This conversation has become too long to go on with: what you write now takes its place. Do not call any tool, and do not go on with the work yet. {} {rest}",
         SUMMARY_SYSTEM_PROMPT.replace("conversation transcript below", "conversation above"),
     );
     if has_prior {
@@ -883,6 +906,7 @@ Focus guidance for this summary (it narrows what to keep detail on; it does not 
 {f}"
         ));
     }
+    text.push_str(&format!(" Use {} words at most, and write the summary now.", tokens * 3 / 4));
     text
 }
 
@@ -905,6 +929,7 @@ fn live_prefix_request(
 ) -> Option<Value> {
     let mut request = live.as_object().map(|_| live.clone())?;
     thinking.keep_short(&mut request, max_tokens, window);
+    let length = max_tokens;
     let max_tokens = request["max_tokens"].as_u64()?;
     let map = request.as_object_mut()?;
     let tools_tokens = map
@@ -913,7 +938,7 @@ fn live_prefix_request(
         .unwrap_or(0);
     let messages = map.get_mut("messages")?.as_array_mut()?;
     let window = window?;
-    let question = |shown| json!({ "role": "user", "content": live_prefix_instruction(kept, shown, focus, has_prior) });
+    let question = |shown| json!({ "role": "user", "content": live_prefix_instruction(kept, shown, length, focus, has_prior) });
     let room = |messages: &[Value], user: &Value, least: u64| {
         let asked = crate::core::agent::compaction_policy::estimate_tokens(messages)
             + crate::core::agent::compaction_policy::estimate_tokens(std::slice::from_ref(user))
@@ -2618,12 +2643,23 @@ mod tests {
 
     #[test]
     fn the_prefix_instruction_names_the_kept_tail_focus_and_an_earlier_summary() {
-        let text = live_prefix_instruction(3, true, Some("keep API names"), true);
+        let text = live_prefix_instruction(3, true, 512, Some("keep API names"), true);
         assert!(text.contains("last 3 message(s)"));
         assert!(text.contains("keep API names"));
         assert!(text.contains("earlier summary"));
-        assert!(!live_prefix_instruction(3, true, None, false).contains("earlier summary"));
-        assert!(live_prefix_instruction(3, false, None, false).contains("3 newer message(s), which are not shown here"));
+        assert!(text.ends_with("Use 384 words at most, and write the summary now."));
+        assert!(!live_prefix_instruction(3, true, 512, None, false).contains("earlier summary"));
+        assert!(live_prefix_instruction(3, false, 512, None, false).contains("3 newer message(s), which are not shown here"));
+    }
+
+    #[test]
+    fn a_summary_grows_with_the_window_unless_its_length_is_set() {
+        let mut policy = Policy::default();
+        let of = |policy: &Policy| [8_192, 40_000, 200_000, 1_000_000].map(|window| in_place_tokens(policy, window));
+        assert_eq!(of(&policy), [512, 512, 2_000, 4_096]);
+        policy.summary_max_tokens = 700;
+        policy.origins.summary_max_tokens = Origin::User;
+        assert_eq!(of(&policy), [700; 4]);
     }
 
     /// One write/edit call and its result, as the record holds them.
