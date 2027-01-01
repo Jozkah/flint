@@ -40,6 +40,10 @@ approval prompts) or the most recent `protect_recent_results` results, and it
 never removes a message — only shrinks an old result's body. Returns
 `MicrocompactStats { condensed, tokens_removed }`.
 
+The loop protects what the newest step came back with, which the model has not
+read yet, and the results before it up to four in all. Where that is not enough, a
+second pass protects the newest step alone.
+
 ## 3. Full-compaction contract — `parse_structured_summary()` / `reject_tool_calls()`
 
 `FULL_COMPACTION_SYSTEM_PROMPT` asks for exactly `<analysis>…</analysis>` then
@@ -67,6 +71,10 @@ content or secrets are logged — only counts and state.
 
 The loop consults `thresholds()` + `should_compact()` at end of turn; if over,
 runs `microcompact()` first, then a full compaction gated by `RefillGuard::decide`,
-recording the outcome with `record_success`/`record_failure`. Observability
+recording the outcome with `record_success`/`record_failure`. No summary is asked
+for where the conversation before the newest step comes to less than a quarter of
+the room: one step can fill a small window by itself, and a summary of the little
+before it was made after every step. What is still longer than the window then has
+its results shortened (`clip_tool_results`), as after a refusal. Observability
 fields to emit: current tokens, `compact_at`, `effective_window`, tokens removed,
 compaction kind, failure/refill counts, breaker state.

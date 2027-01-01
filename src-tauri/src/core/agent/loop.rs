@@ -5463,17 +5463,39 @@ async fn run_turn_cycle(
                 match refill_guard.decide(weight.all > thresholds.context_window) {
                     cpol::CompactionDecision::Proceed => {
                         let before = cpol::estimate_tokens(&conversation_messages);
-                        // 1. Microcompaction: cheap, in place, pairing-safe.
-                        let (mut projected, micro_stats) = cpol::microcompact_offloading(
-                            &conversation_messages,
-                            &cpol::MicrocompactConfig::default(),
-                            offloader.as_mut(),
-                        );
-                        // 2. Full compaction only if still over the threshold.
+                        // What the request comes to with these messages.
+                        let size = |messages: &[serde_json::Value]| {
+                            weight.all.saturating_sub(before.saturating_sub(cpol::estimate_tokens(messages)))
+                        };
+                        // 1. Microcompaction: cheap, in place, pairing-safe. What
+                        // the model has not read yet stays, and as far as there is
+                        // room for it, what the steps before came back with.
+                        let usual = cpol::MicrocompactConfig::default().protect_recent_results;
+                        let fresh = cpol::results_of_newest_step(&conversation_messages);
+                        let mut projected = conversation_messages.clone();
+                        let mut micro_stats = cpol::MicrocompactStats::default();
+                        for protect_recent_results in [usual.max(fresh), fresh] {
+                            if size(&projected) < thresholds.compact_at {
+                                break;
+                            }
+                            let config = cpol::MicrocompactConfig { protect_recent_results, ..Default::default() };
+                            let (shorter, stats) = cpol::microcompact_offloading(&projected, &config, offloader.as_mut());
+                            projected = shorter;
+                            micro_stats.condensed += stats.condensed;
+                            micro_stats.offloaded += stats.offloaded;
+                            micro_stats.images += stats.images;
+                            micro_stats.thoughts += stats.thoughts;
+                        }
+                        // 2. Full compaction only if still over the threshold, and
+                        // if there is something to sum up. A step can fill a small
+                        // window by itself: a summary of the little before it takes
+                        // as long as any, and was made after every step.
+                        let worth = thresholds.compact_at.saturating_sub(weight.fixed) / 4;
                         let mut full_shrunk = false;
                         let mut asked = false;
-                        let condensed = before.saturating_sub(cpol::estimate_tokens(&projected));
-                        if weight.all.saturating_sub(condensed) >= thresholds.compact_at {
+                        if size(&projected) >= thresholds.compact_at
+                            && cpol::tokens_before_newest_step(&projected) >= worth
+                        {
                             asked = true;
                             let mut opts = room.options(json_body, weight.fixed);
                             // The request the run last sent, so the summary can
@@ -5536,6 +5558,12 @@ async fn run_turn_cycle(
                                 }
                             }
                         }
+                        // 3. What is left can still be more than the window holds.
+                        // Its results share the room then, as after a refusal.
+                        let over = size(&projected).saturating_sub(thresholds.effective_window.max(thresholds.compact_at));
+                        if let Some(clipped) = cpol::clip_tool_results(&projected, over).filter(|_| over > 0) {
+                            projected = clipped;
+                        }
                         let after = cpol::estimate_tokens(&projected);
                         if projected.len() < conversation_messages.len() || after < before {
                             let freed = before.saturating_sub(after);
@@ -5568,7 +5596,7 @@ async fn run_turn_cycle(
                             let _ = events.send(StreamEvent::MessagesUpdated {
                                 messages: conversation_messages.clone(),
                             });
-                        } else {
+                        } else if asked {
                             // Nothing freed: a repeat with no progress trips the
                             // breaker after the configured number of attempts.
                             refill_guard.record_failure();
