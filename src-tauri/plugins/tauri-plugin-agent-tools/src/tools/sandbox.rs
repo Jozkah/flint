@@ -660,7 +660,9 @@ fn shell_cwd_alias_rest(token: &str) -> Option<String> {
 fn scan_hidden(project_root: &Path, command: &str, kept_shell: bool, deadline: Option<std::time::Instant>) -> Option<bool> {
     // In a line that can only look, nothing reads its quotes a second time: a
     // wildcard in them (`grep '.*' a.txt`) is text, and only those outside count.
-    let expanded = if kept_shell { None } else { super::look_only::look_only(command) };
+    // With `xargs` they pick the files that the next command reads.
+    let as_text = kept_shell || super::look_only::hands_on_names(command);
+    let expanded = if as_text { None } else { super::look_only::look_only(command) };
     // Each part of the path is asked, since what stands before it may be another
     // way to say "here" (`/proc/self/cwd/.j*`, `src/../.j*`).
     let finds_jan = |glob: &String| glob.split('/').any(|part| glob_names_jan(project_root, part));
@@ -1374,6 +1376,8 @@ mod tests {
         for harmless in [
             "grep -n '.*' a.txt | head",
             "grep -n 'for .* in ' a.py",
+            "find . -type f -not -path '*/.*' | xargs wc -l",
+            "find . -type f -not -path '*/.git/*' -print0 | xargs -0 grep -l x",
             r#"git log --format='%h %s' | grep -iE "drop |keep .* opt-in" | cut -c1-80"#,
         ] {
             assert!(!command_touches_hidden_jan_path(&root, harmless), "{harmless}");
@@ -1398,6 +1402,13 @@ mod tests {
             "sh -c 'cat .*'",
             "rm -rf '.jan'",
             "echo '.*' | xargs rm -rf",
+            "find . -type f | grep '.j*n/agent' | xargs cat",
+            "find . -type f | grep -E 'zz|.j*n/agent' | xargs cat",
+            "find . -type f | grep -E '(.j*n)/agent' | xargs cat",
+            r"find . -type f | grep '.j*\w\w/agent' | xargs cat",
+            "find . -type f | grep '.j*n/agent'* | xargs cat",
+            "find . -type f | grep '.j*'.n/agent | xargs cat",
+            "echo .jan/agent/agent.toml | xargs cat",
             // Not quoted, it is what the shell looks up; `for ... in (.*)` is cmd's.
             r#"a=(.*); cat "${a[3]}/agent/x""#,
             "ls (.*)",
