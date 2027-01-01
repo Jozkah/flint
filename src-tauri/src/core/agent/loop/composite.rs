@@ -1663,7 +1663,7 @@ impl CompositeToolInvoker {
                     }),
                 );
                 let mut out = format!(
-                    "Subagent started in the background. run_id={run_id}. Continue working, then call await_subagent with this run_id to collect its result. While it runs you can send it a message with message_send (to={run_id}), and read anything it sends you with message_check."
+                    "Subagent started in the background. run_id={run_id}. Continue working, then call await_subagent with this run_id to collect its result. Anything it sends you while it runs, you read with message_check."
                 );
                 if let Some(c) = ctx.bg.checkout_of(&run_id) {
                     out.push_str(&format!(

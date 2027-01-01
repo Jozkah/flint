@@ -716,6 +716,14 @@ async fn a_run_writes_to_another_run_and_cannot_pretend_to_be_someone_else() {
     .0;
     assert!(!sent.starts_with("ERROR"), "{sent}");
 
+    // The command line gives a run and no session beside it: it is in the run's name.
+    let of_the_command_line = ToolContext::new(&root, &store, &[]).with_run(&me, &data);
+    for (to, arrives) in [(parent.as_str(), true), ("s-other#run-parent", false)] {
+        let message = json!({ "to": to, "body": "and the tests pass" });
+        let sent = super::execute_builtin(lookup("message_send").unwrap(), &message, &of_the_command_line).await.0;
+        assert_eq!(!sent.starts_with("ERROR"), arrives, "{to}: {sent}");
+    }
+
     // The parent reads it, and the message says who it is really from --
     // which is this run, not anything the arguments claimed.
     let parent_ctx = ToolContext::new(&root, &store, &[])
@@ -724,7 +732,7 @@ async fn a_run_writes_to_another_run_and_cannot_pretend_to_be_someone_else() {
     let inbox = super::execute_builtin(lookup("message_check").unwrap(), &json!({}), &parent_ctx)
         .await
         .0;
-    assert!(inbox.contains("the migration is applied"), "{inbox}");
+    assert!(inbox.contains("the migration is applied") && inbox.contains("and the tests pass"), "{inbox}");
     assert!(inbox.contains(&me), "the reader is told who wrote: {inbox}");
 
     // Read once: a second check has nothing new.

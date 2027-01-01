@@ -16,8 +16,10 @@ use super::*;
 /// AH-103. Who the message is from is this run, as the loop told us; the
 /// model supplies only who it is for and what it says.
 pub(super) fn message_send(args: &serde_json::Value, ctx: &ToolContext<'_>) -> String {
-    let (Some(data), Some(run), Some(session)) = (ctx.data_folder, ctx.run_id, ctx.session_id)
-    else {
+    // The command line names the run alone, and the session is in that: without it no
+    // subagent there could write to the run it works for.
+    let session = ctx.session_id.or_else(|| Some(ctx.run_id?.split_once("#run-")?.0));
+    let (Some(data), Some(run), Some(session)) = (ctx.data_folder, ctx.run_id, session) else {
         return "ERROR [unsupported]: this surface has no run mailbox, so there is nobody to \
                 write to."
             .to_string();
