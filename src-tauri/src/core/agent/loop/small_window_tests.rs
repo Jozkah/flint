@@ -605,7 +605,7 @@ async fn results_that_come_back_together_share_the_room_there_is() {
 #[tokio::test]
 async fn a_window_that_fills_up_at_every_step_is_kept_to_all_the_same() {
     let tools = [tool("write", 1_400), tool("read", 1_400)];
-    for (window, at_once) in [(32_768, 3), (32_768, 5), (65_536, 9)] {
+    for (window, at_once) in [(32_768, 3), (32_768, 5), (65_536, 9), (24_576, 6), (24_576, 9)] {
         let model = Writer { chars: 60, at_once, ..Writer::new(1_000_000, 30) };
         let (result, _) = run_on(&Lengthy, &model, body("m-refills", Some(window)), &tools, opening(2_700)).await;
         assert_eq!(result.unwrap()["choices"][0]["message"]["content"], "done", "{window}, {at_once} at once");
@@ -613,6 +613,8 @@ async fn a_window_that_fills_up_at_every_step_is_kept_to_all_the_same() {
         assert_told(&seen.sent);
         let longest = seen.sent.iter().map(weigh).max().unwrap();
         assert!(longest <= window, "{window}, {at_once} at once: a request of {longest}, summed up {} times", seen.summed_up);
+        // Of the little before a step that fills the window by itself, none is made.
+        assert!(seen.summed_up <= 10, "{window}, {at_once} at once: summed up {} times in 30 steps", seen.summed_up);
     }
 }
 

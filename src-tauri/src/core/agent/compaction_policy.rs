@@ -478,6 +478,29 @@ pub fn spill_large_result(
     )
 }
 
+/// Where the step a run is in begins: at the last reply, where that made calls. What
+/// they came back with follows. At the end of a conversation that is in none.
+fn newest_step(messages: &[Value]) -> usize {
+    let calls = |at: &usize| messages[*at].get("tool_calls").and_then(Value::as_array).is_some_and(|c| !c.is_empty());
+    messages.iter().rposition(|m| role(m) == "assistant").filter(calls).unwrap_or(messages.len())
+}
+
+/// How many results that step has come back with. The model has not read them yet.
+pub fn results_of_newest_step(messages: &[Value]) -> usize {
+    messages[newest_step(messages)..].iter().filter(|m| role(m) == "tool").count()
+}
+
+/// What a conversation comes to without its instructions and that step. That much
+/// is there to be summed up.
+pub fn tokens_before_newest_step(messages: &[Value]) -> u64 {
+    let newest = newest_step(messages);
+    let instructions = messages
+        .iter()
+        .take_while(|m| role(m) == "system" && !super::compaction::is_compaction_summary(m))
+        .count();
+    messages.get(instructions..newest).map_or(0, estimate_tokens)
+}
+
 /// What a shortened tool result keeps at least, with the note that it is one:
 /// many that came back together may have little room to share.
 const CLIP_FLOOR_TOKENS: u64 = 60;
@@ -1453,6 +1476,23 @@ mod tests {
         for past_window in [false, true] {
             assert!(matches!(g.decide(past_window), CompactionDecision::Blocked(_)));
         }
+    }
+
+    #[test]
+    fn what_there_is_to_sum_up_is_all_but_the_step_a_run_is_in() {
+        let text = |role: &str| json!({ "role": role, "content": "x".repeat(4_000) });
+        let calls = json!({ "role": "assistant", "content": "", "tool_calls": [{ "id": "c" }] });
+        let summary = json!({ "role": "system", "content": format!("{} ...]", super::super::compaction::SUMMARY_MARKER) });
+        let size = estimate_tokens(&[text("user")]);
+        let of = |messages: &[Value]| tokens_before_newest_step(messages);
+        assert_eq!(of(&[text("system"), text("user"), calls.clone(), text("tool")]), size);
+        assert!(of(&[text("system"), summary, calls.clone(), text("tool")]) < size);
+        // A turn that is over is no step any more.
+        assert!(of(&[text("user"), calls.clone(), text("tool"), text("assistant"), text("user")]) > 4 * size);
+        assert_eq!(of(&[]), 0);
+        let fresh = |messages: &[Value]| results_of_newest_step(messages);
+        assert_eq!(fresh(&[text("tool"), calls.clone(), text("tool"), text("tool"), text("user")]), 2);
+        assert_eq!((fresh(&[calls, text("tool"), text("assistant")]), fresh(&[])), (0, 0));
     }
 
     #[test]
