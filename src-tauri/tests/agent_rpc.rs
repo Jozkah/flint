@@ -345,6 +345,50 @@ fn failed_fork_does_not_close_other_sessions() {
     let _ = std::fs::remove_dir_all(scratch);
 }
 
+/// The project asks for a worktree in an `agent.toml` it does not commit. A new
+/// model leaves the session where it is; a fork gets a checkout of its own.
+#[test]
+fn a_new_model_keeps_the_checkout_and_a_fork_gets_its_own() {
+    let scratch = scratch("checkouts");
+    let home = scratch.join("home");
+    configure(&home, &provider(1, 0));
+    let project = scratch.join("project");
+    std::fs::create_dir_all(project.join(".jan/agent")).unwrap();
+    std::fs::write(project.join(".jan/agent/agent.toml"), "[agent]\nworktree = true\n").unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    let checkouts = || git(&["worktree", "list", "--porcelain"]).matches("worktree ").count();
+
+    let mut rpc = Rpc::open(&home);
+    rpc.handshake();
+    let session_id = rpc.start_session(&project);
+    assert_eq!(checkouts(), 2, "the project and the session's");
+    let set = rpc.ask(serde_json::json!({"jsonrpc":"2.0","id":4,"method":"session/model/set","params":{"sessionId":session_id,"model":"stub-model"}}));
+    assert!(set.get("error").is_none(), "{set}");
+    assert_eq!(checkouts(), 2);
+    let fork = rpc.ask(serde_json::json!({"jsonrpc":"2.0","id":5,"method":"session/fork","params":{"sessionId":session_id}}));
+    assert!(fork["result"]["sessionId"].is_string(), "{fork}");
+    assert_eq!(checkouts(), 3);
+    // One that fails leaves nothing behind.
+    std::fs::write(project.join(".jan/agent/agent.toml"), "[agent\n").unwrap();
+    let failed = rpc.ask(serde_json::json!({"jsonrpc":"2.0","id":6,"method":"session/fork","params":{"sessionId":session_id}}));
+    assert_eq!(failed["error"]["code"], -32602, "{failed}");
+    assert_eq!(checkouts(), 3);
+    assert_eq!(git(&["branch", "--list"]).lines().count(), 3);
+    rpc.close();
+    let _ = std::fs::remove_dir_all(scratch);
+}
+
 #[test]
 fn failed_initialize_revokes_the_previous_handshake() {
     let scratch = scratch("handshake");

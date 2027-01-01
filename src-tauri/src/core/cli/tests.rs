@@ -1413,6 +1413,42 @@ fn tui_session_ignores_a_project_model_with_no_usable_provider() {
     });
 }
 
+/// A worktree has the `agent.toml` of the last commit or none. A session there
+/// went without the sandbox its project asks for.
+#[test]
+fn a_session_in_a_worktree_goes_by_the_settings_of_its_project() {
+    crate::core::agent::global_config::with_temp_home(|_| {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().canonicalize().unwrap();
+        for args in [&["init", "-q"][..], &["commit", "-q", "--allow-empty", "-m", "first"]] {
+            crate::core::agent::worktree::run(&project, args).unwrap();
+        }
+        let settings = crate::core::agent::project::agent_toml_path(&project);
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        std::fs::write(&settings, "[tools]\nsandbox = true\ndeny = [\"web_fetch\"]\n").unwrap();
+        let prepare = |flags: SessionFlags| {
+            prepare_agent_session(project.to_str().unwrap(), None, ProviderOverrides::default(), flags, None).unwrap()
+        };
+        let goes_by_them = |session: &AgentSession| {
+            let main = tauri_plugin_agent_tools::subject::Subject::MainAgent;
+            session.args.settings_root() == Some(project.as_path())
+                && session.args.permissions.is_denied("web_fetch", &main)
+        };
+        for worktree in [false, true] {
+            let session = prepare(SessionFlags { worktree: Some(worktree), ..Default::default() });
+            assert_eq!(session.workspace.is_some(), worktree, "{:?}", session.workspace_note);
+            assert_eq!(session.args.project_root.as_deref() == Some(project.as_path()), !worktree);
+            assert!(goes_by_them(&session));
+        }
+        // A checkout the caller made: the browser server, a rebuilt RPC session,
+        // a durable subagent.
+        let checkout = dir.path().join("checkout");
+        let session = prepare(SessionFlags { checkout: Some(checkout.clone()), ..Default::default() });
+        assert_eq!(session.args.project_root, Some(checkout));
+        assert!(session.workspace.is_none() && goes_by_them(&session));
+    });
+}
+
 /// End-to-end for the sign-in gate, arranged so the pre-existing
 /// "nothing usable is configured" guard cannot mask it: a usable non-Tokamak
 /// provider is present (so the guard passes) but names no models (so
