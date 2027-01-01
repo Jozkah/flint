@@ -48,7 +48,7 @@ mod apply_patch;
 mod files;
 #[allow(unused_imports)]
 use files::*;
-pub use files::{with_read_success, without_count};
+pub use files::{restore_seen, save_seen, with_read_success, without_count};
 
 mod bash;
 #[allow(unused_imports)]

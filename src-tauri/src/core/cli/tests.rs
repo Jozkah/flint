@@ -1099,6 +1099,38 @@ fn resume_cycle_preserves_thread_id_and_history() {
     );
 }
 
+/// A run writes down which files it has seen, and the run that goes on with its
+/// session takes them up.
+#[test]
+fn a_resumed_run_has_the_files_the_session_has_seen() {
+    use tauri_plugin_agent_tools::tools::handlers::{restore_seen, save_seen};
+    let dir = tempfile::tempdir().unwrap();
+    let (base, id) = (dir.path(), "22222222-2222-4222-8222-222222222222");
+    let seen = serde_json::json!({ "/p/a.txt": "ab".repeat(32) });
+    let written = |path: &std::path::Path| std::fs::read_to_string(path).ok().map(|text| serde_json::from_str::<serde_json::Value>(&text).unwrap());
+    std::fs::write(base.join("before.json"), seen.to_string()).unwrap();
+    restore_seen(id, &base.join("before.json"));
+    let persist = PersistTarget {
+        agent_dir: base.to_path_buf(),
+        thread_id: None,
+        model: "m".to_string(),
+        history: vec![serde_json::json!({ "role": "user", "content": "do it" })],
+        workspace: None,
+        ephemeral: false,
+    };
+    let done = Ok(serde_json::json!({ "choices": [{ "message": { "content": "done" } }] }));
+    assert!(persist_headless_run(persist, &done, None, Some(id)).saved);
+    assert_eq!(written(&threads::seen_path(base, id)), Some(seen.clone()));
+
+    // As another process would find it: under an id this one knows nothing of.
+    let other = "33333333-3333-4333-8333-333333333333";
+    cli_save_thread(base, Some(other), "m", &[serde_json::json!({ "role": "user", "content": "go on" })], None).unwrap();
+    std::fs::copy(threads::seen_path(base, id), threads::seen_path(base, other)).unwrap();
+    load_resume_history(base, &ResumeRequest::resume(ResumeTarget::Id(other.into()))).unwrap();
+    save_seen(other, &base.join("after.json")).unwrap();
+    assert_eq!(written(&base.join("after.json")), Some(seen));
+}
+
 /// `--resume=<id>` naming no session is refused; `--continue` with nothing
 /// saved still starts a new session.
 #[test]

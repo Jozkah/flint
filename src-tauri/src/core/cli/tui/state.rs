@@ -4,6 +4,7 @@
 //! `tui.rs`.
 
 use super::*;
+use tauri_plugin_agent_tools::tools::handlers::save_seen;
 
 /// Which cells a drag covers. `Linear` follows reading order, taking whole rows
 /// between the endpoints; `Block` takes the rectangle between them, for lifting
@@ -4528,6 +4529,9 @@ impl App {
             self.thread_metadata(),
         ) {
             Ok(id) => {
+                if let Some(session) = self.args.as_ref().and_then(|a| a.session_id.as_deref()) {
+                    let _ = save_seen(session, &super::super::threads::seen_path(&self.agent_dir, &id));
+                }
                 self.thread_id = Some(id);
                 self.dump_display_log();
             }

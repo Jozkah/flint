@@ -315,6 +315,11 @@ pub fn cli_get_thread(thread_id: &str) -> Result<serde_json::Value, String> {
     cli_get_thread_in(&resolve_jan_data_folder(), thread_id)
 }
 
+/// What a conversation has seen of which file, beside it (see `save_seen`).
+pub(crate) fn seen_path(base: &std::path::Path, thread_id: &str) -> std::path::PathBuf {
+    get_thread_dir(base, thread_id).join("seen.json")
+}
+
 /// Persist a TUI conversation as a desktop-compatible thread so it appears in
 /// `/resume` and the desktop app. `history` is OpenAI-shaped (`{role, content}`);
 /// it is written as `thread.message` records plus `thread.json` metadata. Pass
@@ -662,6 +667,10 @@ pub fn fork_thread(
     let metadata = fork_metadata(source.get("metadata"), source_id, user_turn_count(&history));
     let id = cli_save_thread(base, None, model, &history, Some(metadata))?;
     journal::write_journal(&journal::journal_path(base, &id), &journal)?;
+    // Up to a turn only, it may have read files the fork knows nothing of.
+    if at_user_turn.is_none() {
+        let _ = std::fs::copy(seen_path(base, source_id), seen_path(base, &id));
+    }
     Ok(id)
 }
 
