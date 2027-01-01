@@ -1405,9 +1405,16 @@ pub(crate) fn isolation_for(
         return Ok(None);
     };
     let repo = worktree::identity(root).is_ok();
+    // Before the first commit there is nothing to check out, so the default is that of a
+    // folder without git. Only where git says so: any other trouble is not taken for it.
+    // Flint's own snapshots of the folder are commits too, and nobody's history.
+    let has_commits = || {
+        let any = ["rev-list", "-n", "1", "--exclude=refs/flint/*", "--exclude=refs/jan/*", "--all"];
+        worktree::run(root, &any).map_or(true, |sha| !sha.trim().is_empty())
+    };
     let wanted = req
         .isolate
-        .unwrap_or(repo && can_change_files(allowed_tools));
+        .unwrap_or_else(|| repo && can_change_files(allowed_tools) && has_commits());
     if !wanted {
         return Ok(None);
     }
@@ -2664,6 +2671,9 @@ fn take_continuation(
     rebuilt.title = req.title.clone().or(rebuilt.title);
     rebuilt.max_turns = req.max_turns.or(rebuilt.max_turns);
     rebuilt.continue_from = None;
+    // It worked in the project, or it could not be continued: there it goes on, also where
+    // a commit made since would give a new one a checkout.
+    rebuilt.isolate = Some(false);
     Ok((rebuilt, messages))
 }
 
@@ -4071,6 +4081,24 @@ allowed_tools = [\"read\"]
         )
     }
 
+    /// A project fresh from `git init` refused each subagent, and the model had to ask
+    /// again with `isolate: false`. Asked for, a checkout is still not done without.
+    #[test]
+    fn a_repository_without_commits_has_no_checkout_to_give() {
+        let root = unique_root("iso-unborn");
+        let data = unique_root("iso-unborn-data");
+        std::fs::create_dir_all(&root).unwrap();
+        let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(&root).status().unwrap();
+        assert!(init.success());
+        // The console keeps one before each turn.
+        std::fs::write(root.join("a.txt"), "a\n").unwrap();
+        let kept = crate::core::agent::git::snapshot(&root, None, "before", "t1", &[]).unwrap();
+        crate::core::agent::git::update_ref(&root, "t1", &kept).unwrap();
+        assert!(isolate(&root, &data, None, None, "sub-worker-1").unwrap().is_none());
+        let asked = isolate(&root, &data, None, Some(true), "sub-worker-2");
+        assert!(matches!(&asked, Err(SubagentError::Isolation(why)) if why.contains("no commits yet")));
+    }
+
     /// AH-107: two writing children dispatched at once each get a worktree of
     /// their own under Flint's folder, recorded for review before they start.
     #[test]
@@ -5059,6 +5087,7 @@ auto_compact_window = 9000
         let (rebuilt, messages) = take_continuation("cont-a", &ask, &args).unwrap();
         assert_eq!(rebuilt.description, "and the parser?");
         assert_eq!(rebuilt.continue_from, None);
+        assert_eq!(rebuilt.isolate, Some(false), "where it has worked so far");
         let resumed = forked_history(&messages, &rebuilt.description);
         assert_eq!(resumed.len(), 3, "{resumed:#?}");
         assert_eq!(resumed[0]["content"], "map the lexer");
