@@ -4679,6 +4679,11 @@ pub(crate) async fn compact_history(
         args.settings_root(),
         None,
     )?;
+    let own = args.settings_root().and_then(|root| crate::core::agent::project::load_agent_config(root).ok());
+    let (effort, budget) = crate::core::agent::global_config::thinking_settings();
+    let (effort, budget) = own.map_or((effort.clone(), budget), |cfg| {
+        (cfg.agent.effort.or(effort), cfg.agent.thinking_budget.or(budget))
+    });
     crate::core::agent::compaction::compact_conversation_with(
         messages,
         model_id,
@@ -4692,6 +4697,10 @@ pub(crate) async fn compact_history(
                     .as_deref(),
             ]),
             project_root: args.project_root.as_deref().map(std::path::PathBuf::from),
+            thinking: crate::core::agent::compaction::Thinking {
+                effort: Some(effort.unwrap_or_else(|| "low".into())),
+                budget,
+            },
             ..crate::core::agent::compaction::CompactOptions::from_policy(&policy, keep_recent)
         },
     )

@@ -37,6 +37,49 @@ const FALLBACK_NOTE: &str = "[Earlier conversation was omitted to fit the model'
 const SUMMARY_INPUT_CHARS: usize = 48_000;
 const MIN_SUMMARY_INPUT_CHARS: usize = 1_500;
 
+/// What a summary costs a model that thinks, on top of its own length.
+///
+/// Most servers count thinking toward the limit. Sized for the summary alone, the
+/// whole of it went on thinking; the summary was then asked for again without any
+/// limit, and the model thought for a minute and a half over a page of text.
+const THINKING_ROOM: u64 = 2_500;
+/// As many tokens of thinking as a summary is worth, where there is a limit at all.
+const SUMMARY_THINKING: u64 = 1_000;
+
+/// What the run says about thinking, for the requests a compaction makes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Thinking {
+    /// Its `reasoning_effort`.
+    pub effort: Option<String>,
+    /// Its `thinking_budget`.
+    pub budget: Option<u64>,
+}
+
+impl Thinking {
+    fn of(body: &Value) -> Self {
+        Self {
+            effort: body.get("reasoning_effort").and_then(Value::as_str).map(str::to_string),
+            budget: body.get("thinking_budget").and_then(Value::as_u64),
+        }
+    }
+
+    /// Have `request` bring back a summary of `length` tokens with little thinking.
+    /// To write down what happened takes no more, whatever the run itself is set to.
+    /// A request that names an effort already keeps it: the cache it is there for is
+    /// that of the same request.
+    fn keep_short(&self, request: &mut Value, length: u64, window: Option<u64>) {
+        let thinks = self.effort.is_some() || self.budget.is_some();
+        let room = window.map_or(THINKING_ROOM, |w| THINKING_ROOM.min(w / 8));
+        request["max_tokens"] = json!(if thinks { length + room } else { length });
+        if let (Some(effort), None) = (&self.effort, request.get("reasoning_effort")) {
+            request["reasoning_effort"] = json!(if effort == "none" { "none" } else { "low" });
+        }
+        if let Some(budget) = self.budget {
+            request["thinking_budget"] = json!(budget.min(SUMMARY_THINKING));
+        }
+    }
+}
+
 const SUMMARY_ELISION: &str = "\n\n[... middle of the dropped transcript omitted ...]\n\n";
 
 fn role(msg: &Value) -> &str {
@@ -152,6 +195,8 @@ pub(crate) struct CompactOptions {
     /// The folder the run works in, whose `git status` the summary lists
     /// under files touched. `None` lists only the write/edit record.
     pub project_root: Option<std::path::PathBuf>,
+    /// How hard the run's model thinks, so that it does not over a summary.
+    pub thinking: Thinking,
     /// The conversation was refused for its length: something has to go, however
     /// few messages it has. `keep_recent` and `retain_tokens` are where it
     /// starts then.
@@ -193,6 +238,7 @@ impl Default for CompactOptions {
             live_request: None,
             live_window: None,
             project_root: None,
+            thinking: Thinking::default(),
             refused: false,
         }
     }
@@ -217,6 +263,7 @@ impl CompactOptions {
             live_request: None,
             live_window: None,
             project_root: None,
+            thinking: Thinking::default(),
             refused: false,
         }
     }
@@ -265,6 +312,7 @@ impl CompactOptions {
                 .get(crate::core::agent::r#loop::BODY_PROJECT_ROOT)
                 .and_then(Value::as_str)
                 .map(std::path::PathBuf::from),
+            thinking: Thinking::of(body),
             refused: false,
         }
     }
@@ -366,6 +414,7 @@ pub(crate) async fn compact_conversation_with(
                     kept.len(),
                     model,
                     options.summary_max_tokens,
+                    &options.thinking,
                     options.focus.as_deref(),
                     prior.brief.is_some(),
                     options.live_window,
@@ -382,6 +431,7 @@ pub(crate) async fn compact_conversation_with(
                     model_id,
                     model,
                     options.summary_max_tokens,
+                    (&options.thinking, options.live_window),
                     options.focus.as_deref(),
                     prior.brief.as_deref(),
                     task_context.as_deref(),
@@ -835,12 +885,15 @@ fn live_prefix_request(
     live: &Value,
     kept: usize,
     max_tokens: u64,
+    thinking: &Thinking,
     focus: Option<&str>,
     has_prior: bool,
     window: Option<u64>,
 ) -> Option<Value> {
     let instruction = live_prefix_instruction(kept, focus, has_prior);
-    let mut request = live.clone();
+    let mut request = live.as_object().map(|_| live.clone())?;
+    thinking.keep_short(&mut request, max_tokens, window);
+    let max_tokens = request["max_tokens"].as_u64()?;
     let map = request.as_object_mut()?;
     let tools_tokens = map
         .get("tools")
@@ -859,7 +912,6 @@ fn live_prefix_request(
     if map.contains_key("tools") {
         map.insert("tool_choice".to_string(), json!("none"));
     }
-    map.insert("max_tokens".to_string(), json!(max_tokens));
     Some(request)
 }
 
@@ -885,7 +937,8 @@ fn has_thought(completion: &Value) -> bool {
 /// The same request without its length limit, when thinking took so much of
 /// that that the answer is missing or half written: most servers count thinking
 /// toward the limit, and one sized for the answer leaves a reasoning model no
-/// room to write it.
+/// room to write it. Nothing stops its thinking then but a low effort, which a
+/// server that does not know the setting is not sent twice (see `refusals`).
 pub(crate) fn with_room_to_answer(request: &Value, completion: &Value) -> Option<Value> {
     if completion.pointer("/choices/0/finish_reason").and_then(Value::as_str) != Some("length") {
         return None;
@@ -897,7 +950,9 @@ pub(crate) fn with_room_to_answer(request: &Value, completion: &Value) -> Option
         }
     }
     let mut request = request.clone();
-    request.as_object_mut()?.remove("max_tokens")?;
+    let map = request.as_object_mut()?;
+    map.remove("max_tokens")?;
+    map.entry("reasoning_effort").or_insert(json!("low"));
     Some(request)
 }
 
@@ -963,11 +1018,12 @@ async fn summarize_on_live_prefix(
     kept: usize,
     model: &dyn ModelInvoker,
     max_tokens: u64,
+    thinking: &Thinking,
     focus: Option<&str>,
     has_prior: bool,
     window: Option<u64>,
 ) -> Option<String> {
-    let request = live_prefix_request(live, kept, max_tokens, focus, has_prior, window)?;
+    let request = live_prefix_request(live, kept, max_tokens, thinking, focus, has_prior, window)?;
     let (sink, _rx) = mpsc::unbounded_channel();
     let completion = model.invoke(&request, &sink).await.ok()?;
     let summary = extract_choice_message(&completion)?
@@ -992,6 +1048,7 @@ async fn summarize(
     model_id: &str,
     model: &dyn ModelInvoker,
     max_tokens: u64,
+    (thinking, window): (&Thinking, Option<u64>),
     focus: Option<&str>,
     prior: Option<&str>,
     task: Option<&str>,
@@ -1020,6 +1077,7 @@ Focus guidance for this summary (it narrows what to keep detail on; it does not 
             summary_model.unwrap_or(model_id),
             model,
             max_tokens,
+            (thinking, window),
             &system_prompt,
             prior,
             task,
@@ -1060,14 +1118,14 @@ Focus guidance for this summary (it narrows what to keep detail on; it does not 
     // The configured summary model first; the run's own if that one fails.
     let mut active_model = summary_model.unwrap_or(model_id);
     loop {
-        let request = json!({
+        let mut request = json!({
             "model": active_model,
             "messages": [
                 { "role": "system", "content": system_prompt },
                 { "role": "user", "content": clamp_middle(&full_transcript, excerpt_chars) },
             ],
-            "max_tokens": max_tokens,
         });
+        thinking.keep_short(&mut request, max_tokens, window);
         match ask_for_summary(model, &request).await {
             Ok(summary) => {
                 if let Some(summary) = summary {
@@ -1156,6 +1214,7 @@ async fn summarize_in_chunks(
     model_id: &str,
     model: &dyn ModelInvoker,
     max_tokens: u64,
+    (thinking, window): (&Thinking, Option<u64>),
     system_prompt: &str,
     prior: Option<&str>,
     task: Option<&str>,
@@ -1182,14 +1241,14 @@ async fn summarize_in_chunks(
             index + 1,
             chunks.len()
         ));
-        let request = json!({
+        let mut request = json!({
             "model": model_id,
             "messages": [
                 { "role": "system", "content": system_prompt },
                 { "role": "user", "content": user },
             ],
-            "max_tokens": max_tokens,
         });
+        thinking.keep_short(&mut request, max_tokens, window);
         let answer = match ask_for_summary(model, &request).await {
             Ok(summary) => summary,
             Err(e) => {
@@ -1282,6 +1341,36 @@ mod tests {
         }
     }
 
+    /// With what the run says about thinking, one request is enough: there is room for
+    /// it beside the summary, and little of it.
+    #[tokio::test]
+    async fn a_summary_leaves_room_for_little_thinking() {
+        let body = |effort: &str| json!({ "reasoning_effort": effort, "thinking_budget": 8000 });
+        for messages in [convo(20), long_convo(40)] {
+            for (effort, asked) in [("high", "low"), ("none", "none")] {
+                let model = StubModel {
+                    summary: "S".repeat(200),
+                    calls: StdMutex::new(0),
+                    requests: tokio::sync::Mutex::new(Vec::new()),
+                };
+                let options = CompactOptions { summary_max_tokens: 300, ..CompactOptions::from_body(&body(effort)) };
+                compact_conversation_with(&messages, "m", &model, &options).await.unwrap();
+                for sent in model.requests.lock().await.iter() {
+                    let set = (&sent["max_tokens"], &sent["reasoning_effort"], &sent["thinking_budget"]);
+                    assert_eq!(set, (&json!(2800), &json!(asked), &json!(1000)));
+                }
+            }
+        }
+        // A model with a window of its own size keeps most of it, and a run that says
+        // nothing about thinking is asked for the summary alone.
+        let mut small = json!({});
+        Thinking::of(&body("low")).keep_short(&mut small, 300, Some(8_000));
+        assert_eq!(small["max_tokens"], 1300);
+        let mut plain = json!({});
+        Thinking::default().keep_short(&mut plain, 300, None);
+        assert_eq!(plain, json!({ "max_tokens": 300 }));
+    }
+
     #[test]
     fn the_text_of_a_completion_is_what_it_answered() {
         for (content, want) in [
@@ -1305,8 +1394,10 @@ mod tests {
         };
         for spent in [json!(null), json!("<think>Well, first")] {
             let again = with_room_to_answer(&request, &ended("length", spent));
-            assert_eq!(again, Some(json!({ "model": "m" })));
+            assert_eq!(again, Some(json!({ "model": "m", "reasoning_effort": "low" })));
         }
+        let set = with_room_to_answer(&json!({ "max_tokens": 9, "reasoning_effort": "none" }), &ended("length", json!(null)));
+        assert_eq!(set, Some(json!({ "reasoning_effort": "none" })));
         // An answer that ran long is still an answer, and an empty one that was
         // not cut has nothing to add.
         assert_eq!(with_room_to_answer(&request, &ended("length", json!("half an ans"))), None);
