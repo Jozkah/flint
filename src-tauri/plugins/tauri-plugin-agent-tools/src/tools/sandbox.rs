@@ -434,9 +434,64 @@ fn command_tokens_any(command: &str, names: fn(&str) -> bool) -> bool {
 
 /// [`names_git_internals`] for each token of a shell command, including the
 /// text with quotes and backslash escapes removed (`.g''it`, `.g\it`). A bare
-/// `git` word or a `repo.git` URL is not a `.git` path.
+/// `git` word or a `repo.git` URL is not a `.git` path. Nor is one that is named to be
+/// left out.
 pub fn command_names_git_internals(command: &str) -> bool {
-    command_tokens_any(command, names_git_internals)
+    command_tokens_any(command, names_git_internals) && command_tokens_any(&without_git_left_out(command), names_git_internals)
+}
+
+/// The command without the options by which `find`, `grep` and the like leave a `.git`
+/// alone: `find . -name '*.sh' -not -path './.git/*' -print0 | xargs -0 -n1 bash -n` was
+/// refused as a change to it. Only what really leaves it alone in that program, and only
+/// in a command that starts with it.
+fn without_git_left_out(command: &str) -> String {
+    use regex::Regex;
+    static OPTIONS: std::sync::OnceLock<[Regex; 6]> = std::sync::OnceLock::new();
+    let options = OPTIONS.get_or_init(|| {
+        let quoted = |text: &str| format!(r#"(?:"{text}"|'{text}')"#);
+        let all_in_it = format!(r"(?:{}|\./\.git/\\\*)", quoted(r"(?:\./|\*/)\.git/\*"));
+        let itself = format!(r"(?:{}|(?:\./)?\.git)", quoted(r"(?:\./|\*/)?\.git"));
+        [
+            format!(r"\s(?:-not|\\?!)\s+-(?:path|wholename)\s+{all_in_it}"),
+            format!(r"\s(?:-not|\\?!)\s+-name\s+{itself}"),
+            format!(r"\s-(?:path|wholename|name)\s+{itself}\s+-prune\s+-o"),
+            // For `grep`, `--exclude` is about files, and the folder goes by its name.
+            format!(r"\s--exclude-dir[=\s](?:{}|\.git)", quoted(r"\.git")),
+            format!(r"\s--exclude[=\s](?:{}|(?:\./)?\.git(?:/\*?)?)", quoted(r"(?:\./)?\.git(?:/\*?)?")),
+            // To `rsync` a `./` is no beginning of a name.
+            format!(r"\s--exclude[=\s](?:{}|/?\.git/?)", quoted(r"/?\.git(?:/\*?)?")),
+        ]
+        .map(|option| Regex::new(&format!(r"{option}([\s;|&]|$)")).expect("a fixed pattern"))
+    });
+    let [all_in_it, its_name, pruned, grep, tar, rsync] = options;
+    // Once more: two in a row share the blank between them.
+    let without = |option: &Regex, text: &str| {
+        let once = option.replace_all(text, " $1");
+        option.replace_all(&once, " $1").into_owned()
+    };
+    let find = |segment: &str| {
+        let mut left = without(all_in_it, segment);
+        // By itself this leaves out the folder's name, and not what is in it.
+        if left != segment || segment.contains(" -maxdepth 1 ") {
+            left = without(its_name, &left);
+        }
+        // Without an action of its own, `find` prints what it has pruned as well, and
+        // where it starts at the bottom (`-delete`, `-depth`) it prunes nothing.
+        let acts = [" -print", " -exec"].iter().any(|action| left.rsplit(" -prune").next().is_some_and(|rest| rest.contains(action)));
+        if acts && !left.contains(" -delete") && !left.contains(" -depth") {
+            left = without(pruned, &left);
+        }
+        left
+    };
+    let strip = |segment: &str| match segment.split_whitespace().next() {
+        // In brackets, what is pruned can still be handed on.
+        Some("find") if !segment.contains('(') => find(segment),
+        Some("grep" | "egrep" | "fgrep") => without(grep, segment),
+        Some("tar" | "du") => without(tar, segment),
+        Some("rsync") if !segment.contains("--delete-excluded") => without(rsync, segment),
+        _ => segment.to_string(),
+    };
+    command.split_inclusive([';', '|', '&', '\n']).map(strip).collect()
 }
 
 /// File and folder names that run code the next time someone opens the
