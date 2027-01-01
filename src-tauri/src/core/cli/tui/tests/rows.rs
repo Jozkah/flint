@@ -6260,6 +6260,59 @@ fn moving_to_a_larger_window_does_not_compact() {
     assert_eq!(app.compact_request, None);
 }
 
+/// What is said so far is not summed up for a model whose window is a guess
+/// until its server was asked.
+#[test]
+fn a_model_with_a_guessed_window_is_asked_about_before_compacting() {
+    use crate::core::cli::model_capabilities::ContextWindowSource;
+    crate::core::agent::global_config::with_temp_home(|_| {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _inside = runtime.enter();
+        let asked = |model: &str, switch: bool, listed: Option<u64>, status: Status| {
+            let session = crate::core::cli::session::prepare_agent_session(
+                dir.path().to_str().unwrap(),
+                None,
+                Default::default(),
+                Default::default(),
+                None,
+            )
+            .unwrap();
+            let mut app = test_app();
+            app.args = Some(std::sync::Arc::new(session.args));
+            app.tokens = 300_000;
+            for i in 0..6 {
+                std::sync::Arc::make_mut(&mut app.history)
+                    .push(serde_json::json!({ "role": "user", "content": format!("msg{i}") }));
+            }
+            if switch {
+                app.set_model(model.to_string());
+            } else {
+                app.adopt_model(model.to_string());
+            }
+            assert_eq!(app.compact_request, None, "{model}: not by a guess");
+            app.status = status;
+            while !app.window_task.as_ref().unwrap().is_finished() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            if let Some(tokens) = listed {
+                crate::core::agent::learned_window::record(model, tokens);
+            }
+            app.take_window_answer();
+            app
+        };
+        let fits = asked("asked-model-that-fits", true, Some(1_048_576), Status::Idle);
+        assert_eq!((fits.context_window, fits.context_window_source), (1_048_576, ContextWindowSource::Server));
+        assert_eq!(fits.compact_request, None);
+        let unlisted = asked("asked-model-unlisted", true, None, Status::Idle);
+        assert_eq!(unlisted.compact_request, Some(CompactKind::Auto));
+        // A run that was started meanwhile sums up by itself, and a conversation
+        // that was only opened stays as it is on the disk.
+        assert_eq!(asked("asked-model-in-a-run", true, Some(32_768), Status::Running).compact_request, None);
+        assert_eq!(asked("asked-model-on-resume", false, Some(32_768), Status::Idle).compact_request, None);
+    });
+}
+
 #[test]
 fn set_model_notes_the_context_source() {
     let mut app = test_app();

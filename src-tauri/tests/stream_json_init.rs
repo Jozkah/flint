@@ -54,7 +54,13 @@ fn stub_provider_recording(
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
-            sink.lock().unwrap().push(read_request(&mut stream));
+            let request = read_request(&mut stream);
+            // `GET /models`, which this server does not have.
+            if request.is_empty() {
+                let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+                continue;
+            }
+            sink.lock().unwrap().push(request);
             let response = format!(
                 "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()

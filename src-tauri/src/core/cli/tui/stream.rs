@@ -330,6 +330,9 @@ pub(super) fn spawn_run(args: &Arc<OrchestrationArgs>, body: serde_json::Value) 
     let (steering_tx, steering) = mpsc::unbounded_channel();
     let args = Arc::clone(args);
     let handle = tokio::spawn(async move {
+        // For a model picked since the start; at once for one asked about before.
+        let model = body.get("model").and_then(|m| m.as_str()).unwrap_or_default();
+        crate::core::cli::listed_window::learn(model, args.provider_configs.clone()).await;
         let _ = run_orchestration_steered(&tx, &body, &args, Some(&steering_tx)).await;
     });
     CurrentRun {

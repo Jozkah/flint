@@ -59,6 +59,11 @@ fn stub_provider(replies: &'static [&'static str]) -> (String, Arc<std::sync::Mu
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
             let body = read_request(&mut stream);
+            // `GET /models`, which this server does not have.
+            if body.is_empty() {
+                let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+                continue;
+            }
             sink.lock().expect("request log").push(body);
             let i = nth.fetch_add(1, Ordering::SeqCst);
             let reply = replies[i.min(replies.len() - 1)];
