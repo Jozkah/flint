@@ -272,6 +272,14 @@ impl OrchestrationArgs {
     pub(crate) fn settings_root(&self) -> Option<&std::path::Path> {
         self.settings_from.as_deref().or(self.project_root.as_deref())
     }
+
+    /// Whether `bash` is confined in this run: by its `--sandbox` flag, its
+    /// profile or the settings of its project.
+    #[cfg(feature = "cli")]
+    pub(crate) fn confines_bash(&self) -> bool {
+        self.settings_root()
+            .is_some_and(|root| resolve_run_settings(root, self.sandbox, self.profile.as_deref()).sandbox)
+    }
 }
 
 #[allow(clippy::double_must_use)]
@@ -1376,16 +1384,6 @@ pub fn effective_sandbox(project_root: &std::path::Path) -> bool {
         None,
         crate::core::agent::project::run_settings(project_root).sandbox,
     )
-}
-
-/// Whether `bash` is confined in a run with this `--sandbox` flag and profile.
-#[cfg(feature = "cli")]
-pub(crate) fn sandbox_of_run(
-    project_root: Option<&std::path::Path>,
-    flag: Option<bool>,
-    profile: Option<&str>,
-) -> bool {
-    project_root.is_some_and(|root| resolve_run_settings(root, flag, profile).sandbox)
 }
 
 /// agent.toml resolved for one run: the skill whitelist, plus the network

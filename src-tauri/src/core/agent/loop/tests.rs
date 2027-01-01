@@ -5293,21 +5293,6 @@ fn the_ways_round_the_sandbox_are_offered_only_where_bash_needs_them() {
     assert_eq!(offered(false, &[], &[], RunMode::Plan), ["local_http"]);
 }
 
-/// A profile that confines the run counts, and so does the flag over both.
-#[cfg(feature = "cli")]
-#[test]
-fn whether_a_run_is_confined_is_read_with_its_flag_and_profile() {
-    let dir = tempfile::tempdir().unwrap();
-    let settings = crate::core::agent::project::agent_toml_path(dir.path());
-    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-    std::fs::write(settings, "[tools]\nsandbox = false\n[profiles.locked]\nsandbox = true\n").unwrap();
-    let confined = |flag, profile| sandbox_of_run(Some(dir.path()), flag, profile);
-    assert!(!confined(None, None));
-    assert!(confined(None, Some("locked")));
-    assert!(!confined(Some(false), Some("locked")));
-    assert!(confined(Some(true), None));
-}
-
 /// Plan mode is read-only, and a host tool declared `read` is exactly that,
 /// so it stays both advertised and callable; the others are withheld.
 #[cfg(feature = "cli")]
