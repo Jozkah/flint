@@ -29,6 +29,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::commands::resolve_jan_data_folder;
 use crate::core::app::constants::CONFIGURATION_FILE_NAME;
+use crate::core::atomic_io;
 
 /// How long to wait after the last mutation before flushing to disk. Bursts of
 /// writes within this window coalesce into one rewrite.
@@ -381,21 +382,17 @@ pub fn take_settings_recovery_notice() -> Option<SettingsRecovery> {
 /// Write the map through a temp file and rename. Returns the new file's stamp,
 /// taken from the temp file before the rename so a writer that replaces the
 /// file right after cannot be mistaken for this write.
+///
+/// The temp file is on the disk before the rename. Without that a computer that
+/// crashed came back with a settings file of the right size and nothing but
+/// zeros in it, and with it went every provider and every Cowork session.
 fn write_map_atomic(path: &PathBuf, map: &BTreeMap<String, String>) -> Result<Option<Stamp>, String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let serialized = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
-    // A name per write: the flush thread and the exit flush may both write.
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = path.with_extension(format!("json.{}-{seq}.tmp", std::process::id()));
-    fs::write(&tmp, serialized).map_err(|e| e.to_string())?;
-    let stamp = fs::metadata(&tmp)
-        .ok()
-        .and_then(|m| Some((m.len(), m.modified().ok()?)));
-    fs::rename(&tmp, path).map_err(|e| e.to_string())?;
-    Ok(stamp)
+    let written = atomic_io::write_atomic_durable_stamped(path, serialized.as_bytes())?;
+    Ok(written.and_then(|m| Some((m.len(), m.modified().ok()?))))
 }
 
 fn store() -> &'static Store {
