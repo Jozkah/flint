@@ -885,7 +885,9 @@ Focus guidance for this summary (it narrows what to keep detail on; it does not 
 }
 
 /// The summary request built on `live`: the same model, system prompt, tools and
-/// messages, byte for byte, with the instruction as one more user turn. Where the
+/// messages, byte for byte, with the instruction as one more user turn. Only that
+/// says to call no tool: with `tool_choice` changed to say so, a server reads the
+/// whole conversation again, as it does when the tools are gone. Where the
 /// whole of it would not fit `window`, without the last `kept`, which the summary
 /// leaves out anyway. `None` when that does not fit either (or no window is known),
 /// which is when the standalone summary has to be used instead: that reads a long
@@ -928,9 +930,6 @@ fn live_prefix_request(
     };
     messages.push(user);
     map.insert("max_tokens".to_string(), json!(answer));
-    if map.contains_key("tools") {
-        map.insert("tool_choice".to_string(), json!("none"));
-    }
     Some(request)
 }
 
@@ -1030,8 +1029,9 @@ async fn ask_for_summary(
     Ok(text_written(&completion))
 }
 
-/// Ask for the summary over the live conversation's own prefix. One attempt:
-/// an error, an empty or very short answer all return `None`.
+/// Ask for the summary over the live conversation's own prefix. One attempt, and
+/// one more that rules tools out if the model called one: an error, an empty or very
+/// short answer all return `None`.
 async fn summarize_on_live_prefix(
     live: &Value,
     kept: usize,
@@ -1042,9 +1042,14 @@ async fn summarize_on_live_prefix(
     has_prior: bool,
     window: Option<u64>,
 ) -> Option<String> {
-    let request = live_prefix_request(live, kept, max_tokens, thinking, focus, has_prior, window)?;
+    let mut request = live_prefix_request(live, kept, max_tokens, thinking, focus, has_prior, window)?;
     let (sink, _rx) = mpsc::unbounded_channel();
-    let completion = model.invoke(&request, &sink).await.ok()?;
+    let mut completion = model.invoke(&request, &sink).await.ok()?;
+    let called = |message: &Value| message["tool_calls"].as_array().is_some_and(|calls| !calls.is_empty());
+    if extract_choice_message(&completion).is_some_and(called) {
+        request["tool_choice"] = json!("none");
+        completion = model.invoke(&request, &sink).await.ok()?;
+    }
     let summary = extract_choice_message(&completion)?
         .get("content")?
         .as_str()?
@@ -2492,11 +2497,40 @@ mod tests {
         assert_eq!(summary["tools"].to_string(), live_req["tools"].to_string());
         assert_eq!(summary["model"], live_req["model"]);
         assert_eq!(summary["temperature"], live_req["temperature"]);
-        assert_eq!(summary["tool_choice"], "none");
+        assert_eq!(summary["tool_choice"], live_req["tool_choice"], "or the server reads it all again");
         let msgs = summary["messages"].as_array().unwrap();
         assert_eq!(msgs.len(), n + 1, "one more turn, the instruction");
         assert_eq!(msgs[n]["role"], "user");
         assert!(msgs[n]["content"].as_str().unwrap().contains("Next step"));
+    }
+
+    /// Asked not to, a model may still call one.
+    #[tokio::test]
+    async fn a_model_that_calls_a_tool_is_asked_again_without_any() {
+        struct Caller(StdMutex<Vec<Value>>);
+        #[async_trait]
+        impl ModelInvoker for Caller {
+            async fn invoke(
+                &self,
+                request: &Value,
+                _events: &mpsc::UnboundedSender<crate::core::agent::events::StreamEvent>,
+            ) -> Result<Value, HarnessError> {
+                self.0.lock().unwrap().push(request.clone());
+                let call = json!([{ "id": "c", "type": "function", "function": { "name": "read", "arguments": "{}" } }]);
+                let message = match request["tool_choice"] == "none" {
+                    true => json!({ "content": LONG_SUMMARY }),
+                    false => json!({ "content": "", "tool_calls": call }),
+                };
+                Ok(json!({ "choices": [{ "message": message }] }))
+            }
+        }
+        let live = live_convo();
+        let model = Caller(StdMutex::default());
+        let out = compact_conversation_with(&live, "m", &model, &live_options(&live)).await.unwrap();
+        assert!(content_text(&out[1]).contains(LONG_SUMMARY));
+        let asked = model.0.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert_eq!((&asked[0]["tool_choice"], &asked[0]["messages"]), (&json!("auto"), &asked[1]["messages"]));
     }
 
     #[tokio::test]

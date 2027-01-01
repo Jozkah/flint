@@ -110,7 +110,9 @@ impl ModelInvoker for Writer {
             }));
         }
         let usage = |wrote: u64| json!({ "prompt_tokens": size, "completion_tokens": wrote, "total_tokens": size + wrote });
-        let summary = request["tool_choice"] == "none" || request["tools"].as_array().is_none_or(Vec::is_empty);
+        let asked = request["messages"].as_array().and_then(|m| m.last()).and_then(|m| m["content"].as_str());
+        let summary = asked.is_some_and(|text| text.starts_with("[Compaction request"))
+            || request["tools"].as_array().is_none_or(Vec::is_empty);
         if summary {
             seen.summed_up += 1;
             let text = format!("SUMMARY {}", "of what was written so far. ".repeat(12));
