@@ -5252,6 +5252,61 @@ async fn read_host_tools_run_concurrently_without_a_prompt() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `host_build` and `local_http` do for a confined `bash` what it cannot, and ask
+/// each time. Beside a `bash` that is not confined they only add the question.
+#[cfg(feature = "cli")]
+#[test]
+fn the_ways_round_the_sandbox_are_offered_only_where_bash_needs_them() {
+    use crate::core::agent::plan::RunMode;
+    let dir = tempfile::tempdir().unwrap();
+    let offered = |sandbox: bool, denied: &[&str], allowed: &[&str], mode: RunMode| {
+        let permissions = denied.iter().fold(ToolPermissions::allow_all(), |rules, tool| rules.with_denied(tool));
+        let allowed: std::collections::HashSet<String> = allowed.iter().map(|tool| tool.to_string()).collect();
+        let mut tools = Vec::new();
+        advertise_local_tools(
+            &mut tools,
+            (!allowed.is_empty()).then_some(&allowed),
+            &permissions,
+            &tauri_plugin_agent_tools::subject::Subject::MainAgent,
+            Some(dir.path()),
+            mode,
+            false,
+            1,
+            false,
+            false,
+            false,
+            false,
+            sandbox,
+            &crate::core::agent::host_tools::HostToolSet::new(),
+        );
+        ["bash", "host_build", "local_http"]
+            .into_iter()
+            .filter(|name| tools.iter().any(|t| t["function"]["name"].as_str() == Some(name)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(offered(true, &[], &[], RunMode::Normal), ["bash", "host_build", "local_http"]);
+    assert_eq!(offered(false, &[], &[], RunMode::Normal), ["bash"]);
+    // Without `bash` they are the only way.
+    assert_eq!(offered(false, &["bash"], &[], RunMode::Normal), ["host_build", "local_http"]);
+    assert_eq!(offered(false, &[], &["read", "host_build"], RunMode::Normal), ["host_build"]);
+    assert_eq!(offered(false, &[], &[], RunMode::Plan), ["local_http"]);
+}
+
+/// A profile that confines the run counts, and so does the flag over both.
+#[cfg(feature = "cli")]
+#[test]
+fn whether_a_run_is_confined_is_read_with_its_flag_and_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = crate::core::agent::project::agent_toml_path(dir.path());
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(settings, "[tools]\nsandbox = false\n[profiles.locked]\nsandbox = true\n").unwrap();
+    let confined = |flag, profile| sandbox_of_run(Some(dir.path()), flag, profile);
+    assert!(!confined(None, None));
+    assert!(confined(None, Some("locked")));
+    assert!(!confined(Some(false), Some("locked")));
+    assert!(confined(Some(true), None));
+}
+
 /// Plan mode is read-only, and a host tool declared `read` is exactly that,
 /// so it stays both advertised and callable; the others are withheld.
 #[cfg(feature = "cli")]
