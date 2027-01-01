@@ -1791,6 +1791,44 @@ mod tests {
         ] {
             assert_ne!(decide("bash", json!({ "command": command })), git, "{command}");
         }
+        // Nor does it matter what else a line does that only leaves `.git` alone.
+        for command in [
+            "grep -rl x . --exclude-dir=.git | xargs sed -i s/x/y/",
+            "find . -type f -name '*.sh' -not -path './.git/*' -print0 | xargs -0 -n1 bash -n",
+            "find . -path './.git' -prune -o -type f -print | head; mount | head",
+            "cd sub && find . \\! -path \"*/.git/*\" ! -name .git -type f | xargs wc -l > count.txt",
+            "find . -type f -not -path './.git/*'; python3 x.py",
+            "find . -maxdepth 1 ! -name .git -exec cp -r {} ../copy \\;",
+            "tar czf ../a.tgz --exclude=.git --exclude='./.git' . && python3 up.py",
+            "rsync -a --exclude .git src/ out/",
+            "rsync -a --exclude='.git/' src/ out/",
+        ] {
+            assert_ne!(decide("bash", json!({ "command": command })), git, "{command}");
+        }
+        for command in [
+            // Pruned, and then changed after all: nothing says "or".
+            "find . -path ./.git -prune -exec cp evil {}/hooks/pre-commit ;",
+            "find . \\( -path ./.git -prune -o -true \\) -exec cp evil {}/hooks/pre-commit \\;",
+            "find .git -not -path './.git/*' -delete",
+            "find . -not -path './.git/hooks/*' -name config -delete",
+            "find . -not -path './.git/*' | xargs cp evil .git/hooks/pre-commit",
+            // No option of these, so it is the file they are given.
+            "cp evil ! -name .git",
+            "tee --exclude=.git .git/config",
+            "mv x --exclude-dir=.git",
+            "find . ! -path './.git/*' > .git/config",
+            // It does not leave the folder alone, whatever it looks like.
+            "grep -rl old . --exclude=.git | xargs sed -i s/old/new/",
+            "grep -rl old . --exclude-dir=./.git | xargs sed -i s/old/new/",
+            "find . -path ./.git -prune -o -name '*.tmp' | xargs rm -rf",
+            "find . -type f ! -name .git -delete",
+            "find . -not -path ./.git -type f | xargs rm",
+            "find . -path ./.git -prune -o -name '*.tmp' -print -delete",
+            "rsync -a --delete-excluded --exclude .git src/ out/",
+            "rsync -a --exclude ./.git src/ out/",
+        ] {
+            assert_eq!(decide("bash", json!({ "command": command })), git, "{command}");
+        }
         // PowerShell ends the string at the first `\"` and runs what follows.
         #[cfg(not(unix))]
         assert_eq!(
@@ -1799,7 +1837,6 @@ mod tests {
         );
         assert_eq!(decide("bash", json!({ "command": "grep x .git/config", "session": "s" })), git);
         for command in [
-            "grep -rl x . --exclude-dir=.git | xargs sed -i s/x/y/",
             "find .git -type f | xargs rm",
             "echo .git/config | xargs tee",
             "cat a | tee .git/hooks/pre-commit",
