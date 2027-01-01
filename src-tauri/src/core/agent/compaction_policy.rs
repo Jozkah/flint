@@ -485,6 +485,12 @@ fn newest_step(messages: &[Value]) -> usize {
     messages.iter().rposition(|m| role(m) == "assistant").filter(calls).unwrap_or(messages.len())
 }
 
+/// What that step comes to, its results included; nothing when the conversation does
+/// not end in one.
+pub fn newest_step_tokens(messages: &[Value]) -> u64 {
+    estimate_tokens(&messages[newest_step(messages)..])
+}
+
 /// How many results that step has come back with. The model has not read them yet.
 pub fn results_of_newest_step(messages: &[Value]) -> usize {
     messages[newest_step(messages)..].iter().filter(|m| role(m) == "tool").count()

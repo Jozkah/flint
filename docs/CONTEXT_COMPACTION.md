@@ -67,6 +67,14 @@ compactions failed: otherwise nothing would keep a run to its window once it is
 open. `decide()` returns `Proceed` or `Blocked(reason)` with a structured, log-safe reason. No conversation
 content or secrets are logged — only counts and state.
 
+## 5. Word in time — `RESULTS_LEAVE_NOTE`
+
+When one more step like the newest would reach `compact_at`, the request ends in a
+note: the results above leave the conversation with the next ones, so what is still
+needed from them has to be written down with the next call. Without it a model read on
+without a word, and read the same files again or made up what was in them. The note is
+in that one request only, never in the record.
+
 ## Integration points (loop)
 
 The loop consults `thresholds()` + `should_compact()` at end of turn; if over,
