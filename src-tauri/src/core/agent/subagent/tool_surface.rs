@@ -113,7 +113,7 @@ Roles: {}.",
     if !saved.is_empty() {
         out.push_str(&format!(" Saved: {}.", saved.join(", ")));
     }
-    out.push_str(" For a one-off, give a descriptive subagent_name and a system_prompt.");
+    out.push_str(" For a one-off, give a descriptive subagent_name.");
     out
 }
 
@@ -184,9 +184,9 @@ pub fn subagent_tool_schemas(
                     "type": "object",
                     "properties": {
                         "title": { "type": "string", "description": "A short name for this errand, 3-6 words, shown on its row (for example 'Map the lexer')." },
-                        "subagent_name": { "type": "string", "description": "Name of a saved subagent to run. For a one-off (no saved definition), pick a short descriptive name here AND pass system_prompt in the same call -- an unrecognized name with no system_prompt fails." },
+                        "subagent_name": { "type": "string", "description": "Name of a saved subagent to run. For a one-off (no saved definition), pick a short descriptive name." },
                         "description": { "type": "string", "description": "The task for the subagent, as its sole user message. Include everything it needs; it does not see this conversation." },
-                        "system_prompt": { "type": "string", "description": "Required alongside subagent_name whenever that name isn't already saved -- defines the one-off subagent's role. Omit only when subagent_name matches a saved subagent." },
+                        "system_prompt": { "type": "string", "description": "The role of a one-off subagent, where its description does not say enough. Leave it out for a saved one." },
                         "allowed_tools": {
                             "type": "array",
                             "items": { "type": "string" },
