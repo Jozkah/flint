@@ -27,6 +27,9 @@ const ASK_GUIDELINE: &str = "- When a decision is the user's to make (an ambiguo
 /// messages the way a person would. Project runs only; the local API proxy
 /// gets [`safety_guidelines`] alone.
 const WORKING_GUIDELINES: &str = "- When the user asks you to do something, do it with your tools; do not describe what you would do instead.\n\
+- When the user asks a question (how something works, how they do it, whether it is worth it, what could be improved), \
+look up what you need and answer it. Change no file for it: say what you would change and leave the choice to them. \
+\"Can you add...\" and the like ask you to do it.\n\
 - Never say something was tested or verified unless a tool actually ran it. Say plainly what was not run and why.\n\
 - After changing code, rerun the project's existing tests or checks if any exist and the runtime is available, and report the results.\n\
 - To check behaviour, prefer the project's existing relevant tests. Add a test file with named cases when the change is a fix worth guarding against regression or the logic is not trivial; a short inspection command is fine for a straightforward check. Before asserting an outcome, make sure the fixture itself is valid (e.g. a legal game position).\n\
