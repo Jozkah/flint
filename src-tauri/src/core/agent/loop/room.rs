@@ -12,7 +12,7 @@ use super::{
     tool_tokens, ErrorKind, HarnessError, Usage, BODY_CHILD_COMPACT_WINDOW, BODY_COMPACT_AT,
     BODY_EFFECTIVE_WINDOW, BODY_POLICY, BODY_WINDOW,
 };
-use crate::core::agent::compaction::{is_compaction_summary, CompactOptions};
+use crate::core::agent::compaction::{in_place_tokens, is_compaction_summary, CompactOptions};
 use crate::core::agent::compaction_policy::{
     calibrated_tokens, estimate_message_tokens, estimate_tokens, Thresholds, UsageAnchor,
 };
@@ -233,6 +233,7 @@ impl Room {
         // Its answer is counted in, so the part a request may take is not the
         // measure: what that keeps free is for the answer.
         options.live_window = self.window.or(self.effective);
+        options.in_place_tokens = self.policy.as_ref().zip(options.live_window).map(|(policy, window)| in_place_tokens(policy, window));
         let share = self.effective.map(|e| e / crate::core::agent::compaction::RETAIN_SHARE_DIVISOR);
         let most = self
             .thresholds(fixed)
