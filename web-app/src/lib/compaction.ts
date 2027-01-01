@@ -690,6 +690,66 @@ ${text.slice(head - keep)}`
 /** What a shortened result keeps at least, so it still says something. */
 const MIN_CLIPPED_CHARS = 200
 
+/** How many steps a conversation has gone on for since it was last summed up. */
+export function stepsSinceSummary(messages: UIMessage[]): number {
+  const last = messages.map(isSummaryMessage).lastIndexOf(true)
+  const steps = messages.slice(last + 1).filter((message) => message.parts.some(isToolPart))
+  return last < 0 ? Infinity : steps.length
+}
+
+/** What is left of an old result: enough to see what it was. */
+const OLD_RESULT_CHARS = 600
+
+/**
+ * Old tool results cut down to their head and tail, the oldest first and no more of
+ * them than it takes to be rid of `tokens`. What the newest step came back with
+ * stays whole.
+ *
+ * The model has worked with the others, and can make a call again. This costs
+ * nothing, where a summary costs a request and forgets which calls there were.
+ * `beside` is what the conversation comes to then without that step.
+ * Pure; unchanged messages are returned as the same objects.
+ */
+export function shortenOldResults(
+  messages: UIMessage[],
+  tokens: number
+): { messages: UIMessage[]; beside: number } {
+  const newest = messages.map((message) => message.parts.some(isToolPart)).lastIndexOf(true)
+  let freed = 0
+  const out = messages.map((message, at) => {
+    if (at >= newest || freed >= tokens) return message
+    const shorter = clipResultsTo([message], OLD_RESULT_CHARS).messages[0]
+    if (shorter !== message) freed += estimateMessageTokens(message) - estimateMessageTokens(shorter)
+    return shorter
+  })
+  const beside = estimateHistoryTokens(out.filter((_, at) => at !== newest))
+  return { messages: freed > 0 ? out : messages, beside }
+}
+
+/** Every result longer than `chars` cut down to that. */
+function clipResultsTo(
+  messages: UIMessage[],
+  chars: number
+): { messages: UIMessage[]; clippedCount: number } {
+  let clippedCount = 0
+  const out = messages.map((message) => {
+    const parts = message.parts.map((part) => {
+      if (resultChars(part) <= chars) return part
+      clippedCount++
+      const text = clipMiddle(outputTextWithoutImages(resultOf(part)), chars)
+      const failed = (part as ClippablePart).state === 'output-error'
+      return { ...part, [failed ? 'errorText' : 'output']: text } as typeof part
+    })
+    return parts.some((part, at) => part !== message.parts[at]) ? { ...message, parts } : message
+  })
+  return clippedCount > 0 ? { messages: out, clippedCount } : { messages, clippedCount }
+}
+
+const resultChars = (part: ClippablePart): number => {
+  const result = resultOf(part)
+  return result === undefined ? 0 : outputEstimateChars(result)
+}
+
 /**
  * Shorten the tool results of `messages` until they estimate at no more than
  * `maxTokens`. For the one case summarizing cannot help: the results of a
@@ -706,28 +766,10 @@ export function clipToolResultsToFit(
   const whole = { messages, clippedCount: 0 }
   if (estimateHistoryTokens(messages) <= maxTokens) return whole
 
-  const sizeOf = (part: ClippablePart) => {
-    const result = resultOf(part)
-    return result === undefined ? 0 : outputEstimateChars(result)
-  }
-  /** Every result longer than `chars` cut down to that. */
-  const clipTo = (chars: number) => {
-    let clippedCount = 0
-    const out = messages.map((message) => {
-      const parts = message.parts.map((part) => {
-        if (sizeOf(part) <= chars) return part
-        clippedCount++
-        const text = clipMiddle(outputTextWithoutImages(resultOf(part)), chars)
-        const failed = (part as ClippablePart).state === 'output-error'
-        return { ...part, [failed ? 'errorText' : 'output']: text } as typeof part
-      })
-      return parts.some((part, at) => part !== message.parts[at]) ? { ...message, parts } : message
-    })
-    return clippedCount > 0 ? { messages: out, clippedCount } : whole
-  }
+  const clipTo = (chars: number) => clipResultsTo(messages, chars)
 
   let least = MIN_CLIPPED_CHARS
-  let most = Math.max(...messages.flatMap((message) => message.parts.map(sizeOf)), least)
+  let most = Math.max(...messages.flatMap((message) => message.parts.map(resultChars)), least)
   while (most - least > 10) {
     const middle = Math.floor((least + most) / 2)
     if (estimateHistoryTokens(clipTo(middle).messages) <= maxTokens) least = middle

@@ -10,6 +10,8 @@ import {
   DEFAULT_KEEP_RECENT,
   TRIM_HEADROOM_SHARE,
   leastToSumUp,
+  shortenOldResults,
+  stepsSinceSummary,
   type CompactionPlan,
 } from '@/lib/compaction'
 import {
@@ -56,6 +58,9 @@ export type CompactRunContext = {
   setCompacting: (on: boolean) => void
   pushLive: (turns: CoworkTurn[]) => void
 }
+
+/** How many steps a summary has to last for the next one to be worth it. */
+const SUMMARY_LASTS = 5
 
 /** The `compact` hook a run hands the runner: null keeps history as it is. */
 export function createCompactRun(ctx: CompactRunContext) {
@@ -145,6 +150,27 @@ export function createCompactRun(ctx: CompactRunContext) {
     const target = refused
       ? Math.min(trigger, Math.floor(size * 0.6))
       : fixedTokens + Math.floor(Math.max(0, trigger - fixedTokens) / 2)
+    // A summary is worth its request where the run gets on with it for a while. Where
+    // the last one did not last, what old calls came back with goes first. And the
+    // newest step can fill a small window by itself: then its results share the room,
+    // since a summary of the little beside them helps nobody.
+    const most = refused ? Math.min(ceiling, target) : ceiling
+    const shorter = shortenOldResults(
+      msgs,
+      stepsSinceSummary(msgs) < SUMMARY_LASTS ? size - target : 0
+    )
+    const worth = (trigger - fixedTokens) / 4
+    const fitting =
+      shorter.beside <= worth
+        ? clipToolResultsToFit(shorter.messages, Math.max(1000, most - fixedTokens)).messages
+        : shorter.messages
+    if (fitting !== msgs) {
+      const left = sizeOf(ctx.transport.measureContext(fitting, known), fitting).size
+      if (shorter.beside <= worth ? left <= most : left < (refused ? target : trigger)) {
+        reckoned = left
+        return fitting
+      }
+    }
     // The model that is to go on writes the summary where it has everything in
     // front of it. Not an external agent, which works on whatever it is asked,
     // nor one that stands in, which may not have been given all of it.
@@ -194,7 +220,7 @@ export function createCompactRun(ctx: CompactRunContext) {
     // fill a small window by itself. It keeps its head and tail.
     const clipped = clipToolResultsToFit(
       result?.messages ?? msgs,
-      Math.max(1000, (refused ? Math.min(ceiling, target) : ceiling) - fixedTokens)
+      Math.max(1000, most - fixedTokens)
     )
     if (!result && clipped.clippedCount === 0) return fewerTools ? msgs : null
     reckoned = fixedTokens + estimateHistoryTokens(clipped.messages)
