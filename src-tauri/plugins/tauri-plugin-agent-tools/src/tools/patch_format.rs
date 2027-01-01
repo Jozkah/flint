@@ -263,7 +263,10 @@ fn clip(line: &str) -> String {
 
 /// The new text of `original` with every chunk applied in order. Each chunk is
 /// found at or after where the previous one ended, so two edits to the same
-/// text land in the order written. Matching is exact first, then ignoring
+/// text land in the order written; failing that, in the one other place of the
+/// file that has its lines and no chunk has touched, since a model does not
+/// always go through a file from the top. A chunk that only inserts has no lines to
+/// be found by, and stays where its header says. Matching is exact first, then ignoring
 /// trailing whitespace, then ignoring indentation. A file's line endings and
 /// final newline are kept.
 pub fn apply_update(original: &str, chunks: &[Chunk], shown: &str) -> Result<String, String> {
@@ -276,45 +279,83 @@ pub fn apply_update(original: &str, chunks: &[Chunk], shown: &str) -> Result<Str
     if original.ends_with('\n') || original.is_empty() {
         lines.pop();
     }
+    let on_disk = lines.clone();
     let mut cursor = 0usize;
+    // Where the lines of the chunks before are now: first line and how many.
+    let mut done: Vec<(usize, usize)> = Vec::new();
+    // Once a chunk stood further up than the one before it, "after that one" says
+    // nothing any more of where the next belongs.
+    let mut in_order = true;
     for (n, chunk) in chunks.iter().enumerate() {
-        let mut from = cursor;
-        if let Some(header) = &chunk.header {
-            match lines[from..].iter().position(|l| l.trim() == header.trim()) {
-                Some(at) => from += at + 1,
-                None => {
+        // Where the lines under the first such header begin.
+        let mut under = 0;
+        let after_header = match &chunk.header {
+            None => Some(cursor),
+            Some(header) => {
+                let is_it = |l: &String| l.trim() == header.trim();
+                let after = lines[cursor..].iter().position(is_it).map(|at| cursor + at + 1);
+                let places = lines.iter().filter(|l| is_it(l)).count();
+                let missing = match chunk.old.is_empty() {
+                    // Out of order, one of two headers is as likely as the other.
+                    true => after.is_none() || (!in_order && places > 1),
+                    // Further up it is for the lines of the chunk to say where it goes.
+                    false => places == 0,
+                };
+                if missing && after.is_some() {
                     return Err(format!(
-                        "{shown}: section {} header `{}` not found after line {}",
+                        "{shown}: section {} header `{}` stands in {places} places. Put the sections in the order of the file, or give this one a line around the place",
                         n + 1,
-                        clip(header),
-                        from
-                    ))
+                        clip(header)
+                    ));
                 }
+                if missing {
+                    return Err(format!(
+                        "{shown}: section {} header `{}` not found after line {cursor}",
+                        n + 1,
+                        clip(header)
+                    ));
+                }
+                under = lines.iter().position(is_it).map_or(0, |at| at + 1);
+                after
             }
-        }
+        };
         if chunk.old.is_empty() {
             // Pure insertion: after the header line, else at the end.
-            let at = if chunk.header.is_some() { from } else { lines.len() };
-            lines.splice(at..at, chunk.new.iter().cloned());
+            let at = after_header.filter(|_| chunk.header.is_some()).unwrap_or(lines.len());
+            put(&mut lines, &mut done, at, 0, &chunk.new);
             cursor = at + chunk.new.len();
             continue;
         }
-        let at = if chunk.at_end {
-            find_from_end(&lines, &chunk.old, from)
-        } else {
-            find(&lines, &chunk.old, from)
-        };
-        let Some(at) = at else {
+        let next = after_header.filter(|_| in_order).and_then(|from| match chunk.at_end {
+            true => find_from_end(&lines, &chunk.old, from),
+            false => find(&lines, &chunk.old, from),
+        });
+        let Some(at) = next.or_else(|| find_only(&lines, &chunk.old, under, &done)) else {
+            let show = |l: &[String]| l.iter().take(SHOWN_LINES).map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n");
+            let advice = match closest(&on_disk, &chunk.old) {
+                _ if find(&on_disk, &chunk.old, 0).is_some() => "The file has these lines, but in more than one place, above the header or the section before, or another section has changed them. Add lines around them that only that place has.".to_string(),
+                Some(at) => format!(
+                    "The closest the file has, from line {} on:\n{}\nRebuild the section from these lines, or read the file again.",
+                    at + 1,
+                    show(&on_disk[at..(at + chunk.old.len()).min(on_disk.len())])
+                ),
+                None => "Read the file again and rebuild the patch from its current text.".to_string(),
+            };
             return Err(format!(
-                "{shown}: section {} does not match the file. Expected these lines at or after line {}:\n{}\nRead the file again and rebuild the patch from its current text.",
+                "{shown}: section {} does not match the file. Expected these lines at or after line {}:\n{}\n{advice}",
                 n + 1,
-                from + 1,
-                chunk.old.iter().take(6).map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n")
+                after_header.unwrap_or(cursor) + 1,
+                show(&chunk.old)
             ));
         };
-        let end = at + chunk.old.len();
-        lines.splice(at..end, chunk.new.iter().cloned());
-        cursor = at + chunk.new.len();
+        let len = chunk.old.len();
+        put(&mut lines, &mut done, at, len, &chunk.new);
+        if at >= cursor {
+            cursor = at + chunk.new.len();
+        } else {
+            in_order = false;
+            cursor = cursor.max(at + len) + chunk.new.len() - len;
+        }
     }
     let eol = if crlf { "\r\n" } else { "\n" };
     let mut out = lines.join(eol);
@@ -322,6 +363,50 @@ pub fn apply_update(original: &str, chunks: &[Chunk], shown: &str) -> Result<Str
         out.push_str(eol);
     }
     Ok(out)
+}
+
+/// How many lines of a section a message shows.
+const SHOWN_LINES: usize = 12;
+
+/// Put `new` in the place of `len` lines at `at`, and keep account of where the lines
+/// of each chunk are.
+fn put(lines: &mut Vec<String>, done: &mut Vec<(usize, usize)>, at: usize, len: usize, new: &[String]) {
+    lines.splice(at..at + len, new.iter().cloned());
+    for (start, _) in done.iter_mut().filter(|(start, _)| *start >= at + len) {
+        *start = *start + new.len() - len;
+    }
+    done.push((at, new.len()));
+}
+
+/// The one place from line `under` on that has the lines of `old` and that no chunk has
+/// touched. Lines found twice are found nowhere: either may be meant.
+fn find_only(lines: &[String], old: &[String], under: usize, done: &[(usize, usize)]) -> Option<usize> {
+    for mode in 0..3 {
+        let mut from = under;
+        let mut places = Vec::new();
+        while let Some(at) = scan(lines, old, from, mode, false) {
+            places.push(at);
+            from = at + 1;
+        }
+        places.retain(|at| done.iter().all(|(start, len)| at + old.len() <= *start || start + len <= *at));
+        match places[..] {
+            [] => {}
+            [at] => return Some(at),
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Where the file comes closest to `old`, as `edit` tells it too.
+fn closest(lines: &[String], old: &[String]) -> Option<usize> {
+    use super::fuzzy_edit::{resolve, MatchError};
+    let text = lines.join("\n");
+    match resolve(&text, &old.join("\n"), "") {
+        Ok(found) => Some(text[..found.range.start].matches('\n').count()),
+        Err(MatchError::NotFound { closest }) => closest.map(|(line, ..)| line - 1),
+        Err(_) => None,
+    }
 }
 
 fn find(lines: &[String], old: &[String], from: usize) -> Option<usize> {
@@ -488,6 +573,51 @@ mod tests {
     fn matches_loosely_when_whitespace_differs() {
         let c = chunks("@@\n-  keep  \n+kept\n");
         assert_eq!(apply_update("x\nkeep\n", &c, "f").unwrap(), "x\nkept\n");
+    }
+
+    #[test]
+    fn sections_may_come_in_any_order_where_there_is_only_one_place_for_them() {
+        let src = "one\ntwo\nthree\nfour\nfive\n";
+        let any = chunks("@@\n-four\n+FOUR\n+4\n@@\n-one\n+ONE\n@@\n-five\n+FIVE\n@@\n two\n-three\n+THREE\n");
+        assert_eq!(apply_update(src, &any, "f").unwrap(), "ONE\ntwo\nTHREE\nFOUR\n4\nFIVE\n");
+        // Under a header further up as well.
+        let header = chunks("@@\n-four\n+FOUR\n@@ one\n-two\n+TWO\n");
+        assert_eq!(apply_update(src, &header, "f").unwrap(), "one\nTWO\nthree\nFOUR\nfive\n");
+        // All of a file taken out, line by line.
+        let gone = chunks("@@\n-two\n@@\n-one\n@@\n-five\n@@\n-three\n-four\n");
+        assert_eq!(apply_update(src, &gone, "f").unwrap(), "");
+        for (src, patch) in [
+            // Two places for it.
+            ("x\nx\nend\n", "@@\n-end\n+END\n@@\n-x\n+y\n"),
+            // The text another section has just put there.
+            ("end\n", "@@\n-end\n+new\n@@\n-new\n+newer\n"),
+            // After a step back the next `x` is as likely the one or the other.
+            ("a\nx\nb\nx\n", "@@\n-b\n+B\n@@\n-a\n+A\n@@\n-x\n+X\n"),
+            // An insertion stays where its header is, and that is not behind it.
+            ("fn main() {\n}\n", "@@ fn main() {\n+let a = 1;\n@@ fn main() {\n+let b = a;\n"),
+            ("h\nx\n", "@@ h\n x\n+y\n@@ h\n x\n+y\n"),
+            ("a\nh\nb\nh\n", "@@\n-b\n+B\n@@\n-a\n+A\n@@ h\n+n\n"),
+            // It says under which header, and there the line is not.
+            ("fn a() {\nx();\n}\nfn b() {\ny();\n}\n", "@@ fn b() {\n-x();\n+z();\n"),
+        ] {
+            assert!(apply_update(src, &chunks(patch), "f").is_err(), "{patch}");
+        }
+        let err = apply_update("a\nh\nb\nh\n", &chunks("@@\n-b\n+B\n@@\n-a\n+A\n@@ h\n+n\n"), "f").unwrap_err();
+        assert!(err.contains("header `h` stands in 2 places"), "{err}");
+        // And it does not show the very lines it has just said are not there.
+        let err = apply_update("h\nx\n", &chunks("@@ h\n x\n+y\n@@ h\n x\n+y\n"), "f").unwrap_err();
+        assert!(err.contains("another section has changed them") && !err.contains("closest"), "{err}");
+    }
+
+    /// "Read the file again" cost a step each time, where the lines were at hand.
+    #[test]
+    fn a_section_that_does_not_match_is_shown_what_the_file_has() {
+        let src = "fn a() {}\n\nfn keep_alive(&self, id: &str, on: bool) {\n    let p = self.preset(id);\n}\n";
+        let err = apply_update(src, &chunks("@@\n-fn keep_alive(&self, id: str) {\n     let p = self.preset(id);\n"), "f").unwrap_err();
+        assert!(err.contains("from line 3 on:\n  fn keep_alive(&self, id: &str, on: bool) {\n      let p = self.preset(id);\n"), "{err}");
+        // As it is on disk: nothing of a patch that fails is written.
+        let err = apply_update("one\ntwo words\n", &chunks("@@\n-one\n+1\n+1b\n@@\n-two wordz here\n+2\n"), "f").unwrap_err();
+        assert!(err.contains("from line 2 on:\n  two words\n"), "{err}");
     }
 
     #[test]
