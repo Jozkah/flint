@@ -4411,11 +4411,12 @@ async fn run_with_fast_path(
 const MAX_COMPACTION_ATTEMPTS: usize = 4;
 
 /// What a run keeps of its tools when its model has no room for all of them: the
-/// coding set, the way to held-back ones, and what it has already used. `None`
-/// when that would leave it with none, or with all it has.
+/// coding set, `also`, the way to held-back ones, and what it has already used.
+/// `None` when that would leave it with none, or with all it has.
 fn core_tools(
     tools: &[serde_json::Value],
     messages: &[serde_json::Value],
+    also: &[&str],
 ) -> Option<Vec<serde_json::Value>> {
     let name_of = |v: &serde_json::Value| {
         v.pointer("/function/name").and_then(|n| n.as_str()).unwrap_or_default().to_string()
@@ -4431,6 +4432,7 @@ fn core_tools(
         .filter(|tool| {
             let name = name_of(tool);
             crate::core::agent::tool_profile::MINIMAL_TOOLS.contains(&name.as_str())
+                || also.contains(&name.as_str())
                 || name == crate::core::agent::mcp_catalog::TOOL_NAME
                 || used.contains(&name)
         })
@@ -4439,11 +4441,32 @@ fn core_tools(
     (!kept.is_empty() && kept.len() < tools.len()).then_some(kept)
 }
 
+/// Up to here the tools are weighed against the room the work needs beside them.
+const SMALL_WINDOW: u64 = 65_536;
+
 /// Whether tools of this weight leave a window of `limit` too little for the
 /// work, however short its history gets: a third of a small one, most of any.
 fn tools_crowd_out(tools: u64, limit: u64) -> bool {
-    const SMALL_WINDOW: u64 = 65_536;
     tools > limit / 4 * 3 || (limit <= SMALL_WINDOW && tools > limit / 3)
+}
+
+/// The tools a run begins with where its window is known, if not all. All of them are
+/// some 11,000 tokens: beside them a window of 40,000 is full after a few files, and the
+/// run is summed up and reads them again. Where they take a fifth of a small one the
+/// coding set is offered, and what work on a project calls for now and then.
+fn tools_to_begin_with(
+    tools: &[serde_json::Value],
+    messages: &[serde_json::Value],
+    window: u64,
+) -> Option<Vec<serde_json::Value>> {
+    const NOW_AND_THEN: [&str; 8] = [
+        "apply_patch", "git", "web_search", "web_fetch", "memory_list", "memory_read", "todo", "request_access",
+    ];
+    let weight = tool_tokens(tools);
+    if tools_crowd_out(weight, window) {
+        return core_tools(tools, messages, &[]);
+    }
+    (window <= SMALL_WINDOW && weight > window / 5).then(|| core_tools(tools, messages, &NOW_AND_THEN)).flatten()
 }
 
 /// Tells whoever is watching that the run goes on with fewer tools.
@@ -5349,8 +5372,7 @@ async fn run_turn_cycle(
     // the window is known, no request has to be refused to find it out.
     let mut kept_tools: Option<Vec<serde_json::Value>> = room
         .window()
-        .filter(|window| tools_crowd_out(tool_tokens(openai_tools), *window))
-        .and_then(|_| core_tools(openai_tools, &conversation_messages));
+        .and_then(|window| tools_to_begin_with(openai_tools, &conversation_messages, window));
     if let Some(core) = &kept_tools {
         report_fewer_tools(events, openai_tools.len(), core.len());
     }
@@ -5702,7 +5724,7 @@ async fn run_turn_cycle(
                     &conversation_messages,
                     &turn_tools,
                     json_body,
-                    (turn == 0 && kept_tools.is_none()).then_some(force_first_tool).flatten(),
+                    force_first_tool.filter(|name| turn == 0 && turn_tools.iter().any(|t| t["function"]["name"] == *name)),
                 );
                 // In this request only: by the next one they are gone, or there
                 // was room after all.
@@ -5769,10 +5791,9 @@ async fn run_turn_cycle(
                         if let Some(limit) = limit {
                             room.refused_at(limit);
                         }
-                        let core = match kept_tools {
-                            None => core_tools(openai_tools, &conversation_messages),
-                            Some(_) => None,
-                        };
+                        // Less than what it is offered now, or there is nothing to drop.
+                        let core = core_tools(openai_tools, &conversation_messages, &[])
+                            .filter(|core| kept_tools.as_ref().is_none_or(|kept| core.len() < kept.len()));
                         let crowded =
                             limit.is_some_and(|limit| tools_crowd_out(tool_tokens(&turn_tools), limit));
                         let weight =
