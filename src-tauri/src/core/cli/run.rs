@@ -971,7 +971,7 @@ pub(super) async fn init_record(
         &args.mcp_settings,
         &args.permissions,
         args.project_root.as_deref(),
-        crate::core::agent::r#loop::sandbox_of_run(args.project_root.as_deref(), args.sandbox, args.profile.as_deref()),
+        args.confines_bash(),
         args.run_mode,
         args.subagents_enabled,
         args.max_parallel_subagents,

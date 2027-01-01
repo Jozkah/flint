@@ -1425,13 +1425,14 @@ fn a_session_in_a_worktree_goes_by_the_settings_of_its_project() {
         }
         let settings = crate::core::agent::project::agent_toml_path(&project);
         std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-        std::fs::write(&settings, "[tools]\nsandbox = true\ndeny = [\"web_fetch\"]\n").unwrap();
+        std::fs::write(&settings, "[tools]\nsandbox = true\ndeny = [\"web_fetch\"]\n[profiles.open]\nsandbox = false\n").unwrap();
         let prepare = |flags: SessionFlags| {
             prepare_agent_session(project.to_str().unwrap(), None, ProviderOverrides::default(), flags, None).unwrap()
         };
         let goes_by_them = |session: &AgentSession| {
             let main = tauri_plugin_agent_tools::subject::Subject::MainAgent;
             session.args.settings_root() == Some(project.as_path())
+                && session.args.confines_bash()
                 && session.args.permissions.is_denied("web_fetch", &main)
         };
         for worktree in [false, true] {
@@ -1439,6 +1440,10 @@ fn a_session_in_a_worktree_goes_by_the_settings_of_its_project() {
             assert_eq!(session.workspace.is_some(), worktree, "{:?}", session.workspace_note);
             assert_eq!(session.args.project_root.as_deref() == Some(project.as_path()), !worktree);
             assert!(goes_by_them(&session));
+            // The profile counts over the project, and the flag over both.
+            let open = SessionFlags { worktree: Some(worktree), profile: Some("open".into()), ..Default::default() };
+            assert!(!prepare(open.clone()).args.confines_bash());
+            assert!(prepare(SessionFlags { sandbox: Some(true), ..open }).args.confines_bash());
         }
         // A checkout the caller made: the browser server, a rebuilt RPC session,
         // a durable subagent.
