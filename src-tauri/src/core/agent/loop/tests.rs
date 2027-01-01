@@ -3713,6 +3713,27 @@ fn tools_crowd_a_small_window_or_fill_a_large_one() {
     assert!(tools_crowd_out(210_000, 200_000));
 }
 
+/// With all its tools a run in a 40K window had room for a few files, was summed up
+/// and read them again.
+#[test]
+fn a_small_window_begins_with_the_tools_that_are_worth_their_room() {
+    let tool = |name: &str, words: usize| json!({ "type": "function", "function": { "name": name, "description": "word ".repeat(words) } });
+    let tools = [tool("read", 800), tool("bash", 800), tool("git", 800), tool("dispatch_subagent", 3_200), tool("ocr", 3_200)];
+    let used = [json!({ "role": "assistant", "tool_calls": [{ "id": "c", "function": { "name": "ocr" } }] })];
+    let begins = |window: u64, messages: &[serde_json::Value]| {
+        tools_to_begin_with(&tools, messages, window)
+            .map(|kept| kept.iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>())
+    };
+    assert!((10_000..12_000).contains(&tool_tokens(&tools)), "{}", tool_tokens(&tools));
+    assert_eq!(begins(40_000, &[]).unwrap(), ["read", "bash", "git"]);
+    assert_eq!(begins(40_000, &used).unwrap(), ["read", "bash", "git", "ocr"]);
+    // Where they would take a third, the coding set alone.
+    assert_eq!(begins(24_000, &[]).unwrap(), ["read", "bash"]);
+    for window in [65_536, 131_072] {
+        assert_eq!(begins(window, &[]), None, "{window}");
+    }
+}
+
 /// All the tools of a run are 20K tokens: a 16K window turned the very first
 /// request down, and no shorter history makes up for that.
 #[tokio::test]
