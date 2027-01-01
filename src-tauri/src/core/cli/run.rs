@@ -1208,6 +1208,7 @@ pub async fn run_durable_subagent(
         token_rates: None,
         usd_remaining: None,
         send_reasoning: spec.send_reasoning,
+        reasoning_effort: spec.reasoning_effort.clone(),
         model_settings: sub::load_model_settings(),
     };
     let mut body = sub::child_body(&resolved, &spec.description, &parent, None, spec.max_turns);

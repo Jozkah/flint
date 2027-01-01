@@ -884,6 +884,7 @@ impl CompositeToolInvoker {
             token_rates: ctx.token_rates(),
             usd_remaining: ctx.usd_remaining(),
             send_reasoning: ctx.send_reasoning,
+            reasoning_effort: ctx.reasoning_effort.clone(),
             model_settings: crate::core::agent::subagent::load_model_settings(),
         };
         // Every reviewer is dispatched before any is awaited, so they
@@ -1591,6 +1592,7 @@ impl CompositeToolInvoker {
                     token_rates: ctx.token_rates(),
                     usd_remaining: ctx.usd_remaining(),
                     send_reasoning: ctx.send_reasoning,
+                    reasoning_effort: ctx.reasoning_effort.clone(),
                     model_settings: crate::core::agent::subagent::load_model_settings(),
                 },
             ) {
@@ -1632,6 +1634,7 @@ impl CompositeToolInvoker {
                 token_rates: ctx.token_rates(),
                 usd_remaining: ctx.usd_remaining(),
                 send_reasoning: ctx.send_reasoning,
+                reasoning_effort: ctx.reasoning_effort.clone(),
                 model_settings: crate::core::agent::subagent::load_model_settings(),
             },
             &self.events,
