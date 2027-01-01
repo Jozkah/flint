@@ -2346,6 +2346,9 @@ where
     }
 }
 
+/// What the failure of a child says that had said nothing.
+const NO_ANSWER: &str = ", so it returned no answer";
+
 /// Most of a child's own words kept for a run that ended without an answer: its
 /// report at the turn limit is among them, and the last of them.
 const PARTIAL_KEEP_BYTES: usize = 8_000;
@@ -2362,9 +2365,10 @@ pub(crate) fn with_partial_output(failure: String, said: &str) -> String {
         start += 1;
     }
     let tail = tauri_plugin_agent_tools::control_tags::screen(&said[start..]);
+    let failure = failure.replacen(NO_ANSWER, "", 1);
     format!("{failure}
 
-Its last output before it stopped (partial, unverified):
+What it reported when it stopped (the work is not done, and this is not checked):
 {tail}")
 }
 
@@ -2416,8 +2420,8 @@ pub(crate) fn child_failure_text(
     use tauri_plugin_agent_tools::harness_error::ErrorKind;
     if kind == ErrorKind::BudgetExhausted && message.contains("-turn limit") {
         return format!(
-            "The subagent stopped after using all {turns} of its turns without finishing, so it \
-             returned no answer. Any files it already changed stay as they are. Re-dispatch with a \
+            "The subagent stopped after using all {turns} of its turns without finishing{NO_ANSWER}. \
+             Any files it already changed stay as they are. Re-dispatch with a \
              narrower task, or pass a larger max_turns if the work is genuinely long."
         );
     }
@@ -5829,7 +5833,8 @@ auto_compact_window = 9000
     fn a_turn_limit_failure_carries_the_childs_last_words_and_others_do_not() {
         let limit = "The subagent stopped after using all 5 of its turns without finishing, so it returned no answer.".to_string();
         let with = with_partial_output(limit.clone(), "found the bug in a.rs");
-        assert!(with.contains("found the bug in a.rs") && with.contains("partial"), "{with}");
+        assert!(with.contains("found the bug in a.rs") && with.contains("not done"), "{with}");
+        assert!(!with.contains("no answer"), "{with}");
         assert_eq!(with_partial_output(limit.clone(), "  "), limit);
         assert_eq!(with_partial_output("token budget spent".into(), "words"), "token budget spent");
         let long = "y".repeat(10_000);
