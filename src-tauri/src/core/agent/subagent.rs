@@ -1121,7 +1121,13 @@ pub(crate) fn resolve_dispatch(
                 Some(prompt) => prompt,
                 None => {
                     let known: Vec<&str> = registry.list().iter().map(|d| d.name.as_str()).collect();
-                    if let Some(near) = nearest_known_key(&req.subagent_name, &known) {
+                    // `reviewer_a` and `reviewer-2` are two of a kind, and no slip.
+                    let numbered = |near: &str| {
+                        req.subagent_name.strip_prefix(near).is_some_and(|rest| {
+                            rest.starts_with(['-', '_']) || rest.chars().all(|c| c.is_ascii_digit())
+                        })
+                    };
+                    if let Some(near) = nearest_known_key(&req.subagent_name, &known).filter(|near| !numbered(near)) {
                         return Err(SubagentError::UnknownSubagent {
                             name: req.subagent_name.clone(),
                             near: near.to_string(),
@@ -4442,6 +4448,11 @@ auto_compact_window = 9000
         assert!(resolved.definition.system_prompt.contains("`log-explorer`"));
         let err = resolve_dispatch(&reg, &req("reviewr", None), &p).unwrap_err();
         assert!(err.to_string().contains("did you mean 'reviewer'?"), "{err}");
+        // Two of a kind are two one-offs, and a plural is still a slip.
+        for name in ["reviewer_a", "reviewer-2", "reviewer2"] {
+            assert!(resolve_dispatch(&reg, &req(name, None), &p).is_ok(), "{name}");
+        }
+        assert!(resolve_dispatch(&reg, &req("reviewers", None), &p).is_err());
         // A name no one-off may have stays refused.
         assert!(resolve_dispatch(&reg, &req("../x", None), &p).is_err());
     }
