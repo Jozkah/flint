@@ -230,7 +230,9 @@ impl Room {
     /// call for another.
     pub(super) fn options(&self, body: &Value, fixed: u64) -> CompactOptions {
         let mut options = CompactOptions::from_body(body);
-        options.live_window = self.effective;
+        // Its answer is counted in, so the part a request may take is not the
+        // measure: what that keeps free is for the answer.
+        options.live_window = self.window.or(self.effective);
         let share = self.effective.map(|e| e / crate::core::agent::compaction::RETAIN_SHARE_DIVISOR);
         let most = self
             .thresholds(fixed)
