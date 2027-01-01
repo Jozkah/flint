@@ -345,7 +345,9 @@ fn stage_path(repo: &Path, idx: &Path, rel: &Path, force_add: bool) -> Result<()
 
 /// Snapshot the current state as a commit object, without touching the user's
 /// branch/HEAD/index, and without ever scanning the whole working tree.
-/// `parent` chains onto the previous snapshot; `None` for the base. `changed`
+/// `parent` chains onto the previous snapshot; `None` for the base, which grows
+/// out of `HEAD`: a fork's branch starts at a snapshot, and one without a parent
+/// shared no history with the project and could not be merged. `changed`
 /// lists paths (relative to `repo`) touched since the previous snapshot in
 /// this thread's chain -- only these are staged. Returns the snapshot sha.
 ///
@@ -413,8 +415,9 @@ pub(crate) fn snapshot(
             stage_all(&idx)?
         }
     };
+    let head = if parent.is_none() { head_sha(repo) } else { None };
     let mut args = vec!["commit-tree", &tree];
-    if let Some(p) = parent {
+    if let Some(p) = parent.or(head.as_deref()) {
         args.push("-p");
         args.push(p);
     }
@@ -1885,7 +1888,6 @@ c
 }
 
 /// `HEAD`'s commit sha, or `None` on an unborn branch (or no git).
-#[cfg(feature = "cli")]
 pub(crate) fn head_sha(repo: &Path) -> Option<String> {
     run(repo, None, &["rev-parse", "HEAD"])
         .ok()

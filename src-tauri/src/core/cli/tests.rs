@@ -2034,6 +2034,9 @@ fn a_fork_base_captures_the_source_checkout_when_there_is_no_snapshot() {
     crate::core::agent::git::worktree_add(&repo, &wt, "jan/agent/testfb", &head).unwrap();
     std::fs::write(wt.join("notes.txt"), "one\ntwo\n").unwrap();
     std::fs::write(wt.join("added.txt"), "new\n").unwrap();
+    // A session over RPC keeps its conversation in the folder it works in.
+    std::fs::create_dir_all(wt.join(".jan/agent/threads/t")).unwrap();
+    std::fs::write(wt.join(".jan/agent/threads/t/messages.jsonl"), "private\n").unwrap();
 
     let source = serde_json::json!({
         "id": "src-thread",
@@ -2058,6 +2061,9 @@ fn a_fork_base_captures_the_source_checkout_when_there_is_no_snapshot() {
         Some("new"),
         "untracked files the agent created are carried too"
     );
+    assert_eq!(show(".jan/agent/threads/t/messages.jsonl"), None, "what was said stays out of the branch");
+    // The branch of the fork can be merged: it grew out of the project.
+    assert_eq!(git(&["-C", &r, "merge-base", &base, "HEAD"]).as_deref(), Some(head.as_str()));
 
     // A recorded checkout the user deleted leaves the choice to HEAD.
     std::fs::remove_dir_all(&wt).unwrap();

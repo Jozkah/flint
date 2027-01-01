@@ -545,11 +545,15 @@ pub(super) fn fork_base(source: Option<&serde_json::Value>) -> Option<String> {
     // Keyed per source thread and cleaned up: this index is a one-shot, unlike
     // the per-thread one a session keeps warm across its turns.
     let key = format!("fork-base-{}", source.get("id")?.as_str()?);
+    // Not Flint's own folder: a session over RPC keeps its conversation in there.
     let changed: Vec<PathBuf> = git::changed_paths(&workspace.path)
         .into_iter()
         .map(PathBuf::from)
+        .filter(|path| !path.starts_with(".jan"))
         .collect();
-    let sha = git::snapshot(&workspace.path, None, "jan agent fork base", &key, &changed).ok();
+    let sha = git::snapshot(&workspace.path, None, "jan agent fork base", &key, &changed)
+        .inspect_err(|e| log::warn!("agent: the fork starts without the edits that are not committed: {e}"))
+        .ok();
     git::cleanup_snapshot_index(&key);
     sha
 }
