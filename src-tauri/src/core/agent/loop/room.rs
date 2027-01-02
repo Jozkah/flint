@@ -35,6 +35,22 @@ const SUMMARY_FRAME_TOKENS: u64 = 100;
 /// one step of three late in a long run, told to begin with notes in every one.
 pub(super) const RESULTS_LEAVE_NOTE: &str = "The context window is nearly full: the tool results above leave this conversation as soon as you call another tool. Begin your reply with a few lines of notes that hold what matters for the task from them: the names, values, paths and line numbers themselves, not that you have found them (leave out what your earlier notes hold already). Then make the next call in the same reply. What is not in your notes is lost and has to be read again: never fill it in from memory. If you need no more tools, just answer, without a word about this note.";
 
+/// How many summaries without a change to a file are a sign of going in circles.
+pub(super) const CIRCLES_AFTER: u32 = 2;
+
+/// In a small window what was read leaves with the next summary. A model that wanted to
+/// see everything before its first change read it again, 15 summaries long, and ended
+/// without one.
+pub(super) fn going_in_circles(summaries: u32) -> String {
+    format!(
+        "This work has been summed up {summaries} times and no file has been changed since. What you read does not stay in \
+         this window for long, so do not go through the files again to have it all before you. Work in small steps from what \
+         the summary says: take the first change, read only the lines that it needs, make it, and go on to the next one. \
+         What is still missing shows as you go. If no file is to be changed, look only at what you have not seen yet, write \
+         down what you find, and give your answer."
+    )
+}
+
 /// What a request weighs, by the server's own count where there is one.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Weight {

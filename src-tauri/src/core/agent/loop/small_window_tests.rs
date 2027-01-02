@@ -47,6 +47,8 @@ struct Writer {
     forgets: bool,
     /// Whether it thinks less when told to be brief.
     heeds: bool,
+    /// The tool it calls.
+    calls: &'static str,
     /// What it says once the files are there.
     last_words: String,
     seen: StdMutex<Seen>,
@@ -65,6 +67,7 @@ impl Writer {
             aloud: false,
             forgets: false,
             heeds: true,
+            calls: "write",
             last_words: "done".into(),
             seen: StdMutex::default(),
         }
@@ -147,7 +150,7 @@ impl ModelInvoker for Writer {
         let call = (0..self.at_once).map(|n| {
             let name = if n == 0 { step.to_string() } else { format!("{step}-{n}") };
             let arguments = kept.replace(&format!("{step}.txt"), &format!("{name}.txt"));
-            json!({ "id": format!("c{name}"), "type": "function", "function": { "name": "write", "arguments": arguments } })
+            json!({ "id": format!("c{name}"), "type": "function", "function": { "name": self.calls, "arguments": arguments } })
         });
         let mut message = json!({ "content": "" });
         if writes.is_none() {
@@ -311,6 +314,23 @@ async fn a_window_named_by_a_refusal_is_kept_to_for_the_rest_of_the_run() {
     assert_told(&seen.sent);
     assert!(seen.refused <= 1, "refused {} times", seen.refused);
     assert!(seen.summed_up <= 8, "summed up {} times in 24 steps", seen.summed_up);
+}
+
+/// A model went through the same files for 131 steps and 15 summaries, to have it all
+/// before its first change, and ended without one.
+#[tokio::test]
+async fn a_run_that_is_summed_up_again_without_a_change_is_told_so() {
+    let tools = [tool("write", 1_400), tool("read", 1_400)];
+    for calls in ["read", "write"] {
+        let model = Writer { calls, ..Writer::new(12_000, 24) };
+        let (result, _) = run(&model, body("m-circles", Some(12_000)), &tools, opening(2_700)).await;
+        assert!(result.is_ok(), "{calls}");
+        let seen = model.seen();
+        assert!(seen.summed_up >= 3, "{calls}: summed up {} times", seen.summed_up);
+        let told: Vec<bool> = seen.sent.iter().map(|request| text_of(request).contains("no file has been changed since")).collect();
+        assert_eq!(told.iter().any(|told| *told), calls == "read", "{calls}: {told:?}");
+        assert!(!told[0], "not before there is a reason");
+    }
 }
 
 /// Where the window is known beforehand and what every request carries passes
