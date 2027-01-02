@@ -109,6 +109,16 @@ async fn plan(hunks: &[Hunk], ctx: &ToolContext<'_>) -> Result<Vec<Step>, String
             }
             Hunk::Update { path, move_to, chunks } => {
                 let (at, shown) = open_target(path, ctx)?;
+                // Named a second time, a file is changed on from what the first section
+                // made of it. Refused, the whole patch had to be written again.
+                let before = steps.iter_mut().find_map(|step| match step {
+                    Step::Write { at: same, content, prior: Some(_), .. } if same_file(same, &at) => Some(content),
+                    _ => None,
+                });
+                if let (Some(content), None) = (before, move_to) {
+                    *content = patch_format::apply_update(content, chunks, &shown)?;
+                    continue;
+                }
                 let prior = existing(&at, &shown).await?;
                 stale(path, "edit", ctx).await?;
                 let original = String::from_utf8(prior.clone())
@@ -132,8 +142,8 @@ async fn plan(hunks: &[Hunk], ctx: &ToolContext<'_>) -> Result<Vec<Step>, String
             }
         }
     }
-    // One file, one change: two hunks on the same file would each be computed
-    // from text the other is about to replace.
+    // One file, one change: two sections on the same file that do not both update it
+    // would each be computed from text the other is about to replace.
     for (i, a) in steps.iter().enumerate() {
         if steps[..i].iter().any(|b| same_file(a.at(), b.at())) {
             return Err(format!(
@@ -308,6 +318,27 @@ mod tests {
         .await;
         assert!(out.contains("more than once"), "{out}");
         assert!(!r.join("n.txt").exists());
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// A long patch that came back to a file at its end was refused whole.
+    #[tokio::test]
+    async fn a_second_section_on_a_file_goes_on_from_the_first() {
+        let r = root();
+        std::fs::write(r.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(r.join("b.txt"), "x\n").unwrap();
+        let twice = "*** Update File: a.txt\n@@\n-one\n+ONE\n*** Update File: b.txt\n@@\n-x\n+y\n\
+                     *** Update File: ./a.txt\n@@\n ONE\n-two\n+2\n";
+        let out = run(&r, &wrap(twice)).await;
+        assert!(!out.starts_with("ERROR"), "{out}");
+        assert_eq!(std::fs::read_to_string(r.join("a.txt")).unwrap(), "ONE\n2\nthree\n");
+        assert_eq!(std::fs::read_to_string(r.join("b.txt")).unwrap(), "y\n");
+        // One that does not fit there leaves all as it was, and so does one that moves it.
+        for second in ["*** Update File: a.txt\n@@\n-nope\n+x\n", "*** Update File: a.txt\n*** Move to: c.txt\n@@\n-2\n+3\n"] {
+            let out = run(&r, &wrap(&format!("*** Update File: a.txt\n@@\n-ONE\n+1\n{second}"))).await;
+            assert!(out.starts_with("ERROR"), "{out}");
+            assert_eq!(std::fs::read_to_string(r.join("a.txt")).unwrap(), "ONE\n2\nthree\n");
+        }
         let _ = std::fs::remove_dir_all(&r);
     }
 
