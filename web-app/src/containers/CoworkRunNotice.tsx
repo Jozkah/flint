@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 
 type Props =
-  | { kind: 'stopped' }
+  | { kind: 'stopped'; onContinue?: () => void }
   | {
       kind: 'error'
       message?: string
@@ -92,6 +92,16 @@ export function CoworkRunNotice(props: Props) {
       >
         <CircleSlash size={14} aria-hidden className="shrink-0" />
         <span>{t('common:run.stopped')}</span>
+        {props.onContinue ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 pointer-coarse:h-11"
+            onClick={props.onContinue}
+          >
+            {t('common:run.interruptedContinue')}
+          </Button>
+        ) : null}
       </div>
     )
   }

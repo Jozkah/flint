@@ -212,6 +212,12 @@ export function CoworkTranscript({
   const heldBack = useMessageQueue((s) => !!session && s.getQueue(session.id).some((m) => m.held))
   const nothingYet =
     displayedTurns.length === 0 && !heldBack && !isInterrupted(session?.inFlight, undefined)
+  // A follow-up run under the session's current mode, asked to go on from what
+  // this one left. Focusing the composer did nothing visible. The request is
+  // Flint's, so it is not drawn as a user message.
+  const continueRun = () =>
+    void runRequest(continueRequest(runOutcome.unresolved), undefined, true)
+
   return (
     <div
         ref={transcriptRef}
@@ -507,18 +513,7 @@ export function CoworkTranscript({
                     onReviewChanges={() => openRail({ kind: 'diff' })}
                     onRestore={() => openRail({ kind: 'diff' })}
                     onRetry={() => void runRequest(null)}
-                    // A follow-up run under the session's current mode,
-                    // asked to retry what this one left unresolved.
-                    // Focusing the composer did nothing visible. The
-                    // request is Flint's, so it is not drawn as a user
-                    // message.
-                    onContinue={() =>
-                      void runRequest(
-                        continueRequest(runOutcome.unresolved),
-                        undefined,
-                        true
-                      )
-                    }
+                    onContinue={continueRun}
                   />
                 )}
               {running && !(stripMode && waitingForUser) && (
@@ -558,7 +553,7 @@ export function CoworkTranscript({
                 />
               )}
               {stoppedBy === 'aborted' && (
-                <CoworkRunNotice kind="stopped" />
+                <CoworkRunNotice kind="stopped" onContinue={running ? undefined : continueRun} />
               )}
               {session?.id ? (
                 <CoworkRecap sessionId={session.id} running={running} />

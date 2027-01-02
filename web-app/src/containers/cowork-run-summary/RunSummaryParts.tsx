@@ -1,12 +1,10 @@
 import { useState } from 'react'
-import { Button } from '@/components/ui/button'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import {
   checkVerdict,
   type CheckKind,
   type CheckVerdict,
   type RunOutcome,
-  type RunStatus,
 } from '@/lib/coworkRunOutcome'
 
 type TFn = ReturnType<typeof useTranslation>['t']
@@ -14,7 +12,7 @@ type Check = RunOutcome['checks'][number]
 
 // Semantic chips: the accent never says "passed", and a status is never told by
 // colour alone -- the label is always inside the chip.
-export const CHIP =
+const CHIP =
   'inline-flex h-5 shrink-0 items-center rounded-md border-[0.8px] px-1.5 text-[length:calc(var(--ui-font-base)*0.65625)] font-medium leading-none'
 
 const VERDICT_TONE: Record<CheckVerdict, string> = {
@@ -24,14 +22,6 @@ const VERDICT_TONE: Record<CheckVerdict, string> = {
   running: 'border-border bg-card text-secondary-foreground',
   'not-run': 'border-border bg-muted text-fg-2',
   unknown: 'border-border bg-muted text-fg-2',
-}
-
-export const STATUS_TONE: Record<RunStatus, string> = {
-  completed: 'border-success/30 bg-success-tint text-success',
-  partial: 'border-warning/30 bg-warning-tint text-warning',
-  cancelled: 'border-border bg-muted text-fg-2',
-  failed: 'border-destructive/30 bg-destructive-tint text-destructive',
-  running: 'border-border bg-card text-secondary-foreground',
 }
 
 function kindLabel(t: TFn, kind: CheckKind): string {
@@ -122,39 +112,47 @@ export function CheckList({
   )
 }
 
-/** One written path, with an Open link when it can be opened. */
+/** The folder that all of these full paths share, with its separator. */
+function sharedFolder(paths: readonly string[]): string {
+  const first = paths[0] ?? ''
+  if (!/^([A-Za-z]:)?[\\/]/.test(first)) return ''
+  let end = Math.max(first.lastIndexOf('/'), first.lastIndexOf('\\')) + 1
+  while (end > 0 && !paths.every((path) => path.startsWith(first.slice(0, end)))) {
+    const up = first.slice(0, end - 1)
+    end = Math.max(up.lastIndexOf('/'), up.lastIndexOf('\\')) + 1
+  }
+  return first.slice(0, end)
+}
+
+/** One written path, which opens the file when it can be opened. */
 function PathRow({
   path,
+  name,
   onOpen,
 }: {
   path: string
+  /** What is shown of the path: without the folder the group has named. */
+  name: string
   onOpen: ((path: string) => void) | null
 }) {
   const { t } = useTranslation()
   return (
-    <li className="flex min-w-0 items-center gap-2 border-b border-dashed border-border py-1.5 font-mono text-xs text-fg-2 last:border-b-0">
+    <li className="flex min-w-0 items-center border-b border-dashed border-border py-1.5 font-mono text-xs text-fg-2 last:border-b-0">
       {onOpen ? (
         <button
           type="button"
           className="min-w-0 flex-1 break-all text-left text-acc-text underline decoration-dotted underline-offset-2 hover:text-foreground"
-          onClick={() => onOpen(path)}
-        >
-          {path}
-        </button>
-      ) : (
-        <span className="min-w-0 flex-1 break-all">{path}</span>
-      )}
-      {onOpen ? (
-        <Button
-          variant="link"
-          size="sm"
-          className="h-6 shrink-0 px-1 font-sans text-[length:calc(var(--ui-font-base)*0.78125)] text-secondary-foreground underline underline-offset-2 hover:text-foreground pointer-coarse:h-11"
+          title={path}
           aria-label={t('results:location.open', { path })}
           onClick={() => onOpen(path)}
         >
-          {t('results:actions.openResult')}
-        </Button>
-      ) : null}
+          {name}
+        </button>
+      ) : (
+        <span className="min-w-0 flex-1 break-all" title={path}>
+          {name}
+        </span>
+      )}
     </li>
   )
 }
@@ -168,11 +166,14 @@ const OWN_SHOWN = 10
 export function PathGroup({
   label,
   paths,
+  showFolder = false,
   openable,
   onOpenPath,
 }: {
   label: string
   paths: readonly string[]
+  /** Name the folder of full paths: where it is matters. */
+  showFolder?: boolean
   openable: (path: string) => boolean
   onOpenPath?: (path: string) => void
 }) {
@@ -180,14 +181,21 @@ export function PathGroup({
   const [all, setAll] = useState(false)
   const count = paths.length
   const shown = all ? paths : paths.slice(0, OWN_SHOWN)
+  const folder = sharedFolder(paths)
   return (
     <div className="flex flex-col gap-1" data-testid="cowork-path-group">
-      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="text-xs text-muted-foreground" title={folder || undefined}>
+        {label}
+      </span>
+      {folder && showFolder ? (
+        <span className="break-all font-mono text-xs text-fg-2">{folder}</span>
+      ) : null}
       <ul className="flex flex-col">
         {shown.map((path) => (
           <PathRow
             key={path}
             path={path}
+            name={path.slice(folder.length)}
             onOpen={
               openable(path) ? (p: string) => onOpenPath?.(p) : null
             }

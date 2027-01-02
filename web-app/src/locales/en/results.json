@@ -7,22 +7,8 @@
     "partial": "Partly done"
   },
   "sections": {
-    "happened": "What happened",
-    "where": "Where the result is",
     "checked": "What was checked",
-    "unresolved": "Unresolved",
-    "next": "Next steps",
     "details": "Details"
-  },
-  "headline": {
-    "running": "The run is still going.",
-    "completedWithChanges": "The run finished and Flint changed files.",
-    "completedNoChanges": "The run finished without Flint changing any files.",
-    "completedChecksFailed": "The run finished, but a check Flint ran did not pass.",
-    "finishedIncomplete": "The run finished, but part of the request was not done. See Unresolved.",
-    "partial": "The run stopped before finishing. Some work was done first.",
-    "failed": "The run stopped before finishing, and nothing was completed.",
-    "cancelled": "The run was stopped before anything was completed."
   },
   "plan": {
     "progress": "{{done}} of {{total}} done"
@@ -37,7 +23,6 @@
     "open": "Open {{path}}"
   },
   "checks": {
-    "none": "No tests or checks were run by Flint.",
     "kind": {
       "test": "Test",
       "build": "Build",
@@ -89,21 +74,7 @@
     "claimsTitle": "Mentioned by the assistant, not verified by Flint:"
   },
   "unresolved": {
-    "stop": {
-      "error": "The run ended with an error.",
-      "aborted": "The run was stopped.",
-      "deadline": "The run reached its time limit.",
-      "timeout": "The model stopped responding in time.",
-      "loop": "The run was stopped for repeating itself.",
-      "steps": "The run used all of its steps.",
-      "tokens": "The run stopped at a token limit (the context window or the request's allowance)."
-    },
-    "refused": "Not allowed: {{tool}} {{target}}",
-    "refusedReadOnly": "Not run, this turn was read-only: {{tool}} {{target}}. Switch the mode to Ask before changes or Autonomous, then Continue.",
-    "cancelled": "Cancelled: {{tool}} {{target}}",
-    "failed": "Failed: {{tool}} {{target}}",
-    "interrupted": "Did not finish: {{tool}} {{target}}",
-    "checkFailed": "Did not pass: {{command}}"
+    "refusedReadOnly": "Not run, this turn was read-only: {{tool}} {{target}}. Switch the mode to Ask before changes or Autonomous, then Continue."
   },
   "actions": {
     "openResult": "Open result",

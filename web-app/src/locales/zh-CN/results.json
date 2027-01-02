@@ -7,22 +7,8 @@
     "partial": "部分完成"
   },
   "sections": {
-    "happened": "发生了什么",
-    "where": "结果在哪里",
     "checked": "检查了什么",
-    "unresolved": "未解决",
-    "next": "后续步骤",
     "details": "详情"
-  },
-  "headline": {
-    "running": "运行仍在进行。",
-    "completedWithChanges": "运行已结束，Flint 更改了文件。",
-    "completedNoChanges": "运行已结束，Flint 没有更改任何文件。",
-    "completedChecksFailed": "运行已结束，但 Flint 运行的一项检查未通过。",
-    "finishedIncomplete": "运行已结束，但请求的一部分未完成。请参阅“未解决”。",
-    "partial": "运行在完成前停止。之前已完成了一些工作。",
-    "failed": "运行在完成前停止，没有任何内容完成。",
-    "cancelled": "运行在任何内容完成之前被停止。"
   },
   "plan": {
     "progress": "已完成 {{done}} / {{total}}"
@@ -37,7 +23,6 @@
     "open": "打开 {{path}}"
   },
   "checks": {
-    "none": "Flint 没有运行任何测试或检查。",
     "kind": {
       "test": "测试",
       "build": "构建",
@@ -89,21 +74,7 @@
     "claimsTitle": "由助手提到，未经 Flint 验证："
   },
   "unresolved": {
-    "stop": {
-      "error": "运行因错误而结束。",
-      "aborted": "运行已被停止。",
-      "deadline": "运行达到了时间限制。",
-      "timeout": "模型未能及时响应。",
-      "loop": "运行因重复自身而被停止。",
-      "steps": "运行用完了所有步骤。",
-      "tokens": "运行在令牌上限处停止（上下文窗口或请求额度）。"
-    },
-    "refused": "不允许：{{tool}} {{target}}",
-    "refusedReadOnly": "未运行，此轮为只读：{{tool}} {{target}}。请将模式切换为“更改前询问”或“自主”，然后点击“继续”。",
-    "cancelled": "已取消：{{tool}} {{target}}",
-    "failed": "失败：{{tool}} {{target}}",
-    "interrupted": "未完成：{{tool}} {{target}}",
-    "checkFailed": "未通过：{{command}}"
+    "refusedReadOnly": "未运行，此轮为只读：{{tool}} {{target}}。请将模式切换为“更改前询问”或“自主”，然后点击“继续”。"
   },
   "actions": {
     "openResult": "打开结果",

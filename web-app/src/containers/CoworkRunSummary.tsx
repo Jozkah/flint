@@ -1,27 +1,22 @@
 import { ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
-  CHIP,
   CheckList,
   PathGroup,
   SectionHeading,
-  STATUS_TONE,
 } from './cowork-run-summary/RunSummaryParts'
-import { cn } from '@/lib/utils'
 import { BrowserVerifyEvidence } from '@/containers/BrowserVerifyPanel'
 import type { VerifyReport } from '@/lib/browserVerify'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import type { ChangeDestination, CompletionSummary } from '@/lib/coworkOrigins'
-import { unresolvedForSummary } from '@/lib/coworkUnresolvedPresentation'
+import { notOfferedForSummary } from '@/lib/coworkUnresolvedPresentation'
 import {
   checkVerdict,
   deriveRunOutcome,
   summarizeVerification,
-  type HeadlineCode,
   type RunOutcome,
   type RunStatus,
   type TreeKind,
-  type UnresolvedItem,
   type VerificationSummary,
 } from '@/lib/coworkRunOutcome'
 
@@ -92,27 +87,6 @@ function statusLabel(t: TFn, status: RunStatus): string {
   }
 }
 
-function headlineText(t: TFn, code: HeadlineCode): string {
-  switch (code) {
-    case 'running':
-      return t('results:headline.running')
-    case 'completed-with-changes':
-      return t('results:headline.completedWithChanges')
-    case 'completed-no-changes':
-      return t('results:headline.completedNoChanges')
-    case 'completed-checks-failed':
-      return t('results:headline.completedChecksFailed')
-    case 'finished-incomplete':
-      return t('results:headline.finishedIncomplete')
-    case 'partial':
-      return t('results:headline.partial')
-    case 'failed':
-      return t('results:headline.failed')
-    case 'cancelled':
-      return t('results:headline.cancelled')
-  }
-}
-
 function locationText(t: TFn, kind: TreeKind): string {
   switch (kind) {
     case 'sandbox':
@@ -126,6 +100,17 @@ function locationText(t: TFn, kind: TreeKind): string {
   }
 }
 
+
+const failureText = (
+  t: TFn,
+  failure: VerificationSummary['failures'][number]
+): string =>
+  failure.exitCode !== null
+    ? t('results:checks.summary.failedWithCode', {
+        command: failure.command,
+        code: failure.exitCode,
+      })
+    : t('results:checks.summary.failedNoCode', { command: failure.command })
 
 /**
  * The checks, summarised in plain sentences from what was recorded: passes
@@ -156,15 +141,7 @@ function verificationLines(
   summary.failures.forEach((failure, index) =>
     lines.push({
       key: `failed-${index}`,
-      text:
-        failure.exitCode !== null
-          ? t('results:checks.summary.failedWithCode', {
-              command: failure.command,
-              code: failure.exitCode,
-            })
-          : t('results:checks.summary.failedNoCode', {
-              command: failure.command,
-            }),
+      text: failureText(t, failure),
     })
   )
   const counted = [
@@ -185,56 +162,6 @@ function verificationLines(
   }
   return lines
 }
-
-function unresolvedText(t: TFn, item: UnresolvedItem): string {
-  switch (item.kind) {
-    case 'stop':
-      switch (item.reason) {
-        case 'error':
-          return t('results:unresolved.stop.error')
-        case 'aborted':
-          return t('results:unresolved.stop.aborted')
-        case 'deadline':
-          return t('results:unresolved.stop.deadline')
-        case 'timeout':
-          return t('results:unresolved.stop.timeout')
-        case 'loop':
-          return t('results:unresolved.stop.loop')
-        case 'steps':
-          return t('results:unresolved.stop.steps')
-        default:
-          return t('results:unresolved.stop.tokens')
-      }
-    case 'refused':
-      if (item.readOnly)
-        return t('results:unresolved.refusedReadOnly', {
-          tool: item.tool,
-          target: item.target,
-        })
-      return t('results:unresolved.refused', {
-        tool: item.tool,
-        target: item.target,
-      })
-    case 'cancelled':
-      return t('results:unresolved.cancelled', {
-        tool: item.tool,
-        target: item.target,
-      })
-    case 'failed':
-      return t('results:unresolved.failed', {
-        tool: item.tool,
-        target: item.target,
-      })
-    case 'interrupted':
-      return t('results:unresolved.interrupted', {
-        tool: item.tool,
-        target: item.target,
-      })
-    case 'check-failed':
-      return t('results:unresolved.checkFailed', { command: item.command })
-  }
-}
-
 
 export function CoworkRunSummary(props: CoworkRunSummaryProps) {
   const { t } = useTranslation()
@@ -257,17 +184,18 @@ export function CoworkRunSummary(props: CoworkRunSummaryProps) {
       },
     })
   const { changes, resultLocation } = outcome
-  const visibleUnresolved = unresolvedForSummary(outcome)
+  const notOffered = notOfferedForSummary(outcome)
 
   const openable = (path: string) =>
     Boolean(props.onOpenPath) && (props.canOpenPath?.(path) ?? true)
 
-  const group = (label: string, paths: readonly string[]) =>
+  const group = (label: string, paths: readonly string[], showFolder = false) =>
     paths.length === 0 ? null : (
       <PathGroup
         key={label}
         label={label}
         paths={paths}
+        showFolder={showFolder}
         openable={openable}
         onOpenPath={props.onOpenPath}
       />
@@ -283,11 +211,6 @@ export function CoworkRunSummary(props: CoworkRunSummaryProps) {
 
   const verification = summarizeVerification(outcome)
   const firstOpenable = resultLocation.paths.find(openable)
-  const interrupted =
-    outcome.status === 'partial' ||
-    outcome.status === 'cancelled' ||
-    outcome.status === 'failed'
-
   const actionButton = (
     key: string,
     label: string,
@@ -350,90 +273,67 @@ export function CoworkRunSummary(props: CoworkRunSummaryProps) {
       data-status={outcome.status}
       data-session-id={outcome.source.sessionId ?? undefined}
       data-run-id={outcome.source.runId ?? undefined}
-      data-quiet={interrupted ? undefined : ''}
-      className={
-        interrupted
-          ? 'my-2 rounded-xl border-[0.8px] border-border bg-card text-[length:calc(var(--ui-font-base)*0.8125)] motion-safe:animate-rise-in'
-          : // A clean finish is one quiet line, like the steps row, until
-            // opened: under every run a full card grew tiresome.
-            'my-1 rounded-xl text-[length:calc(var(--ui-font-base)*0.8125)] open:border-[0.8px] open:border-border open:bg-card has-[details[open]]:border-[0.8px] has-[details[open]]:border-border has-[details[open]]:bg-card'
-      }
+      // One quiet line, like the steps row, until opened: under every run a
+      // full card grew tiresome.
+      className="my-1 rounded-xl text-[length:calc(var(--ui-font-base)*0.8125)] has-[details[open]]:border-[0.8px] has-[details[open]]:border-border has-[details[open]]:bg-card"
     >
-      {/* Collapsed by default after a clean finish: Flint's record of a run is
-          worth keeping, but it was opening in full under every single
-          message. A run that did not finish opens, because what it left
-          behind is the thing to read. */}
-      <details open={interrupted} className="group">
-        <summary
-          className={
-            interrupted
-              ? 'flex min-h-10 cursor-pointer list-none flex-wrap items-center gap-2.5 rounded-xl px-3 py-2.5 text-[length:calc(var(--ui-font-base)*0.84375)] text-foreground outline-none transition-colors hover:bg-hover-row focus-visible:ring-[3px] focus-visible:ring-ring/40 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden'
-              : 'flex min-h-7 cursor-pointer list-none items-center gap-1.5 rounded-lg px-1 py-1 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 group-open:px-3 group-open:py-2.5 group-open:text-[length:calc(var(--ui-font-base)*0.84375)] group-open:text-foreground pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden'
-          }
-        >
-          {!interrupted && (
-            <ChevronRight
-              aria-hidden
-              className="size-3.5 shrink-0 transition-transform duration-200 group-open:rotate-90"
-            />
-          )}
+      {/* Closed however the run ended. Why it stopped is in the notice below it,
+          and a call that failed on the way is in the steps: a card that opened
+          by itself listed such calls as problems after runs that had finished.
+          Only work that was not offered at all opens it, because the user has to
+          change the mode for that. */}
+      <details open={notOffered.length > 0} className="group">
+        <summary className="flex min-h-7 cursor-pointer list-none items-center gap-1.5 rounded-lg px-1 py-1 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 group-open:px-3 group-open:py-2.5 group-open:text-[length:calc(var(--ui-font-base)*0.84375)] group-open:text-foreground pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+          <ChevronRight
+            aria-hidden
+            className="size-3.5 shrink-0 transition-transform duration-200 group-open:rotate-90"
+          />
           <span
-            className={cn(
-              'min-w-0 truncate',
-              interrupted ? 'font-semibold' : 'font-medium group-open:font-semibold'
-            )}
+            className="min-w-0 truncate font-medium group-open:font-semibold"
             // Where this record comes from, on hover rather than on the row.
             title={t('common:coworkOrigins.subtitle')}
           >
             {t('common:coworkOrigins.title')}
           </span>
-          {interrupted ? (
-            <span
-              data-testid="cowork-run-status"
-              className={`${CHIP} ${STATUS_TONE[outcome.status]}`}
-            >
+          {/* What happened in numbers rather than a status the run already
+              showed: the files it wrote, the checks it ran, and the one that
+              failed. */}
+          <span data-testid="cowork-run-counts" className="min-w-0 truncate">
+            {[
+              resultLocation.paths.length > 0
+                ? t('common:coworkOrigins.files', { count: resultLocation.paths.length })
+                : null,
+              outcome.checks.length > 0
+                ? t('common:coworkOrigins.checks', { count: outcome.checks.length })
+                : null,
+              verification.failures.length > 0 ? failureText(t, verification.failures[0]) : null,
+            ]
+              .filter(Boolean)
+              .map((part) => ` · ${part}`)
+              .join('')}
+            <span data-testid="cowork-run-status" className="sr-only">
               {statusLabel(t, outcome.status)}
             </span>
-          ) : (
-            // What happened in numbers rather than a status the run already
-            // showed: the files it wrote and the checks it ran.
-            <span data-testid="cowork-run-counts" className="min-w-0 truncate">
-              {[
-                resultLocation.paths.length > 0
-                  ? t('common:coworkOrigins.files', { count: resultLocation.paths.length })
-                  : null,
-                outcome.checks.length > 0
-                  ? t('common:coworkOrigins.checks', { count: outcome.checks.length })
-                  : null,
-              ]
-                .filter(Boolean)
-                .map((part) => ` · ${part}`)
-                .join('')}
-              <span data-testid="cowork-run-status" className="sr-only">
-                {statusLabel(t, outcome.status)}
-              </span>
-            </span>
-          )}
+          </span>
           <span className="sr-only">{t('common:coworkOrigins.subtitle')}</span>
         </summary>
         <h3 className="sr-only">{t('common:coworkOrigins.title')}</h3>
 
         <div className="flex flex-col [&>div]:gap-1.5 [&>div]:border-t [&>div]:border-dashed [&>div]:border-border [&>div]:px-3 [&>div]:py-2.5">
-          {/* One checkpoint: what changed, what was checked, what needs
-              attention and the way to act on it. Everything else is under
-              Details, one click away. */}
-          <div className="flex flex-col gap-1">
-            <SectionHeading text={t('results:sections.happened')} />
-            <p className="text-foreground">
-              {headlineText(t, outcome.headline)}
-            </p>
-            {interrupted && resultLocation.paths.length > 0 ? (
-              <p className="text-fg-2">{t('results:kept')}</p>
-            ) : null}
-          </div>
+          {notOffered.length > 0 ? (
+            <div className="flex flex-col">
+              {notOffered.map((item) => (
+                <p key={`${item.tool} ${item.target}`} className="break-words text-foreground">
+                  {t('results:unresolved.refusedReadOnly', {
+                    tool: item.tool,
+                    target: item.target,
+                  })}
+                </p>
+              ))}
+            </div>
+          ) : null}
 
           <div className="flex flex-col gap-2">
-            <SectionHeading text={t('results:sections.where')} />
             {nothingFound ? (
               <p className="text-fg-2">
                 {t('common:coworkOrigins.nothing')}
@@ -445,24 +345,27 @@ export function CoworkRunSummary(props: CoworkRunSummaryProps) {
                     t(
                       `common:coworkOrigins.janWrites.${written.destination satisfies ChangeDestination}`
                     ),
-                    written.paths
+                    written.paths,
+                    written.destination === 'external'
                   )
                 )}
                 {group(
                   t('common:coworkOrigins.overExisting'),
                   changes.janWritesOverExisting
                 )}
+                {outcome.stopReason ? (
+                  <p className="text-fg-2">{t('results:kept')}</p>
+                ) : null}
               </>
             )}
           </div>
 
-          <RunChecks checks={outcome.checks} verification={verification} />
-
-          <UnresolvedSection items={visibleUnresolved} />
+          {outcome.checks.length > 0 ? (
+            <RunChecks checks={outcome.checks} verification={verification} />
+          ) : null}
 
           {actions.length > 0 ? (
             <div className="flex flex-col gap-1">
-              <SectionHeading text={t('results:sections.next')} />
               <div className="flex flex-wrap gap-1.5">{actions}</div>
               {offersRetry ? (
                 <p className="mt-1 text-xs text-muted-foreground">
@@ -501,59 +404,21 @@ function RunChecks({
   return (
     <div className="flex flex-col gap-1" data-testid="cowork-run-checks">
       <SectionHeading text={t('results:sections.checked')} />
-      {checks.length === 0 ? (
-        <p className="text-fg-2">{t('results:checks.none')}</p>
-      ) : (
-        <>
-          {/* Anything that did not pass stays in view. */}
-          {attentionChecks.length > 0 ? (
-            <CheckList className="flex flex-col" checks={attentionChecks} />
-          ) : null}
-          <ul
-            className="flex flex-col gap-0.5 text-xs text-muted-foreground"
-            data-testid="cowork-verification-summary"
-          >
-            {verificationLines(t, verification).map((line) => (
-              <li key={line.key} className="break-words">
-                {line.text}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+      {/* Anything that did not pass stays in view. */}
+      {attentionChecks.length > 0 ? (
+        <CheckList className="flex flex-col" checks={attentionChecks} />
+      ) : null}
+      <ul
+        className="flex flex-col gap-0.5 text-xs text-muted-foreground"
+        data-testid="cowork-verification-summary"
+      >
+        {verificationLines(t, verification).map((line) => (
+          <li key={line.key} className="break-words">
+            {line.text}
+          </li>
+        ))}
+      </ul>
     </div>
-  )
-}
-
-/** What the run left unresolved, as a warning-edged list. */
-function UnresolvedSection({
-  items,
-}: {
-  items: ReturnType<typeof unresolvedForSummary>
-}) {
-  const { t } = useTranslation()
-  if (items.length === 0) return null
-  return (
-      <div className="flex flex-col gap-1 shadow-[inset_3px_0_0_var(--warning)]">
-        <SectionHeading text={t('results:sections.unresolved')} />
-        <ul className="flex list-disc flex-col gap-0.5 pl-4">
-          {items.map((item, index) => (
-            <li key={index} className="break-words text-foreground">
-              {unresolvedText(t, item)}
-              {item.kind === 'stop' && item.message ? (
-                <div className="mt-0.5 whitespace-pre-wrap text-muted-foreground">
-                  {item.message}
-                </div>
-              ) : null}
-              {(item.kind === 'failed' || item.kind === 'refused') && item.detail ? (
-                <div className="mt-0.5 whitespace-pre-wrap text-muted-foreground">
-                  {item.detail}
-                </div>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      </div>
   )
 }
 

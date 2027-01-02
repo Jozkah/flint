@@ -7,22 +7,8 @@
     "partial": "Xong một phần"
   },
   "sections": {
-    "happened": "Điều đã xảy ra",
-    "where": "Kết quả ở đâu",
     "checked": "Những gì đã được kiểm tra",
-    "unresolved": "Chưa giải quyết",
-    "next": "Các bước tiếp theo",
     "details": "Chi tiết"
-  },
-  "headline": {
-    "running": "Lượt chạy vẫn đang diễn ra.",
-    "completedWithChanges": "Lượt chạy đã kết thúc và Flint đã thay đổi các tệp.",
-    "completedNoChanges": "Lượt chạy đã kết thúc mà Flint không thay đổi tệp nào.",
-    "completedChecksFailed": "Lượt chạy đã kết thúc, nhưng một kiểm tra do Flint chạy không đạt.",
-    "finishedIncomplete": "Lượt chạy đã kết thúc, nhưng một phần yêu cầu chưa được thực hiện. Xem mục Chưa giải quyết.",
-    "partial": "Lượt chạy dừng trước khi hoàn tất. Một số việc đã được làm trước đó.",
-    "failed": "Lượt chạy dừng trước khi hoàn tất, và không có gì được hoàn thành.",
-    "cancelled": "Lượt chạy bị dừng trước khi bất cứ điều gì hoàn thành."
   },
   "plan": {
     "progress": "Đã xong {{done}}/{{total}}"
@@ -37,7 +23,6 @@
     "open": "Mở {{path}}"
   },
   "checks": {
-    "none": "Flint không chạy bài kiểm thử hay kiểm tra nào.",
     "kind": {
       "test": "Kiểm thử",
       "build": "Build",
@@ -93,21 +78,7 @@
     "claimsTitle": "Được trợ lý đề cập, chưa được Flint xác minh:"
   },
   "unresolved": {
-    "stop": {
-      "error": "Lượt chạy kết thúc với lỗi.",
-      "aborted": "Lượt chạy đã bị dừng.",
-      "deadline": "Lượt chạy đạt giới hạn thời gian.",
-      "timeout": "Mô hình đã ngừng phản hồi kịp thời.",
-      "loop": "Lượt chạy bị dừng vì lặp lại chính nó.",
-      "steps": "Lượt chạy đã dùng hết các bước của nó.",
-      "tokens": "Lần chạy đã dừng ở giới hạn token (cửa sổ ngữ cảnh hoặc hạn mức của yêu cầu)."
-    },
-    "refused": "Không được phép: {{tool}} {{target}}",
-    "refusedReadOnly": "Chưa chạy, lượt này là chỉ đọc: {{tool}} {{target}}. Hãy chuyển chế độ sang Hỏi trước khi thay đổi hoặc Tự chủ, rồi bấm Tiếp tục.",
-    "cancelled": "Đã hủy: {{tool}} {{target}}",
-    "failed": "Thất bại: {{tool}} {{target}}",
-    "interrupted": "Chưa xong: {{tool}} {{target}}",
-    "checkFailed": "Không đạt: {{command}}"
+    "refusedReadOnly": "Chưa chạy, lượt này là chỉ đọc: {{tool}} {{target}}. Hãy chuyển chế độ sang Hỏi trước khi thay đổi hoặc Tự chủ, rồi bấm Tiếp tục."
   },
   "actions": {
     "openResult": "Mở kết quả",

@@ -7,22 +7,8 @@
     "partial": "Częściowo wykonane"
   },
   "sections": {
-    "happened": "Co się stało",
-    "where": "Gdzie jest wynik",
     "checked": "Co sprawdzono",
-    "unresolved": "Nierozwiązane",
-    "next": "Następne kroki",
     "details": "Szczegóły"
-  },
-  "headline": {
-    "running": "Uruchomienie nadal trwa.",
-    "completedWithChanges": "Uruchomienie zakończyło się, a Flint zmienił pliki.",
-    "completedNoChanges": "Uruchomienie zakończyło się bez zmiany plików przez Flint.",
-    "completedChecksFailed": "Uruchomienie zakończyło się, ale kontrola uruchomiona przez Flint nie przeszła.",
-    "finishedIncomplete": "Uruchomienie zakończyło się, ale część prośby nie została wykonana. Zobacz Nierozwiązane.",
-    "partial": "Uruchomienie zatrzymało się przed ukończeniem. Część pracy została wcześniej wykonana.",
-    "failed": "Uruchomienie zatrzymało się przed ukończeniem i nic nie zostało zakończone.",
-    "cancelled": "Uruchomienie zatrzymano, zanim cokolwiek zostało ukończone."
   },
   "plan": {
     "progress": "Wykonano {{done}} z {{total}}"
@@ -37,7 +23,6 @@
     "open": "Otwórz {{path}}"
   },
   "checks": {
-    "none": "Flint nie uruchomił żadnych testów ani kontroli.",
     "kind": {
       "test": "Test",
       "build": "Kompilacja",
@@ -97,21 +82,7 @@
     "claimsTitle": "Wspomniane przez asystenta, niezweryfikowane przez Flint:"
   },
   "unresolved": {
-    "stop": {
-      "error": "Uruchomienie zakończyło się błędem.",
-      "aborted": "Uruchomienie zostało zatrzymane.",
-      "deadline": "Uruchomienie osiągnęło limit czasu.",
-      "timeout": "Model przestał odpowiadać na czas.",
-      "loop": "Uruchomienie zatrzymano, ponieważ się powtarzało.",
-      "steps": "Uruchomienie wykorzystało wszystkie swoje kroki.",
-      "tokens": "Przebieg zatrzymał się na limicie tokenów (okno kontekstu lub limit żądania)."
-    },
-    "refused": "Niedozwolone: {{tool}} {{target}}",
-    "refusedReadOnly": "Nie uruchomiono, ta tura była tylko do odczytu: {{tool}} {{target}}. Przełącz tryb na Pytaj przed zmianami lub Autonomiczny, a następnie Kontynuuj.",
-    "cancelled": "Anulowano: {{tool}} {{target}}",
-    "failed": "Niepowodzenie: {{tool}} {{target}}",
-    "interrupted": "Nie zakończyło się: {{tool}} {{target}}",
-    "checkFailed": "Nie przeszło: {{command}}"
+    "refusedReadOnly": "Nie uruchomiono, ta tura była tylko do odczytu: {{tool}} {{target}}. Przełącz tryb na Pytaj przed zmianami lub Autonomiczny, a następnie Kontynuuj."
   },
   "actions": {
     "openResult": "Otwórz wynik",

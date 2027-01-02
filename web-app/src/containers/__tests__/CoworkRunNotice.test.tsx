@@ -9,12 +9,14 @@ vi.mock('@/i18n/react-i18next-compat', () => ({
 import { CoworkRunNotice } from '../CoworkRunNotice'
 
 describe('CoworkRunNotice', () => {
-  // A stop is something the user just did: no colour, no alert role, and
-  // nothing to act on.
-  it('states a stop quietly, with no action', () => {
-    render(<CoworkRunNotice kind="stopped" />)
+  // A stop is something the user just did: no colour and no alert role, only
+  // the way to go on.
+  it('states a stop quietly, and offers to continue', async () => {
+    const onContinue = vi.fn()
+    render(<CoworkRunNotice kind="stopped" onContinue={onContinue} />)
     expect(screen.getByRole('status')).toHaveTextContent('common:run.stopped')
-    expect(screen.queryByRole('button')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'common:run.interruptedContinue' }))
+    expect(onContinue).toHaveBeenCalledOnce()
   })
 
   it('shows the provider’s own message rather than a generic one', () => {

@@ -1,76 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { unresolvedForSummary } from '../coworkUnresolvedPresentation'
+import { notOfferedForSummary } from '../coworkUnresolvedPresentation'
 import type { UnresolvedItem } from '../coworkRunOutcome'
 
-const failed = (tool: string, target: string): UnresolvedItem => ({
-  kind: 'failed',
-  tool,
+const notOffered = (target: string): UnresolvedItem => ({
+  kind: 'refused',
+  tool: 'write',
   target,
+  readOnly: true,
 })
 
-describe('unresolvedForSummary', () => {
-  it('does not show recovered historical failures after a clean completion', () => {
-    expect(
-      unresolvedForSummary({
-        status: 'completed',
-        unresolved: [failed('bash', 'npm install'), failed('git', 'status')],
-      })
-    ).toEqual([])
-  })
-
-  it('keeps the stop reason and only the latest blocker per tool', () => {
+describe('notOfferedForSummary', () => {
+  it('leaves out calls that failed, were refused or stopped, and the stop itself', () => {
     const unresolved: UnresolvedItem[] = [
       { kind: 'stop', reason: 'loop' },
-      failed('todo', 'init'),
-      failed('bash', 'npm install'),
-      failed('bash', 'npm.cmd install'),
-      failed('git', 'status'),
-      failed('bash', 'node npm-cli.js install'),
+      { kind: 'failed', tool: 'todo', target: '', detail: 'cannot start' },
+      { kind: 'failed', tool: 'read', target: 'gone.json' },
+      { kind: 'refused', tool: 'bash', target: 'rm -rf x' },
+      { kind: 'cancelled', tool: 'bash', target: 'npm test' },
+      { kind: 'check-failed', command: 'npm test', exitCode: 1 },
     ]
-
-    expect(unresolvedForSummary({ status: 'partial', unresolved })).toEqual([
-      { kind: 'stop', reason: 'loop' },
-      failed('todo', 'init'),
-      failed('git', 'status'),
-      failed('bash', 'node npm-cli.js install'),
-    ])
+    expect(notOfferedForSummary({ unresolved })).toEqual([])
   })
 
-  it('keeps refused writes to different files as separate blockers', () => {
-    const refused = (target: string): UnresolvedItem => ({
-      kind: 'refused',
-      tool: 'write',
-      target,
-    })
+  it('keeps changes that a read-only turn did not offer, each file once', () => {
+    const unresolved = ['a.ts', 'b.ts', 'a.ts', 'c.ts', 'd.ts'].map(notOffered)
     expect(
-      unresolvedForSummary({
-        status: 'partial',
-        unresolved: [refused('a.ts'), refused('b.ts'), refused('a.ts'), refused('c.ts')],
-      })
-    ).toEqual([refused('b.ts'), refused('a.ts'), refused('c.ts')])
-  })
-
-  it('does not duplicate failed checks under Unresolved', () => {
-    expect(
-      unresolvedForSummary({
-        status: 'partial',
-        unresolved: [
-          { kind: 'check-failed', command: 'npm test', exitCode: 1 },
-          failed('bash', 'npm install'),
-        ],
-      })
-    ).toEqual([failed('bash', 'npm install')])
-  })
-
-  it('caps noisy blocker histories', () => {
-    const unresolved: UnresolvedItem[] = [
-      failed('read', 'a'),
-      failed('write', 'b'),
-      failed('git', 'c'),
-      failed('bash', 'd'),
-    ]
-    expect(
-      unresolvedForSummary({ status: 'failed', unresolved }, 2)
-    ).toEqual([failed('git', 'c'), failed('bash', 'd')])
+      notOfferedForSummary({ unresolved }).map((item) => item.target)
+    ).toEqual(['b.ts', 'c.ts', 'd.ts'])
   })
 })

@@ -7,22 +7,8 @@
     "partial": "일부 완료"
   },
   "sections": {
-    "happened": "진행 내용",
-    "where": "결과 위치",
     "checked": "확인한 내용",
-    "unresolved": "미해결",
-    "next": "다음 단계",
     "details": "세부 정보"
-  },
-  "headline": {
-    "running": "실행이 아직 진행 중입니다.",
-    "completedWithChanges": "실행이 끝났으며 Flint가 파일을 변경했습니다.",
-    "completedNoChanges": "Flint가 파일을 변경하지 않고 실행이 끝났습니다.",
-    "completedChecksFailed": "실행이 끝났지만 Flint가 실행한 검사 하나가 통과하지 못했습니다.",
-    "finishedIncomplete": "실행이 끝났지만 요청의 일부가 수행되지 않았습니다. 미해결을 확인하세요.",
-    "partial": "실행이 끝나기 전에 중지되었습니다. 일부 작업은 먼저 수행되었습니다.",
-    "failed": "실행이 끝나기 전에 중지되었으며 완료된 작업이 없습니다.",
-    "cancelled": "아무것도 완료되기 전에 실행이 중지되었습니다."
   },
   "plan": {
     "progress": "{{total}}개 중 {{done}}개 완료"
@@ -37,7 +23,6 @@
     "open": "{{path}} 열기"
   },
   "checks": {
-    "none": "Flint가 실행한 테스트나 검사가 없습니다.",
     "kind": {
       "test": "테스트",
       "build": "빌드",
@@ -89,21 +74,7 @@
     "claimsTitle": "어시스턴트가 언급했으며 Flint가 확인하지 않음:"
   },
   "unresolved": {
-    "stop": {
-      "error": "실행이 오류와 함께 끝났습니다.",
-      "aborted": "실행이 중지되었습니다.",
-      "deadline": "실행이 제한 시간에 도달했습니다.",
-      "timeout": "모델이 제때 응답하지 않았습니다.",
-      "loop": "같은 동작을 반복해 실행이 중지되었습니다.",
-      "steps": "실행이 모든 단계를 사용했습니다.",
-      "tokens": "실행이 토큰 한도(컨텍스트 창 또는 요청 할당량)에서 중지되었습니다."
-    },
-    "refused": "허용되지 않음: {{tool}} {{target}}",
-    "refusedReadOnly": "실행 안 됨, 이번 턴은 읽기 전용: {{tool}} {{target}}. 모드를 변경 전에 확인 또는 자율로 전환한 뒤 계속하세요.",
-    "cancelled": "취소됨: {{tool}} {{target}}",
-    "failed": "실패: {{tool}} {{target}}",
-    "interrupted": "끝나지 않음: {{tool}} {{target}}",
-    "checkFailed": "통과하지 못함: {{command}}"
+    "refusedReadOnly": "실행 안 됨, 이번 턴은 읽기 전용: {{tool}} {{target}}. 모드를 변경 전에 확인 또는 자율로 전환한 뒤 계속하세요."
   },
   "actions": {
     "openResult": "결과 열기",

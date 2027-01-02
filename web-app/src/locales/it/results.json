@@ -7,22 +7,8 @@
     "partial": "Parzialmente completata"
   },
   "sections": {
-    "happened": "Cosa è successo",
-    "where": "Dove si trova il risultato",
     "checked": "Cosa è stato controllato",
-    "unresolved": "Irrisolto",
-    "next": "Prossimi passi",
     "details": "Dettagli"
-  },
-  "headline": {
-    "running": "L'esecuzione è ancora in corso.",
-    "completedWithChanges": "L'esecuzione è terminata e Flint ha modificato dei file.",
-    "completedNoChanges": "L'esecuzione è terminata senza che Flint modificasse alcun file.",
-    "completedChecksFailed": "L'esecuzione è terminata, ma un controllo eseguito da Flint non è stato superato.",
-    "finishedIncomplete": "L'esecuzione è terminata, ma una parte della richiesta non è stata completata. Vedi Irrisolto.",
-    "partial": "L'esecuzione si è fermata prima di finire. Prima è stato fatto un po' di lavoro.",
-    "failed": "L'esecuzione si è fermata prima di finire e nulla è stato completato.",
-    "cancelled": "L'esecuzione è stata fermata prima che qualcosa fosse completato."
   },
   "plan": {
     "progress": "{{done}} di {{total}} completati"
@@ -37,7 +23,6 @@
     "open": "Apri {{path}}"
   },
   "checks": {
-    "none": "Flint non ha eseguito test né controlli.",
     "kind": {
       "test": "Test",
       "build": "Build",
@@ -93,21 +78,7 @@
     "claimsTitle": "Citato dall'assistente, non verificato da Flint:"
   },
   "unresolved": {
-    "stop": {
-      "error": "L'esecuzione è terminata con un errore.",
-      "aborted": "L'esecuzione è stata fermata.",
-      "deadline": "L'esecuzione ha raggiunto il suo limite di tempo.",
-      "timeout": "Il modello ha smesso di rispondere in tempo.",
-      "loop": "L'esecuzione è stata fermata perché si ripeteva.",
-      "steps": "L'esecuzione ha usato tutti i suoi passaggi.",
-      "tokens": "L'esecuzione si è fermata a un limite di token (la finestra di contesto o la quota della richiesta)."
-    },
-    "refused": "Non consentito: {{tool}} {{target}}",
-    "refusedReadOnly": "Non eseguito, questo turno era di sola lettura: {{tool}} {{target}}. Passa la modalità a Chiedi prima di modificare o Autonoma, poi Continua.",
-    "cancelled": "Annullato: {{tool}} {{target}}",
-    "failed": "Non riuscito: {{tool}} {{target}}",
-    "interrupted": "Non terminato: {{tool}} {{target}}",
-    "checkFailed": "Non superato: {{command}}"
+    "refusedReadOnly": "Non eseguito, questo turno era di sola lettura: {{tool}} {{target}}. Passa la modalità a Chiedi prima di modificare o Autonoma, poi Continua."
   },
   "actions": {
     "openResult": "Apri risultato",

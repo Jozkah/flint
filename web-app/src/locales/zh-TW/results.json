@@ -7,22 +7,8 @@
     "partial": "部分完成"
   },
   "sections": {
-    "happened": "發生了什麼",
-    "where": "結果在哪裡",
     "checked": "檢查了什麼",
-    "unresolved": "未解決",
-    "next": "後續步驟",
     "details": "詳細資料"
-  },
-  "headline": {
-    "running": "執行仍在進行。",
-    "completedWithChanges": "執行已結束，Flint 變更了檔案。",
-    "completedNoChanges": "執行已結束，Flint 沒有變更任何檔案。",
-    "completedChecksFailed": "執行已結束，但 Flint 執行的一項檢查未通過。",
-    "finishedIncomplete": "執行已結束，但請求的一部分未完成。請參閱「未解決」。",
-    "partial": "執行在完成前停止。之前已完成了一些工作。",
-    "failed": "執行在完成前停止，沒有任何內容完成。",
-    "cancelled": "執行在任何內容完成之前被停止。"
   },
   "plan": {
     "progress": "已完成 {{done}} / {{total}}"
@@ -37,7 +23,6 @@
     "open": "開啟 {{path}}"
   },
   "checks": {
-    "none": "Flint 沒有執行任何測試或檢查。",
     "kind": {
       "test": "測試",
       "build": "建置",
@@ -89,21 +74,7 @@
     "claimsTitle": "由助理提到，未經 Flint 驗證："
   },
   "unresolved": {
-    "stop": {
-      "error": "執行因錯誤而結束。",
-      "aborted": "執行已被停止。",
-      "deadline": "執行達到了時間限制。",
-      "timeout": "模型未能及時回應。",
-      "loop": "執行因重複自身而被停止。",
-      "steps": "執行用完了所有步驟。",
-      "tokens": "執行在權杖上限處停止（上下文視窗或要求額度）。"
-    },
-    "refused": "不允許：{{tool}} {{target}}",
-    "refusedReadOnly": "未執行，此輪為唯讀：{{tool}} {{target}}。請將模式切換為「變更前詢問」或「自主」，然後點擊「繼續」。",
-    "cancelled": "已取消：{{tool}} {{target}}",
-    "failed": "失敗：{{tool}} {{target}}",
-    "interrupted": "未完成：{{tool}} {{target}}",
-    "checkFailed": "未通過：{{command}}"
+    "refusedReadOnly": "未執行，此輪為唯讀：{{tool}} {{target}}。請將模式切換為「變更前詢問」或「自主」，然後點擊「繼續」。"
   },
   "actions": {
     "openResult": "開啟結果",

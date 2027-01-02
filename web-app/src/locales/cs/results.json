@@ -7,22 +7,8 @@
     "partial": "Částečně hotovo"
   },
   "sections": {
-    "happened": "Co se stalo",
-    "where": "Kde je výsledek",
     "checked": "Co bylo zkontrolováno",
-    "unresolved": "Nevyřešeno",
-    "next": "Další kroky",
     "details": "Podrobnosti"
-  },
-  "headline": {
-    "running": "Běh stále probíhá.",
-    "completedWithChanges": "Běh skončil a Flint změnil soubory.",
-    "completedNoChanges": "Běh skončil bez toho, aby Flint změnil nějaké soubory.",
-    "completedChecksFailed": "Běh skončil, ale kontrola, kterou Flint spustil, neprošla.",
-    "finishedIncomplete": "Běh skončil, ale část požadavku nebyla provedena. Viz Nevyřešeno.",
-    "partial": "Běh se zastavil před dokončením. Nějaká práce byla předtím provedena.",
-    "failed": "Běh se zastavil před dokončením a nic nebylo dokončeno.",
-    "cancelled": "Běh byl zastaven dřív, než bylo cokoli dokončeno."
   },
   "plan": {
     "progress": "Hotovo {{done}} z {{total}}"
@@ -37,7 +23,6 @@
     "open": "Otevřít {{path}}"
   },
   "checks": {
-    "none": "Flint nespustil žádné testy ani kontroly.",
     "kind": {
       "test": "Test",
       "build": "Sestavení",
@@ -97,21 +82,7 @@
     "claimsTitle": "Zmíněno asistentem, Flintem neověřeno:"
   },
   "unresolved": {
-    "stop": {
-      "error": "Běh skončil chybou.",
-      "aborted": "Běh byl zastaven.",
-      "deadline": "Běh dosáhl časového limitu.",
-      "timeout": "Model včas přestal odpovídat.",
-      "loop": "Běh byl zastaven, protože se opakoval.",
-      "steps": "Běh vyčerpal všechny své kroky.",
-      "tokens": "Běh se zastavil na limitu tokenů (kontextové okno nebo limit požadavku)."
-    },
-    "refused": "Nepovoleno: {{tool}} {{target}}",
-    "refusedReadOnly": "Nespuštěno, tato výměna byla jen pro čtení: {{tool}} {{target}}. Přepněte režim na Ptát se před změnami nebo Autonomní a poté zvolte Pokračovat.",
-    "cancelled": "Zrušeno: {{tool}} {{target}}",
-    "failed": "Selhalo: {{tool}} {{target}}",
-    "interrupted": "Nedokončeno: {{tool}} {{target}}",
-    "checkFailed": "Neprošlo: {{command}}"
+    "refusedReadOnly": "Nespuštěno, tato výměna byla jen pro čtení: {{tool}} {{target}}. Přepněte režim na Ptát se před změnami nebo Autonomní a poté zvolte Pokračovat."
   },
   "actions": {
     "openResult": "Otevřít výsledek",

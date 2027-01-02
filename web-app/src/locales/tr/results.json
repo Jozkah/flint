@@ -7,22 +7,8 @@
     "partial": "Kısmen tamamlandı"
   },
   "sections": {
-    "happened": "Ne oldu",
-    "where": "Sonuç nerede",
     "checked": "Neler kontrol edildi",
-    "unresolved": "Çözülmemiş",
-    "next": "Sonraki adımlar",
     "details": "Ayrıntılar"
-  },
-  "headline": {
-    "running": "Çalıştırma hâlâ sürüyor.",
-    "completedWithChanges": "Çalıştırma bitti ve Flint dosyaları değiştirdi.",
-    "completedNoChanges": "Çalıştırma, Flint hiçbir dosyayı değiştirmeden bitti.",
-    "completedChecksFailed": "Çalıştırma bitti, ancak Flint'in çalıştırdığı bir kontrol başarısız oldu.",
-    "finishedIncomplete": "Çalıştırma bitti, ancak isteğin bir kısmı yapılmadı. Çözülmemiş bölümüne bakın.",
-    "partial": "Çalıştırma bitmeden durdu. Önce bir miktar iş yapıldı.",
-    "failed": "Çalıştırma bitmeden durdu ve hiçbir şey tamamlanmadı.",
-    "cancelled": "Çalıştırma, hiçbir şey tamamlanmadan durduruldu."
   },
   "plan": {
     "progress": "{{total}} içinden {{done}} tamamlandı"
@@ -37,7 +23,6 @@
     "open": "{{path}} dosyasını aç"
   },
   "checks": {
-    "none": "Flint hiçbir test veya kontrol çalıştırmadı.",
     "kind": {
       "test": "Test",
       "build": "Derleme",
@@ -89,21 +74,7 @@
     "claimsTitle": "Asistan tarafından belirtildi, Flint tarafından doğrulanmadı:"
   },
   "unresolved": {
-    "stop": {
-      "error": "Çalıştırma bir hatayla sona erdi.",
-      "aborted": "Çalıştırma durduruldu.",
-      "deadline": "Çalıştırma zaman sınırına ulaştı.",
-      "timeout": "Model zamanında yanıt vermeyi bıraktı.",
-      "loop": "Çalıştırma kendini tekrar ettiği için durduruldu.",
-      "steps": "Çalıştırma tüm adımlarını kullandı.",
-      "tokens": "Çalıştırma bir token sınırında durdu (bağlam penceresi veya isteğin payı)."
-    },
-    "refused": "İzin verilmedi: {{tool}} {{target}}",
-    "refusedReadOnly": "Çalıştırılmadı, bu tur salt okunurdu: {{tool}} {{target}}. Modu Değişikliklerden önce sor veya Otonom olarak değiştirin, ardından Devam et'e basın.",
-    "cancelled": "İptal edildi: {{tool}} {{target}}",
-    "failed": "Başarısız: {{tool}} {{target}}",
-    "interrupted": "Bitmedi: {{tool}} {{target}}",
-    "checkFailed": "Geçmedi: {{command}}"
+    "refusedReadOnly": "Çalıştırılmadı, bu tur salt okunurdu: {{tool}} {{target}}. Modu Değişikliklerden önce sor veya Otonom olarak değiştirin, ardından Devam et'e basın."
   },
   "actions": {
     "openResult": "Sonucu aç",
