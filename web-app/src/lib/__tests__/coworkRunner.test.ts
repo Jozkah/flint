@@ -219,6 +219,86 @@ describe('consumeStep', () => {
   })
 })
 
+// Two reads and the to-do list stood behind a subagent for ten minutes, and so
+// did the second subagent of the same step.
+describe('the calls of a step beside its subagents', () => {
+  const batch = (...calls: [id: string, name: string][]) =>
+    calls.flatMap(([id, name]) => toolStep(name, id))
+  /** Records each call as it starts and ends; a `task` runs until it is released. */
+  const watched = () => {
+    const log: string[] = []
+    const release: Record<string, (outcome?: ToolOutcome) => void> = {}
+    const dispatch = vi.fn(async (call: { toolCallId: string; toolName: string }): Promise<ToolOutcome> => {
+      log.push(`${call.toolCallId} starts`)
+      const outcome: ToolOutcome =
+        call.toolName === 'task'
+          ? await new Promise((done) => {
+              release[call.toolCallId] = (one = { output: `report ${call.toolCallId}` }) => done(one)
+            })
+          : { output: 'ok' }
+      log.push(`${call.toolCallId} ends`)
+      return outcome
+    })
+    return { log, release, dispatch }
+  }
+  const go = (d: unknown, signal = new AbortController().signal) =>
+    runTurn({ messages: [user('go')], signal, deps: d } as never)
+  const settle = () => new Promise((done) => setTimeout(done, 5))
+
+  it('runs subagents side by side, and what only looks does not wait for them', async () => {
+    const { log, release, dispatch } = watched()
+    const d = deps(
+      [batch(['t1', 'task'], ['t2', 'task'], ['r1', 'read'], ['r2', 'read'], ['d1', 'todo']), textStep('done')],
+      dispatch as never
+    )
+    const run = go(d)
+    await settle()
+    expect(log).toEqual(['t1 starts', 't2 starts', 'r1 starts', 'r1 ends', 'r2 starts', 'r2 ends', 'd1 starts', 'd1 ends'])
+    expect(d.sendStep).toHaveBeenCalledTimes(1)
+
+    // The model gets every result at once, in the order it asked.
+    release.t2()
+    release.t1()
+    expect((await run).stoppedBy).toBe('done')
+    const { outcomes } = d.onStep.mock.calls[0][0] as { outcomes: Map<string, ToolOutcome> }
+    expect([...outcomes.keys()]).toEqual(['t1', 't2', 'r1', 'r2', 'd1'])
+    expect(outcomes.get('t2')?.output).toBe('report t2')
+  })
+
+  it('lets a call that can change something wait for the subagents before it', async () => {
+    const { log, release, dispatch } = watched()
+    const run = go(deps([batch(['t1', 'task'], ['b1', 'bash'], ['r1', 'read']), textStep('done')], dispatch as never))
+    await settle()
+    expect(log).toEqual(['t1 starts'])
+    release.t1()
+    await run
+    expect(log).toEqual(['t1 starts', 't1 ends', 'b1 starts', 'b1 ends', 'r1 starts', 'r1 ends'])
+  })
+
+  it('starts nothing more once the run was stopped while a subagent worked', async () => {
+    const { log, release, dispatch } = watched()
+    const controller = new AbortController()
+    const run = go(deps([batch(['t1', 'task'], ['b1', 'bash']), textStep('done')], dispatch as never), controller.signal)
+    await settle()
+    controller.abort('cancelled')
+    release.t1({ output: 'stopped', isError: true })
+    expect((await run).stoppedBy).toBe('aborted')
+    expect(log).toEqual(['t1 starts', 't1 ends'])
+  })
+
+  it('ends the run with the fault of a subagent call, after the others are done', async () => {
+    const { log, release } = watched()
+    const dispatch = vi.fn(async (call: { toolCallId: string }) => {
+      if (call.toolCallId === 't1') throw new Error('no store')
+      log.push(call.toolCallId)
+      return { output: 'ok' }
+    })
+    void release
+    await expect(go(deps([batch(['t1', 'task'], ['t2', 'task'], ['r1', 'read']), textStep('done')], dispatch as never))).rejects.toThrow('no store')
+    expect(log).toEqual(['t2', 'r1'])
+  })
+})
+
 describe('steering a running turn (janhq/jan#8864)', () => {
   const userText = (m: UIMessage) =>
     (m.parts as { type: string; text?: string }[])

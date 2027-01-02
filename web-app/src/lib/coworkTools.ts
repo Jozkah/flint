@@ -384,9 +384,9 @@ export function taskDescription(
   opts: DelegationOptions = COWORK_DELEGATION
 ): string {
   const how = opts.background
-    ? 'By default this blocks until the subagent answers, and calls in one message run one after another. To run several at once, set background:true on each: it returns a task_id immediately and the subagent keeps working while you do other things; collect each with await_task (task_status checks on them, cancel_task stops one).' +
+    ? 'By default this blocks until the subagent answers. Several in one message run at the same time; only calls that change something wait. With background:true it returns a task_id immediately and the subagent keeps working while you do other things; collect each with await_task (task_status checks on them, cancel_task stops one).' +
       (opts.team ? ' `team` runs a declared set with an order.' : '')
-    : 'This blocks until the subagent answers, and calls in one message run one after another.'
+    : 'This blocks until the subagent answers. Several in one message run at the same time; only calls that change something wait.'
   return [
     `Hand a self-contained job to a subagent: a nested agent with its own context and tools. ${BRIEF_RULE}`,
     DELEGATE_WHEN,

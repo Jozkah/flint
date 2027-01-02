@@ -1,4 +1,8 @@
-import { recordToolActivity, type ToolActivityContext } from '@/lib/toolActivity'
+import {
+  capabilityOf,
+  recordToolActivity,
+  type ToolActivityContext,
+} from '@/lib/toolActivity'
 import type { ProviderMetadata, UIMessage, UIMessageChunk } from 'ai'
 import type { CoworkTurn, TurnMemory, Usage } from '@/types/coworkSession'
 import {
@@ -926,10 +930,19 @@ function refuseDuplicateCallIds(
   return outcomeOf(st, 'error', errorText)
 }
 
+/** A subagent can take minutes, and its parent needs nothing of it until it is done. */
+const isSubagentCall = (call: PendingToolCall): boolean =>
+  call.toolName === 'task' && call.invalid === undefined
+
+const onlyLooks = (call: PendingToolCall): boolean =>
+  ['read', 'net'].includes(capabilityOf(call.toolName, call.input))
+
 /**
- * Run the step's tool calls. Tools run one at a time: they share a
- * workspace, and the progress attribution in the UI assumes a single call in
- * flight.
+ * Run the step's tool calls. Tools run one at a time, because they share a
+ * workspace -- but for subagents. Those of one step run side by side, as many
+ * as the settings allow, and a call that only looks does not wait for them: two
+ * reads and the to-do list stood behind a subagent for ten minutes. A call that
+ * can change something still waits until every subagent before it is done.
  */
 async function runToolCalls(
   st: RunState,
@@ -939,6 +952,14 @@ async function runToolCalls(
   chosenAt: number
 ): Promise<{ outcomes: Map<string, ToolOutcome>; steeringPending: boolean }> {
   const outcomes = new Map<string, ToolOutcome>()
+  const observed: ObservedCall[] = []
+  /** The step's subagents, each until its outcome is recorded. */
+  const subagents: Promise<void>[] = []
+  let failure: { error: unknown } | undefined
+  const subagentsDone = async () => {
+    await Promise.all(subagents)
+    if (failure) throw failure.error
+  }
   let steeringPending = false
   /**
    * Yield to steering between calls. The rest of the batch is skipped, and
@@ -1035,7 +1056,7 @@ async function runToolCalls(
         detail: `not a valid call: ${call.invalid}`.slice(0, 500),
         refusal: refusal.kind,
       })
-      st.observed.push({
+      observed[index] = {
         tool: call.toolName,
         input: call.input,
         failed: true,
@@ -1044,33 +1065,60 @@ async function runToolCalls(
         after: undefined,
         step: st.step,
         id: call.toolCallId,
-      })
+      }
       if (await yieldToSteering(index)) break
       continue
     }
-    const outcome = await deps.dispatch({ ...call, chosenAt }, signal)
-    outcomes.set(call.toolCallId, outcome)
-    st.observed.push({
-      tool: call.toolName,
-      input: call.input,
-      // Settled either way: a success leaves `isError` unset, and the guard
-      // reads `undefined` as "not known", which would let failures on
-      // either side of a success count as a streak.
-      failed: outcome.isError === true || maskedFailure(outcome.output),
-      error:
-        outcome.isError || maskedFailure(outcome.output)
-          ? outcome.output
-          : undefined,
-      path: pathOf(call.input),
-      after: outcome.diff,
-      result:
-        typeof outcome.output === 'string' ? outcome.output : undefined,
-      step: st.step,
-      id: call.toolCallId,
-    })
+    const run = async () => {
+      const outcome = await deps.dispatch({ ...call, chosenAt }, signal)
+      outcomes.set(call.toolCallId, outcome)
+      observed[index] = {
+        tool: call.toolName,
+        input: call.input,
+        // Settled either way: a success leaves `isError` unset, and the guard
+        // reads `undefined` as "not known", which would let failures on
+        // either side of a success count as a streak.
+        failed: outcome.isError === true || maskedFailure(outcome.output),
+        error:
+          outcome.isError || maskedFailure(outcome.output)
+            ? outcome.output
+            : undefined,
+        path: pathOf(call.input),
+        after: outcome.diff,
+        result:
+          typeof outcome.output === 'string' ? outcome.output : undefined,
+        step: st.step,
+        id: call.toolCallId,
+      }
+    }
+    if (isSubagentCall(call)) {
+      subagents.push(run().catch((error) => void (failure ??= { error })))
+      continue
+    }
+    if (subagents.length > 0 && !onlyLooks(call)) {
+      await subagentsDone()
+      // The run may have been stopped, or steered, in those minutes.
+      if (signal.aborted) {
+        outcomes.set(call.toolCallId, { output: '(interrupted)', isError: true })
+        continue
+      }
+      if (await yieldToSteering(index - 1)) break
+    }
+    await run()
     if (await yieldToSteering(index)) break
   }
-  return { outcomes, steeringPending }
+  await subagentsDone()
+  if (subagents.length > 0 && !steeringPending) {
+    await yieldToSteering(result.toolCalls.length - 1)
+  }
+  // In the order the model asked, whatever came back first.
+  st.observed.push(...observed.filter((one) => one !== undefined))
+  const ordered = new Map<string, ToolOutcome>()
+  for (const { toolCallId } of result.toolCalls) {
+    const outcome = outcomes.get(toolCallId)
+    if (outcome) ordered.set(toolCallId, outcome)
+  }
+  return { outcomes: ordered, steeringPending }
 }
 
 /**
