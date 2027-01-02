@@ -20,6 +20,7 @@
 
 use std::sync::Arc;
 
+use tauri_plugin_llamacpp::engine::cores;
 use tauri_plugin_llamacpp::engine::http::EngineServer;
 use tauri_plugin_llamacpp::engine::preset;
 use tauri_plugin_llamacpp::engine::registry::Registry;
@@ -93,6 +94,9 @@ fn main() {
     // threads may read it is a data race.
     let api_key = std::env::var(API_KEY_ENV).unwrap_or_default();
     std::env::remove_var(API_KEY_ENV);
+    if let Some(threads) = cores::threads_if_confined() {
+        std::env::set_var(cores::THREADS_ENV, threads.to_string());
+    }
     match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime.block_on(run(api_key)),
         Err(e) => {
