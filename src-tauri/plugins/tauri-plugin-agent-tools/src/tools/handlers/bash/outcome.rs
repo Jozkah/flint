@@ -300,7 +300,7 @@ pub(crate) fn background_job_started_text(job_id: &str, timeout_secs: u64) -> St
     format!(
         "{waited} is continuing in the background \
          (job_id={job_id}). Call bash again with {{\"job_id\": \"{job_id}\"}} (no \
-         command) to wait for and collect its output once it finishes, \
+         command) to wait for it, up to 120s a call, and collect its output once it finishes, \
          {{\"job_id\": \"{job_id}\", \"action\": \"status\"}} to check on it without \
          waiting, or {{\"job_id\": \"{job_id}\", \"action\": \"cancel\"}} to stop it."
     )

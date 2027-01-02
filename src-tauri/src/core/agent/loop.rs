@@ -6630,8 +6630,10 @@ Address it and continue."
                 .collect();
             let all_failed = !tool_results.is_empty() && failures.len() == tool_results.len();
             let last_error = failures.last().copied().unwrap_or("").to_string();
+            // To wait again for a command that has printed something since is no repeat.
+            let printed = tool_results.iter().filter_map(|o| stuck::printed_so_far(&o.content)).collect::<String>();
             stuck.observe(
-                StuckDetector::signature(&executable),
+                StuckDetector::signature(&executable) + printed.as_str(),
                 all_failed,
                 &last_error,
             )

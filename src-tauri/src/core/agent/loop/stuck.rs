@@ -59,6 +59,13 @@ pub(super) const VARIED_ERROR_LIMIT: usize = 15;
 /// counts against the run (the desktop's guard uses the same number).
 const MOVED_ON_AFTER: usize = 10;
 
+/// What a command in the background has printed by now, as a mark that changes with it,
+/// where the result is about one that still runs (`job_id=... state=running ...`).
+pub(crate) fn printed_so_far(result: &str) -> Option<String> {
+    let (state, rest) = result.split_once('\n')?;
+    (state.starts_with("job_id=") && state.contains(" state=running ")).then(|| format!("#{:x}", hash_of(rest)))
+}
+
 impl StuckDetector {
     /// Canonical identity of a turn's calls: name plus parsed arguments, sorted
     /// so call order does not matter.

@@ -295,6 +295,20 @@ async fn await_bash_job_cancel_keeps_job_collectable() {
     assert_eq!(await_bash_job("bash-cancel-collect", None).await, "done");
 }
 
+/// The deadline of a call ended the wait for a long command with "timed out after 150s and
+/// was stopped. No result is available", while the command went on.
+#[tokio::test]
+async fn a_wait_that_is_over_first_says_that_the_command_runs_on() {
+    let tx = park("bash-long-wait", "npm install");
+    let root = std::env::temp_dir();
+    let ctx = crate::tools::ToolContext::new(&root, &root, &[]);
+    let wait = serde_json::json!({ "job_id": "bash-long-wait", "timeout": 1 });
+    let out = super::bash::bash_job_action(&wait, &ctx).await;
+    assert!(!out.contains("ERROR") && out.contains("state=running") && out.contains("runs on"), "{out}");
+    tx.send("added 12 packages".to_string()).unwrap();
+    assert_eq!(super::bash::bash_job_action(&wait, &ctx).await, "added 12 packages");
+}
+
 #[tokio::test]
 async fn collecting_twice_reports_the_second_as_unknown() {
     let tx = park("bash-twice", "echo x");

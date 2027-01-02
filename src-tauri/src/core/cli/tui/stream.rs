@@ -1182,7 +1182,10 @@ impl App {
         if let Some(cmd) = self.bash_commands.remove(&id) {
             if let Some(job) = backgrounded_job_id(&content) {
                 self.bash_jobs.insert(job.to_string(), cmd);
-                self.job_origin.insert(job.to_string(), id.clone());
+                // After a wait that was over first, its output still comes in under the
+                // call that started it.
+                let origin = self.live_alias.remove(&id).unwrap_or_else(|| id.clone());
+                self.job_origin.insert(job.to_string(), origin);
                 self.active_bg_jobs.insert(job.to_string());
             }
         }

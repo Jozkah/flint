@@ -9477,6 +9477,21 @@ fn stuck_detector_reminds_before_it_stops() {
 
 /// `todo` calls neither count as a repeat nor break the chain, so interleaving
 /// them cannot hide a loop.
+/// To wait for a long build was the same call each time: told that "the result will not
+/// change", and stopped after the eighth, although it printed something in between.
+#[test]
+fn waiting_for_a_command_that_gets_on_is_no_repeat() {
+    let call = json!([{ "id": "c", "type": "function", "function": { "name": "bash", "arguments": "{\"job_id\":\"bash-1\"}" } }]);
+    let wait = |printed: &str, seconds: u32| {
+        let result = format!("job_id=bash-1 state=running elapsed={seconds}s\ncommand: make\n--- recent output ---\n{printed}");
+        StuckDetector::signature(call.as_array().unwrap()) + stuck::printed_so_far(&result).unwrap().as_str()
+    };
+    assert_ne!(wait("cc a.c", 120), wait("cc a.c\ncc b.c", 240));
+    assert_eq!(wait("cc a.c", 120), wait("cc a.c", 240), "one that gets nowhere still is");
+    assert_eq!(stuck::printed_so_far("job_id=bash-1 state=finished (exit 0) elapsed=9s\ncommand: make"), None);
+    assert_eq!(stuck::printed_so_far("a\nb"), None);
+}
+
 #[test]
 fn stuck_detector_ignores_bookkeeping_calls() {
     let calls = |names: &[&str]| {
