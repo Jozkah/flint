@@ -663,11 +663,14 @@ export function useComposerSend(deps: ComposerSendDeps) {
   useEffect(() => {
     const pending = pendingSendRef.current
     if (!pending || selectedModel?.id !== pending.modelId) return
+    // The model can show before the send that parked this one has returned, and
+    // that one still holds the in-flight guard: `sending` brings us back here.
+    if (sendInFlightRef.current) return
     pendingSendRef.current = null
     // Only a send waiting for this switch; one that waited too long is dropped.
     if (Date.now() - pending.at > 15_000) return
     void sendLatest(pending.typed, pending.options)
-  }, [selectedModel?.id, sendLatest])
+  }, [selectedModel?.id, sending, sendLatest])
 
   return { handleSendMessage, sending }
 }

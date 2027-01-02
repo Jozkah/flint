@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { renderHook, act } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { renderHook, act, waitFor } from '@testing-library/react'
 
 const h = vi.hoisted(() => ({
   lastUsed: { provider: 'qa401', model: 'swift15' } as { provider: string; model: string } | null,
@@ -30,14 +30,11 @@ const v100b = { provider: 'v100b', active: false, models: [{ id: 'swift15' }], s
 const qa401 = { provider: 'qa401', active: true, models: [{ id: 'swift15' }], settings: [] }
 const thread = { id: 't1', title: 'B', model: { id: 'swift15', provider: 'v100b' } }
 
-function setup(over: Record<string, unknown> = {}) {
-  const selectModelProvider = vi.fn()
-  const setMessage = vi.fn()
-  const onSubmit = vi.fn()
-  const deps = {
+function depsFor(over: Record<string, unknown> = {}) {
+  return {
     modelSelection: undefined,
     currentThread: thread,
-    selectModelProvider,
+    selectModelProvider: vi.fn(),
     latestPromptRef: { current: 'hello' },
     setWebOffPrompt: vi.fn(),
     webSearchEnabled: true,
@@ -49,7 +46,7 @@ function setup(over: Record<string, unknown> = {}) {
     unavailableModel: undefined,
     allProviders: [v100b, qa401],
     preferredModel: null,
-    setMessage,
+    setMessage: vi.fn(),
     attachments: [],
     selectedProvider: '',
     requestCapabilities: vi.fn(),
@@ -62,7 +59,7 @@ function setup(over: Record<string, unknown> = {}) {
     canSummarize: false,
     attachmentsKey: 't1',
     addToHistory: vi.fn(),
-    onSubmit,
+    onSubmit: vi.fn(),
     isStreaming: false,
     threadBusy: false,
     queueId: 't1',
@@ -77,6 +74,13 @@ function setup(over: Record<string, unknown> = {}) {
     prompt: 'hello',
     ...over,
   }
+}
+
+function setup(over: Record<string, unknown> = {}) {
+  const selectModelProvider = vi.fn()
+  const setMessage = vi.fn()
+  const onSubmit = vi.fn()
+  const deps = depsFor({ selectModelProvider, setMessage, onSubmit, ...over })
   const hook = renderHook(() => useComposerSend(deps as never))
   return { hook, selectModelProvider, setMessage, onSubmit }
 }
@@ -202,5 +206,54 @@ describe('sending with nothing selected', () => {
       await hook.result.current.handleSendMessage('hello')
     })
     expect(selectModelProvider).toHaveBeenCalledWith('qa401', 'swift15')
+  })
+})
+
+describe('the first message, before any model was chosen', () => {
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  beforeEach(() => {
+    h.lastUsed = null
+    useModelProvider.setState({
+      providers: [qa401] as never,
+      selectedProvider: '',
+      selectedModel: null,
+    })
+    useModelReplacePrompt.setState({ request: null })
+    // Renders as the app does: `act` holds them back until the send is over.
+    env.IS_REACT_ACT_ENVIRONMENT = false
+  })
+  afterEach(() => {
+    env.IS_REACT_ACT_ENVIRONMENT = true
+  })
+
+  it('goes out on the first press of Enter, once', async () => {
+    const onSubmit = vi.fn()
+    const box = document.body.appendChild(document.createElement('div'))
+    const hook = renderHook(() => {
+      const selectedModel = useModelProvider((s) => s.selectedModel)
+      const selectedProvider = useModelProvider((s) => s.selectedProvider)
+      const selectModelProvider = useModelProvider((s) => s.selectModelProvider)
+      return useComposerSend(
+        depsFor({
+          currentThread: undefined,
+          currentThreadId: undefined,
+          allProviders: [qa401],
+          selectedModel,
+          selectedProvider,
+          selectModelProvider,
+          onSubmit,
+        }) as never
+      )
+    })
+    box.addEventListener('keydown', () => {
+      void hook.result.current.handleSendMessage('hello')
+    })
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    await new Promise((done) => setTimeout(done, 50))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit.mock.calls[0][0]).toContain('hello')
+    hook.unmount()
+    box.remove()
   })
 })
