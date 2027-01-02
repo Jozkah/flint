@@ -17,6 +17,8 @@ declare global {
   declare const VERSION: string
   /** The commit this build was made from, or an empty string for a local build. */
   declare const BUILD_COMMIT: string
+  /** The release tag this build is for, or an empty string for a local build. */
+  declare const BUILD_TAG: string
   declare const IS_DEV: boolean
   interface Window {
     core: AppCore | undefined

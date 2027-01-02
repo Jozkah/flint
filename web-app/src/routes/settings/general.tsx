@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { invokeCommand } from '@/lib/backend'
+import { buildName } from '@/lib/buildName'
 import { useOnboardingGuide } from '@/hooks/useOnboardingGuide'
 import { useThreads } from '@/hooks/useThreads'
 import { route } from '@/constants/routes'
@@ -110,7 +111,7 @@ function General() {
             title={t('settings:general.appVersion')}
             actions={
               <span className="font-mono text-xs text-muted-foreground">
-                v{VERSION}
+                {buildName(VERSION, BUILD_TAG, BUILD_COMMIT)}
               </span>
             }
           />
