@@ -7,22 +7,8 @@
     "partial": "Sebagian selesai"
   },
   "sections": {
-    "happened": "Yang terjadi",
-    "where": "Lokasi hasil",
     "checked": "Yang diperiksa",
-    "unresolved": "Belum selesai",
-    "next": "Langkah berikutnya",
     "details": "Detail"
-  },
-  "headline": {
-    "running": "Eksekusi masih berjalan.",
-    "completedWithChanges": "Eksekusi selesai dan Flint mengubah file.",
-    "completedNoChanges": "Eksekusi selesai tanpa Flint mengubah file apa pun.",
-    "completedChecksFailed": "Eksekusi selesai, tetapi satu pemeriksaan yang dijalankan Flint tidak lulus.",
-    "finishedIncomplete": "Eksekusi selesai, tetapi sebagian permintaan belum dikerjakan. Lihat Belum selesai.",
-    "partial": "Eksekusi berhenti sebelum selesai. Sebagian pekerjaan sudah dilakukan.",
-    "failed": "Eksekusi berhenti sebelum selesai, dan tidak ada yang rampung.",
-    "cancelled": "Eksekusi dihentikan sebelum ada yang rampung."
   },
   "plan": {
     "progress": "{{done}} dari {{total}} selesai"
@@ -37,7 +23,6 @@
     "open": "Buka {{path}}"
   },
   "checks": {
-    "none": "Tidak ada tes atau pemeriksaan yang dijalankan Flint.",
     "kind": {
       "test": "Tes",
       "build": "Build",
@@ -85,21 +70,7 @@
     "claimsTitle": "Disebutkan oleh asisten, tidak diverifikasi oleh Flint:"
   },
   "unresolved": {
-    "stop": {
-      "error": "Eksekusi berakhir dengan error.",
-      "aborted": "Eksekusi dihentikan.",
-      "deadline": "Eksekusi mencapai batas waktunya.",
-      "timeout": "Model berhenti merespons tepat waktu.",
-      "loop": "Eksekusi dihentikan karena mengulang dirinya sendiri.",
-      "steps": "Eksekusi memakai semua langkahnya.",
-      "tokens": "Run berhenti di batas token (jendela konteks atau jatah permintaan)."
-    },
-    "refused": "Tidak diizinkan: {{tool}} {{target}}",
-    "refusedReadOnly": "Tidak dijalankan, giliran ini hanya-baca: {{tool}} {{target}}. Ganti mode ke Tanya sebelum mengubah atau Otonom, lalu Lanjutkan.",
-    "cancelled": "Dibatalkan: {{tool}} {{target}}",
-    "failed": "Gagal: {{tool}} {{target}}",
-    "interrupted": "Tidak selesai: {{tool}} {{target}}",
-    "checkFailed": "Tidak lulus: {{command}}"
+    "refusedReadOnly": "Tidak dijalankan, giliran ini hanya-baca: {{tool}} {{target}}. Ganti mode ke Tanya sebelum mengubah atau Otonom, lalu Lanjutkan."
   },
   "actions": {
     "openResult": "Buka hasil",

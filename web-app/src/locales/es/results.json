@@ -7,22 +7,8 @@
     "partial": "Parcialmente hecha"
   },
   "sections": {
-    "happened": "Qué ocurrió",
-    "where": "Dónde está el resultado",
     "checked": "Qué se comprobó",
-    "unresolved": "Sin resolver",
-    "next": "Próximos pasos",
     "details": "Detalles"
-  },
-  "headline": {
-    "running": "La ejecución sigue en marcha.",
-    "completedWithChanges": "La ejecución terminó y Flint cambió archivos.",
-    "completedNoChanges": "La ejecución terminó sin que Flint cambiara ningún archivo.",
-    "completedChecksFailed": "La ejecución terminó, pero una comprobación que ejecutó Flint no se superó.",
-    "finishedIncomplete": "La ejecución terminó, pero parte de la solicitud no se hizo. Consulta Sin resolver.",
-    "partial": "La ejecución se detuvo antes de terminar. Antes se hizo parte del trabajo.",
-    "failed": "La ejecución se detuvo antes de terminar y no se completó nada.",
-    "cancelled": "La ejecución se detuvo antes de completar nada."
   },
   "plan": {
     "progress": "{{done}} de {{total}} hechos"
@@ -37,7 +23,6 @@
     "open": "Abrir {{path}}"
   },
   "checks": {
-    "none": "Flint no ejecutó ninguna prueba ni comprobación.",
     "kind": {
       "test": "Prueba",
       "build": "Compilación",
@@ -93,21 +78,7 @@
     "claimsTitle": "Mencionado por el asistente, no verificado por Flint:"
   },
   "unresolved": {
-    "stop": {
-      "error": "La ejecución terminó con un error.",
-      "aborted": "La ejecución se detuvo.",
-      "deadline": "La ejecución alcanzó su límite de tiempo.",
-      "timeout": "El modelo dejó de responder a tiempo.",
-      "loop": "La ejecución se detuvo por repetirse.",
-      "steps": "La ejecución usó todos sus pasos.",
-      "tokens": "La ejecución se detuvo en un límite de tokens (la ventana de contexto o la asignación de la solicitud)."
-    },
-    "refused": "No permitido: {{tool}} {{target}}",
-    "refusedReadOnly": "No se ejecutó, este turno era de solo lectura: {{tool}} {{target}}. Cambia el modo a Preguntar antes de los cambios o Autónomo y luego pulsa Continuar.",
-    "cancelled": "Cancelado: {{tool}} {{target}}",
-    "failed": "Fallido: {{tool}} {{target}}",
-    "interrupted": "No terminó: {{tool}} {{target}}",
-    "checkFailed": "No se superó: {{command}}"
+    "refusedReadOnly": "No se ejecutó, este turno era de solo lectura: {{tool}} {{target}}. Cambia el modo a Preguntar antes de los cambios o Autónomo y luego pulsa Continuar."
   },
   "actions": {
     "openResult": "Abrir resultado",

@@ -158,20 +158,8 @@ export type NextAction =
 
 export type TreeKind = 'sandbox' | 'worktree' | 'user-checkout' | 'none'
 
-export type HeadlineCode =
-  | 'running'
-  | 'completed-with-changes'
-  | 'completed-no-changes'
-  | 'completed-checks-failed'
-  /** Finished normally, but part of the request was not done. */
-  | 'finished-incomplete'
-  | 'partial'
-  | 'failed'
-  | 'cancelled'
-
 export type RunOutcome = {
   status: RunStatus
-  headline: HeadlineCode
   /** Null while running or after a normal finish. */
   stopReason: Exclude<StopReason, 'done'> | null
   /** Where this outcome came from, so it can be tied back to its run. */
@@ -767,29 +755,6 @@ export function deriveRunOutcome(input: RunOutcomeInput): RunOutcome {
   else if (stopReason === 'aborted') status = 'cancelled'
   else status = 'failed'
 
-  let headline: HeadlineCode
-  switch (status) {
-    case 'running':
-      headline = 'running'
-      break
-    case 'partial':
-      headline = stopReason
-        ? 'partial'
-        : failedChecks
-          ? 'completed-checks-failed'
-          : 'finished-incomplete'
-      break
-    case 'completed':
-      headline = failedChecks
-        ? 'completed-checks-failed'
-        : paths.length > 0
-          ? 'completed-with-changes'
-          : 'completed-no-changes'
-      break
-    default:
-      headline = status
-  }
-
   const observed = summary?.observed ?? []
   const nextActions: NextAction[] = []
   if (status !== 'running') {
@@ -811,7 +776,6 @@ export function deriveRunOutcome(input: RunOutcomeInput): RunOutcome {
 
   return {
     status,
-    headline,
     stopReason,
     source: {
       sessionId: input.sessionId,
@@ -843,14 +807,13 @@ export function deriveRunOutcome(input: RunOutcomeInput): RunOutcome {
   }
 }
 
+/** Only for files, checks, or a change that the turn's mode did not offer. */
 export function shouldShowRunOutcome(outcome: RunOutcome): boolean {
   if (outcome.status === 'running') return false
-  if (outcome.status !== 'completed') return true
   return (
     outcome.resultLocation.paths.length > 0 ||
     outcome.checks.length > 0 ||
-    outcome.claims.length > 0 ||
-    outcome.unresolved.length > 0
+    outcome.unresolved.some((item) => item.kind === 'refused' && item.readOnly)
   )
 }
 

@@ -159,7 +159,6 @@ describe('deriving a run outcome', () => {
     )
 
     expect(outcome.status).toBe('completed')
-    expect(outcome.headline).toBe('completed-with-changes')
     expect(outcome.checks).toEqual([
       expect.objectContaining({
         kind: 'test',
@@ -216,7 +215,6 @@ describe('deriving a run outcome', () => {
 
     // A failed check is not a completed request: partly done.
     expect(outcome.status).toBe('partial')
-    expect(outcome.headline).toBe('completed-checks-failed')
     expect(outcome.checks[0]).toMatchObject({
       outcome: 'failed',
       exitCode: 101,
@@ -248,7 +246,6 @@ describe('deriving a run outcome', () => {
     expect(outcome.checks).toHaveLength(1)
     expect(outcome.checks[0]).toMatchObject({ outcome: 'passed' })
     expect(outcome.unresolved.some((u) => u.kind === 'check-failed')).toBe(false)
-    expect(outcome.headline).not.toBe('completed-checks-failed')
   })
 
   it('prefers the recorded exit code over the output text', () => {
@@ -311,7 +308,6 @@ describe('deriving a run outcome', () => {
     )
 
     expect(outcome.status).toBe('partial')
-    expect(outcome.headline).toBe('partial')
     expect(outcome.resultLocation.paths).toEqual(['src/a.ts'])
     expect(outcome.unresolved).toEqual([
       { kind: 'stop', reason: 'aborted' },
@@ -365,8 +361,8 @@ describe('deriving a run outcome', () => {
         verified: false,
       },
     ])
-    // Still worth showing, so the unverified claim is not the last word.
-    expect(shouldShowRunOutcome(outcome)).toBe(true)
+    // No card under the answer for this alone: it changed and checked nothing.
+    expect(shouldShowRunOutcome(outcome)).toBe(false)
   })
 
   it('counts a host_build test run as a check (RQA-002)', () => {
@@ -562,6 +558,26 @@ describe('deriving a run outcome', () => {
     )
     expect(outcome.claims).toEqual([])
     expect(shouldShowRunOutcome(outcome)).toBe(false)
+  })
+
+  it('shows nothing for calls that failed on the way, however the run ended', () => {
+    const missing: CoworkTurn = {
+      role: 'tool',
+      content: '',
+      name: 'read',
+      callId: 'r1',
+      args: { path: 'gone.json' },
+      result: 'No such file',
+      status: 'done',
+      toolState: 'failed',
+      isError: true,
+    }
+    for (const stoppedBy of ['done', 'aborted', 'error'] as const)
+      expect(
+        shouldShowRunOutcome(
+          deriveRunOutcome(input({ stoppedBy, turns: [user(), missing] }))
+        )
+      ).toBe(false)
   })
 
   it('hides a plain answer that changed and checked nothing', () => {
@@ -839,7 +855,6 @@ describe('a normal finish that left the request undone', () => {
       })
     )
     expect(outcome.status).toBe('partial')
-    expect(outcome.headline).toBe('finished-incomplete')
   })
 
   it('is partly done while the plan has open items', () => {
@@ -847,7 +862,6 @@ describe('a normal finish that left the request undone', () => {
       input({ turns: [user(), assistant('Done.')], openTodos: 2 })
     )
     expect(outcome.status).toBe('partial')
-    expect(outcome.headline).toBe('finished-incomplete')
   })
 
   it('is partly done when the sandbox could not run a command', () => {
@@ -872,7 +886,6 @@ describe('a normal finish that left the request undone', () => {
       })
     )
     expect(outcome.status).toBe('partial')
-    expect(outcome.headline).toBe('finished-incomplete')
   })
 
   it('is still completed when nothing was left undone', () => {

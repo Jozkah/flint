@@ -7,22 +7,8 @@
     "partial": "一部完了"
   },
   "sections": {
-    "happened": "何が起きたか",
-    "where": "結果の場所",
     "checked": "確認した内容",
-    "unresolved": "未解決",
-    "next": "次のステップ",
     "details": "詳細"
-  },
-  "headline": {
-    "running": "実行はまだ続いています。",
-    "completedWithChanges": "実行が完了し、Flint がファイルを変更しました。",
-    "completedNoChanges": "実行が完了しました。Flint はファイルを変更していません。",
-    "completedChecksFailed": "実行は完了しましたが、Flint が実行したチェックの 1 つが合格しませんでした。",
-    "finishedIncomplete": "実行は完了しましたが、リクエストの一部が実行されませんでした。「未解決」をご覧ください。",
-    "partial": "実行は完了前に停止しました。先にいくつかの作業が行われました。",
-    "failed": "実行は完了前に停止し、何も完了しませんでした。",
-    "cancelled": "何も完了しないうちに、実行が停止されました。"
   },
   "plan": {
     "progress": "{{total}} 件中 {{done}} 件が完了"
@@ -37,7 +23,6 @@
     "open": "{{path}} を開く"
   },
   "checks": {
-    "none": "Flint が実行したテストやチェックはありません。",
     "kind": {
       "test": "テスト",
       "build": "ビルド",
@@ -89,21 +74,7 @@
     "claimsTitle": "アシスタントが言及したもので、Flint は検証していません:"
   },
   "unresolved": {
-    "stop": {
-      "error": "実行はエラーで終了しました。",
-      "aborted": "実行は停止されました。",
-      "deadline": "実行は制限時間に達しました。",
-      "timeout": "モデルが時間内に応答しなくなりました。",
-      "loop": "実行は、同じことを繰り返したため停止されました。",
-      "steps": "実行はすべてのステップを使い切りました。",
-      "tokens": "実行はトークン上限（コンテキストウィンドウまたはリクエストの割り当て）で停止しました。"
-    },
-    "refused": "許可されていません: {{tool}} {{target}}",
-    "refusedReadOnly": "このターンは読み取り専用のため実行されませんでした: {{tool}} {{target}}。モードを「変更前に確認」または「自律」に切り替えてから、「続ける」を選んでください。",
-    "cancelled": "キャンセル済み: {{tool}} {{target}}",
-    "failed": "失敗: {{tool}} {{target}}",
-    "interrupted": "未完了: {{tool}} {{target}}",
-    "checkFailed": "合格しませんでした: {{command}}"
+    "refusedReadOnly": "このターンは読み取り専用のため実行されませんでした: {{tool}} {{target}}。モードを「変更前に確認」または「自律」に切り替えてから、「続ける」を選んでください。"
   },
   "actions": {
     "openResult": "結果を開く",

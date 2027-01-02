@@ -7,22 +7,8 @@
     "partial": "Feta en part"
   },
   "sections": {
-    "happened": "Què ha passat",
-    "where": "On és el resultat",
     "checked": "Què s'ha comprovat",
-    "unresolved": "Sense resoldre",
-    "next": "Propers passos",
     "details": "Detalls"
-  },
-  "headline": {
-    "running": "L'execució encara continua.",
-    "completedWithChanges": "L'execució ha acabat i Flint ha canviat fitxers.",
-    "completedNoChanges": "L'execució ha acabat sense que Flint hagi canviat cap fitxer.",
-    "completedChecksFailed": "L'execució ha acabat, però una comprovació que Flint ha executat no s'ha superat.",
-    "finishedIncomplete": "L'execució ha acabat, però una part de la sol·licitud no s'ha fet. Consulta Sense resoldre.",
-    "partial": "L'execució s'ha aturat abans d'acabar. Abans s'havia fet part de la feina.",
-    "failed": "L'execució s'ha aturat abans d'acabar, i no s'ha completat res.",
-    "cancelled": "L'execució s'ha aturat abans que es completés res."
   },
   "plan": {
     "progress": "{{done}} de {{total}} fets"
@@ -37,7 +23,6 @@
     "open": "Obre {{path}}"
   },
   "checks": {
-    "none": "Flint no ha executat cap prova ni comprovació.",
     "kind": {
       "test": "Prova",
       "build": "Compilació",
@@ -93,21 +78,7 @@
     "claimsTitle": "Esmentat per l'assistent, no verificat per Flint:"
   },
   "unresolved": {
-    "stop": {
-      "error": "L'execució ha acabat amb un error.",
-      "aborted": "L'execució s'ha aturat.",
-      "deadline": "L'execució ha arribat al seu límit de temps.",
-      "timeout": "El model ha deixat de respondre a temps.",
-      "loop": "L'execució s'ha aturat per repetir-se.",
-      "steps": "L'execució ha usat tots els seus passos.",
-      "tokens": "L'execució s'ha aturat en un límit de tokens (la finestra de context o l'assignació de la sol·licitud)."
-    },
-    "refused": "No permès: {{tool}} {{target}}",
-    "refusedReadOnly": "No executat, aquest torn era de només lectura: {{tool}} {{target}}. Canvia el mode a Pregunta abans dels canvis o Autònom, i després Continua.",
-    "cancelled": "Cancel·lat: {{tool}} {{target}}",
-    "failed": "Ha fallat: {{tool}} {{target}}",
-    "interrupted": "No ha acabat: {{tool}} {{target}}",
-    "checkFailed": "No superat: {{command}}"
+    "refusedReadOnly": "No executat, aquest torn era de només lectura: {{tool}} {{target}}. Canvia el mode a Pregunta abans dels canvis o Autònom, i després Continua."
   },
   "actions": {
     "openResult": "Obre el resultat",

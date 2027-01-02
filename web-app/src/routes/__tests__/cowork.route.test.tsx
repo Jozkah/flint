@@ -2432,7 +2432,7 @@ describe('runRequest, characterized', () => {
 
   it.each([
     ['is told so with the next message', () => send(), true],
-    ['is not when "Continue" takes it up again', async () => userEvent.click(await screen.findByText('results:actions.continue')), false],
+    ['is not when "Continue" takes it up again', async () => userEvent.click(await screen.findByText('common:run.interruptedContinue')), false],
   ] as const)('stop: the model that was at work %s', async (_when, goOn, told) => {
     seedSession({ turns: PRIOR_TURNS })
     h.runTurn.mockImplementationOnce(({ signal }: any) => untilStopped(signal))

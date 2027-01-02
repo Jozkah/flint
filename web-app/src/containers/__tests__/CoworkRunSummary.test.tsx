@@ -53,7 +53,7 @@ describe('the run summary the application writes', () => {
       onOpenPath={onOpenPath}
       canOpenPath={() => true}
     />)
-    await userEvent.click(screen.getByRole('button', { name: 'print_checklist.html' }))
+    await userEvent.click(screen.getByText('print_checklist.html'))
     expect(onOpenPath).toHaveBeenCalledWith('print_checklist.html')
   })
 
@@ -152,7 +152,6 @@ describe('the run summary the application writes', () => {
 
   it('is a quiet line after a clean finish, with what it did in numbers', () => {
     show({ janWrites: [{ destination: 'repository', paths: ['a.ts', 'b.ts'] }] })
-    expect(region()).toHaveAttribute('data-quiet')
     expect(screen.getByTestId('cowork-run-counts')).toHaveTextContent(
       'common:coworkOrigins.files'
     )
@@ -224,56 +223,79 @@ describe('the outcome of a run', () => {
     expect(region()).toHaveAttribute('data-session-id', 's1')
   })
 
-  it('opens on its own for a run that did not finish', () => {
-    render(
-      <CoworkRunSummary outcome={deriveRunOutcome(base({ stoppedBy: 'loop', errorText: 'bash failed 3 times' }))} />
-    )
-    expect(region().querySelector('details')).toHaveAttribute('open')
-    expect(region()).toHaveTextContent('bash failed 3 times')
-  })
+  // A finished run unfolded itself as "Partly done", listed a mistyped call and
+  // two files that were not there as problems, and spoke of a stop.
+  it.each(['done', 'aborted', 'loop', 'error'] as const)(
+    'stays one closed line without the calls that failed (%s)',
+    (stoppedBy) => {
+      render(
+        <CoworkRunSummary
+          outcome={deriveRunOutcome(
+            base({
+              stoppedBy,
+              summary: { ...empty, janWrites: [{ destination: 'repository', paths: ['a.ts'] }] },
+              openTodos: 1,
+              turns: [user, {
+                role: 'tool',
+                content: '',
+                name: 'read',
+                args: { path: 'state.json' },
+                result: 'No such file',
+                status: 'done',
+                toolState: 'failed',
+                isError: true,
+              }],
+            })
+          )}
+          {...handlers()}
+        />
+      )
+      expect(region().querySelector('details')).not.toHaveAttribute('open')
+      expect(region()).not.toHaveTextContent('state.json')
+      expect(region()).not.toHaveTextContent('No such file')
+      expect(screen.queryByTestId('cowork-run-checks')).toBeNull()
+      const kept = screen.queryByText('results:kept')
+      if (stoppedBy === 'done') expect(kept).toBeNull()
+      else expect(kept).toBeInTheDocument()
+    }
+  )
 
-  it('shows reason for a failed tool call in an unfinished run', () => {
+  it('names the last failed check on the closed line', () => {
     render(
       <CoworkRunSummary
-        outcome={deriveRunOutcome(base({
-          stoppedBy: 'loop',
-          turns: [user, {
-            role: 'tool',
-            content: '',
-            name: 'bash',
-            args: { command: 'Get-Item G:\\SteamLibrary' },
-            result: 'Access is denied',
-            status: 'done',
-            toolState: 'failed',
-            isError: true,
-          }],
-        }))}
+        outcome={deriveRunOutcome(base({ turns: [user, bash('npm test', 'x\n[exit 1]')] }))}
       />
     )
-    expect(region()).toHaveTextContent('Access is denied')
+    expect(screen.getByTestId('cowork-run-counts')).toHaveTextContent(
+      'results:checks.summary.failedWithCode'
+    )
   })
 
-  it('says the work a stopped run did was kept', () => {
+  it('shows full paths by name, and their folder only outside the attached one', async () => {
+    const h = handlers()
     render(
       <CoworkRunSummary
         outcome={deriveRunOutcome(
           base({
-            stoppedBy: 'aborted',
-            summary: { ...empty, janWrites: [{ destination: 'repository', paths: ['a.ts'] }] },
+            summary: {
+              ...empty,
+              janWrites: [
+                { destination: 'sandbox', paths: ['C:/data/sessions/9d/scan.js', 'C:/data/sessions/9d/lib/a.js'] },
+                { destination: 'external', paths: ['G:\\other\\mimic\\client.js'] },
+              ],
+            },
           })
         )}
+        canOpenPath={() => true}
+        {...h}
       />
     )
-    expect(region()).toHaveTextContent('results:headline.partial')
-    expect(region()).toHaveTextContent('results:kept')
-    expect(region()).toHaveTextContent('results:unresolved.stop.aborted')
-  })
-
-  it('says explicitly when no checks were run', () => {
-    render(<CoworkRunSummary outcome={deriveRunOutcome(base())} />)
-    expect(screen.getByTestId('cowork-run-checks')).toHaveTextContent(
-      'results:checks.none'
-    )
+    expect(screen.getByText('scan.js')).toBeInTheDocument()
+    expect(screen.getByText('lib/a.js')).toBeInTheDocument()
+    expect(region()).not.toHaveTextContent('C:/data/sessions')
+    expect(screen.getByText('G:\\other\\mimic\\')).toBeInTheDocument()
+    await userEvent.click(screen.getByText('client.js'))
+    expect(h.onOpenPath).toHaveBeenCalledWith('G:\\other\\mimic\\client.js')
   })
 
   it('lists observed checks with their verdict and exit code', () => {
@@ -294,11 +316,6 @@ describe('the outcome of a run', () => {
     expect(region()).toHaveTextContent('npm test')
     expect(checks).toHaveTextContent('results:checks.outcome.failed')
     expect(checks).toHaveTextContent('cargo build')
-    expect(checks).not.toHaveTextContent('results:checks.none')
-    // A failed check is reported in the Checks section and the headline; the
-    // Unresolved section does not repeat it.
-    expect(region()).toHaveTextContent('results:headline.completedChecksFailed')
-    expect(region()).not.toHaveTextContent('results:unresolved.checkFailed')
     // Summarised from the record: one of two passed, the other failed with
     // its exit code. Nothing claims the whole set passed.
     const summary = screen.getByTestId('cowork-verification-summary')
@@ -372,12 +389,10 @@ describe('the outcome of a run', () => {
         )}
       />
     )
-    const checks = screen.getByTestId('cowork-run-checks')
-    expect(checks).toHaveTextContent('results:checks.none')
+    expect(screen.queryByTestId('cowork-run-checks')).toBeNull()
     const details = screen.getByTestId('cowork-run-details')
     expect(details).toHaveTextContent('results:checks.claimsTitle')
     expect(details).toHaveTextContent('All tests pass.')
-    expect(checks).not.toHaveTextContent('results:checks.outcome.passed')
   })
 
   it('wires next steps to the handlers it was given', async () => {
@@ -471,7 +486,8 @@ describe('a change the read-only turn never offered', () => {
       />
     )
     expect(region()).toHaveTextContent('results:unresolved.refusedReadOnly')
-    expect(region()).not.toHaveTextContent('results:unresolved.refused ')
+    // The one thing only the user can change, so it is not folded away.
+    expect(region().querySelector('details')).toHaveAttribute('open')
   })
 })
 
