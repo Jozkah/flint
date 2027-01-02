@@ -230,8 +230,8 @@ impl TodoList {
         Ok(())
     }
 
-    /// Confirm the current task is `InProgress`. Tasks advance in phase and task
-    /// order, so an agent cannot jump ahead of open work.
+    /// Work on `content` now. The task that was current goes back to pending, so
+    /// one taken out of order leaves the earlier ones open and in sight.
     pub fn start(&mut self, content: &str) -> Result<(), String> {
         let (target_phase, target_task) = self
             .phases
@@ -251,20 +251,6 @@ impl TodoList {
         }
         if self.phases[target_phase].tasks[target_task].status != TodoStatus::Pending {
             return Err(format!("task '{content}' is not pending"));
-        }
-
-        'phases: for (phase_index, phase) in self.phases.iter().enumerate() {
-            for (task_index, task) in phase.tasks.iter().enumerate() {
-                if (phase_index, task_index) == (target_phase, target_task) {
-                    break 'phases;
-                }
-                if !matches!(task.status, TodoStatus::Completed | TodoStatus::Abandoned) {
-                    return Err(format!(
-                        "cannot start '{content}' before completing or abandoning '{}'",
-                        task.content
-                    ));
-                }
-            }
         }
 
         for phase in &mut self.phases {
@@ -403,7 +389,7 @@ pub fn todo_tool_schema() -> serde_json::Value {
         "type": "function",
         "function": {
             "name": "todo",
-            "description": "Manage the canonical session todo list: init/start/done/drop/rm/append/view. One call applies one operation. Tasks advance automatically in phase and task order after done or drop; start only confirms the current task. init takes `list` or `items`, never `phase`/`task` directly -- e.g. {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"do X\",\"do Y\"]}]} or the flat form {\"op\":\"init\",\"items\":[\"do X\",\"do Y\"]}.",
+            "description": "Manage the canonical session todo list: init/start/done/drop/rm/append/view. One call applies one operation. Tasks advance automatically in phase and task order after done or drop; start takes another open task first. init takes `list` or `items`, never `phase`/`task` directly -- e.g. {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"do X\",\"do Y\"]}]} or the flat form {\"op\":\"init\",\"items\":[\"do X\",\"do Y\"]}.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -589,18 +575,22 @@ mod tests {
     }
 
     #[test]
-    fn start_accepts_only_the_current_task() {
+    fn start_takes_another_open_task_and_leaves_the_one_before_it_open() {
         let mut list = TodoList::default();
         list.init(vec![phase("A", &["a", "b"])]).unwrap();
 
         list.start("a").unwrap();
+        assert_eq!(list.active().unwrap().1.content, "a");
+        list.start("b").unwrap();
+        assert_eq!(list.active().unwrap().1.content, "b");
+        list.done(Target::Task("b")).unwrap();
         assert_eq!(list.active().unwrap().1.content, "a");
         assert!(list.start("b").is_err());
         assert!(list.start("missing").is_err());
     }
 
     #[test]
-    fn start_rejects_a_task_after_an_open_earlier_phase() {
+    fn start_takes_a_task_of_a_later_phase() {
         let mut list = TodoList::default();
         list.init(vec![
             phase("Phase 1", &["one"]),
@@ -610,8 +600,8 @@ mod tests {
         .unwrap();
         list.done(Target::Phase("Phase 1")).unwrap();
 
-        assert!(list.start("five").is_err());
-        assert_eq!(list.active().unwrap().1.content, "two");
+        list.start("five").unwrap();
+        assert_eq!(list.active().unwrap().1.content, "five");
     }
 
     #[test]
@@ -687,7 +677,7 @@ mod tests {
     fn todo_schema_explains_ordered_progression() {
         let schema = todo_tool_schema();
         let description = schema["function"]["description"].as_str().unwrap();
-        assert!(description.contains("start only confirms the current task"));
+        assert!(description.contains("start takes another open task first"));
     }
 
     #[test]

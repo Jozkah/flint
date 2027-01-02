@@ -124,7 +124,7 @@ export const CLIENT_TOOL_NAMES = new Set([
 
 const todoTool: Tool = {
   description:
-    'Manage the canonical session todo list: init/start/done/drop/rm/append/view. One call applies one operation. Tasks advance automatically in phase and task order after done or drop; start only confirms the current task. init takes `list` or `items`, never `phase`/`task` directly. Mark a task done only if every part of it happened; if a check could not run, drop it and say why.',
+    'Manage the canonical session todo list: init/start/done/drop/rm/append/view. One call applies one operation. Tasks advance automatically in phase and task order after done or drop; start takes another open task first. init takes `list` or `items`, never `phase`/`task` directly. Mark a task done only if every part of it happened; if a check could not run, drop it and say why.',
   inputSchema: jsonSchema({
     type: 'object',
     properties: {

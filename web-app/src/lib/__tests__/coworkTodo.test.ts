@@ -78,26 +78,33 @@ describe('init', () => {
 })
 
 describe('start', () => {
-  it('accepts only the current task', () => {
-    const l = init([{ phase: 'A', items: ['a', 'b'] }])
+  it('takes another open task, and leaves the one before it open', () => {
+    let l = init([{ phase: 'A', items: ['a', 'b', 'c'] }])
     expect(applyTodoOp(l, { op: 'start', task: 'a' }).error).toBeUndefined()
-    expect(applyTodoOp(l, { op: 'start', task: 'b' }).error).toMatch(
-      /cannot start/
-    )
-    expect(applyTodoOp(l, { op: 'start', task: 'missing' }).error).toMatch(
-      /unknown task/
-    )
+    const later = applyTodoOp(l, { op: 'start', task: 'b' })
+    expect(later.error).toBeUndefined()
+    expect(active(later.list)).toBe('b')
+    // Done with it, the list goes back to what was skipped.
+    l = applyTodoOp(later.list, { op: 'done', task: 'b' }).list
+    expect(active(l)).toBe('a')
+    expect(todoProgress(l)).toEqual({ done: 1, total: 3 })
   })
 
-  it('rejects a task after an open earlier phase', () => {
-    let l = init([
+  it('takes one of a later phase', () => {
+    const l = init([
       { phase: 'Phase 1', items: ['one'] },
       { phase: 'Phase 2', items: ['two'] },
-      { phase: 'Phase 5', items: ['five'] },
     ])
-    l = applyTodoOp(l, { op: 'done', phase: 'Phase 1' }).list
-    expect(applyTodoOp(l, { op: 'start', task: 'five' }).error).toBeTruthy()
-    expect(active(l)).toBe('two')
+    expect(active(applyTodoOp(l, { op: 'start', task: 'two' }).list)).toBe('two')
+  })
+
+  it('still refuses one that is unknown or finished', () => {
+    const l = applyTodoOp(init([{ phase: 'A', items: ['a', 'b'] }]), {
+      op: 'done',
+      task: 'a',
+    }).list
+    expect(applyTodoOp(l, { op: 'start', task: 'missing' }).error).toMatch(/unknown task/)
+    expect(applyTodoOp(l, { op: 'start', task: 'a' }).error).toMatch(/not pending/)
   })
 })
 

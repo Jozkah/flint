@@ -135,8 +135,8 @@ function validateInit(phases: TodoPhase[]): string | null {
 }
 
 /**
- * Confirm a task is in progress. Refuses to jump ahead of open work, so the
- * list reflects the order the agent actually declared.
+ * Work on a task now. The one that was current goes back to pending, so a task
+ * taken out of order leaves the earlier ones open and in sight.
  */
 function start(list: TodoList, content: string): string | null {
   const flat: Array<{ task: TodoItem }> = []
@@ -150,11 +150,6 @@ function start(list: TodoList, content: string): string | null {
   if (target.status === 'in_progress') return null
   if (target.status !== 'pending') return `task '${content}' is not pending`
 
-  for (let i = 0; i < index; i += 1) {
-    if (!isTerminal(flat[i].task)) {
-      return `cannot start '${content}' before completing or abandoning '${flat[i].task.content}'`
-    }
-  }
   for (const { task } of flat) {
     if (task.status === 'in_progress') task.status = 'pending'
   }
