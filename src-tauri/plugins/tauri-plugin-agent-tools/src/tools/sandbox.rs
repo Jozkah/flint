@@ -446,12 +446,12 @@ pub fn command_names_git_internals(command: &str) -> bool {
 /// in a command that starts with it.
 fn without_git_left_out(command: &str) -> String {
     use regex::Regex;
-    static OPTIONS: std::sync::OnceLock<[Regex; 6]> = std::sync::OnceLock::new();
+    static OPTIONS: std::sync::OnceLock<Option<[Regex; 6]>> = std::sync::OnceLock::new();
     let options = OPTIONS.get_or_init(|| {
         let quoted = |text: &str| format!(r#"(?:"{text}"|'{text}')"#);
         let all_in_it = format!(r"(?:{}|\./\.git/\\\*)", quoted(r"(?:\./|\*/)\.git/\*"));
         let itself = format!(r"(?:{}|(?:\./)?\.git)", quoted(r"(?:\./|\*/)?\.git"));
-        [
+        let all = [
             format!(r"\s(?:-not|\\?!)\s+-(?:path|wholename)\s+{all_in_it}"),
             format!(r"\s(?:-not|\\?!)\s+-name\s+{itself}"),
             format!(r"\s-(?:path|wholename|name)\s+{itself}\s+-prune\s+-o"),
@@ -460,10 +460,13 @@ fn without_git_left_out(command: &str) -> String {
             format!(r"\s--exclude[=\s](?:{}|(?:\./)?\.git(?:/\*?)?)", quoted(r"(?:\./)?\.git(?:/\*?)?")),
             // To `rsync` a `./` is no beginning of a name.
             format!(r"\s--exclude[=\s](?:{}|/?\.git/?)", quoted(r"/?\.git(?:/\*?)?")),
-        ]
-        .map(|option| Regex::new(&format!(r"{option}([\s;|&]|$)")).expect("a fixed pattern"))
+        ];
+        let all: Result<Vec<_>, _> = all.iter().map(|option| Regex::new(&format!(r"{option}([\s;|&]|$)"))).collect();
+        all.ok()?.try_into().ok()
     });
-    let [all_in_it, its_name, pruned, grep, tar, rsync] = options;
+    let Some([all_in_it, its_name, pruned, grep, tar, rsync]) = options else {
+        return command.to_string();
+    };
     // Once more: two in a row share the blank between them.
     let without = |option: &Regex, text: &str| {
         let once = option.replace_all(text, " $1");
