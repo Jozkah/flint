@@ -6,6 +6,8 @@ import {
   stripImagePartsInBody,
 } from '@/lib/model/imageRejection'
 
+import { forgetUnreadable, isImageUnreadable } from '@/lib/model/unreadableImages'
+
 const mockToastWarning = vi.hoisted(() => vi.fn())
 vi.mock('sonner', () => ({ toast: { warning: mockToastWarning } }))
 
@@ -229,5 +231,116 @@ describe('createCustomFetch image input rejection', () => {
       'No endpoints found that support image input'
     )
     expect(mockToastWarning).not.toHaveBeenCalled()
+  })
+})
+
+describe('a picture the server cannot read', () => {
+  const REFUSAL = '{"error":{"message":"failed to decode base64 image payload"}}'
+  const picture = (data: string) => ({
+    type: 'image_url',
+    image_url: { url: `data:image/png;base64,${data.repeat(40)}` },
+  })
+  const step = (id: string, ...pictures: string[]) => [
+    { role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name: 'read', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: id, content: [{ type: 'text', text: `Read ${id}` }, ...pictures.map(picture)] },
+  ]
+  const MINE = { role: 'user', content: [{ type: 'text', text: 'like this' }, picture('MINE')] }
+  /** A server that cannot read what holds BAD; keeps what it was sent. */
+  const server = (model = 'm', busyAt = -1) => {
+    const sent: string[] = []
+    const fetch = vi.fn(async (_i: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(String(init!.body))
+      const refused = sent.at(-1)!.includes('BADBAD')
+      const busy = sent.length === busyAt
+      return new Response(refused ? REFUSAL : busy ? '{"error":{"message":"slow down"}}' : '{"ok":true}', {
+        status: refused ? 400 : busy ? 429 : 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }) as unknown as typeof globalThis.fetch
+    const ask = (messages: unknown[]) =>
+      createCustomFetch(fetch, {})('https://x.test/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({ model, messages }),
+      })
+    return { sent, ask }
+  }
+
+  beforeEach(() => {
+    forgetUnreadable()
+  })
+
+  it.each([
+    'failed to decode base64 image payload',
+    'You uploaded an unsupported image. Please make sure your image is valid.',
+    'Unsupported MIME type: image/gif',
+    'Could not process image',
+    'cannot identify image file <_io.BytesIO object>',
+    'messages.0.content.1.image.source.base64: image exceeds 5 MB maximum',
+  ])('is known by %j', (message) => expect(isImageUnreadable(message)).toBe(true))
+
+  it.each([
+    'This model does not support image inputs.',
+    'At most 1 image(s) may be provided in one request.',
+    'temperature is invalid',
+    '<html><img src="/images/error.png">invalid gateway</html>',
+    'The decoder prompt (length 9000) is longer than the maximum model length of 8192. For image inputs, the number of image tokens depends on the number of images.',
+  ])('is not %j', (message) => expect(isImageUnreadable(message)).toBe(false))
+
+  it('goes, the others stay, and no later turn is refused for it', async () => {
+    const { sent, ask } = server()
+    const first = [MINE, ...step('a', 'BAD')]
+    expect((await ask(first)).status).toBe(200)
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toContain('MINE')
+    expect(JSON.parse(sent[1]).messages[2].content).toMatch(/^Read a \(image omitted: the model's server/)
+    expect((await ask([...first, { role: 'assistant', content: 'ok' }, ...step('b', 'GOOD')])).status).toBe(200)
+    expect(sent).toHaveLength(3)
+    expect(sent[2]).toContain('MINE')
+    expect(sent[2]).toContain('GOOD')
+  })
+
+  const shown = (sent: string[], ...names: string[]) =>
+    sent.map((body) => names.filter((name) => body.includes(name + name)).join())
+
+  it('is told from those beside it and from those before', async () => {
+    const { sent, ask } = server()
+    // As the desktop sends them: what the tools of a run returned, behind the run.
+    const hoisted = { role: 'user', content: [picture('ONE'), picture('BAD'), picture('TWO')] }
+    expect((await ask([MINE, { role: 'assistant', content: 'read' }, hoisted])).status).toBe(200)
+    expect(shown(sent, 'MINE', 'ONE', 'BAD', 'TWO')).toEqual([
+      'MINE,ONE,BAD,TWO',
+      'MINE,ONE,BAD',
+      'MINE,ONE,TWO',
+    ])
+    await ask([MINE, { role: 'assistant', content: 'read' }, hoisted, { role: 'user', content: 'and?' }])
+    expect(shown(sent, 'MINE', 'ONE', 'BAD', 'TWO').at(-1)).toBe('MINE,ONE,TWO')
+  })
+
+  it('goes alone where it is an old one, as after a restart', async () => {
+    const { sent, ask } = server()
+    const answer = await ask([...step('a', 'BAD'), ...step('b', 'GOOD')])
+    expect(answer.status).toBe(200)
+    expect(shown(sent, 'BAD', 'GOOD')).toEqual(['BAD,GOOD', 'BAD', 'GOOD'])
+  })
+
+  it('is known again under the mark for the prompt cache, and only to that model', async () => {
+    const bad = { role: 'user', content: [{ ...picture('BAD'), cache_control: { type: 'ephemeral' } }] }
+    const one = server()
+    await one.ask([bad])
+    const later = { role: 'user', content: [picture('BAD')] }
+    await one.ask([later, { role: 'assistant', content: 'ok' }, { role: 'user', content: 'and?' }])
+    expect(shown(one.sent, 'BAD')).toEqual(['BAD', '', ''])
+    const other = server('other')
+    await other.ask([later])
+    expect(shown(other.sent, 'BAD')[0]).toBe('BAD')
+  })
+
+  it('is not guessed from an answer that says nothing of it', async () => {
+    const { sent, ask } = server('m', 2)
+    const thread = [...step('a', 'BAD')]
+    expect((await ask(thread)).status).toBe(400)
+    expect(sent).toHaveLength(2)
+    await ask(thread)
+    expect(shown(sent, 'BAD')[2]).toBe('BAD')
   })
 })

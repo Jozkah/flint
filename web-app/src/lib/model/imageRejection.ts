@@ -39,18 +39,21 @@ export const imagesAllowed = (message: string): number =>
 
 // The text part that takes an image part's place, in the image part's own
 // wire dialect. Null when `part` is not an image.
-function imageStandIn(part: unknown): Record<string, unknown> | null {
+export function imageStandIn(
+  part: unknown,
+  text = IMAGE_REJECTED_STAND_IN
+): Record<string, unknown> | null {
   if (!part || typeof part !== 'object') return null
   const p = part as Record<string, unknown>
   // OpenAI chat completions.
-  if (p.type === 'image_url') return { type: 'text', text: IMAGE_REJECTED_STAND_IN }
+  if (p.type === 'image_url') return { type: 'text', text }
   // Anthropic messages, including inside a tool_result's content.
   if (p.type === 'image' && p.source) {
-    return { type: 'text', text: IMAGE_REJECTED_STAND_IN }
+    return { type: 'text', text }
   }
   // OpenAI Responses.
   if (p.type === 'input_image') {
-    return { type: 'input_text', text: IMAGE_REJECTED_STAND_IN }
+    return { type: 'input_text', text }
   }
   // Gemini.
   const inline = (p.inlineData ?? p.inline_data) as
@@ -58,7 +61,7 @@ function imageStandIn(part: unknown): Record<string, unknown> | null {
     | undefined
   const mime = inline?.mimeType ?? inline?.mime_type
   if (typeof mime === 'string' && mime.startsWith('image/')) {
-    return { text: IMAGE_REJECTED_STAND_IN }
+    return { text }
   }
   return null
 }
