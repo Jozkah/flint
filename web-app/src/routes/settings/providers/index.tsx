@@ -115,7 +115,12 @@ function ModelProviders() {
       anchors: ['settings-model-providers-*'],
     },
   ]
-  const [pageTab, setPageTab] = useSettingsTab<OverviewTab>(pageTabs)
+  // Without a model the overview is a page of zeros, and "Connect a provider"
+  // in the first-run guide leads here.
+  const [pageTab, setPageTab] = useSettingsTab<OverviewTab>(
+    pageTabs,
+    buildModelRows(providers).length === 0 ? 'providers' : 'overview'
+  )
 
   const toggleProvider = async (provider: ProviderObject, active: boolean) => {
     const engine = provider.provider.toLowerCase()
