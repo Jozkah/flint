@@ -185,6 +185,15 @@ describe('Models page (/settings/providers)', () => {
     expect(screen.queryByText('provider:stripReasoning')).toBeNull()
   })
 
+  it('opens on the providers while there is no model yet', async () => {
+    const on = h.providers.filter((p: { active: boolean }) => p.active)
+    for (const p of on) p.active = false
+    await renderPage()
+    for (const p of on) p.active = true
+    expect(screen.getByTestId('provider-row-openai')).toBeInTheDocument()
+    expect(screen.queryByText('engine:kpi.installed')).toBeNull()
+  })
+
   it('lists every provider as a tile with its switch and status', async () => {
     await renderPage(PROVIDERS_TAB)
     expect(screen.getByTestId('provider-row-llamacpp')).toHaveTextContent(
