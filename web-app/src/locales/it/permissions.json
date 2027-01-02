@@ -71,7 +71,7 @@
     "campaignPlan": "Avvia sessioni separate, ciascuna sul proprio branch worktree, che leggono e modificano file e usano in parallelo la quota del tuo modello. Approvare il piano non approva alcuna chiamata fatta da un'attività. Flint chiede ogni volta.",
     "workflow": "Avvia tanti subagenti, fase per fase, che leggono e modificano file e usano la tua quota del modello. Flint lo chiede ogni volta per un workflow di queste dimensioni.",
     "spawnWorktree": "La chat annidata legge e modifica file sul proprio branch di questo progetto, usa la tua quota del modello e continua a funzionare mentre fai altro. Le sue modifiche restano su quel branch finché non le unisci. Flint lo chiede ogni volta.",
-    "spawnChat": "La chat annidata è una nuova sessione che usa la tua quota del modello e continua a funzionare mentre fai altro. Parte senza accesso alle cartelle. Flint lo chiede ogni volta perché hai attivato \"Chiedi prima di avviare chat annidate\" per questa sessione.",
+    "spawnChat": "La chat annidata è una nuova sessione che usa la tua quota del modello e continua a funzionare mentre fai altro. Parte senza accesso alle cartelle.",
     "enterWorktree": "Questa sessione può leggere e modificare file solo in quel worktree sul proprio branch, non nella cartella del progetto. Le sue modifiche restano su quel branch finché non le unisci. Flint lo chiede ogni volta.",
     "spendPause": "L'esecuzione continua a consumare quota di modello a pagamento finché non termina o raggiunge il limite. Negare la ferma.",
     "studioGenerate": "Esegue il modello di immagini sulla scheda grafica e salva il risultato nella galleria di Studio.",

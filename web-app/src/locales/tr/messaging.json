@@ -27,10 +27,6 @@
     "label": "Teslim etmeden önce bana sor",
     "description": "Açıkken, başka bir oturumdan gelen her mesaj onaylamanız veya reddetmeniz için burada bekler. Siz onaylayana kadar hiçbir şey teslim edilmez veya başlatılmaz; 5 dakika içinde yanıtlamadığınız mesaj atılır ve göndericiye bildirilir. Yalnızca mesajlar kabul edilirken geçerlidir."
   },
-  "askNested": {
-    "label": "İç içe sohbetler başlamadan önce bana sor",
-    "description": "Açıkken, ajan her iç içe sohbet başlatmak istediğinde (spawn_session) önce size sorar. Varsayılan olarak kapalıdır: worktree'siz bir iç içe sohbet, klasör erişimi ve bu oturumun hiçbir izni olmadan başlar."
-  },
   "subagentQuestion": {
     "title": "{{name}} ajana soruyor",
     "open": "Cevap bekleniyor",

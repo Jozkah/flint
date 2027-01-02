@@ -27,10 +27,6 @@
     "label": "Pytaj przed dostarczeniem",
     "description": "Gdy włączone, każda wiadomość z innej sesji czeka tutaj na Twoje zatwierdzenie lub odrzucenie. Nic nie jest dostarczane ani uruchamiane do czasu zatwierdzenia, a wiadomość, na którą nie odpowiesz w ciągu 5 minut, jest odrzucana, a jej nadawca zostaje o tym poinformowany. Tylko gdy wiadomości są przyjmowane."
   },
-  "askNested": {
-    "label": "Pytaj przed rozpoczęciem zagnieżdżonych czatów",
-    "description": "Gdy włączone, za każdym razem, gdy agent chce rozpocząć zagnieżdżony czat (spawn_session), najpierw Cię zapyta. Domyślnie wyłączone: zagnieżdżony czat bez worktree startuje bez dostępu do folderów i bez uprawnień tej sesji."
-  },
   "subagentQuestion": {
     "title": "{{name}} pyta agenta",
     "open": "Oczekuje na odpowiedź",

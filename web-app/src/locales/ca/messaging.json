@@ -27,10 +27,6 @@
     "label": "Pregunta'm abans de lliurar",
     "description": "Si està activat, cada missatge d'una altra sessió espera aquí que l'aprovis o el denegueu. No es lliura ni s'inicia res fins que l'aprovis, i un missatge al qual no responguis en 5 minuts es descarta i se n'informa el remitent. Només mentre s'accepten missatges."
   },
-  "askNested": {
-    "label": "Pregunta'm abans d'iniciar xats imbricats",
-    "description": "Si està activat, cada vegada que l'agent vol iniciar un xat imbricat (spawn_session) te'n pregunta abans. Desactivat per defecte: un xat imbricat sense worktree s'inicia sense accés a carpetes i sense cap dels permisos d'aquesta sessió."
-  },
   "subagentQuestion": {
     "title": "{{name}} pregunta a l'agent",
     "open": "Esperant una resposta",

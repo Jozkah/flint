@@ -27,10 +27,6 @@
     "label": "Tanyakan dulu sebelum mengirim",
     "description": "Jika aktif, setiap pesan dari sesi lain menunggu di sini untuk Anda setujui atau tolak. Tidak ada yang dikirim atau dimulai sampai Anda menyetujui, dan pesan yang tidak Anda jawab dalam 5 menit dibuang dan pengirimnya diberi tahu. Hanya saat pesan diterima."
   },
-  "askNested": {
-    "label": "Tanyakan dulu sebelum obrolan bertingkat dimulai",
-    "description": "Jika aktif, setiap kali agen ingin memulai obrolan bertingkat (spawn_session) ia bertanya kepada Anda dahulu. Mati secara default: obrolan bertingkat tanpa worktree dimulai tanpa akses folder dan tanpa izin sesi ini."
-  },
   "subagentQuestion": {
     "title": "{{name}} bertanya kepada agen",
     "open": "Menunggu jawaban",

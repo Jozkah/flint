@@ -27,10 +27,6 @@
     "label": "Hỏi tôi trước khi chuyển đi",
     "description": "Khi bật, mỗi tin nhắn từ phiên khác sẽ chờ ở đây để bạn chấp thuận hoặc từ chối. Không có gì được chuyển đi hay khởi chạy cho đến khi bạn chấp thuận, và tin nhắn bạn không trả lời trong 5 phút sẽ bị loại bỏ và người gửi được thông báo. Chỉ áp dụng khi đang nhận tin nhắn."
   },
-  "askNested": {
-    "label": "Hỏi tôi trước khi bắt đầu cuộc trò chuyện lồng nhau",
-    "description": "Khi bật, mỗi lần tác tử muốn bắt đầu một cuộc trò chuyện lồng nhau (spawn_session), nó sẽ hỏi bạn trước. Mặc định tắt: cuộc trò chuyện lồng nhau không có worktree sẽ bắt đầu mà không có quyền truy cập thư mục và không có quyền nào của phiên này."
-  },
   "subagentQuestion": {
     "title": "{{name}} hỏi tác tử",
     "open": "Đang chờ câu trả lời",

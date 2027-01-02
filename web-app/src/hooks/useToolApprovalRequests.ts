@@ -8,6 +8,7 @@ import { errorText } from '@/lib/errorText'
 import { secretWriteReason, type SecretWriteFinding } from '@/lib/secretWrite'
 import { resolveServerFingerprint } from '@/lib/mcpServerIdentity'
 import { ALWAYS_ASK_TOOLS } from '@/lib/sessionMessagingTools'
+import { SPAWN_SESSION_TOOL_NAME } from '@/lib/spawnSessionName'
 import { isSelfApprovalTool } from '@/lib/selfApprovalTools'
 import {
   bashDestructiveReason,
@@ -481,7 +482,8 @@ export const useToolApprovalRequests = create<ToolApprovalRequestsState>()(
           taskContext ??= i18n.t('permissions:approvalText.sensitive')
         }
 
-        if (permissionMode === 'bypass') {
+        // A new chat is asked about in this mode too: see `spawnSession`.
+        if (permissionMode === 'bypass' && toolName !== SPAWN_SESSION_TOOL_NAME) {
           context?.onDecision?.('allow-once')
           set((s) => ({
             bypassedCalls: remember(s.bypassedCalls, [[toolCallId, true]]),

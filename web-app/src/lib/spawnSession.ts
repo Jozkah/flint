@@ -18,7 +18,10 @@
  * conversation so far, copied the way `forkSession` copies it; it is still
  * unbound. `worktree: true` gives the child its own git worktree of the
  * parent's folder and write access limited to it, the way campaign tasks get
- * theirs; because that grants write authority, the user approves each one.
+ * theirs.
+ *
+ * The user approves each nested chat, in every mode: one that opened by itself
+ * read as the app starting chats of its own accord.
  */
 import { jsonSchema, type Tool } from 'ai'
 import type { CoworkSession } from '@/hooks/useCoworkSessions'
@@ -40,9 +43,9 @@ export const spawnSessionTool: Tool = {
   description:
     'Start a nested chat: a new session, listed under this one in the sidebar, that begins working on `prompt` while you carry on. ' +
     'Unlike `task` (a subagent whose answer comes back to you), the user can open the nested chat, talk to it and stop it, and it does not report back unless you ask it to in the prompt. ' +
-    'By default it starts with no folder access and none of your history, so make the prompt self-contained. ' +
+    'The user is asked about each one. By default it starts with no folder access and none of your history, so make the prompt self-contained. ' +
     "Set `context: 'fork'` to start it with this conversation so far (still no folder access). " +
-    "Set `worktree: true` to give it its own git worktree of this session's folder, with write access limited to it; the user must approve each such call, and it needs a folder attached and a mode that allows changes. " +
+    "Set `worktree: true` to give it its own git worktree of this session's folder, with write access limited to it; it needs a folder attached and a mode that allows changes. " +
     'Use it for a long, separate line of work the user may want to steer; use `task` for a job whose answer you need.',
   inputSchema: jsonSchema({
     type: 'object',
@@ -165,41 +168,32 @@ export async function runSpawnSession(
         '`worktree` gives the nested chat write access, and this mode changes nothing. Start it without a worktree.'
       )
     }
-    if (!spawn.onApprove && spawn.mode !== 'bypass') {
-      return refuse(
-        '`worktree` needs the approval of the user of a Cowork session, and nothing here can ask for it.'
-      )
-    }
+  }
+  const approve = spawn.onApprove
+  if (!approve) {
+    return refuse(
+      'the user is asked before a nested chat starts, and nothing here can ask them. Do this work yourself.'
+    )
   }
 
-  // A fresh child has no folder and no grants, so it starts unprompted unless
-  // the user turned on "ask before nested chats start" for this session. (A
-  // worktree child is always asked, below.)
+  // A worktree child is asked about below, with the branch it would use.
   if (!worktree) {
-    const { useSessionMessaging } = await import('@/hooks/useSessionMessaging')
-    if (useSessionMessaging.getState().askNested?.[parentId] === true) {
-      if (!spawn.onApprove) {
-        return refuse(
-          'the user asks before nested chats start, and nothing here can ask them.'
-        )
-      }
-      let allowed = false
-      try {
-        allowed = await spawn.onApprove(
-          spawn.toolCallId ?? `spawn-${parentId}-${Date.now()}`,
-          SPAWN_SESSION_TOOL_NAME,
-          { title, worktree: false },
-          undefined,
-          spawn.signal
-        )
-      } catch {
-        allowed = false
-      }
-      if (!allowed || spawn.signal?.aborted) {
-        return refuse(
-          'the user did not allow this nested chat. Do not retry it unchanged; do the work here or wait for instructions.'
-        )
-      }
+    let allowed = false
+    try {
+      allowed = await approve(
+        spawn.toolCallId ?? `spawn-${parentId}-${Date.now()}`,
+        SPAWN_SESSION_TOOL_NAME,
+        { title, worktree: false },
+        undefined,
+        spawn.signal
+      )
+    } catch {
+      allowed = false
+    }
+    if (!allowed || spawn.signal?.aborted) {
+      return refuse(
+        'the user did not allow this nested chat. Do not retry it unchanged; do the work here or wait for instructions.'
+      )
     }
   }
 
@@ -267,33 +261,31 @@ export async function runSpawnSession(
     const dataFolder = (await getServiceHub().app().getJanDataFolder()) ?? ''
     // Ask before anything touches the repository: the prompt names the branch
     // the worktree will use, computed the same way the backend names it.
-    if (spawn.mode !== 'bypass') {
-      let planned = ''
-      try {
-        planned = await invokeCommand<string>('agent_worktree_branch_name', {
-          sessionId: id,
-          title,
-        })
-      } catch {
-        planned = ''
-      }
-      let allowed = false
-      try {
-        allowed = await spawn.onApprove!(
-          spawn.toolCallId ?? `spawn-${id}`,
-          SPAWN_SESSION_TOOL_NAME,
-          { title, folder, branch: planned, worktree: true },
-          undefined,
-          spawn.signal
-        )
-      } catch {
-        allowed = false
-      }
-      if (!allowed || spawn.signal?.aborted) {
-        return undo(
-          'the user did not allow a nested chat with its own worktree. Do not retry it unchanged; start it without `worktree`, or wait for instructions.'
-        )
-      }
+    let planned = ''
+    try {
+      planned = await invokeCommand<string>('agent_worktree_branch_name', {
+        sessionId: id,
+        title,
+      })
+    } catch {
+      planned = ''
+    }
+    let allowed = false
+    try {
+      allowed = await approve(
+        spawn.toolCallId ?? `spawn-${id}`,
+        SPAWN_SESSION_TOOL_NAME,
+        { title, folder, branch: planned, worktree: true },
+        undefined,
+        spawn.signal
+      )
+    } catch {
+      allowed = false
+    }
+    if (!allowed || spawn.signal?.aborted) {
+      return undo(
+        'the user did not allow a nested chat with its own worktree. Do not retry it unchanged; start it without `worktree`, or wait for instructions.'
+      )
     }
     // The project's folder is only the worktree's source; write access is
     // granted on the worktree below, never on the folder.

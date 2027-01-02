@@ -27,10 +27,6 @@
     "label": "Me demander avant la remise",
     "description": "Lorsque cette option est activée, chaque message d’une autre session attend ici votre approbation ou votre refus. Rien n’est remis ni démarré avant votre approbation, et un message auquel vous ne répondez pas dans les 5 minutes est abandonné et son expéditeur en est informé. Uniquement tant que les messages sont acceptés."
   },
-  "askNested": {
-    "label": "Me demander avant le démarrage de chats imbriqués",
-    "description": "Lorsque cette option est activée, l’agent vous demande d’abord confirmation chaque fois qu’il veut démarrer un chat imbriqué (spawn_session). Désactivée par défaut : un chat imbriqué sans worktree démarre sans accès aux dossiers et sans aucune des autorisations de cette session."
-  },
   "subagentQuestion": {
     "title": "{{name}} interroge l'agent",
     "open": "En attente d'une réponse",

@@ -71,7 +71,7 @@
     "campaignPlan": "Ela inicia sessões separadas, cada uma em seu próprio worktree e branch, que leem e alteram arquivos e usam sua cota de modelo em paralelo. Aprovar o plano não aprova nenhuma chamada que uma tarefa faça. O Flint pergunta toda vez.",
     "workflow": "Inicia essa quantidade de subagentes, fase por fase, que leem e alteram arquivos e usam sua cota do modelo. O Flint sempre pergunta para um fluxo de trabalho deste tamanho.",
     "spawnWorktree": "O chat aninhado lê e altera arquivos na própria branch deste projeto, usa sua cota do modelo e continua rodando enquanto você faz outras coisas. As alterações ficam nessa branch até você mesclá-las. O Flint sempre pergunta.",
-    "spawnChat": "O chat aninhado é uma nova sessão que usa sua cota do modelo e continua rodando enquanto você faz outras coisas. Ele começa sem acesso a pastas. O Flint sempre pergunta porque você ativou \"Perguntar antes de iniciar chats aninhados\" para esta sessão.",
+    "spawnChat": "O chat aninhado é uma nova sessão que usa sua cota do modelo e continua rodando enquanto você faz outras coisas. Ele começa sem acesso a pastas.",
     "enterWorktree": "Esta sessão só pode ler e alterar arquivos nesse worktree, na própria branch, e não na pasta do seu projeto. As alterações ficam nessa branch até você mesclá-las. O Flint sempre pergunta.",
     "spendPause": "A execução continua usando cota paga do modelo até terminar ou atingir o limite. Negar interrompe a execução.",
     "studioGenerate": "Executa o modelo de imagens na placa de vídeo e salva o resultado na galeria do Studio.",

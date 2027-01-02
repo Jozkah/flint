@@ -847,8 +847,6 @@
   "mcp-servers:lifecycle.toolTimeout",
   "mcp-servers:runtimeSettings.idleShutdown",
   "mcp-servers:runtimeSettings.idleShutdownDesc",
-  "messaging:askNested.description",
-  "messaging:askNested.label",
   "messaging:asked.notSentReason",
   "messaging:chainLimitHeld",
   "messaging:dismissAll",
