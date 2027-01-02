@@ -29,6 +29,12 @@ import {
   stripImagePartsInBody,
 } from './imageRejection'
 import {
+  isAboutTheRequest,
+  isImageUnreadable,
+  leaveOutUnreadable,
+  withoutUnreadable,
+} from './unreadableImages'
+import {
   buildRequestBody,
   DISPATCH_HEADERS,
   DISPATCH_PARAM_KEY,
@@ -96,7 +102,9 @@ export function createCustomFetch(
         )
       }
       for (const id of callsIn(rawBody!)) callIds.add(id)
-      init = { ...init, body: JSON.stringify(buildRequestBody(rawBody!, true, parameters, keepLlamacppOnly)) }
+      const body = buildRequestBody(rawBody!, true, parameters, keepLlamacppOnly)
+      leaveOutUnreadable(requestUrlOf(input), body)
+      init = { ...init, body: JSON.stringify(body) }
     }
 
     const origin = originOf(requestUrlOf(input))
@@ -193,6 +201,23 @@ export function createCustomFetch(
       }
     }
 
+    // One picture that it cannot read is refused with every later turn as well.
+    if (
+      rawBody &&
+      ofTheRequest &&
+      isAboutTheRequest(res.status) &&
+      isImageUnreadable(said) &&
+      typeof init?.body === 'string'
+    ) {
+      const retry = await withoutUnreadable(requestUrlOf(input), init.body, (body) =>
+        baseFetch(input, { ...init, body })
+      )
+      if (retry) {
+        notifyImagesStripped(said, true)
+        return prepareResponse(retry)
+      }
+    }
+
     // Sampling-rejection auto-retry: when the upstream complains about an
     // injected parameter (top_k on OpenAI, temp+top_p on Anthropic, etc.),
     // retry once with all our injected params stripped, surface a toast so
@@ -233,14 +258,16 @@ export function createCustomFetch(
 }
 
 let lastImageNoticeAt = 0
-function notifyImagesStripped(reason: string): void {
+function notifyImagesStripped(reason: string, unreadable = false): void {
   const now = Date.now()
   if (now - lastImageNoticeAt < 3000) return
   lastImageNoticeAt = now
   void import('sonner')
     .then(({ toast }) => {
       toast.warning('Images left out', {
-        description: `${cleanUpstreamErrorMessage(reason)} — request retried without its images. If this model has no vision, turn off Vision in its model settings.`,
+        description: unreadable
+          ? `${cleanUpstreamErrorMessage(reason)} — the server could not read an image, so the request was sent without it. The file may be damaged.`
+          : `${cleanUpstreamErrorMessage(reason)} — request retried without its images. If this model has no vision, turn off Vision in its model settings.`,
       })
     })
     .catch(() => {
