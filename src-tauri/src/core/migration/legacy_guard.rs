@@ -91,6 +91,13 @@ fn flint_ran_on(folder: &Path) -> bool {
     PRIOR_RUN_MARKERS.iter().any(|m| folder.join(m).exists())
 }
 
+/// Whether `folder` is Flint's own data folder, or one it has run on before.
+pub(super) fn is_flints_folder(folder: &Path, roots: &Roots) -> bool {
+    fsutil::canonical_or_lexical(folder)
+        == fsutil::canonical_or_lexical(&flint_paths(roots).data_folder)
+        || flint_ran_on(folder)
+}
+
 /// Record that Flint booted on `folder`, so later versions can tell.
 pub fn stamp_boot(folder: &Path) {
     let body = format!("{{\"version\":\"{}\"}}", env!("CARGO_PKG_VERSION"));

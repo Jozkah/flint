@@ -318,6 +318,22 @@ pub fn resolved_entries(category: Category, source: &ResolvedSource) -> Vec<Reso
     out
 }
 
+/// Whether all that was found is the `settings.json` Flint itself writes to
+/// JAN's config dir on every machine: it names a folder Flint runs on. Without
+/// this every first launch found "JAN data" a second after writing it.
+fn only_flints_own_config(categories: &[CategoryReport], roots: &Roots) -> bool {
+    let mut items = categories.iter().flat_map(|c| &c.items);
+    let (Some(item), None) = (items.next(), items.next()) else {
+        return false;
+    };
+    item.root == SourceRoot::Config
+        && std::fs::read_to_string(&item.source_path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|config| config["data_folder"].as_str().map(PathBuf::from))
+            .is_some_and(|folder| super::legacy_guard::is_flints_folder(&folder, roots))
+}
+
 /// Detect an existing legacy JAN installation.
 ///
 /// Returns `None` when no legacy data is found at all. Otherwise returns a
@@ -378,7 +394,7 @@ pub fn detect_legacy(roots: &Roots) -> Option<LegacyData> {
         });
     }
 
-    if !any_present {
+    if !any_present || only_flints_own_config(&categories, roots) {
         return None;
     }
 
@@ -432,6 +448,32 @@ pub(crate) mod tests {
         let td = tempfile::tempdir().unwrap();
         let roots = Roots::new(td.path().join("appdata"), td.path().join("home"));
         assert!(detect_legacy(&roots).is_none());
+    }
+
+    #[test]
+    fn the_config_flint_writes_itself_is_no_jan_install() {
+        let td = tempfile::tempdir().unwrap();
+        let roots = Roots::new(td.path().join("appdata"), td.path().join("home"));
+        let config = roots.data_dir.join("Jan/settings.json");
+        let names = |folder: &std::path::Path| {
+            write(&config, serde_json::json!({ "data_folder": folder }).to_string().as_bytes())
+        };
+
+        // A first launch on a machine that never had JAN, before the folder exists.
+        names(&roots.data_dir.join("Flint/data"));
+        assert!(detect_legacy(&roots).is_none());
+        // Flint's data moved elsewhere by the user.
+        let moved = td.path().join("moved");
+        write(&moved.join("running.flag"), b"");
+        names(&moved);
+        assert!(detect_legacy(&roots).is_none());
+
+        // JAN's own config, and anything else of JAN's, still counts.
+        names(&td.path().join("jans"));
+        assert!(detect_legacy(&roots).is_some());
+        names(&roots.data_dir.join("Flint/data"));
+        write(&roots.data_dir.join("Jan/data/threads/t/thread.json"), b"{}");
+        assert!(detect_legacy(&roots).is_some());
     }
 
     #[test]
