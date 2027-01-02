@@ -200,6 +200,16 @@ export function CoworkWorkspacePill({
                   {folderName}
                 </FadeText>
               )}
+              {/* Another folder is picked and waits: the name is the old one. */}
+              {pendingFolder ? (
+                <span
+                  data-pending-dot
+                  title={t('common:workspace.pendingNote', {
+                    folder: basenameOf(pendingFolder),
+                  })}
+                  className="size-2 shrink-0 rounded-full bg-amber-500"
+                />
+              ) : null}
               {extraFolders.length > 0 ? (
                 <span aria-hidden className="font-normal text-muted-foreground">
                   +{extraFolders.length}

@@ -36,7 +36,6 @@ export type CoworkFolderActionsArgs = {
   t: (key: string, options?: Record<string, unknown>) => string
   serviceHub: ServiceHub
   paneSessionIdRef: RefObject<string | undefined>
-  setPendingFolder: Dispatch<SetStateAction<Record<string, string>>>
   setPendingAccess: Dispatch<SetStateAction<Record<string, AccessMode>>>
 }
 
@@ -47,7 +46,6 @@ export function useCoworkFolderActions({
   t,
   serviceHub,
   paneSessionIdRef,
-  setPendingFolder,
   setPendingAccess,
 }: CoworkFolderActionsArgs) {
   // Cleared when the session changes *or* when the attached project does: a
@@ -120,12 +118,8 @@ export function useCoworkFolderActions({
         return
       }
     }
-    // A split-view pane's session is never the global current one, so it is
-    // compared against the pane's own id.
-    if (openingSessionId &&
-      (paneSessionIdRef.current ?? useCoworkSessions.getState().currentId) !==
-        openingSessionId) return
-    const sid = ensureCurrentSession(paneSessionIdRef.current)
+    // For the session it was picked in, whichever one is in view by now.
+    const sid = openingSessionId ?? ensureCurrentSession(paneSessionIdRef.current)
     // A page `flint serve` serves has no agent tools of its own: a blank
     // local session given a server folder becomes a server session there.
     if (isServerTransport() && typeof given !== 'string' && !isRemoteSession(sid)) {
@@ -148,7 +142,7 @@ export function useCoworkFolderActions({
       useCoworkSessions.getState().setFolder(sid, picked)
     else {
       // Held until the run ends; say so, or the pick looks like it did nothing.
-      setPendingFolder((pending) => ({ ...pending, [sid]: picked }))
+      useCoworkSessions.getState().holdFolder(sid, picked)
       toast(t('common:workspace.pendingToast', { folder: basenameOf(picked) }))
     }
     setPendingAccess((pending) => {
@@ -157,7 +151,7 @@ export function useCoworkFolderActions({
       delete next[sid]
       return next
     })
-  }, [serviceHub, session?.id, t, paneSessionIdRef, setPendingAccess, setPendingFolder])
+  }, [serviceHub, session?.id, t, paneSessionIdRef, setPendingAccess])
 
   const detachFolder = useCallback(async () => {
     if (!session?.id || folderHeld(session.id)) return

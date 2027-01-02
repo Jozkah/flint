@@ -200,7 +200,6 @@ export type RunRequestEnv = {
   setAdvertisedToolNames: Dispatch<SetStateAction<string[]>>
   /** Marks one session as compacting; keyed so panes never share the flag. */
   setCompacting: (sid: string, on: boolean) => void
-  setPendingFolder: Dispatch<SetStateAction<Record<string, string>>>
   setRunContext: Dispatch<SetStateAction<ContextAccounting | null>>
   subagentDefs: SubagentDefinition[]
   t: ReturnType<typeof useTranslation>['t']
@@ -277,7 +276,6 @@ export async function runCoworkRequest(
     setAdvertisedToolCount,
     setAdvertisedToolNames,
     setCompacting,
-    setPendingFolder,
     setRunContext,
     subagentDefs,
     t,
@@ -1243,7 +1241,7 @@ export async function runCoworkRequest(
       pickFolder: () => serviceHub.dialog().open({ directory: true }),
       holdFolder: (picked) => {
         restartAfterFolderRef.current[sid] = true
-        setPendingFolder((pending) => ({ ...pending, [sid]: picked }))
+        useCoworkSessions.getState().holdFolder(sid, picked)
       },
     })
     const teamTool = createTeamTool({

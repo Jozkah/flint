@@ -46,7 +46,8 @@ const h = vi.hoisted(() => ({
   projectReadFile: vi.fn(async () => ''),
   awaitsSkills: false,
   attached: vi.fn((_given: { docs: { name: string }[] }) => {}),
-  bashJobsList: vi.fn(async () => []),
+  bashJobsList: vi.fn(async (): Promise<unknown[]> => []),
+  bashJobKill: vi.fn(async () => ({ outcome: 'killed' })),
   executeAgentTool: vi.fn(async () => ({ content: 'ok' })),
   loadGitStatus: vi.fn(async () => ({
     branch: 'main',
@@ -110,6 +111,7 @@ vi.mock('@janhq/tauri-plugin-agent-tools-api', async (orig) => ({
   projectListDir: h.projectListDir,
   projectReadFile: h.projectReadFile,
   bashJobsList: h.bashJobsList,
+  bashJobKill: h.bashJobKill,
 }))
 
 vi.mock('@janhq/tauri-plugin-llamacpp-api', () => ({
@@ -1798,6 +1800,64 @@ describe('a folder that is attached while a run is going', () => {
     expect(written()[0]).toMatchObject({ readOnlyProject: '/another/repo', writeGrant: 'grant-1' })
     // Its run was stopped for the folder: the model is not told to leave the work.
     expect(h.runTurn.mock.calls[1][0].messages.filter(isAppNote)).toEqual([])
+  })
+
+  // Picked during a run, the folder was forgotten on the way to another page, and
+  // the session went on in the old one without a word.
+  it('is kept when the page is left, and what was sent waits for it', async () => {
+    seedSession()
+    h.pickFolder.mockResolvedValue('/another/repo')
+    let finish = () => {}
+    h.runTurn.mockImplementation(async ({ deps }: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      if (h.runTurn.mock.calls.length === 1) await new Promise<void>((done) => (finish = done))
+      else await deps.dispatch(call('write', { path: 'a.ts', content: 'x' }))
+    })
+    const view = await renderRoute()
+    await userEvent.click(screen.getByTestId('submit'))
+    await soon(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    await userEvent.click(screen.getByRole('button', { name: /workspace\.a11yWithFolder/ }))
+    await userEvent.click(await screen.findByText('common:workspace.change'))
+    await soon(() =>
+      expect(useCoworkSessions.getState().sessions[0].nextFolder).toBe('/another/repo')
+    )
+    act(() =>
+      useMessageQueue.getState().enqueue(SESSION, { id: 'q', text: 'now this one', createdAt: 1 })
+    )
+    view.unmount()
+    await act(async () => finish())
+    await renderRoute()
+
+    await soon(() => expect(written()).toHaveLength(1))
+    expect(written()[0]).toMatchObject({ readOnlyProject: '/another/repo', writeGrant: 'grant-1' })
+    expect(useCoworkSessions.getState().sessions[0]).toMatchObject({ folder: '/another/repo' })
+    expect(useCoworkSessions.getState().sessions[0].nextFolder).toBeUndefined()
+  })
+
+  it('is not held for ever by a command left in the background', async () => {
+    const job = { jobId: 'bash-0', command: 'npm run dev', finished: false }
+    h.bashJobsList.mockResolvedValue([job])
+    h.bashJobKill.mockImplementation(async () => {
+      h.bashJobsList.mockResolvedValue([{ ...job, finished: true }])
+      return { outcome: 'killed' }
+    })
+    seedSession()
+    h.runTurn.mockImplementation(async () => {})
+    await renderRoute()
+    await soon(() => expect(h.bashJobsList).toHaveBeenCalled())
+    await act(async () => {})
+    // Picked during the run that left the command behind.
+    act(() => useCoworkSessions.getState().holdFolder(SESSION, '/another/repo'))
+    await userEvent.click(screen.getByTestId('submit'))
+    // Not in the old folder: it waits, and the way out is offered.
+    expect(h.runTurn).not.toHaveBeenCalled()
+    expect(useMessageQueue.getState().getQueue(SESSION)).toHaveLength(1)
+
+    await userEvent.click(screen.getByRole('button', { name: /workspace\.a11yWithFolder/ }))
+    await userEvent.click(await screen.findByText('common:workspace.pendingApplyNow'))
+    expect(h.bashJobKill).toHaveBeenCalledWith('bash-0', SESSION)
+    await soon(() => expect(h.runTurn).toHaveBeenCalledTimes(1))
+    expect(useCoworkSessions.getState().sessions[0].folder).toBe('/another/repo')
+    h.bashJobsList.mockResolvedValue([])
   })
 
   it('does not hold up what is sent after a run that began without the right to edit it', async () => {
