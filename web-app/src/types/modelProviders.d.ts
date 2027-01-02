@@ -103,9 +103,9 @@ type Model = {
   /** The API a request proved this model works on, set by the automatic switch. */
   detectedApiFormat?: 'chat' | 'responses'
   /**
-   * Reasoning efforts the model accepts, set in Edit Model. Missing = what the
-   * model's family is known to take (see lib/modelEffort.ts); an unknown model
-   * is sent no effort.
+   * Reasoning efforts the model accepts, as its provider listed them or as set
+   * in Edit Model. Missing = what the model's family is known to take (see
+   * lib/modelEffort.ts); an unknown model is sent no effort.
    */
   reasoningEfforts?: Array<'low' | 'medium' | 'high' | 'xhigh'>
   /**

@@ -342,6 +342,7 @@ vi.mock('zustand/shallow', () => ({
 import { Route } from '../$providerName'
 import { useDefaultEmbeddingModel } from '@/hooks/useDefaultEmbeddingModel'
 import { useModelLibrary } from '@/hooks/useModelLibrary'
+import { recordListedCapabilities, resetListedCapabilities } from '@/lib/listedCapabilities'
 import { markFirstModelFetch } from '@/lib/pendingFirstModelFetch'
 import { useSettingsSearch } from '@/hooks/useSettingsSearch'
 import { providerSettingAnchor } from '@/lib/settingsSearch'
@@ -949,6 +950,25 @@ describe('ProviderDetail route', () => {
         id: string
       }[]
       expect(saved.map((m) => m.id)).toEqual(['other-server-model'])
+    })
+
+    it('refreshing teaches a saved model the efforts the server names', async () => {
+      const levels = ['none', 'low', 'high']
+      recordListedCapabilities(h.openaiProvider.base_url, {
+        data: [{ id: 'gpt-4', reasoning_effort_levels: levels }],
+      })
+      h.providersSvc.fetchModelsFromProvider = vi.fn().mockResolvedValue(['gpt-4'])
+      renderComponent()
+      const addModel = screen.getByTestId('add-model')
+      const refreshBtn = addModel.parentElement?.querySelector('button') as HTMLButtonElement
+      await act(async () => {
+        fireEvent.click(refreshBtn)
+      })
+      await waitFor(() => expect(h.updateProvider).toHaveBeenCalled())
+      expect(h.updateProvider.mock.calls.at(-1)?.[1].models).toEqual([
+        expect.objectContaining({ id: 'gpt-4', reasoningEfforts: ['low', 'high'] }),
+      ])
+      resetListedCapabilities()
     })
 
     it('refresh errors out when provider lacks api keys', async () => {

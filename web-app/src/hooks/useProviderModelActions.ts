@@ -1,4 +1,5 @@
 import { syncListedModels } from '@/lib/providerModelSync'
+import { listedEfforts } from '@/lib/listedCapabilities'
 import { startingCapabilities } from '@/lib/models'
 import { classifyModelLocation } from '@/lib/modelLocation'
 import { useModelProvider } from '@/hooks/useModelProvider'
@@ -73,6 +74,7 @@ export function useProviderModelActions({
         model: id,
         name: id,
         capabilities: startingCapabilities(provider, id),
+        reasoningEfforts: listedEfforts(provider.base_url, id),
         version: '1.0',
       }))
 
@@ -85,11 +87,23 @@ export function useProviderModelActions({
         (id) => newModels.find((m) => m.id === id) as Model
       )
       const modelsToAdd = synced.added
+      // A model added before the list named its efforts learns them here; what
+      // the user ticked in Edit Model stays.
+      let learned = false
+      const models = synced.models.map((m) => {
+        const listed = m.reasoningEfforts
+          ? undefined
+          : listedEfforts(provider.base_url, m.id)
+        if (!listed) return m
+        learned = true
+        return { ...m, reasoningEfforts: listed }
+      })
+      if (learned) updateProvider(providerName, { ...provider, models })
 
       if (modelsToAdd.length > 0 || synced.removed.length > 0) {
         updateProvider(providerName, {
           ...provider,
-          models: synced.models,
+          models,
         })
 
         // Short, and one at a time: a long-lived card sat over the Save button of
