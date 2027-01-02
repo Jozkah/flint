@@ -210,8 +210,9 @@ pub struct NoteProject {
     /// Ends the file name of this project's notes: `<note>@<folder>-<8 hex>`.
     /// In the name, so that the settings say whose note it is.
     mark: String,
-    /// The folder, as [`plain_path`] spells it.
-    folder: String,
+    /// The folder as it was attached and as it really is, in [`plain_path`]'s
+    /// spelling: a link or a short Windows name makes the two differ.
+    folders: [String; 2],
     /// The folder as a person reads it.
     shown: String,
 }
@@ -236,7 +237,10 @@ impl NoteProject {
         let shown = crate::access::display_path(&root);
         Self {
             mark: format!("{}-{digest:08x}", name.trim_matches('-')),
-            folder: plain_path(&shown),
+            folders: [
+                plain_path(&shown),
+                plain_path(&crate::access::display_path(&root.canonicalize().unwrap_or(root))),
+            ],
             shown,
         }
     }
@@ -281,11 +285,12 @@ enum Place {
     Unsaid,
 }
 
-fn place_of(content: &str, folder: &str) -> Place {
+fn place_of(content: &str, folders: &[String]) -> Place {
     let text = plain_path(content);
     let in_name = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
-    let here = text.match_indices(folder).any(|(at, _)| {
-        !text[at + folder.len()..].starts_with(in_name)
+    let here = folders.iter().any(|folder| {
+        text.match_indices(folder.as_str())
+            .any(|(at, _)| !text[at + folder.len()..].starts_with(in_name))
     });
     if here {
         return Place::Here;
@@ -320,7 +325,7 @@ pub async fn list_for(store: &Path, project: Option<&NoteProject>) -> Vec<String
         match split_mark(&name) {
             Some((note, mark)) if mark == project.mark => own.push(note.to_string()),
             Some(_) => {}
-            None => match read(store, &name).await.map(|c| place_of(&c, &project.folder)) {
+            None => match read(store, &name).await.map(|c| place_of(&c, &project.folders)) {
                 Ok(Place::Here) => own.push(name),
                 Ok(Place::Unsaid) => unplaced.push(name),
                 _ => {}
@@ -350,7 +355,7 @@ pub async fn read_for(store: &Path, project: Option<&NoteProject>, name: &str) -
     if split_mark(name.strip_suffix(".md").unwrap_or(name)).is_some() {
         return Err(missing);
     }
-    match place_of(&content, &project.folder) {
+    match place_of(&content, &project.folders) {
         Place::Here => Ok(content),
         Place::Unsaid => Ok(project.unplaced(&content)),
         Place::Elsewhere => Err(missing),
@@ -423,6 +428,22 @@ mod tests {
         }
     }
 
+    /// Attached through a link, a folder is still the one its notes name.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_note_may_name_the_folder_behind_a_link() {
+        let (store, real, link) = (unique_root(), unique_root().join("app"), unique_root());
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write(&store, "real", &format!("Build in {}.", real.canonicalize().unwrap().display())).await.unwrap();
+        write(&store, "linked", &format!("Build in {}.", link.display())).await.unwrap();
+        assert_eq!(list_for(&store, Some(&NoteProject::of(&link))).await, ["linked", "real"]);
+        let _ = std::fs::remove_file(&link);
+        for dir in [&store, real.parent().unwrap()] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
     #[test]
     fn a_place_is_a_full_path_and_no_address() {
         for (text, elsewhere) in [
@@ -435,10 +456,10 @@ mod tests {
             // The neighbour whose name begins like this folder's.
             ("/work/app-old/src", true),
         ] {
-            let place = place_of(text, "/work/app");
+            let place = place_of(text, &["/work/app".to_string()]);
             assert!(place == if elsewhere { Place::Elsewhere } else { Place::Unsaid }, "{text}");
         }
-        assert!(place_of("in /work/app.", "/work/app") == Place::Here);
+        assert!(place_of("in /work/app.", &["/work/app".to_string()]) == Place::Here);
     }
     use std::sync::atomic::{AtomicUsize, Ordering};
 
