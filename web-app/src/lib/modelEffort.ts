@@ -148,8 +148,9 @@ function openaiProfile(modelId: string): EffortProfile {
 }
 
 /**
- * A remote OpenAI-compatible reasoning model. No provider API reports which
- * efforts a model accepts, so this is what each family is known to take:
+ * A remote OpenAI-compatible reasoning model. Few provider lists say which
+ * efforts a model accepts (`listedEfforts` reads those that do), so this is
+ * what each family is known to take:
  * gpt-oss stops at `high`, and a Flash-Next template on vLLM skips `high`; the
  * rest of the compatible hosts (OpenRouter,
  * vLLM, LiteLLM) normalise `xhigh` themselves. `medium` is the default only

@@ -17,6 +17,7 @@ import { STICKY_DIALOG_FOOTER } from '@/containers/dialogs/dialogLayout'
 import { useState } from 'react'
 import { getProviderTitle } from '@/lib/utils'
 import { useTranslation } from '@/i18n/react-i18next-compat'
+import { listedEfforts } from '@/lib/listedCapabilities'
 import { startingCapabilities } from '@/lib/models'
 import { toast } from 'sonner'
 
@@ -55,6 +56,7 @@ export const DialogAddModel = ({ provider, trigger }: DialogAddModelProps) => {
       model: modelId,
       name: modelId,
       capabilities: startingCapabilities(provider, modelId),
+      reasoningEfforts: listedEfforts(provider.base_url, modelId),
       version: '1.0',
     }
 

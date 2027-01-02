@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
   listedCapabilities,
+  listedEfforts,
   recordListedCapabilities,
   resetListedCapabilities,
 } from '../listedCapabilities'
@@ -50,6 +51,30 @@ describe('listedCapabilities', () => {
     expect(listedCapabilities(url, 'qwen-image-2.1')).toEqual(['image_generation'])
     expect(isImageOnlyModel({ capabilities: listedCapabilities(url, 'klein') ?? [] })).toBe(true)
     expect(listedCapabilities(url, 'llama')).toBeNull()
+  })
+})
+
+describe('listedEfforts', () => {
+  beforeEach(() => resetListedCapabilities())
+
+  it('reads the efforts a server names, in the words of each, lowest first', () => {
+    recordListedCapabilities(BASE, {
+      data: [
+        {
+          id: 'openrouter',
+          reasoning: { mandatory: true, supported_efforts: ['max', 'high', 'low'] },
+        },
+        {
+          id: 'gateway',
+          reasoning: true,
+          reasoning_effort_levels: ['none', 'low', 'medium', 'high', 'max'],
+        },
+        { id: 'no-word', reasoning: { mandatory: false } },
+      ],
+    })
+    expect(listedEfforts(BASE, 'openrouter')).toEqual(['low', 'high'])
+    expect(listedEfforts(`${BASE}/`, 'gateway')).toEqual(['low', 'medium', 'high'])
+    expect(listedEfforts(BASE, 'no-word')).toBeUndefined()
   })
 })
 

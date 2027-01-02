@@ -13,7 +13,11 @@
  * filled it.
  */
 
+import { EFFORT_LEVELS, type EffortLevel } from '@/lib/modelEffort'
+
 const table = new Map<string, string[]>()
+/** The reasoning efforts an entry named for its model. */
+const efforts = new Map<string, EffortLevel[]>()
 /** Models described in `table` by an entry with no word on tools. */
 const silentOnTools = new Set<string>()
 
@@ -63,6 +67,19 @@ function saysTools(e: Record<string, unknown>): boolean | undefined {
     .map((host) => record(host).supports_tools)
     .filter((says) => typeof says === 'boolean')
   return hosts.length > 0 ? hosts.includes(true) : undefined
+}
+
+/**
+ * The efforts an entry says its model takes: OpenRouter under `reasoning`,
+ * other gateways as `reasoning_effort_levels`. Levels Flint has no stop for
+ * (`none`, `minimal`, `max`) are left out.
+ */
+function saysEfforts(e: Record<string, unknown>): EffortLevel[] {
+  const named = [
+    ...strings(record(e.reasoning).supported_efforts),
+    ...strings(e.reasoning_effort_levels),
+  ]
+  return EFFORT_LEVELS.filter((level) => named.includes(level))
 }
 
 /** `tools` and `vision` for one `/models` entry, or null when it says nothing. */
@@ -183,8 +200,12 @@ export function recordListedCapabilities(
       const item = entry as Record<string, unknown>
       const id = item.id ?? item.model ?? item.name
       const caps = listedEntryCapabilities(entry)
-      if (typeof id !== 'string' || !id.trim() || caps == null) continue
+      if (typeof id !== 'string' || !id.trim()) continue
       const key = keyOf(baseUrl, id.trim())
+      const levels = saysEfforts(item)
+      if (levels.length > 0) efforts.set(key, levels)
+      else efforts.delete(key)
+      if (caps == null) continue
       table.set(key, caps)
       if (saysTools(item) === undefined) silentOnTools.add(key)
       else silentOnTools.delete(key)
@@ -201,6 +222,15 @@ export function listedCapabilities(
   return table.get(keyOf(baseUrl, modelId)) ?? null
 }
 
+/** The reasoning efforts the endpoint listed for a model, if it named any. */
+export function listedEfforts(
+  baseUrl: string | null | undefined,
+  modelId: string | null | undefined
+): EffortLevel[] | undefined {
+  if (!baseUrl || !modelId) return undefined
+  return efforts.get(keyOf(baseUrl, modelId))
+}
+
 /** The endpoint described the model and left open whether it calls tools. */
 export function listedWithoutToolWord(
   baseUrl: string | null | undefined,
@@ -212,5 +242,6 @@ export function listedWithoutToolWord(
 /** Forget everything, for tests. */
 export function resetListedCapabilities(): void {
   table.clear()
+  efforts.clear()
   silentOnTools.clear()
 }
