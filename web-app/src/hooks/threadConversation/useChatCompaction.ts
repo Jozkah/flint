@@ -58,6 +58,14 @@ export function useChatCompaction({
    * sends it in place of the older messages; the divider marks where.
    */
   const [compacting, setCompacting] = useState(false)
+  /** A message deleted while the summary was being written is still told of in it. */
+  const compactWhole: typeof compactNow = async (messages, ...rest) => {
+    const record = await compactNow(messages, ...rest)
+    const left = new Set(chatMessagesRef.current.map((m) => m.id))
+    if (!record || messages.every((m) => left.has(m.id))) return record
+    writeChatCompaction(threadId, null)
+    return null
+  }
   const handleCompact = async (
     opts: { thenGoOn?: boolean; focus?: string } = {}
   ): Promise<string | void> => {
@@ -65,7 +73,7 @@ export function useChatCompaction({
     setCompacting(true)
     const before = readChatCompaction(threadId)
     try {
-      const record = await compactNow(chatMessages, opts.focus)
+      const record = await compactWhole(chatMessages, opts.focus)
       if (!record) {
         const nothing = t('common:budget.compactFailed')
         toast.info(nothing)
@@ -136,7 +144,7 @@ export function useChatCompaction({
       }
       // Without the partial reply: it goes on below, and a summary boundary
       // on a message that may be replaced would be lost.
-      const record = await compactNow(
+      const record = await compactWhole(
         live().filter((m) => m.id !== message.id),
         undefined,
         turn.signal

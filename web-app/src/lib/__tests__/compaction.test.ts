@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { UIMessage } from 'ai'
-import { APP_NOTE } from '../appNotes'
+import { APP_NOTE, userRequests } from '../appNotes'
 import {
   clipToolResultsToFit,
   compactHistory,
+  compactToFit,
   compactionOf,
   compactionTriggerTokens,
   DEFAULT_COMPACT_THRESHOLD,
@@ -11,14 +12,18 @@ import {
   hasUnresolvedToolCall,
   isContextLengthError,
   isSummaryMessage,
+  leastToSumUp,
   planCompaction,
   resolveAutoCompact,
   compactionHeadroom,
   summaryMessage,
   thresholdTokens,
   transcriptForSummary,
+  withoutMiddle,
 } from '../compaction'
 import { ContextOverflowError } from '../coworkBudget'
+import { userEditNotice } from '../coworkCodeEdit'
+import { expandCommand, type SlashCatalogEntry } from '../slashCommands'
 
 const text = (id: string, role: UIMessage['role'], body: string): UIMessage =>
   ({ id, role, parts: [{ type: 'text', text: body }] }) as UIMessage
@@ -347,6 +352,123 @@ describe('compactHistory', () => {
       opts
     ))!
     expect(twice.latestRequest).toBe('an essay on lighthouses, six headings')
+  })
+
+  // What the conversation was opened with went with the first summary. Asked for
+  // it later, the model made it up from what the summaries said of it.
+  describe('the request a conversation began with', () => {
+    const opts = { summarize: async () => 'gist', keepRecent: 2, reason: 'threshold' as const }
+    const body = (m: UIMessage) => (m.parts[0] as { text: string }).text
+    const begun = [
+      text('u0', 'user', 'split the page in two, `users` and /api'),
+      text('a0', 'assistant', 'done'),
+      text('u1', 'user', 'now the colours'),
+      text('a1', 'assistant', 'done as well'),
+      text('u2', 'user', 'and the tests'),
+      text('a2', 'assistant', 'they pass'),
+    ]
+    const more = [text('u3', 'user', 'and the docs'), text('a3', 'assistant', 'written')]
+
+    it('is kept word for word, and by every later summary', async () => {
+      const once = (await compactHistory(begun, opts))!
+      expect(once.messages.map((m) => m.id).slice(1)).toEqual(['u2', 'a2'])
+      expect(body(once.messages[0])).toContain('split the page in two, `users` and /api')
+      const twice = (await compactHistory([...once.messages, ...more], opts))!
+      expect(body(twice.messages[0])).toContain('split the page in two, `users` and /api')
+      expect(body(twice.messages[0])).not.toContain('now the colours')
+    })
+
+    it('is not taken for what the user wants now', async () => {
+      const once = (await compactHistory(begun, opts))!
+      expect(once.latestRequest).toBeNull()
+      expect(userRequests(once.messages).map((m) => m.id)).toEqual(['u2'])
+    })
+
+    it('stands there once while it is the latest one too', async () => {
+      const run = [begun[0], ...Array.from({ length: 6 }, (_, i) => toolCall(`s${i}`, `c${i}`, true))]
+      const once = (await compactHistory(run, opts))!
+      expect(body(once.messages[0]).split('split the page in two')).toHaveLength(2)
+      const twice = (await compactHistory([...once.messages, ...more], opts))!
+      expect(body(twice.messages[0])).toContain('split the page in two, `users` and /api')
+    })
+
+    it('loses its middle when it is very long', async () => {
+      const long = { ...begun[0], parts: [{ type: 'text', text: `begin ${'x'.repeat(50_000)} end` }] }
+      const once = (await compactHistory([long as UIMessage, ...begun.slice(1)], opts))!
+      expect(body(once.messages[0])).toMatch(/begin x+\n\[\.\.\. [\d,]+ characters left out/)
+      expect(body(once.messages[0]).length).toBeLessThan(1000)
+      // While it is the latest as well, it is there whole, and not in part beside that.
+      const run = [long as UIMessage, ...Array.from({ length: 6 }, (_, i) => toolCall(`s${i}`, `c${i}`, true))]
+      expect(body((await compactHistory(run, opts))!.messages[0])).not.toContain('characters left out')
+    })
+
+    it('takes no room from what the next summary is told', async () => {
+      const long = { ...begun[0], parts: [{ type: 'text', text: 'x'.repeat(5000) }] } as UIMessage
+      const gist = `start ${'g'.repeat(3700)} very next step`
+      const once = (await compactHistory([long, ...begun.slice(1)], { ...opts, summarize: async () => gist }))!
+      const told = transcriptForSummary(once.messages.slice(0, 1))
+      expect(told).toContain(gist)
+      expect(told).not.toContain('first request, verbatim')
+    })
+
+    it('is no reason for another summary', async () => {
+      const long = { ...begun[0], parts: [{ type: 'text', text: 'x'.repeat(5000) }] } as UIMessage
+      const once = (await compactHistory([long, ...begun.slice(1)], opts))!
+      const plain = (await compactHistory([summaryMessage(once.record), ...begun], opts))!
+      const more = (m: UIMessage[]) => leastToSumUp(512, m) - estimateHistoryTokens(m.slice(0, 1))
+      expect(leastToSumUp(512, begun)).toBe(512)
+      expect(Math.abs(more(once.messages) - more(plain.messages))).toBeLessThanOrEqual(1)
+    })
+
+    // For some providers the summary is part of the system prompt.
+    it.each([
+      '\n\n---\nAttached files (their contents are below):\n\nnotes.md',
+      '\n\n---\nMentioned conversations:\n\nanother chat',
+      '\n\n---\nReferenced file contents:\n\nnotes.md',
+      '\n\n[ATTACHED_FILES]\n- file_id: 1',
+      '\n\nReferenced code from the project — a.ts (line 1):',
+      `\n\n${userEditNotice([{ path: 'a.ts', where: 'real' }])}`,
+    ])('does not take what the app added to it for the words of the user: %j', async (added) => {
+      const sent = { ...begun[0], parts: [{ type: 'text', text: `read this${added}` }] } as UIMessage
+      const first = body((await compactHistory([sent, ...begun.slice(1)], opts))!.messages[0])
+      expect(first).toMatch(/see the summary\):\nread this$/)
+    })
+
+    it('is the command that was typed, not what it stands for', async () => {
+      const command = { name: 'review', kind: 'command', body: 'Look at $ARGUMENTS with care.' } as SlashCatalogEntry
+      const sent = { ...begun[0], parts: [{ type: 'text', text: expandCommand(command, 'src') }] } as UIMessage
+      const first = body((await compactHistory([sent, ...begun.slice(1)], opts))!.messages[0])
+      expect(first).toMatch(/see the summary\):\n\/review src$/)
+    })
+
+    it('is left out where there is little room for it', async () => {
+      const first = async (room: number) => {
+        const history = [text('u0', 'user', 'x'.repeat(500)), text('a0', 'assistant', 'y'.repeat(9000)), ...begun.slice(2)]
+        const out = await compactToFit(history, {
+          cuts: [{ keepRecent: 2, splitTurn: false }],
+          trigger: 1000 + room,
+          fixedTokens: 1000,
+          summaryMaxTokens: 512,
+          compact: (messages, cut) => compactHistory(messages, { ...opts, ...cut }),
+        })
+        return body(out!.messages[0]).includes('x'.repeat(500))
+      }
+      expect(await first(1500)).toBe(false)
+      expect(await first(8000)).toBe(true)
+    })
+
+    it('is not guessed where an older summary does not hold it', async () => {
+      const old = summaryMessage({ summarizedCount: 9, summary: 'gist', at: 1, reason: 'threshold' })
+      const out = (await compactHistory([old, ...begun], opts))!
+      expect(body(out.messages[0])).not.toContain('split the page in two')
+    })
+  })
+
+  it('leaves no half of an emoji where it cuts', () => {
+    for (let at = 0; at < 4; at++) {
+      const cut = withoutMiddle('x'.repeat(at) + '😀'.repeat(40), 20, 9)
+      expect(cut).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
+    }
   })
 
   it('says how much of a long message it left out', () => {

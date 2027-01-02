@@ -14,6 +14,8 @@ export type ChatCompactionState = {
   record: CompactionRecord
   boundaryId: string
   latestRequest: string | null
+  /** What the conversation began with; absent in one stored by an older version. */
+  firstRequest?: string
 }
 
 /** Threads with no stored record (a temporary chat that is not saved). */
@@ -34,6 +36,7 @@ function valid(value: unknown): ChatCompactionState | null {
     record: v.record,
     boundaryId: v.boundaryId,
     latestRequest: typeof v.latestRequest === 'string' ? v.latestRequest : null,
+    ...(typeof v.firstRequest === 'string' ? { firstRequest: v.firstRequest } : {}),
   }
 }
 
@@ -80,7 +83,7 @@ export function applyChatCompaction(
   return {
     history: [
       ...messages.slice(0, at).filter((m) => m.role === 'system'),
-      summaryMessage(state.record, state.latestRequest),
+      summaryMessage(state.record, state.latestRequest, undefined, state.firstRequest),
       ...messages.slice(at),
     ],
     stale: false,
@@ -105,7 +108,32 @@ export function stateAfter(
     (m) => (m.metadata as { compaction?: unknown } | undefined)?.compaction
   )
   const boundary = at >= 0 ? messages[at + 1] : undefined
-  return boundary ? { record, boundaryId: boundary.id, latestRequest } : null
+  if (!boundary) return null
+  const { firstRequest } = messages[at].metadata as { firstRequest?: string }
+  return {
+    record,
+    boundaryId: boundary.id,
+    latestRequest,
+    ...(firstRequest ? { firstRequest } : {}),
+  }
+}
+
+/**
+ * `messageId` is being deleted from `messages`. A summary that covers it still
+ * tells of it, word for word if the conversation began with it, so it goes too.
+ */
+export function forgetWithMessage(
+  threadId: string,
+  messages: readonly UIMessage[],
+  messageId: string
+): void {
+  const state = readChatCompaction(threadId)
+  if (!state) return
+  const deleted = messages.findIndex((message) => message.id === messageId)
+  // It may have been made of another version of the conversation, which has the
+  // message too.
+  const boundary = messages.findIndex((message) => endsAt(state, message))
+  if (deleted >= 0 && (boundary < 0 || deleted < boundary)) writeChatCompaction(threadId, null)
 }
 
 /**
