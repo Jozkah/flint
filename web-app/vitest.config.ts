@@ -53,6 +53,7 @@ export default defineConfig({
     PLATFORM: JSON.stringify('web'),
     VERSION: JSON.stringify('test'),
     BUILD_COMMIT: JSON.stringify(''),
+    BUILD_TAG: JSON.stringify(''),
     AUTO_UPDATER_DISABLED: JSON.stringify('false'),
   },
 })

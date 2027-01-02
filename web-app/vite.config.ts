@@ -110,6 +110,8 @@ export default defineConfig(({ command }) => {
 
       VERSION: JSON.stringify(packageJson.version),
       BUILD_COMMIT: JSON.stringify(buildCommit()),
+      // The release this is built for, as the workflow names it.
+      BUILD_TAG: JSON.stringify(process.env.FLINT_RELEASE_TAG?.trim() ?? ''),
 
     },
 
