@@ -5,12 +5,14 @@
  * "N steps" says how much happened but not what; the counts say what kind of
  * work it was, and the line totals say how much of it changed files.
  */
+import { neverRan } from '@/lib/callNotRun'
 import { toolKind } from '@/lib/toolKind'
 import { parseBashOutput } from '@/lib/toolPresentation'
 import { basename } from './path'
 import { truncate } from './text'
 
 export type TraceSummaryPart = {
+  errorText?: string
   type: string
   state?: string
   input?: unknown
@@ -169,9 +171,11 @@ export function partFailed(part: TraceSummaryPart): boolean {
 /**
  * A call that has finished, well or badly. One still streaming, running or
  * awaiting approval has done nothing yet, so the summary leaves it out.
- * Parts without a state (room calls, older records) are finished.
+ * Parts without a state (room calls, older records) are finished. One that
+ * never started did nothing either.
  */
 export function partDone(part: TraceSummaryPart): boolean {
+  if (neverRan(part.errorText)) return false
   return (
     part.state === undefined ||
     part.state === 'output-available' ||

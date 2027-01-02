@@ -12,6 +12,7 @@ import { useToolOrigin } from '@/hooks/useToolOrigin'
 import { useToolCallRuntime } from '@/hooks/useToolCallRuntime'
 import { useToolApprovalRequests } from '@/hooks/useToolApprovalRequests'
 import { useConversationPane } from '@/hooks/conversationPaneContext'
+import { neverRan } from '@/lib/callNotRun'
 import { approvalForCall } from '@/lib/toolApprovalScope'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { completedToolLabel } from '@/lib/agentActivity'
@@ -186,7 +187,10 @@ export const ToolCallCard = memo(
       )
     }
 
-    const isError = part.state === 'output-error'
+    const notRun = part.state === 'output-error' && neverRan(part.errorText)
+    const isError = part.state === 'output-error' && !notRun
+    // Neither a failure nor a result: drawn as a quiet, finished row.
+    const shownState = notRun ? 'output-available' : part.state
     const running = isToolRunning(part.state)
     const done = part.state === 'output-available'
     const errorText = isError
@@ -248,7 +252,7 @@ export const ToolCallCard = memo(
 
     return (
       <Tool
-        state={part.state}
+        state={shownState}
         toolCallId={part.toolCallId}
         messageId={messageId}
         name={toolName}
@@ -263,11 +267,16 @@ export const ToolCallCard = memo(
         <ToolHeader
           title={title}
           type={`tool-${toolName}` as `tool-${string}`}
-          state={part.state}
+          state={shownState}
           origin={originLabel}
           sentence={
             sentence ? (
               <>
+                {notRun && (
+                  <span className="mr-1 font-medium text-muted-foreground">
+                    {t('results:checks.outcome.notRun')}:
+                  </span>
+                )}
                 {failed && (
                   <span className="mr-1 font-medium text-destructive">
                     {t(
