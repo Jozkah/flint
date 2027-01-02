@@ -45,6 +45,7 @@ export function inThinkBlock(text: string): boolean {
 /** `mcp__server__tool_name` / `web_fetch` -> `tool name` / `web fetch`. */
 export function toolLabel(name: string | undefined): string {
   if (!name) return 'a tool'
+  if (name === 'task') return 'subagent'
   const base = name.split('__').pop() ?? name
   return base.replace(/[_-]+/g, ' ').trim() || 'a tool'
 }
@@ -104,21 +105,38 @@ function thinkingStatus(): RunStatus {
   }
 }
 
+/** The first call of the last step that still has no result. */
+function atWork(
+  turns: readonly CoworkTurn[],
+  settled: (callId: string) => boolean
+): CoworkTurn | undefined {
+  let found: CoworkTurn | undefined
+  for (let i = turns.length - 1; i >= 0 && turns[i].role === 'tool'; i -= 1) {
+    const { status, callId } = turns[i]
+    if (status !== 'done' && !(callId && settled(callId))) found = turns[i]
+  }
+  return found
+}
+
 /**
  * `thinking`: the model sends its thoughts apart from the answer, as most
  * services do, so no turn says that it is at work. Without it the line asked
  * the user after two minutes to stop a model that was thinking.
+ *
+ * `settled`: whether a call has its result already. The rows of a step keep
+ * saying that they run until all of its calls are done.
  */
 export function runStatus(
   running: boolean,
   turns: readonly CoworkTurn[],
   t?: StatusTranslate,
-  thinking = false
+  thinking = false,
+  settled: (callId: string) => boolean = () => false
 ): RunStatus | null {
   if (!running) return null
   const say = (key: string, tool: string) =>
     t ? t(key, { tool }) : ENGLISH[key](tool)
-  const last = turns.at(-1)
+  const last = atWork(turns, settled) ?? turns.at(-1)
   if (thinking && !(last?.role === 'tool' && last.status !== 'done')) return thinkingStatus()
   if (!last || last.role === 'user') return modelWaitStatus()
   if (last.role === 'tool') {
