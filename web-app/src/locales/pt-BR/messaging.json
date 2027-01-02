@@ -27,10 +27,6 @@
     "label": "Perguntar antes de entregar",
     "description": "Quando ativado, cada mensagem de outra sessão espera aqui para você aprová-la ou negá-la. Nada é entregue nem iniciado até você aprovar, e uma mensagem que você não responder em 5 minutos é descartada e o remetente é avisado. Somente enquanto as mensagens são aceitas."
   },
-  "askNested": {
-    "label": "Perguntar antes de iniciar chats aninhados",
-    "description": "Quando ativado, toda vez que o agente quiser iniciar um chat aninhado (spawn_session), ele pergunta primeiro. Desativado por padrão: um chat aninhado sem worktree começa sem acesso a pastas e sem nenhuma das permissões desta sessão."
-  },
   "subagentQuestion": {
     "title": "{{name}} pergunta ao agente",
     "open": "Aguardando uma resposta",

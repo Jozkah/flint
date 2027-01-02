@@ -1,13 +1,20 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useSessionMessaging } from '@/hooks/useSessionMessaging'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useSplitConversation } from '@/hooks/useSplitConversation'
 import { useMessageQueue } from '@/stores/message-queue-store'
 import {
   MAX_NESTED_CHILDREN,
   isSpawnedSession,
-  runSpawnSession,
+  runSpawnSession as spawnSession,
+  type SpawnContext,
 } from '../spawnSession'
+
+/** With a user who says yes, unless the test brings its own. */
+const runSpawnSession = (
+  parent: string,
+  input: unknown,
+  ctx: SpawnContext = { mode: 'ask', onApprove: async () => true }
+) => spawnSession(parent, input, ctx)
 
 const ensure = vi.fn()
 const discard = vi.fn()
@@ -142,25 +149,17 @@ describe('spawn_session', () => {
     })
   })
 
-  describe('ask before nested chats start', () => {
+  describe('the question before a nested chat', () => {
     const approve = vi.fn()
     const input = { title: 'Side job', prompt: 'go' }
 
     beforeEach(() => {
       approve.mockReset().mockResolvedValue(true)
-      useSessionMessaging.getState().setAskNested('p1', true)
-    })
-    afterEach(() => useSessionMessaging.getState().setAskNested('p1', false))
-
-    it('starts unprompted while the setting is off', async () => {
-      useSessionMessaging.getState().setAskNested('p1', false)
-      const out = await runSpawnSession('p1', input, { mode: 'ask', onApprove: approve })
-      expect(out.isError).toBeFalsy()
-      expect(approve).not.toHaveBeenCalled()
     })
 
-    it('asks first and starts on a yes', async () => {
-      const out = await runSpawnSession('p1', input, { mode: 'ask', onApprove: approve })
+    // A chat opened by itself, and the user took it for a fault of the app.
+    it.each(['ask', 'auto', 'bypass'] as const)('asks first in %s mode', async (mode) => {
+      const out = await runSpawnSession('p1', input, { mode, onApprove: approve })
       expect(out.isError).toBeFalsy()
       expect(approve).toHaveBeenCalledWith(
         expect.any(String),
@@ -247,6 +246,15 @@ describe('spawn_session', () => {
       expect(ensure).not.toHaveBeenCalled()
       expect(discard).not.toHaveBeenCalled()
       expect(authorize).not.toHaveBeenCalled()
+      expect(children()).toHaveLength(0)
+    })
+
+    it('asks in bypass mode too', async () => {
+      approve.mockResolvedValue(false)
+      const out = await runSpawnSession('p1', input, { mode: 'bypass', onApprove: approve })
+      expect(out.isError).toBe(true)
+      expect(approve).toHaveBeenCalledTimes(1)
+      expect(ensure).not.toHaveBeenCalled()
       expect(children()).toHaveLength(0)
     })
 

@@ -41,7 +41,7 @@ export const ALWAYS_ASK_TOOLS: ReadonlySet<string> = new Set([
   STOP_SESSION_TOOL_NAME,
   CAMPAIGN_PLAN_TOOL_NAME,
   WORKFLOW_TOOL_NAME,
-  // Only asked for `worktree: true` (the gate runs in spawnSession).
+  // In bypass mode too (the gate runs in spawnSession).
   SPAWN_SESSION_TOOL_NAME,
   // Moves the session's write authority into a worktree.
   ENTER_WORKTREE_TOOL_NAME,

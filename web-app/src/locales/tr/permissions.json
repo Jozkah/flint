@@ -71,7 +71,7 @@
     "campaignPlan": "Her biri kendi worktree dalında olan, dosyaları okuyan ve değiştiren, model kotanızı paralel kullanan ayrı oturumlar başlatır. Planı onaylamak, bir görevin yaptığı hiçbir çağrıyı onaylamak anlamına gelmez. Flint her seferinde sorar.",
     "workflow": "Aşama aşama, dosyaları okuyan ve değiştiren ve model kotanızı kullanan o kadar alt ajan başlatır. Flint bu büyüklükte bir iş akışı için her seferinde sorar.",
     "spawnWorktree": "İç içe sohbet, bu projenin kendi dalında dosyaları okur ve değiştirir, model kotanızı kullanır ve siz başka işler yaparken çalışmaya devam eder. Değişiklikleri siz birleştirene kadar o dalda kalır. Flint her seferinde sorar.",
-    "spawnChat": "İç içe sohbet, model kotanızı kullanan ve siz başka işler yaparken çalışmaya devam eden yeni bir oturumdur. Klasör erişimi olmadan başlar. Flint her seferinde sorar çünkü bu oturum için \"İç içe sohbetler başlamadan önce sor\" seçeneğini açtınız.",
+    "spawnChat": "İç içe sohbet, model kotanızı kullanan ve siz başka işler yaparken çalışmaya devam eden yeni bir oturumdur. Klasör erişimi olmadan başlar.",
     "enterWorktree": "Bu oturum dosyaları yalnızca kendi dalındaki o worktree'de okuyabilir ve değiştirebilir, proje klasörünüzde değil. Değişiklikleri siz birleştirene kadar o dalda kalır. Flint her seferinde sorar.",
     "spendPause": "Çalıştırma, bitene veya üst sınırına ulaşana kadar ücretli model kotasını kullanmayı sürdürür. Reddetmek çalıştırmayı durdurur.",
     "studioGenerate": "Resim modelini ekran kartında çalıştırır ve sonucu Studio galerisine kaydeder.",

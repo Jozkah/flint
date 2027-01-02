@@ -27,10 +27,6 @@
     "label": "Chiedimi prima di consegnare",
     "description": "Se attivo, ogni messaggio di un'altra sessione resta qui in attesa che tu lo approvi o lo rifiuti. Nulla viene consegnato o avviato finché non approvi, e un messaggio a cui non rispondi entro 5 minuti viene scartato e il mittente ne viene informato. Solo mentre i messaggi sono accettati."
   },
-  "askNested": {
-    "label": "Chiedimi prima di avviare chat annidate",
-    "description": "Se attivo, ogni volta che l'agente vuole avviare una chat annidata (spawn_session) te lo chiede prima. Disattivato per impostazione predefinita: una chat annidata senza worktree parte senza accesso alle cartelle e senza nessuna delle autorizzazioni di questa sessione."
-  },
   "subagentQuestion": {
     "title": "{{name}} chiede all'agente",
     "open": "In attesa di una risposta",

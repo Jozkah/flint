@@ -71,7 +71,7 @@
     "campaignPlan": "Uruchamia osobne sesje, każdą na własnym worktree branchu, które czytają i zmieniają pliki oraz równolegle zużywają limit Twojego modelu. Zatwierdzenie planu nie zatwierdza żadnego wywołania wykonywanego przez zadanie. Flint pyta za każdym razem.",
     "workflow": "Uruchamia tylu subagentów, faza po fazie, którzy odczytują i zmieniają pliki oraz zużywają limit Twojego modelu. Flint pyta za każdym razem o przepływ pracy tej wielkości.",
     "spawnWorktree": "Zagnieżdżony czat odczytuje i zmienia pliki na własnej gałęzi tego projektu, zużywa limit Twojego modelu i działa dalej, gdy zajmujesz się czymś innym. Jego zmiany pozostają na tej gałęzi, dopóki ich nie scalisz. Flint pyta za każdym razem.",
-    "spawnChat": "Zagnieżdżony czat to nowa sesja, która zużywa limit Twojego modelu i działa dalej, gdy zajmujesz się czymś innym. Startuje bez dostępu do folderów. Flint pyta za każdym razem, ponieważ dla tej sesji włączono „Pytaj przed rozpoczęciem zagnieżdżonych czatów”.",
+    "spawnChat": "Zagnieżdżony czat to nowa sesja, która zużywa limit Twojego modelu i działa dalej, gdy zajmujesz się czymś innym. Startuje bez dostępu do folderów.",
     "enterWorktree": "Ta sesja może odczytywać i zmieniać pliki tylko w tym worktree na jego własnej gałęzi, a nie w folderze Twojego projektu. Jej zmiany pozostają na tej gałęzi, dopóki ich nie scalisz. Flint pyta za każdym razem.",
     "spendPause": "Uruchomienie nadal zużywa płatny limit modelu, aż się zakończy lub osiągnie pułap. Odmowa je zatrzymuje.",
     "studioGenerate": "Uruchamia model obrazów na karcie graficznej i zapisuje wynik w galerii Studio.",

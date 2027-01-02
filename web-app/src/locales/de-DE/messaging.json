@@ -27,10 +27,6 @@
     "label": "Vor der Zustellung fragen",
     "description": "Wenn aktiviert, wartet jede Nachricht einer anderen Sitzung hier auf Ihre Genehmigung oder Ablehnung. Es wird nichts zugestellt oder gestartet, bevor Sie genehmigen, und eine Nachricht, die Sie nicht innerhalb von 5 Minuten beantworten, wird verworfen und ihr Absender informiert. Nur solange Nachrichten akzeptiert werden."
   },
-  "askNested": {
-    "label": "Vor dem Start verschachtelter Chats fragen",
-    "description": "Wenn aktiviert, fragt der Agent Sie jedes Mal zuerst, wenn er einen verschachtelten Chat (spawn_session) starten möchte. Standardmäßig aus: Ein verschachtelter Chat ohne Worktree startet ohne Ordnerzugriff und ohne die Freigaben dieser Sitzung."
-  },
   "subagentQuestion": {
     "title": "{{name}} fragt den Agenten",
     "open": "Wartet auf eine Antwort",

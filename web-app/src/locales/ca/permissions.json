@@ -71,7 +71,7 @@
     "campaignPlan": "Inicia sessions separades, cadascuna en la seva pròpia branca de worktree, que llegeixen i canvien fitxers i fan servir la quota del teu model en paral·lel. Aprovar el pla no aprova cap crida que faci una tasca. Flint pregunta cada vegada.",
     "workflow": "Inicia tants subagents, fase per fase, que llegeixen i canvien fitxers i consumeixen la teva quota del model. Flint ho pregunta cada vegada per a un workflow d'aquesta mida.",
     "spawnWorktree": "El xat imbricat llegeix i canvia fitxers a la seva pròpia branca d'aquest projecte, consumeix la teva quota del model i continua executant-se mentre fas altres coses. Els seus canvis es queden en aquesta branca fins que els fusionis. Flint ho pregunta cada vegada.",
-    "spawnChat": "El xat imbricat és una sessió nova que consumeix la teva quota del model i continua executant-se mentre fas altres coses. S'inicia sense accés a carpetes. Flint ho pregunta cada vegada perquè has activat \"Pregunta abans d'iniciar xats imbricats\" per a aquesta sessió.",
+    "spawnChat": "El xat imbricat és una sessió nova que consumeix la teva quota del model i continua executant-se mentre fas altres coses. S'inicia sense accés a carpetes.",
     "enterWorktree": "Aquesta sessió només pot llegir i canviar fitxers en aquell worktree a la seva pròpia branca, no a la carpeta del projecte. Els seus canvis es queden en aquesta branca fins que els fusionis. Flint ho pregunta cada vegada.",
     "spendPause": "L'execució continua gastant quota de model de pagament fins que acabi o arribi al límit. Si ho denegues, s'atura.",
     "studioGenerate": "Executa el model d'imatges a la targeta gràfica i desa el resultat a la galeria de Studio.",

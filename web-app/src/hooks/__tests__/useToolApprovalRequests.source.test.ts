@@ -39,6 +39,18 @@ describe('approvalSourceFor', () => {
     expect(approvalSourceFor('never-asked')).toBe('auto')
   })
 
+  it('asks before a new chat even in bypass mode', async () => {
+    useToolApproval.setState({ permissionMode: 'bypass' })
+    const asked = useToolApprovalRequests
+      .getState()
+      .requestApproval('c2', 'spawn_session', 's1', undefined, {
+        input: { title: 'Side job', worktree: false },
+      })
+    expect(useToolApprovalRequests.getState().pending['c2']).toBeDefined()
+    useToolApprovalRequests.getState().resolveApproval('c2', 'deny')
+    expect(await asked).toBe(false)
+  })
+
   it('records bypass separately from a user answer', async () => {
     useToolApproval.setState({ permissionMode: 'bypass' })
     await expect(

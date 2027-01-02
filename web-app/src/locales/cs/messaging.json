@@ -27,10 +27,6 @@
     "label": "Zeptat se před doručením",
     "description": "Když je zapnuto, každá zpráva z jiné relace tu čeká na vaše schválení nebo zamítnutí. Nic se nedoručí ani nespustí, dokud nepotvrdíte, a zpráva, na kterou do 5 minut neodpovíte, se zahodí a odesílatel se to dozví. Platí jen při přijímání zpráv."
   },
-  "askNested": {
-    "label": "Zeptat se před spuštěním vnořených chatů",
-    "description": "Když je zapnuto, agent se vás pokaždé, když chce spustit vnořený chat (spawn_session), nejprve zeptá. Ve výchozím stavu vypnuto: vnořený chat bez worktree se spustí bez přístupu ke složkám a bez oprávnění této relace."
-  },
   "subagentQuestion": {
     "title": "{{name}} se ptá agenta",
     "open": "Čeká na odpověď",
