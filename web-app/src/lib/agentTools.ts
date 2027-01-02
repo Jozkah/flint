@@ -1091,6 +1091,9 @@ export async function executeAgentTool(
         content: await runAccessRequest(input, threadId, {
           dataFolder,
           bypass: options.approvalSource === 'bypass',
+          folders: options.readOnlyProject
+            ? [options.readOnlyProject, ...(options.extraProjects ?? [])]
+            : undefined,
           scope: options.scope,
           writeGrant: options.writeGrant,
           signal: options.signal,
