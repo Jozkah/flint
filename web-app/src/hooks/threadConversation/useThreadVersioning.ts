@@ -2,6 +2,7 @@ import { useRemoteChatActions } from '@/lib/remote/composer'
 import { useCallback, useRef } from 'react'
 import { useThreads } from '@/hooks/useThreads'
 import { forkThread } from '@/lib/forkThread'
+import { forgetWithMessage } from '@/lib/chatCompaction'
 import { useMessages } from '@/hooks/useMessages'
 import { partialOf } from '@/lib/chat/chatFinishHandler'
 import { planReplyResume } from '@/lib/chat/turnRecovery'
@@ -298,6 +299,7 @@ export function useThreadVersioning({
       // the rest of the conversation disappeared from view (janhq/jan#8495).
       const stored = useMessages.getState().getMessages(threadId)
       const branched = hasBranching(stored)
+      forgetWithMessage(threadId, chatMessagesRef.current, messageId)
       for (const m of removeFromTree(stored, [messageId])) updateMessage(m)
       repairActiveRoot(threadId, stored, [messageId])
       deleteMessage(threadId, messageId)

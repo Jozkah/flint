@@ -12,6 +12,7 @@ vi.mock('@/hooks/useThreads', () => ({
 import {
   applyChatCompaction,
   endsAt,
+  forgetWithMessage,
   readChatCompaction,
   registerChatCompactor,
   requestChatCompaction,
@@ -53,6 +54,30 @@ describe('chat compaction kept with the thread', () => {
     expect(summarize).not.toHaveBeenCalled()
     expect(isSummaryMessage(history[0])).toBe(true)
     expect(history.slice(1).map((m) => m.id)).toEqual(['u5', 'a5', 'u6'])
+    // To the letter, or the server would have to read all of it again.
+    expect(history[0].parts).toEqual(result.messages[0].parts)
+    expect(JSON.stringify(history[0].parts)).toContain('question 0')
+  })
+
+  it('goes with a message it covers, whose words it may hold', async () => {
+    const messages = chat(6)
+    const result = (await compactHistory(messages, {
+      summarize: async () => 'gist',
+      keepRecent: 2,
+      reason: 'threshold',
+    }))!
+    threads.t3 = { id: 't3' }
+    writeChatCompaction('t3', stateAfter(result.messages, result.record, result.latestRequest))
+    forgetWithMessage('t3', messages, 'a5')
+    forgetWithMessage('t3', messages, 'unknown')
+    expect(readChatCompaction('t3')?.firstRequest).toBe('question 0')
+    forgetWithMessage('t3', messages, 'u0')
+    expect(readChatCompaction('t3')).toBeNull()
+    expect(JSON.stringify(threads.t3)).not.toContain('question 0')
+    // Made of another version of the conversation, which begins the same.
+    writeChatCompaction('t3', stateAfter(result.messages, result.record, result.latestRequest))
+    forgetWithMessage('t3', messages.slice(0, 2), 'u0')
+    expect(readChatCompaction('t3')).toBeNull()
   })
 
   it('is found again where it ends within a reply', () => {

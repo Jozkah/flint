@@ -62,6 +62,7 @@ export type RunCompactionOptions = {
   window: number | null
   keepRecent: number
   splitTurn?: boolean
+  firstRequestTokens?: number
   summaryMaxTokens: number
   provider: string
   modelId: string
@@ -149,7 +150,7 @@ export async function compactAtThreshold(
 
   // Where the fixed part alone passes the trigger of a small window, every
   // message would be folded.
-  const least = forced ? 0 : leastToSumUp(opts.summaryMaxTokens)
+  const least = forced ? 0 : leastToSumUp(opts.summaryMaxTokens, history)
   if (estimateHistoryTokens(history) <= least) return history
 
   // Old tool output is the cheapest thing to give up: clear it first and
@@ -290,6 +291,7 @@ export async function runCompaction(
     ...(manual ? { fallback: false, summarizedBy: chosen?.usedBy } : {}),
     keepRecent: opts.keepRecent,
     splitTurn: opts.splitTurn,
+    firstRequestTokens: opts.firstRequestTokens,
     reason: opts.reason,
     signal: opts.signal,
     reusePrefix: (covered) => takePrecomputedPrefix(threadId, covered),

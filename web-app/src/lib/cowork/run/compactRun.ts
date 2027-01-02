@@ -137,7 +137,7 @@ export function createCompactRun(ctx: CompactRunContext) {
     if (!refused && size < trigger) return null
     // Where the fixed part alone passes the trigger of a small window, every
     // step would be folded.
-    const least = refused ? 0 : leastToSumUp(compactionPolicy.summaryMaxTokens)
+    const least = refused ? 0 : leastToSumUp(compactionPolicy.summaryMaxTokens, msgs)
     if (size - fixedTokens <= least) return null
     if (fewerTools && size * short < trigger) return msgs
     // When the fixed part (system prompt and tools) is most of the window,
