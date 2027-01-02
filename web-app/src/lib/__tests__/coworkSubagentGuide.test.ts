@@ -28,11 +28,11 @@ describe('delegation tool descriptions', () => {
     expect(d).toContain('Saved: my-agent')
   })
 
-  // Cowork runs a step's tool calls one at a time, so telling the model that
-  // several `task` calls run together would be false; `team` is the parallel one.
-  it('task is honest that calls run one after another and points at team', () => {
+  // `task` calls of one step run side by side (`runToolCalls`).
+  it('task says what runs at the same time and what waits', () => {
     const d = taskDescription(names)
-    expect(d).toContain('one after another')
+    expect(d).toContain('run at the same time')
+    expect(d).toContain('only calls that change something wait')
     expect(d).toContain('background:true')
     expect(d).toContain('await_task')
     expect(d).toContain('`team`')
