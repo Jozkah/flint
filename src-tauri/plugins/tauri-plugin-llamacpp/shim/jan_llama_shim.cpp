@@ -76,6 +76,13 @@ void our_defaults(common_params & params) {
     // would have the whole run read again, and be told to say that it cannot
     // access tools. Flint says such things itself, at the end.
     params.prompt_hints = false;
+
+    // Set where this process may use only some of the machine's cores (see
+    // engine/cores.rs); llama.cpp would start a thread for every one of them.
+    const char * threads = std::getenv("FLINT_ENGINE_THREADS");
+    if (threads != nullptr && std::atoi(threads) > 0) {
+        params.cpuparams.n_threads = std::atoi(threads);
+    }
 }
 
 jan_llama_engine * finish_start(std::unique_ptr<jan_llama_engine> engine,
