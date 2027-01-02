@@ -235,28 +235,28 @@ pub(super) fn skill_write(args: &serde_json::Value, ctx: &ToolContext<'_>) -> St
 
 /// The memory tools delegate to `crate::memory` so the built-ins and the
 /// management commands share one implementation.
-pub(super) async fn memory_list(store: &Path) -> String {
-    memory::list(store).await.join("\n")
+pub(super) async fn memory_list(ctx: &ToolContext<'_>) -> String {
+    memory::list_for(ctx.store_root, ctx.note_project.as_ref()).await.join("\n")
 }
 
-pub(super) async fn memory_read(args: &serde_json::Value, store: &Path) -> String {
+pub(super) async fn memory_read(args: &serde_json::Value, ctx: &ToolContext<'_>) -> String {
     let Some(name) = arg_str(args, "name") else {
         return "ERROR: missing required argument 'name'".to_string();
     };
-    match memory::read(store, name).await {
+    match memory::read_for(ctx.store_root, ctx.note_project.as_ref(), name).await {
         Ok(content) => content,
         Err(e) => e,
     }
 }
 
-pub(super) async fn memory_write(args: &serde_json::Value, store: &Path) -> String {
+pub(super) async fn memory_write(args: &serde_json::Value, ctx: &ToolContext<'_>) -> String {
     let Some(name) = arg_str(args, "name") else {
         return "ERROR: missing required argument 'name'".to_string();
     };
     let Some(content) = arg_str(args, "content") else {
         return "ERROR: missing required argument 'content'".to_string();
     };
-    match memory::write(store, name, content).await {
+    match memory::write_for(ctx.store_root, ctx.note_project.as_ref(), name, content).await {
         Ok(file) => format!("Wrote {} bytes to memory/{file}", content.len()),
         Err(e) => e,
     }

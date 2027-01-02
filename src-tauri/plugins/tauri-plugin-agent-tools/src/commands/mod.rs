@@ -1561,6 +1561,11 @@ async fn run_tool_call(
         // policy: either one can turn the shell's network off.
         .with_network(policy.network.allowed && allow_network.unwrap_or(false))
         .with_confined_writes(true)
+        // This store holds the notes of every project.
+        .with_note_project(match project.as_deref().map(str::trim) {
+            Some(p) if !p.is_empty() => None,
+            _ => policy_root.as_deref().map(crate::memory::NoteProject::of),
+        })
         .with_mask_root(Path::new(&data_folder))
         .with_scratch_root(&scratch)
         .with_read_roots(&read_roots)

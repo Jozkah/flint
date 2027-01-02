@@ -590,9 +590,9 @@ pub(crate) async fn execute_text(
         }
         // Memory and skills live in the store root, not the sandbox: they must
         // outlive the conversation the filesystem tools are scoped to.
-        "memory_list" => memory_list(ctx.store_root).await,
-        "memory_read" => memory_read(args, ctx.store_root).await,
-        "memory_write" => memory_write(args, ctx.store_root).await,
+        "memory_list" => memory_list(ctx).await,
+        "memory_read" => memory_read(args, ctx).await,
+        "memory_write" => memory_write(args, ctx).await,
         "memory_propose" => memory_propose(args, ctx).await,
         "message_send" => message_send(args, ctx),
         "message_check" => message_check(ctx),

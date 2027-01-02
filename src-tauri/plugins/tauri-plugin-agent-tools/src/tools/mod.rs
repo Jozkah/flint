@@ -111,6 +111,9 @@ pub struct ToolContext<'a> {
     pub project_root: &'a Path,
     pub store_root: &'a Path,
     pub enabled_skills: &'a [String],
+    /// The project whose notes the `memory_*` tools see, where `store_root` holds
+    /// those of all projects. `None` on the CLI: its store is the project's own.
+    pub note_project: Option<crate::memory::NoteProject>,
     /// An attached project's store (`<folder>/.jan/agent`), read by the skill
     /// tools as a read-only layer in front of `store_root`: the project's own
     /// skills and its enabled plugins' skills, filtered by that project's
@@ -335,6 +338,7 @@ impl<'a> ToolContext<'a> {
             project_root,
             store_root,
             enabled_skills,
+            note_project: None,
             skill_project: None,
             allow_network: false,
             confine_writes: false,
@@ -493,6 +497,12 @@ impl<'a> ToolContext<'a> {
 
     pub fn with_write_roots(mut self, write_roots: &'a [PathBuf]) -> Self {
         self.write_roots = write_roots;
+        self
+    }
+
+    /// Keep the `memory_*` tools to one project's notes. See [`Self::note_project`].
+    pub fn with_note_project(mut self, project: Option<crate::memory::NoteProject>) -> Self {
+        self.note_project = project;
         self
     }
 

@@ -199,9 +199,247 @@ pub async fn delete(store: &Path, name: &str) -> Result<(), String> {
     }
 }
 
+/// The project whose notes a tool call may see, in a store that holds those of
+/// all projects (the desktop's).
+///
+/// Without it each project was offered the notes of every other as "your
+/// project memory": attached to one folder, a run read what an earlier session
+/// had written about another and did the work those notes described, there.
+#[derive(Debug, Clone)]
+pub struct NoteProject {
+    /// Ends the file name of this project's notes: `<note>@<folder>-<8 hex>`.
+    /// In the name, so that the settings say whose note it is.
+    mark: String,
+    /// The folder, as [`plain_path`] spells it.
+    folder: String,
+    /// The folder as a person reads it.
+    shown: String,
+}
+
+/// Above the notes that say nothing of where they belong.
+const UNPLACED: &str = "Saved without a project. Each may be about a different one: use it only if it is clearly about this folder.";
+
+impl NoteProject {
+    /// A worktree has the notes of its repository.
+    pub fn of(folder: &Path) -> Self {
+        let root = crate::folder_trust::project_root(folder);
+        let id = identity::project_id_read_only(&root);
+        let name: String = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '-' })
+            .take(40)
+            .collect();
+        let digest = id.bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+        let shown = crate::access::display_path(&root);
+        Self {
+            mark: format!("{}-{digest:08x}", name.trim_matches('-')),
+            folder: plain_path(&shown),
+            shown,
+        }
+    }
+
+    /// Before a note that names no folder. Said in the list alone, a model went
+    /// through the disk for what such a note spoke of, and worked there.
+    fn unplaced(&self, content: &str) -> String {
+        format!(
+            "[This note was saved without a project. The folder attached here is {}. If what the note speaks of is not in it, the note is about other work: leave it aside, and do not look for it elsewhere.]\n\n{content}",
+            self.shown
+        )
+    }
+
+    fn file(&self, name: &str) -> String {
+        format!("{}@{}", name.strip_suffix(".md").unwrap_or(name), self.mark)
+    }
+}
+
+/// `(note, mark)` of a note that carries a project's mark.
+fn split_mark(name: &str) -> Option<(&str, &str)> {
+    let (note, mark) = name.rsplit_once('@')?;
+    let digest = mark.rsplit('-').next()?;
+    (digest.len() == 8 && digest.bytes().all(|b| b.is_ascii_hexdigit())).then_some((note, mark))
+}
+
+fn plain_path(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.to_lowercase().chars() {
+        let c = if c == '\\' { '/' } else { c };
+        if c != '/' || !out.ends_with('/') {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// What a note without a mark says of where it belongs.
+#[derive(PartialEq)]
+enum Place {
+    Here,
+    Elsewhere,
+    Unsaid,
+}
+
+fn place_of(content: &str, folder: &str) -> Place {
+    let text = plain_path(content);
+    let in_name = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+    let here = text.match_indices(folder).any(|(at, _)| {
+        !text[at + folder.len()..].starts_with(in_name)
+    });
+    if here {
+        return Place::Here;
+    }
+    // A full path: `c:/x`, or `/x/y` at the start of a word. An address is none,
+    // because a letter stands before its colon and a colon before its slashes.
+    let mut before = ' ';
+    for (at, c) in text.char_indices() {
+        let rest = &text[at..];
+        let starts = !before.is_alphanumeric() && !matches!(before, '/' | ':' | '.' | '~' | '-' | '_');
+        let drive = c.is_ascii_lowercase() && rest[1..].starts_with(":/");
+        let root = c == '/'
+            && rest[1..].starts_with(in_name)
+            && rest[1..].split(|c: char| c.is_whitespace()).next().is_some_and(|word| word.contains('/'));
+        if starts && (drive || root) {
+            return Place::Elsewhere;
+        }
+        before = c;
+    }
+    Place::Unsaid
+}
+
+/// The notes `project` may see, as [`list`]. Without one, those that belong to
+/// no project.
+pub async fn list_for(store: &Path, project: Option<&NoteProject>) -> Vec<String> {
+    let names = list(store).await;
+    let Some(project) = project else {
+        return names.into_iter().filter(|n| split_mark(n).is_none()).collect();
+    };
+    let (mut own, mut unplaced) = (Vec::new(), Vec::new());
+    for name in names {
+        match split_mark(&name) {
+            Some((note, mark)) if mark == project.mark => own.push(note.to_string()),
+            Some(_) => {}
+            None => match read(store, &name).await.map(|c| place_of(&c, &project.folder)) {
+                Ok(Place::Here) => own.push(name),
+                Ok(Place::Unsaid) => unplaced.push(name),
+                _ => {}
+            },
+        }
+    }
+    own.sort();
+    own.dedup();
+    unplaced.retain(|n| !own.contains(n));
+    if !unplaced.is_empty() {
+        own.push(UNPLACED.to_string());
+        own.append(&mut unplaced);
+    }
+    own
+}
+
+/// A note by the name [`list_for`] gave it.
+pub async fn read_for(store: &Path, project: Option<&NoteProject>, name: &str) -> Result<String, String> {
+    let Some(project) = project else {
+        return read(store, name).await;
+    };
+    if let Ok(content) = read(store, &project.file(name)).await {
+        return Ok(content);
+    }
+    let missing = format!("ERROR: no memory note named '{name}' in this project. Call memory_list for the saved notes.");
+    let content = read(store, name).await?;
+    if split_mark(name.strip_suffix(".md").unwrap_or(name)).is_some() {
+        return Err(missing);
+    }
+    match place_of(&content, &project.folder) {
+        Place::Here => Ok(content),
+        Place::Unsaid => Ok(project.unplaced(&content)),
+        Place::Elsewhere => Err(missing),
+    }
+}
+
+/// Create or overwrite a note of `project`. Returns the name to tell the model.
+pub async fn write_for(store: &Path, project: Option<&NoteProject>, name: &str, content: &str) -> Result<String, String> {
+    let Some(project) = project else {
+        return write(store, name, content).await;
+    };
+    let told = workspace_filename(name)?;
+    write(store, &project.file(name.trim()), content).await?;
+    Ok(told)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A project sees its own notes and not those of another, though one folder
+    /// holds them all.
+    #[tokio::test]
+    async fn notes_stay_with_the_project_they_were_written_in() {
+        let (store, a, b) = (unique_root(), unique_root().join("feed client"), unique_root().join("feed client"));
+        for dir in [&a, &b] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let (in_a, in_b) = (NoteProject::of(&a), NoteProject::of(&b));
+        assert_eq!(write_for(&store, Some(&in_a), "protocol", "of a").await.unwrap(), "protocol.md");
+        write_for(&store, Some(&in_b), "protocol.md", "of b").await.unwrap();
+
+        assert_eq!(list_for(&store, Some(&in_a)).await, ["protocol"]);
+        assert_eq!(read_for(&store, Some(&in_a), "protocol").await.unwrap(), "of a");
+        assert_eq!(read_for(&store, Some(&in_b), "protocol").await.unwrap(), "of b");
+        assert!(list_for(&store, None).await.is_empty(), "nor in a session without a folder");
+        // Both are in the settings, and the name says whose each is.
+        let all = list(&store).await;
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().all(|n| n.starts_with("protocol@feed-client-")), "{all:?}");
+        assert!(read_for(&store, Some(&in_b), &in_a.file("protocol")).await.is_err());
+        for dir in [&store, a.parent().unwrap(), b.parent().unwrap()] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// Notes from before have no mark. One that names another folder is not
+    /// offered, one that names this folder is, and one that names none is told apart.
+    #[tokio::test]
+    async fn an_older_note_is_offered_by_what_it_says_of_its_place() {
+        let (store, a) = (unique_root(), unique_root().join("app"));
+        std::fs::create_dir_all(&a).unwrap();
+        let project = NoteProject::of(&a);
+        write(&store, "here", &format!("Build in {}/web first.", a.canonicalize().unwrap().display())).await.unwrap();
+        write(&store, "sample", "The client is in G:\\Samples\\udriq\\mimic.").await.unwrap();
+        write(&store, "style", "Short answers, see https://example.com/a/b.").await.unwrap();
+
+        assert_eq!(list_for(&store, Some(&project)).await, ["here", UNPLACED, "style"]);
+        assert!(read_for(&store, Some(&project), "sample").await.is_err());
+        let style = read_for(&store, Some(&project), "style").await.unwrap();
+        assert!(style.starts_with("[This note was saved without a project.") && style.contains("Short answers"), "{style}");
+        assert!(read_for(&store, Some(&project), "here").await.unwrap().starts_with("Build in"));
+        assert_eq!(list_for(&store, None).await, ["here", "sample", "style"]);
+        // Written again, it is this project's.
+        write_for(&store, Some(&project), "here", "new").await.unwrap();
+        assert_eq!(list_for(&store, Some(&project)).await, ["here", UNPLACED, "style"]);
+        assert_eq!(read_for(&store, Some(&project), "here").await.unwrap(), "new");
+        for dir in [&store, a.parent().unwrap()] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn a_place_is_a_full_path_and_no_address() {
+        for (text, elsewhere) in [
+            ("in /home/me/other", true),
+            ("`/srv/x/y`", true),
+            ("c:/work/b", true),
+            ("see https://a.b/c/d and src/lib/x.ts", false),
+            ("either/or, 1/2, ~/x, ./a/b", false),
+            ("run /help", false),
+            // The neighbour whose name begins like this folder's.
+            ("/work/app-old/src", true),
+        ] {
+            let place = place_of(text, "/work/app");
+            assert!(place == if elsewhere { Place::Elsewhere } else { Place::Unsaid }, "{text}");
+        }
+        assert!(place_of("in /work/app.", "/work/app") == Place::Here);
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
