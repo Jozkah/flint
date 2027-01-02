@@ -207,12 +207,18 @@ export function recordShellOutcome(
   )
 }
 
+/** Whether a call that waited for a command came back before it was done. */
+export function jobRunsOn(jobId: string, output: string): boolean {
+  return output.startsWith(`job_id=${jobId} state=running `)
+}
+
 /** Settle the command a collecting `bash {"job_id": ...}` call just waited on. */
 export function recordJobCollected(
   sessionId: string,
   jobId: string,
   outcome: { output: string; isError?: boolean }
 ): void {
+  if (jobRunsOn(jobId, outcome.output)) return
   const state = useCoworkActivity.getState()
   // Found by job id within this session only: the backend confines a job to
   // the conversation that started it, and so does the record. The collecting

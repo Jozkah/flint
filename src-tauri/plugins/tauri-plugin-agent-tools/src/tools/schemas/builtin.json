@@ -448,7 +448,7 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 120,
-            "description": "Seconds to wait for a foreground command (default 30, maximum 120). For work that may take longer than 120 seconds, set `background: true` and omit `timeout`; collect the returned job_id later."
+            "description": "Seconds to wait for a foreground command (default 30, maximum 120). For work that may take longer than 120 seconds, set `background: true` and omit `timeout`; collect the returned job_id later. With a `job_id`: how long to wait for it (default 120); the command runs on after that."
           },
           "background": {
             "type": "boolean",

@@ -6,6 +6,7 @@ import { useFileActivity } from '@/hooks/useFileActivity'
 import { useToolCallRuntime } from '@/hooks/useToolCallRuntime'
 import { APP_NOTE } from '@/lib/appNotes'
 import {
+  jobRunsOn,
   recordJobCollected,
   recordShellOutcome,
   type RunContext,
@@ -188,6 +189,7 @@ export function createStepHandlers(ctx: StepHandlersContext) {
       // A collecting call settles the command it collects, which is a
       // different row; a plain call settles its own.
       const collecting = collectedJobId(turn.args)
+      if (collecting && jobRunsOn(collecting, outcome.output)) continue
       if (collecting) recordJobCollected(sid, collecting, outcome)
       else recordShellOutcome(run, callId, outcome)
       recordEvents([

@@ -175,7 +175,23 @@ pub(super) async fn bash_job_action(args: &serde_json::Value, ctx: &ToolContext<
     let job_id = arg_str(args, "job_id").map(str::trim).filter(|id| !id.is_empty());
     match (action, job_id) {
         ("" | "await", Some(job_id)) => {
-            let out = await_bash_job(job_id, owner).await;
+            // Ended here and not by the deadline of a call, which said that the command
+            // "was stopped" and that there was no result, while it went on running.
+            let most = MAX_FOREGROUND_BASH_TIMEOUT_SECS;
+            let secs = arg_u64(args, "timeout").filter(|secs| *secs > 0).map_or(most, |secs| secs.min(most));
+            let waited = tokio::time::timeout(std::time::Duration::from_secs(secs), await_bash_job(job_id, owner));
+            let out = match waited.await {
+                Ok(out) => out,
+                // Done in the very moment the wait was over.
+                Err(_) if inspect_bash_job(job_id, owner).is_some_and(|job| job.finished) => await_bash_job(job_id, owner).await,
+                Err(_) => {
+                    return format!(
+                        "{}\nIt is not done after {secs}s more, and runs on. Call bash with {{\"job_id\": \"{job_id}\"}} to \
+                         wait again, or see to something else first. Cancel it only if it gets nowhere.",
+                        bash_job_status_text(job_id, owner)
+                    )
+                }
+            };
             // AH-102: how it ended, on the record, so a listing after a
             // restart says what became of it.
             end_job_record(

@@ -14,6 +14,7 @@ import {
   lastUserQuestion,
   runTitle,
   recordAgentDispatch,
+  jobRunsOn,
   recordJobCollected,
   recordShellDispatch,
   recordShellOutcome,
@@ -197,6 +198,20 @@ describe('settling a shell command', () => {
       status: 'done',
       output: 'built in 9m',
     })
+  })
+
+  it('keeps a command running whose wait was over first', () => {
+    recordShellOutcome(run, 'call-1', {
+      output: 'Command was started as a background job and is continuing in the background (job_id=bash-3).',
+    })
+    const waited =
+      'job_id=bash-3 state=running elapsed=120s\ncommand: make\nIt is not done after 120s more, and runs on.'
+    expect(jobRunsOn('bash-3', waited)).toBe(true)
+    expect(jobRunsOn('bash-4', waited)).toBe(false)
+    recordJobCollected(run.sessionId, 'bash-3', { output: waited })
+    expect(store().tasks[idOf('call-1')].status).toBe('running')
+    recordJobCollected(run.sessionId, 'bash-3', { output: 'no rule to make it\n[exit 2]' })
+    expect(store().tasks[idOf('call-1')]).toMatchObject({ status: 'error' })
   })
 
   it('leaves a command that merely printed job_id= alone', () => {
