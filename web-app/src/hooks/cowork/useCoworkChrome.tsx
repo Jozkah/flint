@@ -346,7 +346,7 @@ export function useCoworkChrome({
         onAttach={() => void attachFolder()}
         onDetach={detachFolder}
         pendingFolder={pendingFolder}
-        onApplyPendingNow={running ? applyPendingFolderNow : undefined}
+        onApplyPendingNow={applyPendingFolderNow}
         onCancelPending={cancelPendingFolder}
         // With no folder, describe what attaching will give: direct editing,
         // unless automatic worktrees are on (useCoworkSessions' attach default).

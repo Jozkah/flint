@@ -45,6 +45,7 @@ export type SessionUpdatesSlice = Pick<
   | 'setModel'
   | 'setPendingInput'
   | 'setFolder'
+  | 'holdFolder'
   | 'addExtraFolder'
   | 'removeExtraFolder'
   | 'setExtraFolderWritable'
@@ -118,6 +119,7 @@ export const createSessionUpdatesSlice: StateCreator<
           ? {
               ...x,
               folder,
+              nextFolder: undefined,
               // The new primary is not also an extra folder.
               extraFolders: folder
                 ? withoutExtraFolder(extraFoldersOf(x), folder)
@@ -162,6 +164,13 @@ export const createSessionUpdatesSlice: StateCreator<
       ),
     }))
   },
+
+  holdFolder: (id, folder) =>
+    set((s) => ({
+      sessions: s.sessions.map((x) =>
+        x.id === id ? { ...x, nextFolder: folder ?? undefined } : x
+      ),
+    })),
 
   // Changing which folders are attached withdraws the access agreed for the
   // old set, as changing the primary does: a grant covers the folders it

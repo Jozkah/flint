@@ -1,3 +1,5 @@
+import { toast } from 'sonner'
+import { bashJobKill } from '@janhq/tauri-plugin-agent-tools-api'
 import { promptReplaceModels } from '@/hooks/useModelReplacePrompt'
 import { modelKey, unavailableModels } from '@/lib/modelReplace'
 import { markConversationOpened } from '@/lib/messageEntry'
@@ -318,7 +320,6 @@ export function CoworkPage() {
    * merely stale-looking.
    */
   const [confirmDirectEdit, setConfirmDirectEdit] = useState(false)
-  const [pendingFolder, setPendingFolder] = useState<Record<string, string>>({})
   /** Sessions whose run ended to take a folder and should restart with it. */
   const restartAfterFolderRef = useRef<Record<string, true>>({})
   const [pendingAccess, setPendingAccess] = useState<Record<string, AccessMode>>({})
@@ -644,7 +645,6 @@ export function CoworkPage() {
     t,
     serviceHub,
     paneSessionIdRef,
-    setPendingFolder,
     setPendingAccess,
   })
   const {
@@ -748,18 +748,15 @@ export function CoworkPage() {
     )
   }, [session?.id, activeWorkItems, liveJobs])
 
+  /** A folder picked while work was going on, until it can be attached. */
+  const nextFolder = session?.nextFolder ?? null
   // A running task keeps its original binding. Apply choices made while it
   // runs only after every task and background job in this session has ended.
   useEffect(() => {
     const sid = session?.id
     if (!sid || running || blockingKind) return
-    if (pendingFolder[sid]) {
-      useCoworkSessions.getState().setFolder(sid, pendingFolder[sid])
-      setPendingFolder((pending) => {
-        const next = { ...pending }
-        delete next[sid]
-        return next
-      })
+    if (nextFolder) {
+      useCoworkSessions.getState().setFolder(sid, nextFolder)
       return
     }
     const choice = pendingAccess[sid]
@@ -772,7 +769,7 @@ export function CoworkPage() {
     if (choice === 'managed-worktree') void authorizeManagedWorktree()
     else if (choice === 'edit-folder') void authorizeDirectEdit()
     else void returnToReviewOnly()
-  }, [session?.id, running, blockingKind, pendingFolder, pendingAccess,
+  }, [session?.id, running, blockingKind, nextFolder, pendingAccess,
     authorizeManagedWorktree, authorizeDirectEdit, returnToReviewOnly])
   const {
     taskCounts,
@@ -883,7 +880,6 @@ export function CoworkPage() {
         setAdvertisedToolCount,
         setAdvertisedToolNames,
         setCompacting,
-        setPendingFolder,
         setRunContext,
         subagentDefs,
         t,
@@ -917,7 +913,22 @@ export function CoworkPage() {
     opened
   )
   const settingUp = useWaitAtMost(autoWorktree.settingUp, WORKTREE_SETUP_LIMIT_MS, opened)
-  const opening = reading || awaitsGrant || awaitsWorktree || settingUp
+  // So is the folder the user picked: in the old one a message would be worked on
+  // in the wrong project.
+  const opening =
+    reading || awaitsGrant || awaitsWorktree || settingUp || nextFolder !== null
+  // The idle effect above attaches the held folder and, with the flag, starts a
+  // new run with it -- the path a run's own folder request takes.
+  const applyNextFolderNow = () => {
+    const sid = session?.id
+    if (!sid || !nextFolder) return
+    if (running) {
+      restartAfterFolderRef.current[sid] = true
+      handleStop()
+    }
+    for (const job of liveJobs)
+      if (!job.finished) void bashJobKill(job.jobId, sid).catch(() => undefined)
+  }
   /** Into the queue of this session, from where it is sent once it can be. */
   const queueHere = (
     sid: string,
@@ -948,6 +959,15 @@ export function CoworkPage() {
     const docs = given ?? staged.filter((a) => a.type === 'document')
     if (sid && opening) {
       queueHere(sid, text, files ?? [], docs)
+      // A command left in the background can hold the folder for ever.
+      if (nextFolder && blockingKind && !running)
+        toast(t('common:coworkAccess.folderHeld'), {
+          description: t(`common:coworkAccess.busy.${blockingKind}`),
+          action: {
+            label: t('common:workspace.pendingApplyNow'),
+            onClick: applyNextFolderNow,
+          },
+        })
       return
     }
     const hasFiles = docs.length > 0 || (files?.length ?? 0) > 0
@@ -964,11 +984,11 @@ export function CoworkPage() {
   // once that may be edited.
   useEffect(() => {
     const sid = session?.id
-    if (!sid || running || opening || pendingFolder[sid]) return
+    if (!sid || running || opening) return
     if (!restartAfterFolderRef.current[sid]) return
     delete restartAfterFolderRef.current[sid]
     void runRequestRef.current(null)
-  }, [session?.id, running, opening, pendingFolder])
+  }, [session?.id, running, opening])
   // A paired phone's message to the session in view takes the same path. It has
   // no composer to go back to when it is refused, so it waits in the queue then:
   // behind a run that is in the way, else for the user.
@@ -1146,25 +1166,13 @@ export function CoworkPage() {
     rescanCompat,
     showView,
     handleStop,
-    pendingFolder: session?.id ? (pendingFolder[session.id] ?? null) : null,
-    // The idle effect above attaches the held folder and, with this flag,
-    // starts a new run with it -- the path a run's own folder request takes.
-    applyPendingFolderNow: () => {
-      const sid = session?.id
-      if (!sid || !pendingFolder[sid]) return
-      restartAfterFolderRef.current[sid] = true
-      handleStop()
-    },
+    pendingFolder: nextFolder,
+    applyPendingFolderNow: applyNextFolderNow,
     cancelPendingFolder: () => {
       const sid = session?.id
       if (!sid) return
       delete restartAfterFolderRef.current[sid]
-      setPendingFolder((pending) => {
-        if (!pending[sid]) return pending
-        const next = { ...pending }
-        delete next[sid]
-        return next
-      })
+      useCoworkSessions.getState().holdFolder(sid, null)
     },
   })
 

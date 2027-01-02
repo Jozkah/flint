@@ -23,6 +23,7 @@ describe('useCoworkSessions state shape', () => {
       'setModel',
       'setPendingInput',
       'setFolder',
+      'holdFolder',
       'addExtraFolder',
       'removeExtraFolder',
       'setExtraFolderWritable',

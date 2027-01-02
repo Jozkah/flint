@@ -69,6 +69,13 @@ export type CoworkSession = {
    * through `mainFolderReadOnlyOf`.
    */
   mainFolderReadOnly?: boolean
+  /**
+   * A folder picked while work was still going on here. It becomes `folder`
+   * when that is over, and what is sent until then waits for it. Kept with the
+   * session: held by the page it was lost on the way to another one, and the
+   * session went on in its old folder.
+   */
+  nextFolder?: string
   turns: CoworkTurn[]
   /** The authoritative conversation, sent to the model each turn. */
   messages: UIMessage[]
@@ -309,6 +316,8 @@ export type CoworkSessionsState = {
   dismissHandoff: (id: string) => void
   setFolder: (id: string, folder: string | null) => void
   /** Attach another folder beside the primary one. */
+  /** Keep a picked folder until the session may change its own; null drops it. */
+  holdFolder: (id: string, folder: string | null) => void
   addExtraFolder: (id: string, folder: string) => void
   /** Detach one of the extra folders. */
   removeExtraFolder: (id: string, folder: string) => void
