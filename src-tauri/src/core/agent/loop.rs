@@ -5338,6 +5338,8 @@ async fn run_turn_cycle(
     const MID_RUN_NUDGE_MUTATION_THRESHOLD: u32 = 12;
     const MID_RUN_NUDGE_MAX_PER_CYCLE: u32 = 2;
     let mut mutations_since_todo_touch: u32 = 0;
+    // How often this cycle was summed up since it last changed a file.
+    let mut summaries_without_change: u32 = 0;
     let mut mid_run_nudge_count: u32 = 0;
     // One-shot: asked the model to close out its todos before handing back.
     let mut closeout_nudged = false;
@@ -5694,6 +5696,13 @@ async fn run_turn_cycle(
                             conversation_messages = projected;
                             // What was scanned lives in the vector that just went away.
                             shells_scanned = conversation_messages.len();
+                            summaries_without_change += u32::from(full_shrunk);
+                            if full_shrunk && summaries_without_change >= room::CIRCLES_AFTER {
+                                crate::core::agent::reminder::attach(
+                                    &mut conversation_messages,
+                                    &room::going_in_circles(summaries_without_change),
+                                );
+                            }
                             let _ = events.send(StreamEvent::MessagesUpdated {
                                 messages: conversation_messages.clone(),
                             });
@@ -6673,6 +6682,9 @@ Address it and continue."
                 todo_touched_this_batch = true;
             } else if !is_error && matches!(name, "bash" | "write" | "edit") {
                 mutations_since_todo_touch += 1;
+            }
+            if !is_error && matches!(name, "write" | "edit" | "apply_patch") {
+                summaries_without_change = 0;
             }
             // A `read` of an image carries OpenAI `image_url` content parts; the
             // tool message is then a content-part array (text note first, the
