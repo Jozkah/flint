@@ -2,6 +2,7 @@ import { invokeCommand as invoke } from '@/lib/backend'
 import { create } from 'zustand'
 import type { WorkspaceScope } from '@janhq/tauri-plugin-agent-tools-api'
 import { useToolApproval } from '@/hooks/useToolApproval'
+import { isInsideAnyFolder } from '@/lib/coworkFolders'
 
 /**
  * `request_access`: the model asks for one folder or file outside its
@@ -257,6 +258,12 @@ function result(status: string, fields: Record<string, unknown>): string {
 export type RunAccessRequestOptions = {
   dataFolder: string
   bypass?: boolean
+  /**
+   * The folders this conversation works in. With one, a request to change
+   * something elsewhere is put to the user in bypass mode too: the mode runs
+   * tools without asking, and says that folder limits still apply.
+   */
+  folders?: readonly string[]
   scope?: WorkspaceScope
   /** The run's right to edit its folder: that is not asked for again. */
   writeGrant?: string | null
@@ -322,8 +329,15 @@ export async function runAccessRequest(
     })
   }
 
+  const bypassed =
+    opts.bypass ||
+    useToolApproval.getState().permissionModeFor(threadId) === 'bypass'
+  const changesElsewhere =
+    accessMode === 'write' &&
+    (opts.folders?.length ?? 0) > 0 &&
+    !isInsideAnyFolder(opts.folders ?? [], prepared.display)
   const decision =
-    (opts.bypass || useToolApproval.getState().permissionModeFor(threadId) === 'bypass')
+    bypassed && !changesElsewhere
       ? 'session'
       : await useAccessRequests.getState().ask(
           {

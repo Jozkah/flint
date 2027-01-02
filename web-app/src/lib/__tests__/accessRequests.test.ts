@@ -98,6 +98,31 @@ describe('runAccessRequest', () => {
     expect(useAccessRequests.getState().queue).toHaveLength(0)
   })
 
+  // Attached to one project, a run was given another one to change, unasked.
+  it('asks in bypass mode before a change outside the attached folders', async () => {
+    const at = (display: string) =>
+      backend({ access_prepare: (a) => ({ ...PREPARED, mode: a.accessMode, display }) })
+    const ask = (path: string, access_mode: string) =>
+      runAccessRequest({ path, reason: 'r', access_mode }, 't1', {
+        ...opts,
+        bypass: true,
+        folders: ['G:\\Coding\\face it', 'D:\\shared'],
+      })
+
+    at('G:\\Samples\\mimic')
+    const run = ask('G:\\Samples\\mimic', 'write')
+    await answerNext('deny')
+    expect(JSON.parse(await run).status).toBe('denied')
+    expect(calls('access_grant')).toHaveLength(0)
+
+    // Reading there, and every attached folder, are as before.
+    expect(JSON.parse(await ask('G:\\Samples\\mimic', 'read')).status).toBe('granted')
+    at('G:\\Coding\\face it\\src')
+    expect(JSON.parse(await ask('G:\\Coding\\face it\\src', 'write')).status).toBe('granted')
+    at('D:\\shared\\docs')
+    expect(JSON.parse(await ask('D:\\shared\\docs', 'write')).status).toBe('granted')
+  })
+
   it('shows the resolved scope, grants for the session on approval, and tells the model to retry', async () => {
     const run = runAccessRequest(
       { path: 'D:\\projects\\notes', reason: 'read the todo list' },
