@@ -29,6 +29,7 @@ vi.mock('@/hooks/useToolOrigin', () => ({
 }))
 
 import { ToolCallCard } from '../ToolCallCard'
+import { STOPPED_BEFORE } from '@/lib/callNotRun'
 import { useToolCallRuntime } from '@/hooks/useToolCallRuntime'
 import { StepRow, TIMELINE_RAIL } from '@/components/ai-elements/reasoning-timeline'
 import type { MessagePartLike } from '../types'
@@ -55,6 +56,28 @@ beforeEach(() => {
   originOf.current = { kind: 'agent' }
   approvalState.pending = {}
   resolveApproval.mockClear()
+})
+
+// Stopped while a subagent worked, a run showed the calls behind it as failed in
+// red, although none of them had started.
+describe('a call that never started', () => {
+  const asRow = (part: MessagePartLike) =>
+    render(<ToolCallCard part={part} messageId="m1" sentence />)
+
+  it.each([
+    STOPPED_BEFORE,
+    'Not run because the user steered this turn before this call started. Re-issue it if it is still needed.',
+  ])('says that it was not run, not that it failed: %s', (errorText) => {
+    asRow(bashPart({ state: 'output-error', errorText }))
+    expect(screen.getByText('results:checks.outcome.notRun:')).toBeInTheDocument()
+    expect(screen.queryByText(/transcriptView\.failed/)).toBeNull()
+  })
+
+  it('still says that one failed which did run', () => {
+    asRow(bashPart({ state: 'output-error', errorText: 'No such file' }))
+    expect(screen.getByText('chat:transcriptView.failedToRun')).toBeInTheDocument()
+    expect(screen.queryByText(/notRun/)).toBeNull()
+  })
 })
 
 describe('a folded row whose call is waiting', () => {

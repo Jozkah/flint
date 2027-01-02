@@ -807,8 +807,8 @@ describe('runTurn', () => {
     })
     expect(out.stoppedBy).toBe('aborted')
     const parts = (out.messages.at(-1) as { parts: any[] }).parts
-    expect(parts.find((p) => p.toolCallId === 'c2').errorText).toBe(
-      '(interrupted)'
+    expect(parts.find((p) => p.toolCallId === 'c2').errorText).toMatch(
+      /^Not run: the run was stopped/
     )
   })
 

@@ -35,6 +35,7 @@ import { isRefusal } from '@/lib/chatFinish'
 import { i18n } from '@/i18n/react-i18next-compat'
 import { WEB_TOOL_NAMES } from '@/lib/webSearchTool'
 import { APP_NOTE, isAppNote } from '@/lib/appNotes'
+import { STOPPED_BEFORE } from '@/lib/callNotRun'
 import {
   continuePrompt,
   joinReply,
@@ -1006,7 +1007,7 @@ async function runToolCalls(
   for (const [index, call] of result.toolCalls.entries()) {
     if (signal.aborted) {
       outcomes.set(call.toolCallId, {
-        output: '(interrupted)',
+        output: STOPPED_BEFORE,
         isError: true,
       })
       continue
