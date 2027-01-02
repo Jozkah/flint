@@ -118,7 +118,10 @@ fn classify_line(line: &str, guard: bool) -> Option<(SecretKind, String)> {
             || (!aws
                 && (is_placeholder(value)
                     || is_code_reference(trimmed, v, value)
-                    || (guard && (counts_tokens(&name, value) || is_sample(trimmed, v, value)))
+                    || (guard
+                        && (counts_tokens(&name, value)
+                            || is_sample(trimmed, v, value)
+                            || is_shortened(&name, trimmed, v, value)))
                     || is_benign_value(trimmed, v, value)))
         {
             return None;
@@ -146,6 +149,40 @@ fn counts_tokens(name: &str, value: &str) -> bool {
     name.ends_with("tokens")
         && !OF_A_LOGIN.iter().any(|word| name.contains(word))
         && value.split(|c: char| !c.is_alphanumeric()).all(is_part_of_a_count)
+}
+
+/// Whether this is a key as a page shows it, with its middle left out: `"sk-gl-8f2a…9c1d"`,
+/// or `` `sk-gl-${start}…${end}` `` where a program does it. No key holds a `…`, and of one
+/// shortened like that 16 characters are written at most. Not for a password, which can be
+/// shorter than that as a whole, and not in a `.env` line. For what is written only.
+fn is_shortened(name: &str, line: &str, v: usize, value: &str) -> bool {
+    !name.contains("passw")
+        && !is_env_assignment(line, v)
+        && text_written(&line[v..], value).is_some_and(|text| text.chars().count() <= 16)
+}
+
+/// What a shortened key or a template for one says itself. `None` where nothing is left
+/// out, where that cannot be told, and where a `${` holds a value (`${KEY:-abc}`).
+fn text_written(rest: &str, value: &str) -> Option<String> {
+    // Unquoted, the value was cut at the first `}`.
+    let whole = match rest.strip_prefix('`') {
+        Some(inner) => &inner[..inner.find('`')?],
+        None if value.contains("${") && rest[value.len()..].starts_with('}') => rest.split_whitespace().next()?,
+        None => value,
+    };
+    if !whole.contains('…') {
+        return None;
+    }
+    let mut parts = whole.split("${");
+    let mut text = parts.next()?.to_string();
+    for part in parts {
+        let (inside, after) = part.split_once('}')?;
+        if [":-", "||", "??"].iter().any(|or| inside.contains(or)) {
+            return None;
+        }
+        text.push_str(after);
+    }
+    Some(text.replace('…', ""))
 }
 
 /// Whether this is a stand-in that says so, or one of several sample passwords, as tests
@@ -640,8 +677,13 @@ fn token_like(line: &str, guard: bool) -> Option<(SecretKind, String)> {
     }
 
     // In what is written the markup around a key is not part of it either:
-    // `<code>sk-your-key</code>` is one of 11.
-    let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '=') || (guard && matches!(c, '<' | '>' | '&'));
+    // `<code>sk-your-key</code>` is one of 11. Nor is what a template fills in, or a key
+    // that is shown with its middle left out (`sk-gl-${start}…${end}`).
+    let ends = |c: char| {
+        c.is_whitespace()
+            || matches!(c, '"' | '\'' | ',' | '=')
+            || (guard && matches!(c, '<' | '>' | '&' | '$' | '{' | '}' | '…'))
+    };
     for word in line.split(ends) {
         // Punctuation a sentence puts after a value, not part of it.
         let word = word
@@ -1201,6 +1243,8 @@ mod code_reading_a_secret_tests {
             "DB_PASSWORD=change_me",
             r#"c.post("/login", json={"name": "ada", "password": "a-long-password-2"})"#,
             r#"<span>AUTHORIZATION</span><code>Bearer sk-your-key</code></div>"#,
+            r#"{ name: "studio-main", secret: "sk-gl-8f2a…9c1d", status: "active" },"#,
+            "keys.push({ name, secret: `sk-gl-${suffix}…${String(keys.length + 7).padStart(4, \"0\")}` });",
         ] {
             assert!(scan_text(line).is_empty(), "flagged {line}: {:?}", scan_text(line));
         }
@@ -1214,6 +1258,19 @@ mod code_reading_a_secret_tests {
             "password: change_me_Xk29fQ7zLm4V",
             "postgres://admin:change_me_9fX2kQ@db.internal/app",
             "<code>sk-proj-Zk3Yv9QzT81aBcDeFg</code>",
+            r#"secret: "sk-proj-Zk3Yv9QzT81aBcDeFg…""#,
+            r#"secret: "Zk3Yv9QzT81aBcDeFg…9c1d""#,
+            "const key = `sk-proj-Zk3Yv9QzT81aBcDeFg${suffix}`;",
+            "password: `db-${stage}-Zk3Yv9QzT81aBcDeFg`,",
+            "secret: `v1.${region}.Zk3Yv9QzT81aBcDeFgHiJkLmNoPqRs`,",
+            "POSTGRES_PASSWORD: pg-${ENV}-Zk3Yv9QzT81aBcDeFg",
+            r#"password: "Summer2024!${region}""#,
+            r#"mysql -u root --password="Summer2024!${N}" app"#,
+            "Password: Hunter2024!…",
+            r#"password: "aB3${kJ9qLmN2vX8pRt5wYz""#,
+            r#"api_key: "prod-${API_KEY:-Zk3Yv9QzT81aBcDeFg}…""#,
+            r#"secret: "Zk3Yv9QzT81a${A}BcDeFgHiJkLm${B}NoPqRsTuVwXy…""#,
+            "DB_PASSWORD=hunter2x${SUFFIX}",
             "<b>key</b> ghp_Zk3Yv9QzT81aBcDeFgHiJkLmNoPqRsTuVw&nbsp;",
             "Authorization: Bearer Zk3Yv9QzT81aBcDeFg",
         ] {
