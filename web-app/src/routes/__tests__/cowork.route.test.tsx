@@ -372,7 +372,11 @@ vi.mock('@/components/ai-elements/conversation', () => ({
   ConversationContent: ({ children }: any) => <div>{children}</div>,
   ConversationScrollButton: () => null,
 }))
-vi.mock('@/components/PromptProgress', () => ({ PromptProgress: () => null }))
+vi.mock('@/components/PromptProgress', () => ({
+  PromptProgress: ({ status }: { status?: { key: string } | null }) => (
+    <output data-testid="run-status">{status?.key}</output>
+  ),
+}))
 vi.mock('@/containers/CoworkCodePanel', () => ({
   CoworkCodePanel: (props: any) => (
     <div data-testid="code-panel" data-folder={props.folder ?? ''} />
@@ -1774,6 +1778,29 @@ const untilStopped = (signal: AbortSignal) =>
     const stopped = Object.assign(new Error('aborted'), { name: 'AbortError' })
     signal.addEventListener('abort', () => reject(stopped))
   })
+
+// The record held a call of an earlier run that the transcript had lost. It was
+// added below the rows of the run, and the page said for ten minutes that the
+// model gave no reply to its result.
+it('goes by the calls of the run, not by an old one the record adds', async () => {
+  installInvoke({
+    tool_activity_items: () => [
+      { call: 'old', tool: 'read', event_type: 'tool', phase: 'succeeded', summary: 'a.ts', history: [] },
+    ],
+  })
+  seedSession({ turns: PRIOR_TURNS })
+  h.runTurn.mockImplementationOnce(async ({ deps, signal }: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    deps.sink.onToolStart('t1', 'task')
+    deps.sink.onToolStart('d1', 'todo')
+    await untilStopped(signal)
+  })
+  await renderRoute()
+  await userEvent.click(screen.getByTestId('submit'))
+  await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('tool:t1'))
+  await act(async () => void (await new Promise((done) => setTimeout(done, 50))))
+  expect(screen.getByTestId('run-status')).toHaveTextContent('tool:t1')
+  await userEvent.click(screen.getByTestId('stop'))
+})
 
 describe('a folder that is attached while a run is going', () => {
   const written = () =>

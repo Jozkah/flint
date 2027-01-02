@@ -67,7 +67,6 @@ import {
   useCoworkView,
   type CoworkRail,
 } from '@/hooks/useCoworkView'
-import { awaitsModel } from '@/lib/agentActivity'
 import { CoworkPreviewPanel } from '@/containers/CoworkPreviewPanel'
 import { CoworkTranscript } from '@/containers/CoworkTranscript'
 import { CoworkCodeRail } from '@/containers/CoworkCodeRail'
@@ -121,7 +120,7 @@ import {
 } from '@/lib/remoteCowork'
 import { isServerTransport } from '@/lib/serverTransportFlag'
 import { type LoadedTooling } from '@/lib/projectTooling'
-import { runStatus } from '@/lib/runStatus'
+import { useCoworkRunStatus } from '@/hooks/cowork/useCoworkRunStatus'
 import {
   EMPTY_SUMMARY,
   attentionCount,
@@ -797,10 +796,12 @@ export function CoworkPage() {
     t,
   })
 
-  const awaitingModel = useMemo(
-    () => awaitsModel(running, displayedTurns),
-    [running, displayedTurns]
-  )
+  const { awaitingModel, runStatusNow } = useCoworkRunStatus({
+    running,
+    liveTurns,
+    turns: session?.turns,
+    thinking,
+  })
   /**
    * Memories this session's agent proposed that wait for an answer. With
    * automatic saving off (the default) a proposed memory is only saved once
@@ -823,11 +824,6 @@ export function CoworkPage() {
     if (!running) void reloadMemoryProposals()
   }, [running, reloadMemoryProposals])
 
-  // The status line's phase: shown for the whole run, not only the gaps.
-  const runStatusNow = useMemo(
-    () => runStatus(running, displayedTurns, t, thinking),
-    [running, displayedTurns, t, thinking]
-  )
   // A run held on an approval or a question is waiting for the user, not
   // working: the status line and the activity card stop their clocks and say so.
   const waitingForUser = useNeedsApproval(session?.id)

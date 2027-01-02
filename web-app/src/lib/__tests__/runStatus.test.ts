@@ -36,6 +36,15 @@ describe('runStatus', () => {
     expect(runStatus(true, [user, done])?.callId).toBeUndefined()
   })
 
+  it('names the call that is still at work, not the last of the step', () => {
+    const call = (callId: string, name: string): CoworkTurn => ({ role: 'tool', content: '', name, status: 'running', callId })
+    const step = [user, call('c1', 'read'), call('c2', 'task'), call('c3', 'todo')]
+    const done = new Set(['c1', 'c3'])
+    const now = runStatus(true, step, undefined, false, (id) => done.has(id))
+    expect(now?.label(600_000)).toBe('Still running subagent…')
+    expect(now?.callId).toBe('c2')
+  })
+
   it('reads results after a tool finishes', () => {
     const tool: CoworkTurn = { role: 'tool', content: 'ok', name: 'bash', status: 'done', callId: 'c1' }
     expect(at([user, tool])).toBe('Reading tool results…')
